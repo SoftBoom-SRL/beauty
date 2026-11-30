@@ -105,7 +105,14 @@ class WeeklyShift(models.Model):
 
 
 class Absence(models.Model):
-    """Periodo di assenza (ferie, permesso, altro): annulla il turno nei giorni coperti."""
+    """Periodo di assenza (ferie, permesso, altro).
+
+    Senza orari annulla il turno nei giorni coperti; con `start_time`/`end_time`
+    toglie dal turno solo quella fascia, ogni giorno del periodo (un permesso
+    dalle 15 alle 17). Prima si poteva segnare solo la giornata intera, e chi
+    usciva due ore restava prenotabile o perdeva tutta la giornata (Valentina
+    estetica e benessere, 11/2026).
+    """
 
     class Type(models.TextChoices):
         VACATION = "vacation", "Ferie"
@@ -117,9 +124,16 @@ class Absence(models.Model):
     date_to = models.DateField()
     type = models.CharField(max_length=10, choices=Type.choices)
     note = models.CharField(max_length=255, blank=True)
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-date_from"]
+
+    @property
+    def is_partial(self) -> bool:
+        """True se copre solo una fascia oraria, non la giornata intera."""
+        return self.start_time is not None and self.end_time is not None
 
     def __str__(self):
         return f"{self.operator} · {self.type} · {self.date_from}–{self.date_to}"

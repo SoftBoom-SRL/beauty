@@ -66,6 +66,13 @@ export function hmCompact(hm) {
   return m ? `${h}:${String(m).padStart(2, '0')}` : String(h);
 }
 
+/** Le ore di un'assenza a ore («15–17»), '' se è di giornata intera. Il
+ *  server manda «15:00:00»: si guardano solo ore e minuti. */
+export function absenceHours(a) {
+  if (!a?.start_time || !a?.end_time) return '';
+  return `${hmCompact(a.start_time.slice(0, 5))}–${hmCompact(a.end_time.slice(0, 5))}`;
+}
+
 /** windows [["09:00","13:00"],["14:00","19:00"]] → "9–13 · 14–19" */
 export function fmtWindows(windows) {
   return (windows || []).map(([a, b]) => `${hmCompact(a)}–${hmCompact(b)}`).join(' · ');

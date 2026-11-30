@@ -59,6 +59,27 @@ class ShiftWindowsTests(TestCase):
         )
         self.assertEqual(shift_windows(self.operator, self.day), [])
 
+    def test_assenza_a_ore_toglie_solo_la_sua_fascia(self):
+        """Un permesso dalle 15 alle 17 toglie solo quelle due ore, anche
+        sopra la pausa: prima un'assenza spegneva sempre la giornata intera."""
+        WeeklyShift.objects.create(
+            operator=self.operator, week_index=0, weekday=2, start_min=540, end_min=1140,
+            break_start_min=780, break_end_min=840,
+        )
+        Absence.objects.create(
+            operator=self.operator, date_from=self.day, date_to=self.day, type=Absence.Type.HOLIDAY,
+            start_time=dt.time(15, 0), end_time=dt.time(17, 0),
+        )
+        Absence.objects.create(
+            operator=self.operator, date_from=self.day, date_to=self.day, type=Absence.Type.OTHER,
+            start_time=dt.time(12, 30), end_time=dt.time(13, 30),
+        )
+        self.assertEqual(shift_windows(self.operator, self.day), [(540, 750), (840, 900), (1020, 1140)])
+        status = today_status(self.operator, self.day)
+        self.assertTrue(status["on_shift"])
+        self.assertIsNone(status["absence_type"], "a ore non è un'assenza di giornata")
+        self.assertEqual(shift_windows(self.operator, self.day + dt.timedelta(days=7)), [(540, 780), (840, 1140)])
+
     def test_nessun_turno_nessuna_finestra(self):
         self.assertEqual(shift_windows(self.operator, self.day), [])
 
@@ -297,6 +318,43 @@ class CycleWeeksReductionTests(StaffApiTestCase):
         self.assertEqual(self.operator.shifts.count(), 2)
 
 
+class HourlyAbsenceApiTests(StaffApiTestCase):
+    """Assenze a ore (permesso dalle 15 alle 17): si salvano, si tolgono, e
+    un orario a metà o rovesciato è un 400 (Valentina estetica, 11/2026)."""
+
+    def setUp(self):
+        super().setUp()
+        self.operator = Operator.objects.create(salon=self.salon, first_name="Anna", last_name="A")
+        self.url = f"/api/staff/{self.operator.id}/absences"
+
+    def post(self, **extra):
+        body = {"date_from": "2026-12-02", "date_to": "2026-12-02", "type": "holiday", **extra}
+        return self.client.post(self.url, data=json.dumps(body), content_type="application/json", **self.auth)
+
+    def test_create_and_clear_the_hours(self):
+        res = self.post(start_time="15:00", end_time="17:00")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual((res.json()["start_time"][:5], res.json()["end_time"][:5]), ("15:00", "17:00"))
+        absence = Absence.objects.get()
+        self.assertTrue(absence.is_partial)
+        body = {"date_from": "2026-12-02", "date_to": "2026-12-02", "type": "holiday", "start_time": None, "end_time": None}
+        res = self.client.put(f"{self.url}/{absence.id}", data=json.dumps(body), content_type="application/json", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        absence.refresh_from_db()
+        self.assertFalse(absence.is_partial)
+
+    def test_whole_day_without_hours_still_works(self):
+        res = self.post()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(res.json()["start_time"])
+
+    def test_half_or_reversed_hours_are_refused(self):
+        for extra in ({"start_time": "15:00"}, {"end_time": "17:00"}, {"start_time": "17:00", "end_time": "15:00"}, {"start_time": "15:00", "end_time": "15:00"}):
+            res = self.post(**extra)
+            self.assertEqual(res.status_code, 400, extra)
+        self.assertFalse(Absence.objects.exists())
+
+
 class ReplaceShiftsValidationTests(StaffApiTestCase):
     def setUp(self):
         super().setUp()
@@ -429,6 +487,16 @@ class RosterTests(StaffApiTestCase):
         self.assertEqual(bea(1)["windows"], [])
         self.assertEqual((bea(1)["absence"]["type"], bea(2)["absence"]["note"]), ("vacation", "mare"))
         self.assertIsNone(bea(3)["absence"])
+
+    def test_an_hourly_absence_cuts_the_shift_but_does_not_close_the_day(self):
+        Absence.objects.create(operator=self.bea, date_from=self.monday, date_to=self.monday + dt.timedelta(days=1), type="holiday", start_time=dt.time(15, 0), end_time=dt.time(16, 30))
+        out = self.get(days=3)
+        bea = [day["cells"][1] for day in out["days"]]
+        self.assertEqual([c["windows"] for c in bea[:2]], [[["10:00", "15:00"], ["16:30", "18:00"]]] * 2)
+        self.assertEqual(bea[2]["windows"], [["10:00", "18:00"]])
+        self.assertIsNone(bea[0]["absence"])
+        self.assertEqual([(p["type"], p["start_time"][:5], p["end_time"][:5]) for p in bea[0]["partial_absences"]], [("holiday", "15:00", "16:30")])
+        self.assertEqual(bea[2]["partial_absences"], [])
 
     def test_days_outside_the_employment_period_have_no_shift(self):
         self.bea.employed_from = self.monday + dt.timedelta(days=2)
