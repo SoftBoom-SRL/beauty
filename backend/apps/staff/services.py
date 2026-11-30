@@ -6,7 +6,7 @@ Agenda e insights la importano da qui e i test la patchano qui. I KPI
 dell'operatrice (incassi, clienti) stanno in stats.py.
 """
 
-from datetime import date as date_cls, timedelta
+from datetime import date as date_cls, time, timedelta
 
 from django.utils import timezone
 
@@ -14,12 +14,28 @@ from common.intervals import merge_intervals
 
 
 
-def _current_absence(operator, on_date: date_cls):
+def _absences_on(operator, on_date: date_cls) -> list:
     # `.all()` + filtro in Python: così un `prefetch_related("absences")` a monte
     # (vista mese: 40 giorni × N operatrici) evita una query per chiamata.
     absences = [a for a in operator.absences.all() if a.date_from <= on_date <= a.date_to]
-    absences.sort(key=lambda a: a.date_from)
-    return absences[0] if absences else None
+    absences.sort(key=lambda a: (a.date_from, a.start_time or time.min))
+    return absences
+
+
+def _current_absence(operator, on_date: date_cls):
+    """L'assenza di giornata intera che copre il giorno, o None. Quelle a ore
+    (`partial_absences`) non spengono la giornata: tolgono solo la loro fascia."""
+    full = [a for a in _absences_on(operator, on_date) if not a.is_partial]
+    return full[0] if full else None
+
+
+def partial_absences(operator, on_date: date_cls) -> list:
+    """Le assenze a ore (permesso dalle 15 alle 17) che cadono nel giorno."""
+    return [a for a in _absences_on(operator, on_date) if a.is_partial]
+
+
+def _time_to_min(value) -> int:
+    return value.hour * 60 + value.minute
 
 
 def _hm_to_min(value: str) -> int:
@@ -115,7 +131,8 @@ def shift_windows(operator, date: date_cls) -> list[tuple[int, int]]:
     week_index = settimane trascorse % `operator.cycle_weeks`; per ciascuna riga
     di turno del weekday corrispondente si ritaglia l'eventuale pausa (che può
     spezzare la finestra in due). Ritorna [] se la data è coperta da un'`Absence`
-    o se l'operatrice non ha turno per quel weekday/week_index.
+    di giornata intera o se l'operatrice non ha turno per quel weekday/week_index;
+    un'assenza a ore toglie solo la sua fascia, come una pausa.
 
     Se il salone ha configurato gli orari di apertura (Impostazioni), le finestre
     vengono intersecate con le fasce del giorno: fuori orario — o nei giorni di
@@ -146,6 +163,9 @@ def shift_windows(operator, date: date_cls) -> list[tuple[int, int]]:
             break_end = min(shift.break_end_min, end)
             if break_start < break_end:
                 breaks.append((break_start, break_end))
+    # I permessi a ore si tolgono come le pause, dopo la fusione dei turni.
+    for absence in partial_absences(operator, date):
+        breaks.append((_time_to_min(absence.start_time), _time_to_min(absence.end_time)))
     # Prima si fondono le righe contigue (9–13 e 13–18 sono lo stesso turno
     # diviso in due: separate, un servizio che attraversa le 13 non entrerebbe
     # per intero in nessuna delle due), POI si tolgono le pause: al contrario la
@@ -163,7 +183,8 @@ def roster(salon, operators, start: date_cls, days: int) -> list[dict]:
     Per ogni giorno gli orari del centro (`opening`: None se non impostati, []
     se chiuso) e per ogni operatrice le finestre di turno (`shift_windows`:
     ciclo, pause, assenze e orari del centro), la settimana del suo ciclo e
-    l'assenza che copre il giorno, e `out_of_team` («before»/«after») per i
+    l'assenza che copre il giorno (`partial_absences`: quelle a ore, già tolte
+    dalle finestre), e `out_of_team` («before»/«after») per i
     giorni fuori dal rapporto di lavoro. Serve a «Turni del team», dove si guarda se
     i turni coprono l'apertura, e al calendario della scheda: prima ognuna si
     controllava a parte, e un buco del sabato pomeriggio si scopriva in agenda.
@@ -182,6 +203,7 @@ def roster(salon, operators, start: date_cls, days: int) -> list[dict]:
                     "windows": [(min_to_hm(a), min_to_hm(b)) for a, b in shift_windows(operator, day)],
                     "week_index": _week_index(day, operator.cycle_weeks or 1),
                     "absence": absence,
+                    "partial_absences": partial_absences(operator, day),
                     "out_of_team": out_of_team(operator, day),
                 }
             )

@@ -206,11 +206,17 @@ def replace_operator_shifts(operator: Operator, rows):
 
 
 def validate_absence(data) -> None:
-    """Tipo fra quelli del modello e intervallo non rovesciato (400 altrimenti)."""
+    """Tipo fra quelli del modello, intervallo non rovesciato e, per
+    un'assenza a ore, entrambi gli orari con l'inizio prima della fine (400
+    altrimenti)."""
     if data.type not in Absence.Type.values:
         raise HttpError(400, "Tipo di assenza non valido")
     if data.date_from > data.date_to:
         raise HttpError(400, "L'intervallo di assenza non è valido")
+    if (data.start_time is None) != (data.end_time is None):
+        raise HttpError(400, "Per un'assenza a ore servono sia l'ora di inizio sia quella di fine")
+    if data.start_time is not None and data.start_time >= data.end_time:
+        raise HttpError(400, "L'ora di fine dell'assenza deve venire dopo quella di inizio")
 
 
 def absence_or_404(operator: Operator, absence_id: int) -> Absence:

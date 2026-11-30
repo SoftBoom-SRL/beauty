@@ -10,7 +10,7 @@ import { Avatar, Icon, parseISO, toDateStr, todayStr, toastApiError } from '@you
 import { useDash, useLive } from '../../ctx.jsx';
 import { useClickAway } from '../../hooks/useClickAway.js';
 import { absencesApi, staffApi } from '../../api/staff.js';
-import { ABSENCE_TYPES, AVAIL_META, MONTHS_EN, MONTHS_IT, WEEKDAYS, dayCoverage, fmtWindows, hmCompact, inputCss, minCompact, opName, outLabel } from './lib.js';
+import { ABSENCE_TYPES, AVAIL_META, MONTHS_EN, MONTHS_IT, WEEKDAYS, absenceHours, dayCoverage, fmtWindows, hmCompact, inputCss, minCompact, opName, outLabel } from './lib.js';
 
 const SPANS = [7, 14, 28];
 const AWAY = { event: 'pointerdown', capture: true, escape: true };
@@ -33,7 +33,10 @@ export function cellLook(cell, day, t, lang) {
     const meta = AVAIL_META[cell.absence.type] || AVAIL_META.other;
     return { kind: 'absence', bg: meta.bg, c: meta.c, lines: [meta[lang === 'en' ? 'en' : 'it']] };
   }
-  if (cell.windows.length) return { kind: 'work', bg: AVAIL_META.work.bg, c: AVAIL_META.work.c, lines: cell.windows.map(([a, b]) => `${hmCompact(a)}–${hmCompact(b)}`) };
+  // le assenze a ore sono già tolte dalle finestre: qui si dice solo perché
+  const partial = (cell.partial_absences || []).map((a) => `${(AVAIL_META[a.type] || AVAIL_META.other)[lang === 'en' ? 'en' : 'it']} ${absenceHours(a)}`).join(' · ');
+  if (cell.windows.length) return { kind: 'work', bg: AVAIL_META.work.bg, c: AVAIL_META.work.c, lines: cell.windows.map(([a, b]) => `${hmCompact(a)}–${hmCompact(b)}`), ...(partial ? { tip: `${fmtWindows(cell.windows)} · ${t('assente', 'away')} ${partial}`, partial: true } : {}) };
+  if (partial) { const meta = AVAIL_META[cell.partial_absences[0].type] || AVAIL_META.other; return { kind: 'absence', bg: meta.bg, c: meta.c, lines: [absenceHours(cell.partial_absences[0])], tip: partial }; }
   return { kind: 'off', bg: AVAIL_META.off.bg, c: AVAIL_META.off.c, lines: [t('Riposo', 'Day off')] };
 }
 
@@ -46,7 +49,7 @@ export default function TeamRoster({ top = null, onOpen }) {
   const [span, setSpan] = useState(14);
   const [data, setData] = useState(null);   // RosterOut | 'error'
   const [pop, setPop] = useState(null);     // { opId, date, x, y }
-  const [form, setForm] = useState(null);   // { type, to, note }
+  const [form, setForm] = useState(null);   // { type, to, note, hours, start_time, end_time }
   const [saving, setSaving] = useState(false);
   const popRef = useRef(null);
   const closePop = useCallback(() => { setPop(null); setForm(null); }, []);
@@ -80,15 +83,22 @@ export default function TeamRoster({ top = null, onOpen }) {
     const r = e.currentTarget.getBoundingClientRect();
     const x = Math.max(8, Math.min(r.left, window.innerWidth - POP_W - 8));
     setPop({ opId: op.id, date: day.date, x, y: r.bottom + 6 });
-    setForm({ type: 'vacation', to: day.date, note: '' });
+    setForm({ type: 'vacation', to: day.date, note: '', hours: false, start_time: '15:00', end_time: '17:00' });
   };
 
   const addAbsence = async () => {
     if (!pop || !form || saving) return;
     if (form.to < pop.date) { fireToast({ msg: t('Intervallo di date non valido', 'Invalid date range'), icon: 'alert' }); return; }
+    if (form.hours && !(form.start_time && form.end_time && form.start_time < form.end_time)) {
+      fireToast({ msg: t("L'ora di fine deve venire dopo quella di inizio", 'The end time must come after the start time'), icon: 'alert' });
+      return;
+    }
     setSaving(true);
     try {
-      await absencesApi.create(pop.opId, { date_from: pop.date, date_to: form.to, type: form.type, note: form.note || '' });
+      await absencesApi.create(pop.opId, {
+        date_from: pop.date, date_to: form.to, type: form.type, note: form.note || '',
+        start_time: form.hours ? form.start_time : null, end_time: form.hours ? form.end_time : null,
+      });
     } catch (err) { toastApiError(err, fireToast, t); setSaving(false); return; }
     setSaving(false);
     closePop();
@@ -257,6 +267,20 @@ export default function TeamRoster({ top = null, onOpen }) {
               ? <>{AVAIL_META[popCell.absence.type]?.[lang === 'en' ? 'en' : 'it']} · {popCell.absence.date_from === popCell.absence.date_to ? popCell.absence.date_from.split('-').reverse().slice(0, 2).join('/') : `${popCell.absence.date_from.split('-').reverse().slice(0, 2).join('/')}–${popCell.absence.date_to.split('-').reverse().slice(0, 2).join('/')}`}{popCell.absence.note ? ` · ${popCell.absence.note}` : ''}</>
               : popCell.windows.length ? t(`In turno ${fmtWindows(popCell.windows)}`, `On shift ${fmtWindows(popCell.windows)}`) : t('Riposo', 'Day off')}
           </div>
+          {/* le assenze a ore del giorno: ognuna si toglie a parte */}
+          {(popCell.partial_absences || []).map((a) => (
+            <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span className="t-sm" style={{ flex: 1, color: 'var(--ink-2)' }}>
+                {AVAIL_META[a.type]?.[lang === 'en' ? 'en' : 'it']} · {absenceHours(a)}{a.note ? ` · ${a.note}` : ''}
+              </span>
+              {canEdit && (
+                <button type="button" onClick={() => removeAbsence(a)} disabled={saving} aria-label={t('Togli l’assenza', 'Remove the time off')}
+                  style={{ padding: '4px 8px', borderRadius: 8, background: 'transparent', border: '1px solid var(--danger-tint)', color: 'var(--danger)', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+                  {t('Togli', 'Remove')}
+                </button>
+              )}
+            </div>
+          ))}
           {canEdit && popCell.absence && (
             <button type="button" onClick={() => removeAbsence(popCell.absence)} disabled={saving}
               style={{ width: '100%', padding: '9px 0', borderRadius: 9, background: 'transparent', border: '1px solid var(--danger-tint)', color: 'var(--danger)', fontWeight: 700, fontSize: 13, cursor: 'pointer', marginBottom: 8 }}>
@@ -282,6 +306,20 @@ export default function TeamRoster({ top = null, onOpen }) {
                 <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600 }}>{t('Fino al (compreso)', 'Until (included)')}</span>
                 <input type="date" value={form.to} min={pop.date} onChange={(e) => setForm((f) => ({ ...f, to: e.target.value }))} style={{ ...inputCss, fontSize: 13.5, padding: '7px 10px', marginTop: 3 }} />
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, cursor: 'pointer' }}>
+                <input type="checkbox" checked={form.hours} onChange={(e) => setForm((f) => ({ ...f, hours: e.target.checked }))} />
+                <span className="t-sm" style={{ fontWeight: 600 }}>{t('Solo alcune ore', 'Some hours only')}</span>
+              </label>
+              {form.hours && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
+                  {[['start_time', t('Dalle', 'From')], ['end_time', t('Alle', 'To')]].map(([f, label]) => (
+                    <label key={f}>
+                      <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600 }}>{label}</span>
+                      <input type="time" step={300} value={form[f]} onChange={(e) => setForm((x) => ({ ...x, [f]: e.target.value }))} style={{ ...inputCss, fontSize: 13.5, padding: '7px 10px', marginTop: 3 }} />
+                    </label>
+                  ))}
+                </div>
+              )}
               <input value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder={t('Nota (facoltativa)', 'Note (optional)')} style={{ ...inputCss, fontSize: 13.5, padding: '7px 10px', marginBottom: 8 }} />
               <button type="button" className="dk-btn dk-btn--clay" onClick={addAbsence} disabled={saving} style={{ width: '100%', height: 38, opacity: saving ? 0.6 : 1 }}>
                 <Icon name="check" size={15} color="#fff" />{t('Aggiungi', 'Add')}

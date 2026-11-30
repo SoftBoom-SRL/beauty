@@ -9,13 +9,19 @@
 // riga la settimana del ciclo che vale. Prima il calendario mostrava solo le
 // assenze, e come sarebbe venuto un giorno libero che scorre non si vedeva
 // (il titolare, 16/10).
+// Un'assenza può coprire solo alcune ore (start_time/end_time, ogni giorno del
+// periodo): un permesso dalle 15 alle 17 toglie solo quella fascia dal turno.
+// Prima si segnava solo la giornata intera (Valentina estetica, 11/2026).
 import React, { useMemo, useState } from 'react';
 import { Icon, WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, todayStr, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
-import { AVAIL_META, ABSENCE_TYPES, MONTHS_IT, MONTHS_EN, inputCss, outLabel, patternDay } from './lib.js';
+import { AVAIL_META, ABSENCE_TYPES, MONTHS_IT, MONTHS_EN, absenceHours, inputCss, outLabel, patternDay } from './lib.js';
 import { absencesApi } from '../../api/staff.js';
 
 const fmtDM = (iso) => iso.split('-').slice(1).reverse().join('/'); // "2026-07-04" → "04/07"
+/** L'assenza salvata → il pannello di modifica (`hours`: solo alcune ore). */
+const toEdit = (a) => ({ id: a.id, type: a.type, date_from: a.date_from, date_to: a.date_to, note: a.note || '', hours: !!a.start_time, start_time: (a.start_time || '15:00').slice(0, 5), end_time: (a.end_time || '17:00').slice(0, 5) });
+const blankEdit = (from, to) => ({ type: 'vacation', date_from: from, date_to: to, note: '', hours: false, start_time: '15:00', end_time: '17:00' });
 
 /** `weeks` = il pattern dell'editor (useOperatorEditor), `draft` = ha
  *  modifiche non salvate: il calendario lo dice. */
@@ -28,7 +34,7 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
   // Il mese di partenza è quello del SALONE: a cavallo della mezzanotte del
   // primo del mese una postazione su un altro fuso apriva il mese sbagliato.
   const [cursor, setCursor] = useState(() => { const [ty, tm] = todayStr().split('-').map(Number); return new Date(ty, tm - 1, 1); });
-  // edit = { id?, type, date_from, date_to, note } | null
+  // edit = { id?, type, date_from, date_to, note, hours, start_time, end_time } | null
   const [edit, setEdit] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -49,7 +55,8 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
       if (a.date_to < monthPrefixFrom || a.date_from > monthPrefixTo) return;
       const from = a.date_from < monthPrefixFrom ? 1 : Number(a.date_from.slice(-2));
       const to = a.date_to > monthPrefixTo ? daysInMonth : Number(a.date_to.slice(-2));
-      for (let d = from; d <= to; d++) { if (!map[d]) map[d] = a; }
+      // la giornata intera vince su quella a ore: il giorno è spento
+      for (let d = from; d <= to; d++) { if (!map[d] || (map[d].start_time && !a.start_time)) map[d] = a; }
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key dipende solo da y e m, già qui
@@ -69,8 +76,8 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
   const openDay = (d) => {
     if (!canEdit) return;
     const covering = coverage[d];
-    if (covering) setEdit({ id: covering.id, type: covering.type, date_from: covering.date_from, date_to: covering.date_to, note: covering.note || '' });
-    else setEdit({ type: 'vacation', date_from: key(d), date_to: key(d), note: '' });
+    if (covering) setEdit(toEdit(covering));
+    else setEdit(blankEdit(key(d), key(d)));
   };
 
   const save = async () => {
@@ -79,9 +86,16 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
       fireToast({ msg: t('Intervallo di date non valido', 'Invalid date range'), icon: 'alert' });
       return;
     }
+    if (edit.hours && !(edit.start_time && edit.end_time && edit.start_time < edit.end_time)) {
+      fireToast({ msg: t("L'ora di fine deve venire dopo quella di inizio", 'The end time must come after the start time'), icon: 'alert' });
+      return;
+    }
     setSaving(true);
     try {
-      const body = { date_from: edit.date_from, date_to: edit.date_to, type: edit.type, note: edit.note || '' };
+      const body = {
+        date_from: edit.date_from, date_to: edit.date_to, type: edit.type, note: edit.note || '',
+        start_time: edit.hours ? edit.start_time : null, end_time: edit.hours ? edit.end_time : null,
+      };
       if (edit.id) await absencesApi.update(operatorId, edit.id, body);
       else await absencesApi.create(operatorId, body);
     } catch (err) {
@@ -175,14 +189,14 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
             const st = ab && (AVAIL_META[ab.type] || AVAIL_META.other);
             // senza assenza, quello che prevede il pattern
             const pd = !ab && weeks ? patternDay(weeks, k, openingWeek, period) : null;
-            const look = st ? { bg: st.bg, c: st.c, label: st[lang === 'en' ? 'en' : 'it'] }
+            const look = st ? { bg: st.bg, c: st.c, label: absenceHours(ab) || st[lang === 'en' ? 'en' : 'it'] }
               : pd?.kind === 'out' ? { bg: AVAIL_META.out.bg, c: AVAIL_META.out.c, label: pd.out === 'after' ? t('Uscita', 'Left') : t('Non ancora', 'Not yet') }
                 : pd?.kind === 'work' ? { bg: AVAIL_META.work.bg, c: AVAIL_META.work.c, label: pd.label }
                   : pd?.kind === 'off' ? { bg: AVAIL_META.off.bg, c: AVAIL_META.off.c, label: t('Riposo', 'Day off') }
                     : pd?.kind === 'closed' ? { bg: 'var(--paper-2)', c: 'var(--muted-2)', label: t('Chiuso', 'Closed') }
                       : pd?.kind === 'bad' ? { bg: 'var(--warn-tint)', c: 'var(--warn)', label: '?' }
                         : null;
-            const tip = st ? (ab.note || look.label)
+            const tip = st ? ([st[lang === 'en' ? 'en' : 'it'], absenceHours(ab), ab.note].filter(Boolean).join(' · '))
               : pd?.kind === 'work' ? `${pd.label}${pd.brk ? ' · ' + t('pausa', 'break') + ' ' + pd.brk : ''}`
                 : pd?.kind === 'bad' ? t(`Orario non valido: «${pd.label}»`, `Invalid hours: “${pd.label}”`)
                   : pd?.kind === 'out' ? outLabel(pd.out, t) : look?.label;
@@ -213,6 +227,24 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {dateField(t('Dal', 'From'), edit.date_from, {}, (e) => setEdit((x) => ({ ...x, date_from: e.target.value, date_to: x.date_to < e.target.value ? e.target.value : x.date_to })))}
               {dateField(t('Al', 'To'), edit.date_to, { min: edit.date_from }, (e) => setEdit((x) => ({ ...x, date_to: e.target.value })))}
+              <div role="group" aria-label={t('Durata', 'Duration')} style={{ display: 'flex', gap: 6 }}>
+                {[[false, t('Tutto il giorno', 'All day')], [true, t('Solo alcune ore', 'Some hours only')]].map(([v, label]) => (
+                  <button key={String(v)} type="button" aria-pressed={edit.hours === v} onClick={() => setEdit((x) => ({ ...x, hours: v }))}
+                    style={{ flex: 1, padding: '7px 6px', borderRadius: 9, fontSize: 12, fontWeight: 700, cursor: 'pointer', border: '1px solid ' + (edit.hours === v ? 'var(--clay)' : 'var(--hair)'), background: edit.hours === v ? 'var(--clay-tint)' : 'var(--surface)', color: edit.hours === v ? 'var(--clay-ink)' : 'var(--ink-2)' }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {edit.hours && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  {[['start_time', t('Dalle', 'From')], ['end_time', t('Alle', 'To')]].map(([f, label]) => (
+                    <label key={f}>
+                      <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 4 }}>{label}</div>
+                      <input type="time" step={300} value={edit[f]} onChange={(e) => setEdit((x) => ({ ...x, [f]: e.target.value }))} style={{ ...inputCss, fontSize: 13.5, padding: '8px 10px' }} />
+                    </label>
+                  ))}
+                </div>
+              )}
               <label>
                 <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 4 }}>{t('Nota', 'Note')}</div>
                 <input value={edit.note} onChange={(e) => setEdit((x) => ({ ...x, note: e.target.value }))} placeholder={t('facoltativa', 'optional')} style={{ ...inputCss, fontSize: 13.5, padding: '8px 10px' }} />
@@ -232,7 +264,7 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
           </div>
         ) : (
           <button className="dk-btn dk-btn--clay" style={{ width: '100%', height: 46 }}
-            onClick={() => setEdit({ type: 'vacation', date_from: today, date_to: today, note: '' })}>
+            onClick={() => setEdit(blankEdit(today, today))}>
             <Icon name="plus" size={17} color="#fff" />{t('Aggiungi assenza / ferie', 'Add time-off')}
           </button>
         ))}
@@ -264,14 +296,14 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
               {monthAbsences.map((a) => {
                 const meta = AVAIL_META[a.type] || AVAIL_META.other;
                 return (
-                  <button key={a.id} className="dk-row" onClick={() => canEdit && setEdit({ id: a.id, type: a.type, date_from: a.date_from, date_to: a.date_to, note: a.note || '' })}
+                  <button key={a.id} className="dk-row" onClick={() => canEdit && setEdit(toEdit(a))}
                     style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 9px', borderRadius: 9, textAlign: 'left', width: '100%', cursor: canEdit ? 'pointer' : 'default' }}>
                     <span style={{ width: 8, height: 8, borderRadius: 99, background: meta.c, flexShrink: 0 }} />
                     <span className="t-sm" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
                       {a.date_from === a.date_to ? fmtDM(a.date_from) : fmtDM(a.date_from) + '–' + fmtDM(a.date_to)}
                     </span>
                     <span className="t-sm" style={{ flex: 1, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {meta[lang === 'en' ? 'en' : 'it']}{a.note ? ' · ' + a.note : ''}
+                      {meta[lang === 'en' ? 'en' : 'it']}{absenceHours(a) ? ' · ' + absenceHours(a) : ''}{a.note ? ' · ' + a.note : ''}
                     </span>
                   </button>
                 );
@@ -283,8 +315,8 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '12px 14px', background: 'var(--clay-tint)', borderRadius: 12 }}>
           <Icon name="calendar" size={15} color="var(--clay-ink)" />
           <span className="t-sm" style={{ color: 'var(--clay-ink)', lineHeight: 1.45 }}>
-            {t("Le assenze confluiscono nell'agenda: nei giorni di ferie, festività o altra assenza non vengono proposti slot prenotabili.",
-               'Time off flows into the calendar: on vacation, holiday or other absence dates no bookable slots are offered.')}
+            {t("Le assenze confluiscono nell'agenda: nei giorni di ferie, festività o altra assenza non vengono proposti slot prenotabili; con «Solo alcune ore» si blocca solo quella fascia.",
+               'Time off flows into the calendar: on vacation, holiday or other absence dates no bookable slots are offered; with “Some hours only” just that time is blocked.')}
           </span>
         </div>
       </div>

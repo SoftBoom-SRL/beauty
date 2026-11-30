@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import { todayStr } from '@youty/shared';
-import { cycleWeekIndex, dayCoverage, emptyWeek, patternDay } from '../src/sections/staff/lib.js';
+import { absenceHours, cycleWeekIndex, dayCoverage, emptyWeek, patternDay } from '../src/sections/staff/lib.js';
 import { find, findAll, installDom, loadComponent, mount, rect, spy, textOf, tick } from './grid-harness.mjs';
 
 const { default: AbsenceCalendar } = await loadComponent('apps/dashboard/src/sections/staff/AbsenceCalendar.jsx');
@@ -74,6 +74,19 @@ test('la casella del team: orari, riposo, assenza, centro chiuso', () => {
   assert.deepEqual(cellLook(cell(1, []), open, t, 'it').lines, ['Riposo']);
   assert.deepEqual(cellLook(cell(1, [], { id: 4, type: 'vacation', note: '', date_from: '2026-10-20', date_to: '2026-10-20' }), open, t, 'it').lines, ['Ferie']);
   assert.equal(cellLook(cell(1, [['09:00', '19:00']]), day([], []), t, 'it').kind, 'closed');
+});
+
+test('assenze a ore: la casella resta in turno (fascia già tolta) e il perché sta nel suggerimento', () => {
+  const open = day([['09:00', '19:00']], []);
+  const permesso = { id: 5, type: 'holiday', note: '', date_from: '2026-10-20', date_to: '2026-10-20', start_time: '15:00:00', end_time: '17:30:00' };
+  assert.equal(absenceHours(permesso), '15–17:30');
+  assert.equal(absenceHours({ ...permesso, start_time: null, end_time: null }), '', 'giornata intera');
+  const look = cellLook({ ...cell(1, [['09:00', '15:00'], ['17:30', '19:00']]), partial_absences: [permesso] }, open, t, 'it');
+  assert.deepEqual([look.kind, look.lines], ['work', ['9–15', '17:30–19']]);
+  assert.ok(look.tip.includes('Festività 15–17:30'), look.tip);
+  // il permesso copre tutto il turno: la casella dice le ore dell'assenza
+  const all = cellLook({ ...cell(1, []), partial_absences: [permesso] }, open, t, 'it');
+  assert.deepEqual([all.kind, all.lines], ['absence', ['15–17:30']]);
 });
 
 test('il calendario della scheda: ogni giorno col turno del ciclo, la settimana del ciclo per riga, l\'anteprima non salvata', () => {
@@ -166,7 +179,7 @@ test('turni del team: un clic segna le ferie per più giorni, o le toglie', asyn
   find(pop(), (el) => el.type === 'button' && textOf(el) === 'Aggiungi').props.onClick();
   await tick();
   g.m.render();
-  assert.deepEqual(g.calls.post, [{ url: '/api/staff/7/absences', body: { date_from: '2026-10-19', date_to: '2026-10-20', type: 'holiday', note: '' } }]);
+  assert.deepEqual(g.calls.post, [{ url: '/api/staff/7/absences', body: { date_from: '2026-10-19', date_to: '2026-10-20', type: 'holiday', note: '', start_time: null, end_time: null } }]);
   assert.equal(pop(), null, 'il riquadro si chiude');
   assert.equal(g.calls.get.length, 2, 'e i turni si rileggono');
   // l'assenza del mercoledì si toglie

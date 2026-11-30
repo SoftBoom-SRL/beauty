@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Optional
 
@@ -164,6 +164,10 @@ class AbsenceIn(Schema):
     date_to: date
     type: str
     note: str = Field("", max_length=255)  # come la colonna del modello (voce 21)
+    start_time: Optional[time] = Field(
+        None, description="Con `end_time`: assenza a ore (es. permesso 15:00–17:00) ogni giorno del periodo; null = giornata intera"
+    )
+    end_time: Optional[time] = None
 
 
 class AbsenceOut(AbsenceIn):
@@ -211,12 +215,15 @@ class RosterOperatorOut(Schema):
 class RosterCellOut(Schema):
     """Un'operatrice in un giorno: finestre di turno («HH:MM», già con pause,
     assenze e orari del centro), la settimana del suo ciclo (0 = la prima) e
-    l'assenza che copre il giorno, se c'è (allora le finestre sono vuote)."""
+    l'assenza di giornata intera che copre il giorno, se c'è (allora le
+    finestre sono vuote); le assenze a ore sono in `partial_absences`, e la
+    loro fascia è già tolta dalle finestre."""
 
     operator_id: int
     windows: list[tuple[str, str]]
     week_index: int
     absence: Optional[AbsenceOut] = None
+    partial_absences: list[AbsenceOut] = []
     out_of_team: Optional[str] = Field(
         None, description="«before»/«after»: quel giorno non è (ancora, più) nel team, niente turni"
     )
