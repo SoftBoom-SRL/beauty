@@ -245,14 +245,18 @@ def voice_services(request):
 
 
 @router.get("/voice/availability", auth=voice.voice_auth)
-def voice_availability(request, date: str = "", services: str = "", appointment_id: str = ""):
+def voice_availability(
+    request, date: str = "", services: str = "", appointment_id: str = "", customer_phone: str = ""
+):
     """Orari liberi («HH:MM») in quel giorno per i servizi indicati (id separati da virgola),
     o per spostare l'appuntamento `appointment_id`.
 
+    Con `customer_phone`, per una cliente mai venuta in salone i servizi riservati alle
+    clienti nuove si cercano solo fra le operatrici scelte dal salone.
     `times` vuoto: salone pieno o chiuso. `date_label` è la data da leggere alla cliente.
     """
     return voice.refused(request.auth, "check_availability") or voice.availability_reply(
-        request.auth, date, services, appointment_id
+        request.auth, date, services, appointment_id, customer_phone
     )
 
 
@@ -268,7 +272,10 @@ def voice_book(request, data: VoiceAppointmentIn):
 
 @router.get("/voice/appointments", auth=voice.voice_auth)
 def voice_find(request, customer_phone: str = ""):
-    """Prossimi appuntamenti della cliente con quel numero (e di chi si contatta tramite lei)."""
+    """Prossimi appuntamenti della cliente con quel numero (e di chi si contatta tramite lei).
+
+    `is_new_client`: true se dal numero non risulta nessuna visita in salone.
+    """
     return voice.refused(request.auth, "find_appointments") or voice.appointments_reply(request.auth, customer_phone)
 
 

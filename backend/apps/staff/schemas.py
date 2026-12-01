@@ -24,6 +24,9 @@ class OperatorIn(Schema):
     location_id: Optional[int] = None
     user_id: Optional[int] = None
     service_ids: list[int] = []
+    new_client_service_ids: list[int] = Field(
+        [], description="Servizi che l'assistente Yourang assegna a lei per le clienti nuove"
+    )
     hourly_cost: Decimal = Field(Decimal("0"), le=MAX_MONEY)
     cycle_weeks: int = 1
     employed_from: Optional[date] = Field(
@@ -51,6 +54,7 @@ class OperatorPatchIn(Schema):
     location_id: Optional[int] = None
     user_id: Optional[int] = None
     service_ids: Optional[list[int]] = None
+    new_client_service_ids: Optional[list[int]] = None
     hourly_cost: Optional[Decimal] = Field(None, le=MAX_MONEY)
     cycle_weeks: Optional[int] = None
     employed_from: Optional[date] = None
@@ -73,6 +77,9 @@ class OperatorOut(Schema):
     location_id: Optional[int] = None
     user_id: Optional[int] = None
     service_ids: list[int] = []
+    new_client_service_ids: list[int] = Field(
+        [], description="Servizi per cui le clienti nuove che prenotano con l'assistente Yourang vanno a lei"
+    )
     # null (mai 0) per chi non è titolare e non ha lo scope `team`: è un dato
     # salariale. Vedi `cash_hidden`.
     hourly_cost: Optional[Decimal] = None

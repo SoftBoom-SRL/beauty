@@ -292,6 +292,8 @@ export function formFromDetail(d) {
     hourly_cost: d.hourly_cost == null ? null : String(Number(d.hourly_cost)),
     active: d.active,
     service_ids: d.service_ids || [],
+    // i servizi che l'assistente Yourang dà a lei per le clienti nuove
+    new_client_service_ids: d.new_client_service_ids || [],
     location_id: d.location_id ?? null,
     user_id: d.user_id ?? null,
     order: d.order,
@@ -307,7 +309,7 @@ const cents = (v) => (Number(v) || 0).toFixed(2);
 /** Confronto campo per campo del modulo: i servizi sono un insieme, il colore
  *  non bada alle maiuscole, i testi agli spazi ai lati, il costo ai centesimi. */
 export function sameOperatorField(a, b, key) {
-  if (key === 'service_ids') return sortedIds(a).join(',') === sortedIds(b).join(',');
+  if (key === 'service_ids' || key === 'new_client_service_ids') return sortedIds(a).join(',') === sortedIds(b).join(',');
   if (key === 'color') return String(a || '').toUpperCase() === String(b || '').toUpperCase();
   if (key === 'first_name' || key === 'last_name' || key === 'role_title') return String(a || '').trim() === String(b || '').trim();
   if (key === 'hourly_cost') return (a == null || b == null) ? (a == null && b == null) : cents(a) === cents(b);
@@ -330,8 +332,8 @@ export function changedOperatorFields(form, detail) {
       if (form.hourly_cost != null) out.hourly_cost = cents(form.hourly_cost);
     } else if (k === 'first_name' || k === 'last_name' || k === 'role_title') {
       out[k] = String(form[k] || '').trim();
-    } else if (k === 'service_ids') {
-      out.service_ids = [...(form.service_ids || [])];
+    } else if (k === 'service_ids' || k === 'new_client_service_ids') {
+      out[k] = [...(form[k] || [])];
     } else {
       out[k] = form[k] ?? null;
     }

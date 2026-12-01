@@ -100,6 +100,12 @@ def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_servic
             candidates = []
         else:
             candidates = eligible
+            only = raw.get("only_operator_ids")
+            if only:
+                # Una regola del salone restringe chi può prenderla (le clienti
+                # nuove dell'assistente Yourang: `integrations.voice`). Fuori
+                # dalle idonee non si allarga: chi la chiede ha già scelto fra loro.
+                candidates = [op for op in eligible if op.id in set(only)]
         if not candidates:
             unavailable = True  # nessuna operatrice idonea: mai disponibile
         raw_duration = raw.get("duration_min")
@@ -226,7 +232,8 @@ def get_free_slots(
 
     items = [{"service_id": int, "operator_id": int | None,
               "duration_min": int | None, "soak_min": int | None}]
-    operator_id None = qualsiasi idonea. `duration_min`/`soak_min` servono per
+    operator_id None = qualsiasi idonea; con `only_operator_ids` (facoltativo)
+    solo quelle idonee fra le indicate. `duration_min`/`soak_min` servono per
     lo spostamento di un appuntamento già preso: valgono le durate scritte sulla
     visita, non quelle del listino di oggi. Cercando col listino aggiornato si
     proponevano orari che la conferma rifiutava — la visita dura ancora quello

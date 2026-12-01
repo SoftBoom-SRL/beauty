@@ -326,6 +326,15 @@ class PartialOperatorUpdateTests(_StaffSetup):
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(list(self.bea.services.values_list("id", flat=True)), [self.color.id])
 
+    def test_new_client_services_are_saved_and_kept_when_not_sent(self):
+        # Le clienti nuove dell'assistente Yourang: il salone sceglie dalla scheda
+        # quali servizi vanno a lei (vedi `integrations.voice`).
+        res = self._put({"new_client_service_ids": [self.cut.id]})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["new_client_service_ids"], [self.cut.id])
+        self.assertEqual(self._put({"hourly_cost": "20.00"}).json()["new_client_service_ids"], [self.cut.id])
+        self.assertEqual(self._put({"new_client_service_ids": []}).json()["new_client_service_ids"], [])
+
     def test_nullable_fields_accept_null_and_the_others_do_not(self):
         location = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
         self.bea.location = location

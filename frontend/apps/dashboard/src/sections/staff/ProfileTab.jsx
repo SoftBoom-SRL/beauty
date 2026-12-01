@@ -8,6 +8,7 @@ import ColorWheel from '../../ui/ColorWheel.jsx';
 import { GD_PALETTE } from '../../ui/palette.js';
 import { HIDDEN, dayShort, inputCss } from './lib.js';
 import ServicesAssign from './ServicesAssign.jsx';
+import NewClientServices from './NewClientServices.jsx';
 import AccessCard from './AccessCard.jsx';
 
 /** Da quando a quando è nel team. La data d'inizio conta: senza, il
@@ -175,6 +176,10 @@ export default function ProfileTab({
           t={t} lang={lang} fireToast={fireToast}
         />
         {canTeam && <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 12 }}>{t('Le modifiche ai servizi si applicano con “Salva” in alto.', 'Service changes apply with “Save” at the top.')}</div>}
+      </div>
+
+      <div className="dk-card" style={{ padding: 20, gridColumn: '1 / -1' }}>
+        <NewClientServices services={services} categories={serviceCategories} form={form} setForm={setForm} canTeam={canTeam} t={t} lang={lang} />
       </div>
     </div>
   );

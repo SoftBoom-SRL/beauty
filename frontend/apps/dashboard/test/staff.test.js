@@ -101,3 +101,11 @@ test('nuova operatrice: fra i servizi da abilitare niente in pausa né archiviat
   assert.deepEqual(chips.map(textOf), ['Taglio']);
   m.unmount();
 });
+
+test('clienti nuove: i servizi per l’assistente si mandano come insieme e solo se cambiati', () => {
+  const withRule = { ...detail, new_client_service_ids: [3] };
+  assert.deepEqual(changedOperatorFields(formFromDetail(withRule), withRule), {});
+  const form = { ...formFromDetail(withRule), new_client_service_ids: [3, 1] };
+  assert.deepEqual(changedOperatorFields(form, withRule), { new_client_service_ids: [3, 1] });
+  assert.equal(formFromDetail(detail).new_client_service_ids.length, 0);
+});

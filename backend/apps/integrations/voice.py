@@ -134,10 +134,14 @@ _TOOLS = (
         "quel giorno: proponi un altro giorno. Se success è false, correggi i dati indicati in "
         '"message" e riprova. Per dire la data alla cliente leggi "date_label". Per SPOSTARE un '
         'appuntamento passa il suo "appointment_id" al posto dei servizi: gli orari sono quelli della '
-        "stessa visita.",
+        "stessa visita. Per una prenotazione nuova passa anche il telefono della cliente: per le "
+        "clienti nuove il salone può riservare certi servizi a operatrici scelte, e gli orari cambiano.",
         {
             "type": "object",
-            "properties": {"date": _DATE, "services": _SERVICES, "appointment_id": _APPOINTMENT},
+            "properties": {
+                "date": _DATE, "services": _SERVICES, "appointment_id": _APPOINTMENT,
+                "customer_phone": _PHONE,
+            },
             "required": ["date"],
         },
     ),
@@ -171,7 +175,8 @@ _TOOLS = (
         "Elenca i prossimi appuntamenti della cliente dal suo numero di telefono, con id, data "
         '("date_label"), orario, servizi e operatrice. Usalo quando la cliente vuole spostare o '
         "annullare: se ne ha più di uno chiedile quale. Se l'elenco è vuoto il numero non ha "
-        "appuntamenti: chiedi se ha prenotato con un altro numero.",
+        'appuntamenti: chiedi se ha prenotato con un altro numero. "is_new_client" è true se dal '
+        "numero non risulta nessuna visita in salone (cliente nuova), false se è già venuta.",
         {"type": "object", "properties": {"customer_phone": _PHONE}, "required": ["customer_phone"]},
     ),
     (
@@ -423,13 +428,18 @@ def services_reply(salon) -> list[dict]:
     ]
 
 
-def availability_reply(salon, date: str, services, appointment_id="") -> dict:
+def availability_reply(salon, date: str, services, appointment_id="", customer_phone="") -> dict:
     try:
         day = _parse_day(date)
         if str(appointment_id or "").strip():
             times = list(_move_slots(salon, _open_appointment(salon, appointment_id), day))
         else:
-            times = list(_free_slots(salon, day, _parse_services(services)))
+            # Senza telefono la cliente non si riconosce: orari di tutte le
+            # idonee, come prima. Un telefono illeggibile è un errore da
+            # correggere, non una cliente abituale.
+            phone = _phone(customer_phone) if str(customer_phone or "").strip() else None
+            new_client = phone is not None and is_new_client(salon, phone)
+            times = list(_free_slots(salon, day, _parse_services(services), new_client=new_client))
     except HttpError as err:
         return _invalid(err)
     return {"success": True, "date": day.isoformat(), "date_label": date_label(day), "times": times}
@@ -444,9 +454,12 @@ def booking_reply(salon, data) -> dict:
         if not name:
             raise HttpError(400, "Manca il nome della cliente")
         phone = _phone(data.customer_phone)
+        # Prima di `book`, che crea la scheda: una cliente nuova lo resta
+        # finché non viene in salone, anche al ritentativo.
+        new_client = is_new_client(salon, phone)
         appointment = book(
             salon, day=day, time=time, service_ids=service_ids, name=name, phone=phone,
-            notes=str(data.notes or "")[:MAX_NOTES],
+            notes=str(data.notes or "")[:MAX_NOTES], new_client=new_client,
         )
     except HttpError as err:
         if err.status_code != 409:
@@ -455,7 +468,7 @@ def booking_reply(salon, data) -> dict:
             "success": False,
             "error": "unavailable",
             "message": str(err),
-            "alternatives": _nearest_times(salon, day, service_ids, time),
+            "alternatives": _nearest_times(salon, day, service_ids, time, new_client=new_client),
         }
     return {
         "success": True,
@@ -468,7 +481,7 @@ def booking_reply(salon, data) -> dict:
     }
 
 
-def book(salon, *, day, time, service_ids, name, phone, notes="") -> Appointment:
+def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=False) -> Appointment:
     """Crea l'appuntamento all'orario detto dalla cliente, o ritrova quello appena creato.
 
     Tutto sotto il lock del salone: due ritentativi in parallelo non passano
@@ -498,7 +511,7 @@ def book(salon, *, day, time, service_ids, name, phone, notes="") -> Appointment
         for appointment in recent:
             if f"{timezone.localtime(appointment.start):%H:%M}" == time:
                 return appointment
-        slot = _free_slots(salon, day, service_ids).get(time)
+        slot = _free_slots(salon, day, service_ids, new_client=new_client).get(time)
         if slot is None:
             raise HttpError(409, "Orario non disponibile")
         appointment = create_appointment(
@@ -517,11 +530,19 @@ def book(salon, *, day, time, service_ids, name, phone, notes="") -> Appointment
     return appointment
 
 
-def _free_slots(salon, day, service_ids) -> dict:
-    """{"HH:MM": slot} degli orari che l'app proporrebbe, sulla sede dell'app."""
+def _free_slots(salon, day, service_ids, *, new_client=False) -> dict:
+    """{"HH:MM": slot} degli orari che l'app proporrebbe, sulla sede dell'app.
+
+    `new_client`: i servizi che il salone riserva alle clienti nuove
+    (`Operator.new_client_services`) si cercano solo fra quelle operatrici.
+    """
     from apps.agenda.services import availability
 
-    items = [{"service_id": service_id, "operator_id": None} for service_id in service_ids]
+    reserved = new_client_operator_ids(salon, service_ids) if new_client else {}
+    items = [
+        {"service_id": service_id, "operator_id": None, "only_operator_ids": reserved.get(service_id)}
+        for service_id in service_ids
+    ]
     slots = availability.smart_slots(
         salon, availability.get_free_slots(salon, day, items, default_location(salon))
     )
@@ -531,8 +552,49 @@ def _free_slots(salon, day, service_ids) -> dict:
     }
 
 
-def _nearest_times(salon, day, service_ids, time) -> list[str]:
-    return _closest(_free_slots(salon, day, service_ids), time)
+def _nearest_times(salon, day, service_ids, time, *, new_client=False) -> list[str]:
+    return _closest(_free_slots(salon, day, service_ids, new_client=new_client), time)
+
+
+# ---- Clienti nuove: operatrici scelte dal salone -------------------------------
+# L'agente non sapeva se chi chiama è già venuta in salone, né poteva scegliere
+# l'operatrice: il salone voleva le manicure delle clienti nuove a una
+# collega, per lasciare libera chi fa i trattamenti avanzati. La scelta la
+# fa il salone nella scheda operatrice (`Operator.new_client_services`).
+
+
+def is_new_client(salon, phone: str) -> bool:
+    """True se dal numero non risulta nessuna visita in salone.
+
+    La stessa misura della regola caparra «Prima visita» (`client_stats`):
+    una scheda creata dalla rubrica Yourang o da una prenotazione non ancora
+    fatta non rende abituale chi in salone non è mai venuta.
+    """
+    from apps.clients.services import client_stats
+
+    holder = find_client_by_phone(salon, phone)
+    return holder is None or client_stats(holder)["visits"] == 0
+
+
+def new_client_operator_ids(salon, service_ids) -> dict[int, list[int]]:
+    """{servizio: [operatrici]} per i servizi che il salone riserva alle clienti nuove.
+
+    Contano solo le operatrici attive che il servizio lo sanno fare: una
+    regola rimasta a una collega che non lo fa più (o disattivata) non deve
+    lasciare la cliente senza orari, e il servizio torna a tutte le idonee.
+    """
+    from apps.staff.models import Operator
+
+    operators = Operator.objects.filter(
+        salon=salon, active=True, new_client_services__id__in=service_ids
+    ).distinct().prefetch_related("services", "new_client_services")
+    reserved: dict[int, list[int]] = {}
+    for operator in operators:
+        able = {service.id for service in operator.services.all()}
+        for service in operator.new_client_services.all():
+            if service.id in able and service.id in service_ids:
+                reserved.setdefault(service.id, []).append(operator.id)
+    return reserved
 
 
 def _closest(times, time) -> list[str]:
@@ -554,7 +616,8 @@ MAX_LISTED = 10
 
 def appointments_reply(salon, customer_phone) -> dict:
     try:
-        client_ids = _caller_client_ids(salon, _phone(customer_phone))
+        phone = _phone(customer_phone)
+        client_ids = _caller_client_ids(salon, phone)
     except HttpError as err:
         return _invalid(err)
     upcoming = (
@@ -565,7 +628,11 @@ def appointments_reply(salon, customer_phone) -> dict:
         .select_related("operator", "client")
         .order_by("start")[:MAX_LISTED]
     )
-    return {"success": True, "appointments": [_appointment_out(a) for a in upcoming]}
+    return {
+        "success": True,
+        "is_new_client": is_new_client(salon, phone),
+        "appointments": [_appointment_out(a) for a in upcoming],
+    }
 
 
 def reschedule_reply(salon, data) -> dict:
