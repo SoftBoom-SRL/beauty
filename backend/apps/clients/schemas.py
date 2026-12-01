@@ -49,10 +49,12 @@ class ClientCategoryCountOut(Schema):
 
 class ClientCountsOut(Schema):
     """Schede attive del salone: `active` in tutto, `categories` per etichetta
-    (una voce per ogni etichetta del salone, anche a zero, nel loro ordine)."""
+    (una voce per ogni etichetta del salone, anche a zero, nel loro ordine),
+    `birthdays_today` quelle che compiono gli anni oggi."""
 
     active: int
     categories: list[ClientCategoryCountOut]
+    birthdays_today: int = 0
 
 
 # ---- Cliente ------------------------------------------------------------------

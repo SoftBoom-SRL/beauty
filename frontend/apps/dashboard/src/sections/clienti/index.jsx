@@ -19,7 +19,7 @@ const PAGE = 50;
 export default function ClientiSection() {
   const { t, lang, search, setSearch, selClient, setSelClient, clientCategories, openModal, modal, fireToast, live } = useDash();
 
-  const [seg, setSeg] = useState('all');          // 'all' | '__active' | '__archived' | category id (number)
+  const [seg, setSeg] = useState('all');          // 'all' | '__active' | '__birthday' | '__archived' | category id (number)
   const [relFilt, setRelFilt] = useState('all');  // 'all' | 'good' | 'watch' | 'risk'
   const [items, setItems] = useState(null);       // null = loading skeleton
   const [count, setCount] = useState(0);
@@ -48,6 +48,8 @@ export default function ClientiSection() {
     // da sole: prima una scheda archiviata non si ritrovava più, né per
     // riattivarla né per sapere perché il suo numero risultava già usato (06-02)
     is_active: seg !== '__archived',
+    // «Compleanni oggi»: il giorno lo decide il server, nel fuso del salone
+    birthday_today: seg === '__birthday' || undefined,
     ...relRange(relFilt),
   }), [q, seg, relFilt]);
 
@@ -111,7 +113,7 @@ export default function ClientiSection() {
     clientsApi.counts()
       .then((res) => {
         if (dead) return;
-        setCatCounts(Object.fromEntries([['__active', res.active], ...res.categories.map((c) => [c.id, c.count])]));
+        setCatCounts(Object.fromEntries([['__active', res.active], ['__birthday', res.birthdays_today ?? 0], ...res.categories.map((c) => [c.id, c.count])]));
       })
       .catch(() => { if (!dead) setCatCounts({}); });
     return () => { dead = true; };
@@ -124,12 +126,14 @@ export default function ClientiSection() {
   const segOpts = [
     ['all', t('Tutti', 'All')],
     ['__active', t('Attivi', 'Active')],
+    ['__birthday', t('Compleanni oggi', 'Birthdays today')],
     ...clientCategories.map((cc) => [cc.id, cc.name]),
     ['__archived', t('Archiviati', 'Archived')],
   ];
   const activeLabel = (segOpts.find((s) => s[0] === seg) || segOpts[0])[1];
   const catCards = [
     { key: '__active', label: t('Attivi', 'Active'), color: '#C2E8CB' },
+    { key: '__birthday', label: t('Compleanni oggi', 'Birthdays today'), color: '#F4C7A1', icon: 'cake' },
     ...clientCategories.map((cc) => ({ key: cc.id, label: cc.name, color: cc.color || 'var(--hair)' })),
   ];
 
@@ -144,7 +148,9 @@ export default function ClientiSection() {
             <button key={cc.key} onClick={() => setSeg(on ? 'all' : cc.key)} style={{ width: 150, flexShrink: 0, textAlign: 'left', cursor: 'pointer', background: 'var(--surface)', border: '1px solid ' + (on ? cc.color : 'var(--hair)'), borderRadius: 16, padding: '14px 16px', boxShadow: 'var(--sh-sm)', position: 'relative', overflow: 'hidden' }}>
               <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: cc.color }} />
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ width: 10, height: 10, borderRadius: 99, background: cc.color, flexShrink: 0 }} />
+                {cc.icon
+                  ? <Icon name={cc.icon} size={12} color="var(--warn)" />
+                  : <span style={{ width: 10, height: 10, borderRadius: 99, background: cc.color, flexShrink: 0 }} />}
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cc.label}</span>
               </div>
               {n == null

@@ -5,10 +5,12 @@ del consenso) e i campi del PUT per cui `null` vuol dire «svuota». Li usano la
 scheda (POST e PUT) e, per compleanno e genere, l'import CSV.
 """
 
+import calendar
 import datetime as dt
 import re
 from typing import Optional
 
+from django.db.models import Q
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -45,6 +47,21 @@ def parse_birthday(value) -> tuple[dt.date | None, bool]:
         return dt.date.fromisoformat(raw), True
     except ValueError:
         raise HttpError(400, "Compleanno non valido (atteso YYYY-MM-DD oppure --MM-DD)")
+
+
+def birthday_on(day: dt.date) -> Q:
+    """Filtro delle schede che compiono gli anni il giorno `day`.
+
+    Chi è nata il 29 febbraio, negli anni non bisestili, compare il 28: se no
+    tre anni su quattro il suo compleanno non usciva da nessuna lista.
+    """
+    days = [(day.month, day.day)]
+    if (day.month, day.day) == (2, 28) and not calendar.isleap(day.year):
+        days.append((2, 29))
+    matches = Q()
+    for month, dom in days:
+        matches |= Q(birthday__month=month, birthday__day=dom)
+    return matches
 
 
 def normalize_gender(value: str) -> str:

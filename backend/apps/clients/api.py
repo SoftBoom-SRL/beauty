@@ -18,6 +18,7 @@ from typing import Optional
 
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from ninja import File, Form, Router
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
@@ -32,7 +33,7 @@ from common.phone import canonical_phone
 from common.schemas import OkOut
 from common.utils import salon_get
 
-from .fields import client_payload
+from .fields import birthday_on, client_payload
 from .history import build_history, client_appointments
 from .hook import record_lead
 from .importer import import_rows
@@ -185,10 +186,13 @@ def list_clients(
     reliability_min: Optional[int] = None,
     reliability_max: Optional[int] = None,
     is_active: Optional[bool] = None,
+    birthday_today: Optional[bool] = None,
 ):
     """Elenco paginato. Ogni riga ha `contact` (si contatta tramite) e
     `amount_due` (da saldare; null senza il permesso «vendite»). La ricerca per
-    numero trova anche chi, senza un telefono suo, passa da quel numero."""
+    numero trova anche chi, senza un telefono suo, passa da quel numero.
+    Con `birthday_today=true` solo chi compie gli anni oggi (fuso del salone;
+    chi è nata il 29 febbraio, negli anni non bisestili, il 28)."""
     ctx = request.auth
     qs = (
         Client.objects.filter(salon=ctx.salon)
@@ -205,6 +209,8 @@ def list_clients(
         qs = qs.filter(reliability__lte=reliability_max)
     if is_active is not None:
         qs = qs.filter(is_active=is_active)
+    if birthday_today:
+        qs = qs.filter(birthday_on(timezone.localdate()))
     return qs.distinct()
 
 
@@ -214,7 +220,8 @@ def client_counts(request):
 
     Sono i numeri delle card in cima alla sezione Clienti della dashboard:
     `active` è il `count` della lista con `is_active=true`, ogni voce di
-    `categories` quello della lista con `is_active=true&category_id=<id>`.
+    `categories` quello della lista con `is_active=true&category_id=<id>`,
+    `birthdays_today` quello con `is_active=true&birthday_today=true`.
     Stesso permesso della lista.
     """
     return label_counts(request.auth.salon)

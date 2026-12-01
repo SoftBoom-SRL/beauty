@@ -303,6 +303,7 @@ class LabelCountsTests(TestCase):
                 {"id": self.form.id, "count": 1},
                 {"id": self.expat.id, "count": 0},
             ],
+            "birthdays_today": 0,
         })
 
         def listed(**params):
@@ -317,7 +318,7 @@ class LabelCountsTests(TestCase):
         for n in range(10):
             ClientCategory.objects.create(salon=self.salon, name=f"Etichetta {n}")
         request = SimpleNamespace(auth=staff_context(self.salon))
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             body = client_counts(request)
         self.assertEqual(len(body["categories"]), 13)
 
