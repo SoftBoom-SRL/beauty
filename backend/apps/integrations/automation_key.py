@@ -7,7 +7,6 @@ annullamenti non chiedono altro, perché a ogni giro lo strumento rilegge
 l'agenda com'è adesso.
 """
 
-import calendar
 import datetime as dt
 import secrets
 
@@ -19,6 +18,7 @@ from ninja.security import HttpBearer
 
 from apps.agenda.models import Appointment
 from apps.agenda.services.messages import _event_payload
+from apps.clients.fields import birthday_on
 from apps.clients.models import Client
 from apps.core.models import Salon
 from apps.core.services import log_activity
@@ -157,14 +157,8 @@ def birthdays(salon, date: str | None = None) -> list[dict]:
             raise HttpError(400, "«date» non valido: usa una data ISO (AAAA-MM-GG)")
     else:
         day = timezone.localdate()
-    days = [(day.month, day.day)]
-    if (day.month, day.day) == (2, 28) and not calendar.isleap(day.year):
-        days.append((2, 29))
-    matches = Q()
-    for month, dom in days:
-        matches |= Q(birthday__month=month, birthday__day=dom)
     clients = (
-        Client.objects.filter(matches, salon=salon, is_active=True)
+        Client.objects.filter(birthday_on(day), salon=salon, is_active=True)
         .select_related("contact_client")
         .order_by("first_name", "last_name", "id")
     )

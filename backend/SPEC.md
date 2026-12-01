@@ -208,10 +208,11 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
 **Endpoint staff** (/api/clients)
 - GET `/` (paginate) filtri: q (nome/telefono/email; un numero trova anche le
   schede senza telefono che passano da quel numero, mai le altre senza
-  telefono), category_id, reliability_min/max, is_active. Ogni riga
+  telefono), category_id, reliability_min/max, is_active, birthday_today
+  (chi compie gli anni oggi; nati il 29/02 il 28 negli anni non bisestili). Ogni riga
   (`ClientListOut`) ha `contact` e `amount_due` (debito, null senza «vendite»).
-- GET `/counts` (staff_auth) → `{active, categories: [{id, count}]}`: le schede
-  attive e quante per etichetta, in una risposta (la sezione Clienti), con lo
+- GET `/counts` (staff_auth) → `{active, categories: [{id, count}], birthdays_today}`:
+  le schede attive, quante per etichetta e quante compiono gli anni oggi, in una risposta (la sezione Clienti), con lo
   stesso filtro per salone della lista.
 - Modifica ed eliminazione di un'etichetta avvengono sotto il lock del salone,
   come il salvataggio di regole caparra e automazioni che la citano:

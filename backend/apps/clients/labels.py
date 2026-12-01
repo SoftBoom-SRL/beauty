@@ -11,11 +11,13 @@ from typing import Optional
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.models import DepositRule
 from apps.core.services import log_activity
 
+from .fields import birthday_on
 from .models import Client, ClientCategory
 from .schemas import ClientCategoryIn
 
@@ -230,16 +232,18 @@ def label_counts(salon) -> dict:
     ricavava da una lista `limit=1` per «Attivi» e una per ogni etichetta, a
     ogni evento del feed dal vivo: 1+N richieste su ogni postazione aperta
     (voce 43 dei bug sospetti del 24/09). Qui gli stessi conteggi della lista
-    con `is_active=true` (e `category_id`), in due query.
+    con `is_active=true` (e `category_id`, `birthday_today`), in tre query.
     """
     categories = ClientCategory.objects.filter(salon=salon).annotate(
         active_clients=Count(
             "clients", filter=Q(clients__salon=salon, clients__is_active=True), distinct=True
         )
     )
+    active = Client.objects.filter(salon=salon, is_active=True)
     return {
-        "active": Client.objects.filter(salon=salon, is_active=True).count(),
+        "active": active.count(),
         "categories": [{"id": c.id, "count": c.active_clients} for c in categories],
+        "birthdays_today": active.filter(birthday_on(timezone.localdate())).count(),
     }
 
 
