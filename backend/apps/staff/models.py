@@ -33,6 +33,15 @@ class Operator(models.Model):
     services = models.ManyToManyField(
         "catalog.Service", blank=True, related_name="operators"
     )
+    # Le clienti NUOVE (mai venute in salone) che prenotano questi servizi con
+    # l'assistente Yourang vanno solo alle operatrici che li hanno qui. Il
+    # salone voleva le manicure delle nuove a una collega, per lasciare
+    # libera chi fa i trattamenti avanzati; le clienti abituali restano
+    # come prima (qualsiasi operatrice idonea). Un servizio che nessuna ha
+    # qui non ha regola. Vale solo fra le competenze (`services`).
+    new_client_services = models.ManyToManyField(
+        "catalog.Service", blank=True, related_name="new_client_operators"
+    )
     hourly_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     cycle_weeks = models.PositiveSmallIntegerField(default=1)
     # Il rapporto di lavoro: da quando a quando è nel team (estremi compresi;

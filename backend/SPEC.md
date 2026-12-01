@@ -859,8 +859,13 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   database solo l'sha256, `Salon.voice_api_key_hash`; chiave assente o sbagliata
   → 401). GET `/voice/services` → `[{id, name, category, duration_min, price}]`
   (il listino pubblico); GET `/voice/availability?date=YYYY-MM-DD&services=12,15`
-  → `{success, date, date_label, times: ["HH:MM"]}` (gli orari dell'app, sede
-  predefinita); POST `/voice/appointments` `{date, time, services, customer_name,
+  (`&customer_phone=` facoltativo) → `{success, date, date_label, times: ["HH:MM"]}`
+  (gli orari dell'app, sede predefinita). Clienti nuove (nessuna visita dal
+  numero, come la regola caparra «Prima visita»): i servizi che il salone ha
+  spuntato in `Operator.new_client_services` (scheda operatrice, PUT
+  `/api/staff/{id}` `new_client_service_ids`) si cercano e si prenotano solo fra
+  quelle operatrici, se attive e idonee; GET `/voice/appointments` risponde anche
+  `is_new_client`. POST `/voice/appointments` `{date, time, services, customer_name,
   customer_phone, notes}` → `{success, appointment_id, date, date_label, time,
   services, deposit_amount}`. Cliente trovata o creata dal telefono, prenotazione
   con `create_appointment` (`created_via=yourang`, caparra, conferma). Esiti per

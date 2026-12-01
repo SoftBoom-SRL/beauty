@@ -91,6 +91,7 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
     payload = dict(payload)
     creating = operator.pk is None
     service_ids = payload.pop("service_ids", None)
+    new_client_service_ids = payload.pop("new_client_service_ids", None)
     if "color" in payload:
         payload["color"] = payload["color"].strip().upper()
     fields = []
@@ -131,6 +132,10 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
                 orphans = operator.shifts.filter(week_index__gte=operator.cycle_weeks).delete()[0]
         if service_ids is not None:
             operator.services.set(Service.objects.filter(salon=ctx.salon, id__in=service_ids))
+        if new_client_service_ids is not None:
+            operator.new_client_services.set(
+                Service.objects.filter(salon=ctx.salon, id__in=new_client_service_ids)
+            )
     if orphans:
         log_activity(
             ctx.salon,

@@ -65,7 +65,7 @@ def _operators_qs(ctx):
     return (
         Operator.objects.filter(salon=ctx.salon)
         .select_related("salon", "salon__settings")
-        .prefetch_related("services", "shifts", "absences")
+        .prefetch_related("services", "new_client_services", "shifts", "absences")
     )
 
 
@@ -97,6 +97,7 @@ def _operator_out(op: Operator, ctx) -> dict:
         "location_id": op.location_id,
         "user_id": op.user_id,
         "service_ids": [s.id for s in op.services.all()],
+        "new_client_service_ids": [s.id for s in op.new_client_services.all()],
         # null e non 0: «0 €/h» sarebbe un dato falso, non un dato nascosto (C6).
         "hourly_cost": op.hourly_cost if hourly_cost_visible else None,
         "cycle_weeks": op.cycle_weeks,

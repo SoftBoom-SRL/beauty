@@ -112,7 +112,10 @@ class VoiceInstallTests(VoiceTestBase):
         self.assertEqual(tool["webhook_url"], "https://beautyapi.test/api/integrations/voice/availability")
         self.assertEqual(
             tool["parameter_routing"],
-            {"date": {"location": "query"}, "services": {"location": "query"}, "appointment_id": {"location": "query"}},
+            {
+                "date": {"location": "query"}, "services": {"location": "query"},
+                "appointment_id": {"location": "query"}, "customer_phone": {"location": "query"},
+            },
         )
         self.assertEqual(
             [c.args[1] for c in req.call_args_list if c.args[0] == "PATCH"],
@@ -406,3 +409,70 @@ class VoiceToolPermissionTests(VoiceTestBase):
         self.assertEqual(self.set_tools([], self.staff_auth(("agenda",), email="desk2@x.it")).status_code, 403)
         self.salon.refresh_from_db()
         self.assertEqual(voice.enabled_tools(self.salon), list(voice.TOOL_NAMES))
+
+
+class VoiceNewClientTests(VoiceTestBase):
+    """Le clienti nuove: i servizi che il salone riserva loro vanno alle operatrici scelte.
+
+    Il salone voleva le manicure delle clienti nuove a una collega, per lasciare
+    libera chi fa i trattamenti avanzati; l'agente non sapeva né chi è nuova né
+    come scegliere l'operatrice. Giulia è la prima in ordine: senza regola la
+    ricerca dà la manicure a lei.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.marta.new_client_services.add(self.man60)
+        # Anna è già venuta: una visita chiusa il mese scorso.
+        past = self.book(self.anna, self.giulia, aware(self.day - dt.timedelta(days=40), 10), [(self.cut30, 30, 0)])
+        past.status = Appointment.Status.CLOSED
+        past.save(update_fields=["status"])
+
+    def booked_operator(self, data):
+        self.assertTrue(data["success"], data)
+        return Appointment.objects.get(id=data["appointment_id"]).items.get().operator
+
+    def test_a_new_client_gets_the_operator_chosen_by_the_salon(self):
+        data = self.book_call(services=f"{self.man60.id}")
+        self.assertEqual(self.booked_operator(data), self.marta)
+
+    def test_a_regular_client_is_booked_as_before(self):
+        data = self.book_call(services=f"{self.man60.id}", customer_phone="+393330000001")
+        self.assertEqual(self.booked_operator(data), self.giulia)
+
+    def test_a_service_without_a_rule_is_booked_as_before(self):
+        self.assertEqual(self.booked_operator(self.book_call()), self.giulia)
+
+    def test_a_client_on_file_who_never_came_is_still_new(self):
+        # Bea è in rubrica (la scheda arriva anche dalla rubrica Yourang) ma in salone non è mai venuta.
+        data = self.book_call(services=f"{self.man60.id}", customer_phone="+393330000002")
+        self.assertEqual(self.booked_operator(data), self.marta)
+
+    def test_availability_with_the_phone_follows_the_rule(self):
+        self.book(self.bea, self.marta, aware(self.day, 10), [(self.man60, 60, 0)])
+        url = f"/api/integrations/voice/availability?date={self.day.isoformat()}&services={self.man60.id}"
+        new = self.client.get(url + "&customer_phone=%2B393451112233", **self.auth).json()
+        regular = self.client.get(url + "&customer_phone=%2B393330000001", **self.auth).json()
+        anyone = self.client.get(url, **self.auth).json()
+        self.assertNotIn("10:00", new["times"])
+        self.assertIn("10:00", regular["times"])
+        self.assertIn("10:00", anyone["times"])
+        bad = self.client.get(url + "&customer_phone=boh", **self.auth).json()
+        self.assertEqual(bad["error"], "invalid_request")
+
+    def test_a_busy_chosen_operator_offers_her_own_free_times(self):
+        self.book(self.bea, self.marta, aware(self.day, 10), [(self.man60, 60, 0)])
+        data = self.book_call(services=f"{self.man60.id}")
+        self.assertEqual(data["error"], "unavailable")
+        self.assertNotIn("10:00", data["alternatives"])
+
+    def test_a_rule_left_on_an_operator_who_cannot_do_it_is_ignored(self):
+        self.marta.services.remove(self.man60)
+        data = self.book_call(services=f"{self.man60.id}")
+        self.assertEqual(self.booked_operator(data), self.giulia)
+
+    def test_find_appointments_says_if_the_client_is_new(self):
+        url = "/api/integrations/voice/appointments?customer_phone="
+        self.assertTrue(self.client.get(url + "%2B393451112233", **self.auth).json()["is_new_client"])
+        self.assertTrue(self.client.get(url + "%2B393330000002", **self.auth).json()["is_new_client"])
+        self.assertFalse(self.client.get(url + "%2B393330000001", **self.auth).json()["is_new_client"])
