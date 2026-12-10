@@ -92,6 +92,7 @@ in cui vivono le funzioni principali.
 | automations | /api/automations |
 | insights | /api/insights |
 | integrations | /api/integrations |
+| treatwell | /api/treatwell (+ WebSocket `/ws/treatwell`, processo ASGI) |
 
 ---
 
@@ -875,3 +876,32 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   minuti restituisce l'appuntamento già creato. Chiave: GET `/voice/key` →
   `{active, created_at}`, POST → `{key, created_at}` (in chiaro una volta sola,
   la precedente smette di valere), DELETE la revoca; solo titolare.
+
+## 13b. apps/treatwell — collegamento con Treatwell Pro (plugin Chrome)
+
+Treatwell non ha API pubbliche: le chiamate le esegue il plugin Chrome «YouRang
+per Treatwell» dal browser della reception, una alla volta, su richiesta del
+portale. Il plugin sta collegato al WebSocket `/ws/treatwell` (processo ASGI,
+`config/asgi.py`; protocollo nel docstring di `apps/treatwell/consumers.py`) e
+riceve al benvenuto la configurazione di `plugin_config.py`. Tutta la logica di
+Treatwell è qui, in `driver.py`: prenota/sposta/disdici, recupero, import.
+Le modifiche annunciate sul canale in tempo reale di Treatwell arrivano grezze e
+le applica `inbound.py` (ORM come la sync Yourang: niente caparre né messaggi,
+`created_via = "treatwell"`); le operazioni nascono in `outbound.py` (differenza fra
+la visita e l'ultimo stato visto su Treatwell, una sola aperta per visita).
+Abbinamenti in `ExternalRef` (sorgente «treatwell», tipi operatrice/servizio/cliente).
+Multi-salone: il salone è quello della chiave del plugin; la venue di Treatwell si
+fissa al primo collegamento e non può servire due saloni.
+
+Staff (scope `integrations`):
+- GET `/status` → `{paired, online, treatwell_logged_in, writes_enabled, ops: {pending, blocked, failed}, last_error, …}`
+- POST `/pairing` → `{code, expires_at}`: codice di 6 cifre per il plugin, 10 minuti, una volta sola.
+- DELETE `/connection`: scollega il plugin (chiave revocata, scritture spente).
+- PUT `/settings` `{writes_enabled}`.
+- POST `/request` `{what: "import" | "catalog" | "resync"}`: la consegna il WebSocket appena il plugin è collegato.
+- GET/PUT `/mapping`: operatrici e servizi di Treatwell e a cosa corrispondono (`null` = non abbinato).
+- GET `/ops`, POST `/ops/{id}/retry`.
+
+Pubblico (con tetto per IP): POST `/pair` `{code}` → `{key, salon_id, salon_name, ws_url}`.
+Eventi nel registro attività: `treatwell.conflict`, `treatwell.failed` (feed live: scope `agenda`), `integration.treatwell`.
+
