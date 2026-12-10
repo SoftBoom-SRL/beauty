@@ -180,5 +180,5 @@ class ConsumerTests(TransactionTestCase):
         await ws.receive_json_from()
         msg = await ws.receive_json_from()
         self.assertEqual(msg["code"], "wrong_venue")
-        self.assertIn("già collegata", msg["message"])
+        self.assertIn("già collegato", msg["message"])
         await ws.disconnect()

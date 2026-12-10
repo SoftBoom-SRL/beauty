@@ -56,7 +56,7 @@ def status(salon) -> dict:
 def _conn(salon) -> TreatwellConnection:
     conn = TreatwellConnection.objects.filter(salon=salon).first()
     if conn is None or not conn.paired:
-        raise HttpError(409, "Il plugin Treatwell non è collegato a questo salone")
+        raise HttpError(409, "Il plugin dell'agenda esterna non è collegato a questo salone")
     return conn
 
 
@@ -70,7 +70,7 @@ def set_writes(salon, enabled: bool, actor) -> None:
     log_activity(
         salon,
         "integration.treatwell",
-        "Scritture su Treatwell " + ("accese" if enabled else "spente"),
+        "Scritture sul gestionale esterno " + ("accese" if enabled else "spente"),
         actor=actor,
     )
 
@@ -82,7 +82,7 @@ def request_from_plugin(salon, what: str, actor=None) -> None:
     conn.pending_requests = asks + [{"what": what}]
     conn.save(update_fields=["pending_requests", "updated_at"])
     if what == "import":
-        log_activity(salon, "integration.treatwell", "Import da Treatwell richiesto al plugin", actor=actor)
+        log_activity(salon, "integration.treatwell", "Import dal gestionale esterno richiesto al plugin", actor=actor)
     bridge.notify(salon.id)
 
 
@@ -137,7 +137,7 @@ def save_mapping(salon, staff: list[dict], services: list[dict], actor) -> dict:
         if svc is None:
             raise HttpError(404, "Servizio non trovato")
         mapping.link(salon, mapping.SERVICE, tw_id, svc)
-    log_activity(salon, "integration.treatwell", "Abbinamento con Treatwell aggiornato", actor=actor)
+    log_activity(salon, "integration.treatwell", "Abbinamento con il gestionale esterno aggiornato", actor=actor)
     # Le visite ferme per un abbinamento mancante ripartono.
     from .outbound import retry  # lazy
 

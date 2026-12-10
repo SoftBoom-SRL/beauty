@@ -70,3 +70,38 @@ class ImportTests(TestCase):
         self.assertEqual(found["staff"], 1)
         self.assertEqual(mapping.local_for(self.salon, mapping.STAFF, 162516), op)
         self.assertEqual(Operator.objects.filter(salon=self.salon).count(), 1)
+
+
+class GenericTextsMigrationTests(TestCase):
+    """I testi già scritti con «Treatwell» diventano generici, solo nei saloni collegati."""
+
+    def test_connected_salons_are_renamed_others_are_not(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        from apps.agenda.models import Appointment, AppointmentService
+        from apps.catalog.models import ServiceCategory
+        from apps.core.models import ActivityLog
+
+        migration = importlib.import_module("apps.treatwell.migrations.0003_testi_generici")
+        linked = Salon.objects.create(name="Collegato", slug="collegato-gen")
+        other = Salon.objects.create(name="Altro", slug="altro-gen")
+        TreatwellConnection.objects.create(salon=linked)
+        made = {}
+        for salon in (linked, other):
+            client = Client.objects.create(salon=salon, first_name="A", phone=f"+3933300000{salon.id:02d}", origin="Treatwell")
+            op = Operator.objects.create(salon=salon, first_name="Op", last_name="")
+            cat = ServiceCategory.objects.create(salon=salon, name_it="Mani")
+            svc = Service.objects.create(salon=salon, category=cat, name_it="S", duration_min=30, price=10)
+            appt = Appointment.objects.create(salon=salon, client=client, operator=op, start="2026-12-24T09:30:00+01:00", created_via="treatwell", note="Da Treatwell")
+            AppointmentService.objects.create(appointment=appt, service=svc, operator=op, duration_min=30, price=10)
+            log = ActivityLog.objects.create(salon=salon, type="appointment.created", summary="Prenotazione da Treatwell per A")
+            made[salon.slug] = (client, appt, log)
+
+        migration.rename(django_apps, None)
+
+        client, appt, log = (x.__class__.objects.get(pk=x.pk) for x in made["collegato-gen"])
+        self.assertEqual((client.origin, appt.note, log.summary), ("Gestionale esterno", "Dal gestionale esterno", "Prenotazione dal gestionale esterno per A"))
+        client, appt, log = (x.__class__.objects.get(pk=x.pk) for x in made["altro-gen"])
+        self.assertEqual((client.origin, appt.note, log.summary), ("Treatwell", "Da Treatwell", "Prenotazione da Treatwell per A"))

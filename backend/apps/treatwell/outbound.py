@@ -58,13 +58,13 @@ def desired_items(appt: Appointment) -> list[dict]:
     for order, item in enumerate(items):
         staff_id = mapping.treatwell_id_for(item.operator, mapping.STAFF)
         if staff_id is None:
-            raise Blocked(f"Operatrice «{item.operator.full_name}» non abbinata a Treatwell")
+            raise Blocked(f"Operatrice «{item.operator.full_name}» non abbinata al gestionale esterno")
         if item.service.name_it == PLACEHOLDER_SERVICE_NAME:
             service_id = None
         else:
             service_id = mapping.treatwell_id_for(item.service, mapping.SERVICE)
             if service_id is None:
-                raise Blocked(f"Servizio «{item.service.name_it}» non abbinato a Treatwell")
+                raise Blocked(f"Servizio «{item.service.name_it}» non abbinato al gestionale esterno")
         local = timezone.localtime(start)
         out.append(
             {
@@ -217,7 +217,7 @@ def claim(salon_id: int, limit: int = 10) -> list[dict]:
         )
         for op in stale:
             op.status = TreatwellOp.Status.FAILED
-            op.last_error = "Nessuna risposta dal plugin: controlla su Treatwell prima di riprovare"
+            op.last_error = "Nessuna risposta dal plugin: controlla sul gestionale esterno prima di riprovare"
             op.save(update_fields=["status", "last_error", "updated_at"])
         busy = set(
             TreatwellOp.objects.filter(salon_id=salon_id, status=TreatwellOp.Status.SENT)
@@ -288,7 +288,7 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
                 log_activity(
                     conn.salon,
                     "treatwell.conflict",
-                    f"Su Treatwell: {op.conflict}",
+                    f"Sul gestionale esterno: {op.conflict}",
                     payload={"appointment_id": op.appointment_id, "source": "treatwell"},
                 )
         else:
@@ -301,7 +301,7 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
                 log_activity(
                     conn.salon,
                     "treatwell.failed",
-                    f"Non scritto su Treatwell: {op.last_error}",
+                    f"Non scritto sul gestionale esterno: {op.last_error}",
                     payload={"appointment_id": op.appointment_id, "source": "treatwell"},
                 )
             op.save()

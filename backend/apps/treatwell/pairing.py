@@ -41,7 +41,7 @@ def new_code(salon, actor) -> dict:
     conn.pairing_code_hash = hash_key(code)
     conn.pairing_expires_at = timezone.now() + CODE_TTL
     conn.save(update_fields=["pairing_code_hash", "pairing_expires_at", "updated_at"])
-    log_activity(salon, "integration.treatwell", "Codice per collegare il plugin Treatwell", actor=actor)
+    log_activity(salon, "integration.treatwell", "Codice per collegare il plugin dell'agenda esterna", actor=actor)
     return {"code": code, "expires_at": conn.pairing_expires_at}
 
 
@@ -79,7 +79,7 @@ def redeem(code: str) -> tuple[TreatwellConnection, str] | None:
                 "updated_at",
             ]
         )
-        log_activity(conn.salon, "integration.treatwell", "Plugin Treatwell collegato")
+        log_activity(conn.salon, "integration.treatwell", "Plugin dell'agenda esterna collegato")
     return conn, key
 
 
@@ -104,7 +104,7 @@ def check_venue(conn: TreatwellConnection, venue_id) -> str:
         return ""
     venue_id = int(venue_id)
     if conn.venue_id and conn.venue_id != venue_id:
-        return f"Il login di Treatwell è di un altro salone (venue {venue_id}, questo salone è collegato alla venue {conn.venue_id})"
+        return f"Il login del gestionale è di un altro salone (venue {venue_id}, questo salone è collegato alla venue {conn.venue_id})"
     taken = (
         TreatwellConnection.objects.exclude(pk=conn.pk)
         .filter(venue_id=venue_id, bridge_key_hash__isnull=False)
@@ -112,7 +112,7 @@ def check_venue(conn: TreatwellConnection, venue_id) -> str:
         .first()
     )
     if taken is not None:
-        return f"Questa venue di Treatwell è già collegata a un altro salone del portale ({taken.salon.name})"
+        return f"Questo salone del gestionale è già collegato a un altro salone del portale ({taken.salon.name})"
     if not conn.venue_id:
         conn.venue_id = venue_id
         conn.save(update_fields=["venue_id", "updated_at"])
@@ -131,4 +131,4 @@ def disconnect(salon, actor) -> None:
     conn.writes_enabled = False
     conn.online = False
     conn.save()
-    log_activity(salon, "integration.treatwell", "Plugin Treatwell scollegato", actor=actor)
+    log_activity(salon, "integration.treatwell", "Plugin dell'agenda esterna scollegato", actor=actor)
