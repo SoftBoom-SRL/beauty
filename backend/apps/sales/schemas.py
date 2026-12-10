@@ -279,3 +279,41 @@ class DepositLinkOut(Schema):
     url: str
     amount: Decimal
     due_at: Optional[datetime] = None
+
+
+# ---- Note di vendita ---------------------------------------------------------
+
+
+class SalesNoteIn(Schema):
+    """Una vendita annotata a mano: chi, quanto, quando."""
+
+    operator_id: Optional[int] = None
+    label: str = Field("", max_length=200)
+    amount: Decimal = Field(..., gt=0)
+    # Senza data vale oggi (nel fuso del salone).
+    sold_on: Optional[date_type] = None
+
+
+class SalesNoteOut(Schema):
+    id: int
+    operator_id: Optional[int] = None
+    operator_name: str
+    label: str
+    amount: Decimal
+    sold_on: date_type
+    created_at: datetime
+
+
+class SalesNoteOperatorTotalOut(Schema):
+    name: str
+    total: Decimal
+    count: int
+
+
+class SalesNotesOut(Schema):
+    """Le note di un mese con il totale: `total` è la somma di `items`."""
+
+    month: str
+    total: Decimal
+    by_operator: list[SalesNoteOperatorTotalOut]
+    items: list[SalesNoteOut]
