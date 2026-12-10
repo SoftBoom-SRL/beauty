@@ -39,6 +39,9 @@ LIVE_FEED_SCOPES = {
     "pause.": ("agenda",),
     "waitlist.": ("agenda",),
     "slot.": ("agenda",),
+    # Conflitti e scritture non riuscite verso Treatwell: li deve vedere chi
+    # lavora in agenda, perché è lì che si rimedia (apps.treatwell.outbound).
+    "treatwell.": ("agenda",),
     "visit.": ("agenda",),
     # La caparra si legge dal pallino in agenda (chi la incassa la vede in cassa):
     # senza questo prefisso la dashboard non sapeva MAI di una caparra pagata o

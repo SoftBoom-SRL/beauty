@@ -2,6 +2,17 @@
 # Entrypoint di produzione: migrazioni, static, superuser opzionale, poi il comando (gunicorn).
 set -e
 
+# Stessa immagine, secondo servizio: i WebSocket del plugin Treatwell
+# (config/asgi.py). Migrazioni e static li fa il servizio principale: due
+# `migrate` lanciati insieme a ogni deploy si pesterebbero i piedi.
+if [ "$SERVER" = "asgi" ]; then
+  echo "→ processo WebSocket (uvicorn)"
+  exec uvicorn config.asgi:application \
+    --host 0.0.0.0 --port 8000 \
+    --ws websockets --lifespan off \
+    --proxy-headers --forwarded-allow-ips "${TRUSTED_PROXY_IPS:-*}"
+fi
+
 echo "→ migrate"
 python manage.py migrate --noinput
 

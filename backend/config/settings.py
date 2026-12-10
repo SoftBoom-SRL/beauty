@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "apps.automations",
     "apps.insights",
     "apps.integrations",
+    "apps.treatwell",
 ]
 
 MIDDLEWARE = [
@@ -331,6 +332,10 @@ PUBLIC_API_URL = (
 ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY", "")
 # Origine della dashboard (per redirect_uri del popup OAuth).
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+# Indirizzo del WebSocket del plugin Treatwell (servizio ASGI a parte, vedi
+# DEPLOY.md): il plugin lo riceve quando si collega. Vuoto = stesso host delle
+# API, percorso /ws/treatwell (va bene in sviluppo con uvicorn da solo).
+TREATWELL_WS_URL = os.getenv("TREATWELL_WS_URL", "")
 # Mail in uscita: per ora gli inviti al team (il link per entrare). L'invito
 # «non arrivava» perché nessuno lo mandava: il codice si copiava a mano e non
 # c'era nemmeno una pagina dove usarlo. Due strade, in quest'ordine:

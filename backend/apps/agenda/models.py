@@ -42,6 +42,9 @@ class Appointment(TimeStampedModel):
         DASHBOARD = "dashboard", "Dashboard"
         APP = "app", "App cliente"
         YOURANG = "yourang", "Yourang"
+        # Arrivato da Treatwell Pro (apps.treatwell): la reception l'ha preso
+        # là, qui occupa lo slot perché app e assistente non lo propongano.
+        TREATWELL = "treatwell", "Treatwell"
 
     # Stati che NON occupano lo slot in agenda.
     INACTIVE_STATUSES = (Status.CANCELLED, Status.NO_SHOW)
