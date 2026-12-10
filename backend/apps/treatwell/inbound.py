@@ -332,10 +332,14 @@ def apply_changes(conn: TreatwellConnection, appointments: list[dict], customers
         tw["id"] = tw_id
         try:
             with transaction.atomic():
+                # Il lock del salone serializza già ogni scrittura in agenda. Un
+                # lock di riga qui non si può prendere: la visita collegata può
+                # mancare (join esterno), e PostgreSQL rifiuta FOR UPDATE sul lato
+                # che può essere nullo. Su SQLite (i test) il lock è ignorato e
+                # l'errore non si vedeva: ogni appuntamento da Treatwell veniva scartato.
                 lock_salon(conn.salon)
                 link = (
-                    TreatwellAppointment.objects.select_for_update()
-                    .select_related("appointment__client")
+                    TreatwellAppointment.objects.select_related("appointment__client")
                     .filter(salon=conn.salon, treatwell_id=tw_id)
                     .first()
                 )
