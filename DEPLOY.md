@@ -471,31 +471,35 @@ OAuth.
 Treatwell non ha API pubbliche: le sue chiamate le fa il plugin Chrome nel
 computer della reception, con la sessione di Treatwell. Il plugin resta collegato
 al portale con un **WebSocket**, che gunicorn non serve: serve un quarto servizio,
-`beauty-ws`, con la **stessa immagine** del backend e un processo ASGI (uvicorn).
+`beauty-ws`, con la **stessa immagine** del backend e un processo ASGI (uvicorn),
+sullo stesso dominio delle API al percorso `/ws/`.
 Gli avvisi fra i due passano da PostgreSQL (`LISTEN/NOTIFY` sul canale
 `treatwell_bridge`): niente Redis.
 
-1. **DNS**: un record A `beautyws.yourang.ai` → IP del server Coolify (come gli altri due).
-2. **Coolify → + New → Application** dallo stesso repository:
+1. **Niente DNS nuovo**: il servizio risponde sullo stesso dominio delle API, sul
+   percorso `/ws/`. Traefik manda a lui solo quel percorso (la sua regola
+   `Host(beautyapi…) && PathPrefix(/ws)` è più specifica di quella di `beauty-api`).
+2. **Coolify → `beauty-api` → Clone** (stesso progetto e ambiente), poi sul clone:
 
    | Campo | Valore |
    |---|---|
-   | Base Directory | `/backend` |
-   | Build Pack | Dockerfile |
-   | Domains | `https://beautyws.yourang.ai` |
+   | Nome | `beauty-ws` |
+   | Domains | `https://beautyapi.yourang.ai/ws` |
+   | Advanced → Strip Prefixes | **spento** (il percorso `/ws/treatwell` deve arrivare intero) |
+   | Advanced → Gzip | spento |
    | Port | `8000` |
-   | Healthcheck | `GET /healthz` (lo serve anche il processo ASGI) |
 
-   **Variabili**: le stesse di `beauty-api` (in particolare `DATABASE_URL`,
-   `SECRET_KEY`, `ENCRYPTION_KEY`, `ALLOWED_HOSTS` con in più `beautyws.yourang.ai`)
-   **più `SERVER=asgi`**. Con `SERVER=asgi` l'entrypoint salta migrazioni e
-   collectstatic (le fa `beauty-api`) e avvia uvicorn invece di gunicorn.
-3. **Su `beauty-api`** aggiungi `TREATWELL_WS_URL=wss://beautyws.yourang.ai/ws/treatwell`:
+   **Variabili**: quelle clonate da `beauty-api` **più `SERVER=asgi`**. Con
+   `SERVER=asgi` l'entrypoint salta migrazioni e collectstatic (le fa `beauty-api`)
+   e avvia uvicorn invece di gunicorn. **Scheduled Tasks**: togli quelle clonate
+   (`flush_outbox` e le altre devono girare una volta sola, su `beauty-api`).
+3. **Su `beauty-api`** aggiungi `TREATWELL_WS_URL=wss://beautyapi.yourang.ai/ws/treatwell`:
    è l'indirizzo che il plugin riceve quando si collega.
 4. Il manual webhook del deploy automatico (vedi sotto) va messo anche su `beauty-ws`,
    così si aggiorna insieme agli altri a ogni push su `main`.
 
-Verifica: `https://beautyws.yourang.ai/healthz` → `{"status": "ok"}`; in dashboard
+Verifica: una connessione WebSocket a `wss://beautyapi.yourang.ai/ws/treatwell` con una
+chiave sbagliata riceve `bad_key` e si chiude con il codice 4003; in dashboard
 Impostazioni → Collegamento Treatwell → «Collega questo computer» dal Chrome con il
 plugin installato, poi il semaforo del plugin diventa verde.
 
