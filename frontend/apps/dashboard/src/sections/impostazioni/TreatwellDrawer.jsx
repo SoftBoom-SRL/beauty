@@ -1,8 +1,13 @@
-// TreatwellDrawer.jsx — «Collegamento Treatwell» (backend: apps/treatwell).
-// Il plugin Chrome del computer della reception tiene allineata l'agenda con
-// Treatwell Pro: porta qui gli appuntamenti presi là, e scrive là quelli presi
-// qui (assistente vocale, app, dashboard). Da qui si collega il plugin, si
-// abbinano operatrici e servizi, si accendono le scritture e si vede la coda.
+// TreatwellDrawer.jsx — «Collegamento agenda esterna» (backend: apps/treatwell).
+// Il plugin per Chrome «YouRang Collegamento Agenda», sul computer della
+// reception, tiene allineata l'agenda con il gestionale della reception: porta
+// qui gli appuntamenti presi là, e scrive là quelli presi qui (assistente
+// vocale, app, dashboard). Agli utenti il gestionale non si nomina.
+//
+// Il pannello deve bastare da solo a chi non è pratico: guida l'installazione
+// passo per passo (scarica, aggiungi a Chrome, collega, login), si accorge da
+// sé se il plugin è installato in questo Chrome e se è aggiornato, e spiega
+// cosa fare quando qualcosa non va.
 import { useEffect, useRef, useState } from 'react';
 import { API_URL, Icon, Toggle, fmtDateIt, fmtTime, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
@@ -11,7 +16,11 @@ import DkConfirm from '../../ui/DkConfirm.jsx';
 import DkDrop from '../../ui/DkDrop.jsx';
 import { useDash } from '../../ctx.jsx';
 import { treatwellApi } from '../../api/integrations.js';
-import { TONE_COLOR, linkState, mappingChanges, opLabel, sendCodeToPlugin, stateText, unmappedCount } from './treatwell.js';
+import { CopyField } from './lib.jsx';
+import {
+  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, browserKind, compareVersions, installSteps,
+  linkState, mappingChanges, opLabel, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
+} from './treatwell.js';
 
 const when = (x) => fmtDateIt(x, { weekday: false }) + ' ' + fmtTime(x);
 
@@ -24,15 +33,36 @@ function Section({ title, children }) {
   );
 }
 
+function Step({ n, done, title, children }) {
+  return (
+    <div style={{ display: 'flex', gap: 12, padding: '12px 0', borderTop: '1px solid var(--hair)' }}>
+      <span style={{
+        width: 26, height: 26, borderRadius: 99, flexShrink: 0, display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 13,
+        background: done ? 'var(--ok-tint)' : 'var(--surface-2)', color: done ? 'var(--ok)' : 'var(--ink-2)',
+      }}>
+        {done ? <Icon name="check" size={14} color="var(--ok)" stroke={2.6} /> : n}
+      </span>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontWeight: 700, fontSize: 14.5, color: done ? 'var(--muted)' : 'var(--ink)' }}>{title}</div>
+        {!done && <div className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.55, marginTop: 4 }}>{children}</div>}
+      </div>
+    </div>
+  );
+}
+
 export default function TreatwellDrawer({ onClose, onChange }) {
   const { t, fireToast } = useDash();
   const [status, setStatus] = useState(null);
-  const [code, setCode] = useState(null);        // { code, expires_at } se il plugin non l'ha preso da solo
+  const [plugin, setPlugin] = useState(null);     // il plugin di questo Chrome, se c'è: { version, paired, … }
+  const [latest, setLatest] = useState(null);     // { version, file, folder } dello zip pubblicato
+  const [code, setCode] = useState(null);         // { code, expires_at } se il plugin non l'ha preso da solo
   const [mapping, setMapping] = useState(null);
   const [draft, setDraft] = useState(null);
   const [ops, setOps] = useState([]);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(null);   // 'disconnect' | 'import'
+  const [help, setHelp] = useState(false);
+  const browser = browserKind();
 
   // La riga in Impostazioni mostra lo stesso stato: le si passa ogni lettura.
   const onChangeRef = useRef(onChange);
@@ -46,15 +76,16 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   useEffect(() => {
     const l = () => loaders.current;
     l().load().then((s) => { if (s?.paired) { l().loadOps(); l().loadMapping(); } });
-    // Lo stato del plugin cambia da solo (computer acceso o spento, login):
-    // finché il pannello è aperto lo si rilegge dal portale ogni 10 secondi.
-    // Il plugin può collegarsi mentre il pannello è aperto: l'abbinamento si
-    // carica appena il collegamento c'è, non solo all'apertura.
-    const timer = setInterval(() => {
+    fetch(PLUGIN_INFO_URL + '?t=' + Date.now()).then((r) => (r.ok ? r.json() : null)).then(setLatest).catch(() => setLatest(null));
+    pingPlugin().then(setPlugin);
+    // Il plugin si installa e si collega mentre il pannello è aperto: lo stato si
+    // rilegge da solo (dal portale ogni 10 s, dal plugin di questo Chrome ogni 3 s).
+    const slow = setInterval(() => {
       l().load().then((s) => { if (s?.paired && !l().hasMapping()) l().loadMapping(); });
       l().loadOps();
     }, 10000);
-    return () => clearInterval(timer);
+    const fast = setInterval(() => pingPlugin().then(setPlugin), 3000);
+    return () => { clearInterval(slow); clearInterval(fast); };
   }, []);
 
   const act = async (fn, okMsg) => {
@@ -91,16 +122,21 @@ export default function TreatwellDrawer({ onClose, onChange }) {
 
   const state = linkState(status);
   const info = stateText(status, t, when);
+  const steps = installSteps({ browser, plugin, status });
+  const allDone = steps.every((s) => s.done);
+  const outdated = plugin && latest && compareVersions(plugin.version, latest.version) < 0;
+  const folder = latest?.folder || 'yourang-collegamento-agenda';
   const changes = mappingChanges(mapping, draft);
   const dirty = changes.staff.length + changes.services.length > 0;
   const missing = unmappedCount(draft);
   const opNone = { value: null, label: t('— non abbinata —', '— not mapped —') };
   const svcNone = { value: null, label: t('— non abbinato —', '— not mapped —') };
+  const done = Object.fromEntries(steps.map((s) => [s.key, s.done]));
 
   return (
     <DkDrawer open onClose={onClose}>
-      <DrawerHead onClose={onClose} title={t('Collegamento Treatwell', 'Treatwell link')}
-        sub={t('Agenda allineata con Treatwell Pro, in tempo reale', 'Calendar kept in sync with Treatwell Pro, in real time')} />
+      <DrawerHead onClose={onClose} title={t('Collegamento agenda esterna', 'External calendar link')}
+        sub={t('L’agenda allineata con il gestionale della reception, in tempo reale', 'The calendar kept in sync with the front-desk software, in real time')} />
 
       <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '18px 22px 30px' }}>
         <div className="dk-card" style={{ padding: 14, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
@@ -114,36 +150,102 @@ export default function TreatwellDrawer({ onClose, onChange }) {
           </div>
         </div>
 
-        {state === 'unpaired' && (
-          <Section title={t('Collega il computer della reception', 'Connect the front-desk computer')}>
-            <ol className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.7, paddingLeft: 18, margin: '0 0 12px' }}>
-              <li>{t('Su quel computer apri questa pagina in Chrome.', 'On that computer open this page in Chrome.')}</li>
-              <li>{t('Installa il plugin «YouRang per Treatwell».', 'Install the “YouRang for Treatwell” plugin.')}</li>
-              <li>{t('Premi «Collega questo computer»: il plugin si collega da solo.', 'Press “Connect this computer”: the plugin connects by itself.')}</li>
-            </ol>
-            <button className="dk-btn dk-btn--clay" style={{ width: '100%' }} disabled={busy} onClick={pair}>
-              <Icon name="link" size={16} color="#fff" />{t('Collega questo computer', 'Connect this computer')}
-            </button>
-            {code && (
-              <div className="dk-card" style={{ marginTop: 12, padding: 14, textAlign: 'center' }}>
-                <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Il plugin non è in questo Chrome: aprilo sul computer della reception e scrivi questo codice', 'The plugin is not in this Chrome: open it on the front-desk computer and type this code')}</div>
-                <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: '.18em', margin: '8px 0' }}>{code.code}</div>
-                <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Vale fino alle ', 'Valid until ') + fmtTime(code.expires_at)}</div>
+        {outdated && (
+          <div className="dk-card" style={{ padding: 12, marginTop: 12, background: 'var(--warn-tint)', borderColor: 'var(--warn)' }}>
+            <div className="t-sm" style={{ lineHeight: 1.55 }}>
+              <b>{t('C’è una versione nuova del plugin', 'A new plugin version is available')}</b> ({plugin.version} → {latest.version}).{' '}
+              {t('Scaricala, sostituisci la cartella di prima con quella nuova e in ', 'Download it, replace the old folder with the new one and in ')}
+              <code>{EXTENSIONS_PAGE}</code>{t(' premi la freccia circolare «Ricarica» sul plugin.', ' press the circular «Reload» arrow on the plugin.')}
+            </div>
+            <a className="dk-btn dk-btn--soft" style={{ marginTop: 8, display: 'inline-flex', textDecoration: 'none' }} href={latest.file} download>
+              {t('Scarica la versione nuova', 'Download the new version')}
+            </a>
+          </div>
+        )}
+
+        {!allDone && (
+          <Section title={t('Come si collega, passo per passo', 'How to connect, step by step')}>
+            <Step n={1} done={done.browser} title={t('Usa Google Chrome sul computer della reception', 'Use Google Chrome on the front-desk computer')}>
+              {t('Apri questa pagina con Google Chrome, sullo stesso computer dove la reception usa il gestionale. Con questo browser il plugin non si può installare.',
+                'Open this page with Google Chrome, on the same computer where the front desk uses its software. The plugin cannot be installed in this browser.')}
+            </Step>
+            <Step n={2} done={done.download} title={t('Scarica il plugin', 'Download the plugin')}>
+              <a className="dk-btn dk-btn--clay" style={{ display: 'inline-flex', margin: '4px 0 8px', textDecoration: 'none' }} href={latest?.file || '/plugin/yourang-collegamento-agenda.zip'} download>
+                <Icon name="chevD" size={15} color="#fff" />{t('Scarica il plugin', 'Download the plugin')}{latest?.version ? ` (${latest.version})` : ''}
+              </a>
+              <div>
+                {t('Apri il file scaricato: compare la cartella ', 'Open the downloaded file: the folder ')}<b>{folder}</b>
+                {t('. Spostala in Documenti e non cancellarla: Chrome la usa ogni giorno.', ' appears. Move it to Documents and do not delete it: Chrome uses it every day.')}
+              </div>
+            </Step>
+            <Step n={3} done={done.install} title={t('Aggiungilo a Chrome', 'Add it to Chrome')}>
+              <ol style={{ margin: '2px 0 8px', paddingLeft: 18 }}>
+                <li>{t('Copia questo indirizzo, incollalo nella barra di Chrome e premi Invio:', 'Copy this address, paste it in the Chrome address bar and press Enter:')}</li>
+              </ol>
+              <CopyField value={EXTENSIONS_PAGE} t={t} fireToast={fireToast} />
+              <ol start={2} style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+                <li>{t('In alto a destra accendi ', 'At the top right turn on ')}<b>{t('Modalità sviluppatore', 'Developer mode')}</b>.</li>
+                <li>{t('Premi ', 'Press ')}<b>{t('Carica estensione non pacchettizzata', 'Load unpacked')}</b>{t(' e scegli la cartella ', ' and choose the folder ')}<b>{folder}</b>.</li>
+                <li>{t('Clicca il pezzo di puzzle accanto alla barra degli indirizzi e fissa ', 'Click the puzzle piece next to the address bar and pin ')}<b>{PLUGIN_NAME}</b>{t(' con la puntina.', ' with the pin.')}</li>
+              </ol>
+              <div style={{ marginTop: 8, color: 'var(--muted)' }}>
+                {t('Quando è aggiunto, questo passo si spunta da solo.', 'Once it is added, this step ticks itself.')}
+              </div>
+            </Step>
+            <Step n={4} done={done.pair} title={t('Collega questo computer al salone', 'Connect this computer to the salon')}>
+              <button className="dk-btn dk-btn--clay" style={{ margin: '4px 0' }} disabled={busy} onClick={pair}>
+                <Icon name="link" size={16} color="#fff" />{t('Collega questo computer', 'Connect this computer')}
+              </button>
+              {code && (
+                <div className="dk-card" style={{ marginTop: 8, padding: 12, textAlign: 'center' }}>
+                  <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Il plugin non è in questo Chrome: sul computer della reception clicca l’icona YouRang e scrivi questo codice', 'The plugin is not in this Chrome: on the front-desk computer click the YouRang icon and type this code')}</div>
+                  <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '.18em', margin: '6px 0' }}>{code.code}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Vale fino alle ', 'Valid until ') + fmtTime(code.expires_at)}</div>
+                </div>
+              )}
+            </Step>
+            <Step n={5} done={done.login} title={t('Accedi al gestionale dal plugin', 'Sign in to the front-desk software from the plugin')}>
+              {t('Clicca l’icona YouRang nella barra di Chrome e inserisci email e password con cui la reception entra nel gestionale. Restano solo su quel computer, cifrate: servono al plugin per rientrare da solo.',
+                'Click the YouRang icon in the Chrome toolbar and enter the email and password the front desk uses for its software. They stay on that computer only, encrypted: the plugin uses them to sign in again by itself.')}
+            </Step>
+            <Step n={6} done={done.keep} title={t('Lascia Chrome aperto', 'Leave Chrome open')}>
+              {t('Il computer della reception deve restare acceso con Chrome aperto. La scheda del gestionale la apre e la tiene aperta il plugin; il semaforo del plugin verde vuol dire che è tutto a posto.',
+                'The front-desk computer must stay on with Chrome open. The plugin opens and keeps the software tab open by itself; a green light on the plugin means everything is fine.')}
+            </Step>
+            {plugin && (
+              <div className="t-sm" style={{ color: 'var(--ok)', marginTop: 4 }}>
+                {t('Plugin trovato in questo Chrome', 'Plugin found in this Chrome')} · {t('versione', 'version')} {plugin.version}
               </div>
             )}
           </Section>
         )}
 
+        <Section title={t('Se qualcosa non va', 'If something goes wrong')}>
+          <button className="dk-btn dk-btn--ghost" onClick={() => setHelp((h) => !h)} style={{ width: '100%', justifyContent: 'space-between' }}>
+            {t('Risposte ai problemi più comuni', 'Answers to common problems')}<Icon name={help ? 'chevD' : 'chevR'} size={14} />
+          </button>
+          {help && (
+            <ul className="t-sm" style={{ lineHeight: 1.6, color: 'var(--ink-2)', paddingLeft: 18, marginTop: 10 }}>
+              <li><b>{t('Semaforo rosso «Portale non raggiungibile»', 'Red light «Portal unreachable»')}</b>: {t('controlla la connessione a internet; il plugin riprova da solo.', 'check the internet connection; the plugin retries by itself.')}</li>
+              <li><b>{t('«Serve il login al gestionale» o «Credenziali sbagliate»', '«Front-desk software login needed» or «Wrong credentials»')}</b>: {t('clicca l’icona YouRang e reinserisci email e password del gestionale.', 'click the YouRang icon and enter the software email and password again.')}</li>
+              <li><b>{t('«Login del gestionale di un altro salone»', '«Login of another salon»')}</b>: {t('nel plugin va usato l’utente del gestionale di questo salone.', 'the plugin must use this salon’s software user.')}</li>
+              <li><b>{t('Il plugin è sparito da Chrome', 'The plugin disappeared from Chrome')}</b>: {t('la cartella è stata spostata o cancellata. Scaricalo di nuovo (passo 2) e aggiungilo (passo 3).', 'its folder was moved or deleted. Download it again (step 2) and add it (step 3).')}</li>
+              <li><b>{t('Cambio di computer', 'Changing computer')}</b>: {t('installa il plugin sul computer nuovo e premi «Collega questo computer» da lì: quello vecchio si scollega da solo.', 'install the plugin on the new computer and press «Connect this computer» from there: the old one disconnects by itself.')}</li>
+              <li><b>{t('Computer spento la sera', 'Computer off at night')}</b>: {t('nessun problema: le prenotazioni restano in coda e passano appena si riaccende.', 'no problem: bookings stay queued and go through as soon as it is back on.')}</li>
+            </ul>
+          )}
+        </Section>
+
         {status?.paired && (
           <>
-            <Section title={t('Scritture su Treatwell', 'Writes to Treatwell')}>
+            <Section title={t('Scritture sul gestionale', 'Writes to the front-desk software')}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
                 <span style={{ opacity: busy ? 0.55 : 1, pointerEvents: busy ? 'none' : 'auto', marginTop: 2 }}>
                   <Toggle on={!!status.writes_enabled} onChange={(on) => act(async () => setStatus(await treatwellApi.setWrites(on)))} />
                 </span>
                 <span className="t-sm" style={{ lineHeight: 1.5 }}>
-                  <b>{t('Scrivi su Treatwell le prenotazioni prese qui', 'Write bookings made here to Treatwell')}</b><br />
-                  <span style={{ color: 'var(--muted)' }}>{t('Assistente vocale, app e dashboard: prenotazioni, spostamenti e disdette arrivano su Treatwell in pochi secondi. Accendila dopo aver controllato l’abbinamento qui sotto.', 'Voice assistant, app and dashboard: bookings, moves and cancellations reach Treatwell within seconds. Turn it on after checking the mapping below.')}</span>
+                  <b>{t('Scrivi sul gestionale le prenotazioni prese qui', 'Write bookings made here to the front-desk software')}</b><br />
+                  <span style={{ color: 'var(--muted)' }}>{t('Assistente vocale, app e dashboard: prenotazioni, spostamenti e disdette arrivano sul gestionale in pochi secondi. Accendila dopo aver controllato l’abbinamento qui sotto.', 'Voice assistant, app and dashboard: bookings, moves and cancellations reach the software within seconds. Turn it on after checking the mapping below.')}</span>
                 </span>
               </div>
               {status.ops && (status.ops.pending + status.ops.blocked + status.ops.failed > 0) && (
@@ -177,7 +279,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
               {!draft ? (
                 <div className="skel" style={{ height: 120, borderRadius: 10 }} />
               ) : !status.catalog_received ? (
-                <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Il plugin non ha ancora mandato l’elenco di Treatwell: arriva appena è acceso e collegato a Treatwell.', 'The plugin has not sent the Treatwell list yet: it arrives as soon as it is on and signed in to Treatwell.')}</div>
+                <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Il plugin non ha ancora mandato l’elenco del gestionale: arriva appena è acceso e collegato al gestionale.', 'The plugin has not sent the software list yet: it arrives as soon as it is on and signed in.')}</div>
               ) : (
                 <>
                   <div className="t-sm" style={{ fontWeight: 700, margin: '4px 0 6px' }}>{t('Operatrici', 'Staff')}</div>
@@ -209,19 +311,22 @@ export default function TreatwellDrawer({ onClose, onChange }) {
             <Section title={t('Altro', 'More')}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <button className="dk-btn dk-btn--soft" disabled={busy} onClick={() => setConfirm('import')}>
-                  {t('Importa da Treatwell operatrici, servizi e clienti', 'Import staff, services and clients from Treatwell')}
+                  {t('Importa dal gestionale operatrici, servizi e clienti', 'Import staff, services and clients from the software')}
                 </button>
                 <button className="dk-btn dk-btn--soft" disabled={busy}
                   onClick={() => act(() => treatwellApi.request('resync'), t('Riallineamento chiesto al plugin', 'Resync requested from the plugin'))}>
                   {t('Riallinea l’agenda dei prossimi 90 giorni', 'Resync the next 90 days')}
                 </button>
+                <a className="dk-btn dk-btn--ghost" style={{ textDecoration: 'none' }} href={latest?.file || '/plugin/yourang-collegamento-agenda.zip'} download>
+                  {t('Scarica il plugin', 'Download the plugin')}{latest?.version ? ` (${latest.version})` : ''}
+                </a>
                 <button className="dk-btn dk-btn--ghost" disabled={busy} onClick={() => setConfirm('disconnect')}>
                   {t('Scollega il plugin', 'Disconnect the plugin')}
                 </button>
               </div>
               {status.plugin_version && (
                 <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 10 }}>
-                  {t('Plugin ', 'Plugin ') + status.plugin_version + (status.venue_id ? ' · ' + t('salone Treatwell ', 'Treatwell venue ') + status.venue_id : '')}
+                  {t('Plugin collegato: versione ', 'Connected plugin: version ') + status.plugin_version}
                 </div>
               )}
             </Section>
@@ -238,10 +343,10 @@ export default function TreatwellDrawer({ onClose, onChange }) {
           else await treatwellApi.request('import');
           setConfirm(null);
         }, confirm === 'disconnect' ? t('Plugin scollegato', 'Plugin disconnected') : t('Import chiesto al plugin', 'Import requested from the plugin'))}
-        title={confirm === 'disconnect' ? t('Scollegare il plugin?', 'Disconnect the plugin?') : t('Importare da Treatwell?', 'Import from Treatwell?')}
+        title={confirm === 'disconnect' ? t('Scollegare il plugin?', 'Disconnect the plugin?') : t('Importare dal gestionale?', 'Import from the software?')}
         message={confirm === 'disconnect'
-          ? t('Il plugin smette subito di lavorare per questo salone e le scritture su Treatwell si spengono.', 'The plugin stops working for this salon at once and writes to Treatwell are turned off.')
-          : t('Si creano le operatrici, i servizi e le clienti di Treatwell che qui non ci sono ancora. Quelli già abbinati non si toccano.', 'Treatwell staff, services and clients not here yet are created. Those already mapped are left alone.')}
+          ? t('Il plugin smette subito di lavorare per questo salone e le scritture sul gestionale si spengono.', 'The plugin stops working for this salon at once and writes to the software are turned off.')
+          : t('Si creano le operatrici, i servizi e le clienti del gestionale che qui non ci sono ancora. Quelli già abbinati non si toccano.', 'Staff, services and clients of the software not here yet are created. Those already mapped are left alone.')}
         confirmLabel={confirm === 'disconnect' ? t('Scollega', 'Disconnect') : t('Importa', 'Import')}
         cancelLabel={t('Annulla', 'Cancel')} />
     </DkDrawer>
