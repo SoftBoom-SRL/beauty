@@ -72,7 +72,7 @@ class InboundTests(TreatwellTestBase):
         self.assertEqual(report["cancelled"], 1)
         appt = Appointment.objects.get(treatwell_links__treatwell_id=9001)
         self.assertEqual(appt.status, Appointment.Status.CANCELLED)
-        self.assertEqual(appt.cancel_reason, "Annullato su Treatwell")
+        self.assertEqual(appt.cancel_reason, "Annullato sul gestionale esterno")
 
     def test_a_visit_already_checked_in_here_is_not_cancelled_from_treatwell(self):
         self.apply(tw_appointment(9001, date=self.day))

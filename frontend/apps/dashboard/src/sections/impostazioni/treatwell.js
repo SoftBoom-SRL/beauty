@@ -1,10 +1,16 @@
-// treatwell.js — logica pura del pannello «Collegamento Treatwell» (nessun
-// React): in che stato è il collegamento, cosa dire al titolare, quali
-// abbinamenti sono cambiati, e il passaggio del codice al plugin di Chrome.
+// treatwell.js — logica pura del pannello «Collegamento agenda esterna»
+// (backend: apps/treatwell). Nessun React: stato del collegamento, cosa dire al
+// titolare, passi dell'installazione guidata, versioni del plugin, dialogo con
+// il plugin installato in questo Chrome. Agli utenti il gestionale esterno non
+// si nomina: è «il gestionale» della reception.
 
-/* L'id del plugin è fisso (chiave nel manifest del plugin): la dashboard aperta
- * nello stesso Chrome gli passa il codice di collegamento con un clic. */
+/* L'id del plugin è fisso (chiave nel manifest): la dashboard aperta nello
+ * stesso Chrome gli parla direttamente (externally_connectable). */
 export const TREATWELL_EXTENSION_ID = 'gpbpahfphnpbiedkclaeojfeckdfbepm';
+export const PLUGIN_NAME = 'YouRang Collegamento Agenda';
+/* Scritto da tools/plugin_zip.py accanto allo zip, in public/plugin/. */
+export const PLUGIN_INFO_URL = '/plugin/version.json';
+export const EXTENSIONS_PAGE = 'chrome://extensions';
 
 /** 'loading' | 'unpaired' | 'offline' | 'no_login' | 'ok' */
 export function linkState(status) {
@@ -22,8 +28,8 @@ export function stateText(status, t, fmt = (x) => String(x)) {
   if (state === 'unpaired') return {
     tone: 'muted',
     title: t('Non collegato', 'Not connected'),
-    sub: t('Installa il plugin «YouRang per Treatwell» nel Chrome del computer della reception, poi collegalo da qui.',
-      'Install the “YouRang for Treatwell” plugin in the Chrome of the front-desk computer, then connect it from here.'),
+    sub: t('Segui i passi qui sotto sul computer della reception: bastano pochi minuti.',
+      'Follow the steps below on the front-desk computer: it takes a few minutes.'),
   };
   if (state === 'offline') return {
     tone: 'danger',
@@ -34,19 +40,71 @@ export function stateText(status, t, fmt = (x) => String(x)) {
   };
   if (state === 'no_login') return {
     tone: 'warn',
-    title: t('Serve il login a Treatwell', 'Treatwell login needed'),
-    sub: t('Il plugin è acceso ma non entra in Treatwell: inserisci email e password di Treatwell nel plugin.',
-      'The plugin is on but cannot sign in to Treatwell: enter the Treatwell email and password in the plugin.'),
+    title: t('Serve il login al gestionale', 'Front-desk software login needed'),
+    sub: t('Il plugin è acceso ma non entra nel gestionale: clicca l’icona YouRang in Chrome e inserisci email e password del gestionale.',
+      'The plugin is on but cannot sign in to the front-desk software: click the YouRang icon in Chrome and enter its email and password.'),
   };
   return {
     tone: 'ok',
     title: t('Collegato e in tempo reale', 'Connected, real time'),
     sub: (status.treatwell_user ? status.treatwell_user + ' · ' : '')
-      + (status.last_change_at ? t('ultima modifica da Treatwell ', 'last change from Treatwell ') + fmt(status.last_change_at) : t('in ascolto delle modifiche', 'listening for changes')),
+      + (status.last_change_at ? t('ultima modifica dal gestionale ', 'last change from the front-desk software ') + fmt(status.last_change_at) : t('in ascolto delle modifiche', 'listening for changes')),
   };
 }
 
 export const TONE_COLOR = { ok: 'var(--ok)', warn: 'var(--warn)', danger: 'var(--danger)', muted: 'var(--muted-2)' };
+
+/** 'chrome' | 'edge' | 'other': il plugin si installa solo nei browser Chromium. */
+export function browserKind(ua = globalThis.navigator?.userAgent || '') {
+  if (/Edg\//.test(ua)) return 'edge';
+  if (/Chrome\//.test(ua) && !/OPR\/|SamsungBrowser|Mobile/.test(ua)) return 'chrome';
+  return 'other';
+}
+
+/** -1, 0, 1 fra due versioni «3.1.0». */
+export function compareVersions(a, b) {
+  const pa = String(a || '0').split('.').map(Number);
+  const pb = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+/** Il plugin di questo Chrome: {version, paired, …} oppure null se non c'è. */
+export function pingPlugin(chromeObj = globalThis.chrome, timeoutMs = 1500) {
+  const send = chromeObj?.runtime?.sendMessage;
+  if (typeof send !== 'function') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    try {
+      send.call(chromeObj.runtime, TREATWELL_EXTENSION_ID, { type: 'ping' }, (res) => {
+        clearTimeout(timer);
+        void chromeObj.runtime.lastError;
+        resolve(res?.ok ? res : null);
+      });
+    } catch {
+      clearTimeout(timer);
+      resolve(null);
+    }
+  });
+}
+
+/** Passi dell'installazione guidata, ciascuno fatto o da fare, in base a quello che si vede da qui. */
+export function installSteps({ browser, plugin, status }) {
+  const paired = !!status?.paired;
+  const online = paired && !!status?.online;
+  const installed = !!plugin || online;
+  return [
+    { key: 'browser', done: browser !== 'other' || online },
+    { key: 'download', done: installed },
+    { key: 'install', done: installed },
+    { key: 'pair', done: paired },
+    { key: 'login', done: paired && !!status?.treatwell_logged_in },
+    { key: 'keep', done: online && !!status?.treatwell_logged_in },
+  ];
+}
 
 /** Le righe dell'abbinamento che il titolare ha cambiato (quelle da salvare). */
 export function mappingChanges(original, draft) {
@@ -59,7 +117,7 @@ export function mappingChanges(original, draft) {
   return { staff: diff('staff', 'operator_id'), services: diff('services', 'service_id') };
 }
 
-/** Quante righe di Treatwell non sono ancora abbinate. */
+/** Quante righe del gestionale non sono ancora abbinate. */
 export function unmappedCount(mapping) {
   return (mapping?.staff || []).filter((r) => r.operator_id == null).length
     + (mapping?.services || []).filter((r) => r.service_id == null).length;

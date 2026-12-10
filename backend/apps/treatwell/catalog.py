@@ -21,6 +21,7 @@ from apps.staff.models import Operator, WeeklyShift
 from common.phone import find_client_by_phone
 
 from . import mapping
+from .inbound import ORIGIN
 from .models import TreatwellConnection
 
 # Treatwell conta i giorni da domenica (0), il portale da lunedì (0).
@@ -135,7 +136,7 @@ def import_catalog(conn: TreatwellConnection, catalog: dict, actor=None) -> dict
     log_activity(
         salon,
         "integration.treatwell",
-        f"Importati da Treatwell: {counts['operators']} operatrici, {counts['services']} servizi",
+        f"Importati dal gestionale esterno: {counts['operators']} operatrici, {counts['services']} servizi",
         actor=actor,
     )
     return counts
@@ -153,7 +154,7 @@ def import_customers(conn: TreatwellConnection, customers: list[dict]) -> dict:
         if not first and not last:
             parts = (c.get("full_name") or "").split()
             first, last = (parts[0] if parts else "Cliente"), " ".join(parts[1:])
-        rows.append({"first_name": first, "last_name": last, "phone": c.get("phone") or "", "email": c.get("email") or "", "origin": "Treatwell"})
+        rows.append({"first_name": first, "last_name": last, "phone": c.get("phone") or "", "email": c.get("email") or "", "origin": ORIGIN})
     result = import_rows(salon, rows, update_existing=False)
     linked = 0
     for c in customers or []:

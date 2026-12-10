@@ -136,12 +136,12 @@ class Driver:
         status = int(res.get("status") or 0)
         data = res.get("data")
         if status == 401 and "too long" not in json.dumps(data or "").lower():
-            raise TreatwellError("Sessione di Treatwell scaduta", code="NOT_LOGGED_IN", status=401, retry=True)
+            raise TreatwellError("Sessione del gestionale esterno scaduta", code="NOT_LOGGED_IN", status=401, retry=True)
         if status >= 400 or status == 0:
             detail = ""
             if isinstance(data, dict):
                 detail = " ".join(str(x) for x in [data.get("errors") or "", " ".join(data.get("info") or [])] if x)
-            raise TreatwellError(f"Treatwell ha risposto {status}{': ' + detail if detail else ''}", status=status, retry=status >= 500 or status == 0)
+            raise TreatwellError(f"Il gestionale esterno ha risposto {status}{': ' + detail if detail else ''}", status=status, retry=status >= 500 or status == 0)
         if isinstance(data, dict) and "data" in data:
             return data["data"]
         return data
@@ -245,7 +245,7 @@ class Driver:
     async def _appointment(self, tw_id) -> dict:
         data = await self.api("GET", self.vp(f"/appointments/{tw_id}.json"))
         if not (data or {}).get("appointment"):
-            raise TreatwellError(f"Appuntamento {tw_id} non trovato su Treatwell")
+            raise TreatwellError(f"Appuntamento {tw_id} non trovato sul gestionale esterno")
         return data["appointment"]
 
     async def conflict_for(self, item: dict, exclude_ids=()) -> str:
@@ -253,11 +253,11 @@ class Driver:
         name = self._staff_name(item["staff_id"])
         window = schedule.day_schedule(self.ref, item["staff_id"], day)
         if window is None:
-            return f"il {item['date']} {name} non lavora su Treatwell"
+            return f"il {item['date']} {name} non lavora sul gestionale esterno"
         appts = await self.appointments_between(day, day)
         taken = schedule.busy(self.ref, appts, item["staff_id"], day, exclude_ids)
         if not schedule.is_free(window, taken, schedule.to_min(item["time"]), int(item["duration_min"])):
-            return f"alle {item['time']} del {item['date']} {name} non era libera su Treatwell"
+            return f"alle {item['time']} del {item['date']} {name} non era libera sul gestionale esterno"
         return ""
 
     async def _customer(self, customer: dict) -> dict:
@@ -268,18 +268,18 @@ class Driver:
             body["customer"]["email"] = customer["email"]
         created = (await self.api("POST", self.vp("/customers.json"), body=body)).get("customer") or {}
         if not created.get("id"):
-            raise TreatwellError("Treatwell non ha creato la cliente")
+            raise TreatwellError("Il gestionale esterno non ha creato la cliente")
         return created
 
     async def _book_item(self, item: dict, customer: dict, notes: str) -> dict:
         smt = self._smt(item["staff_id"], item["service_id"])
         if smt is None:
-            raise TreatwellError(f"Su Treatwell {self._staff_name(item['staff_id'])} non fa questo servizio: controlla l'abbinamento")
+            raise TreatwellError(f"Sul gestionale esterno {self._staff_name(item['staff_id'])} non fa questo servizio: controlla l'abbinamento")
         time = with_offset(item["date"], item["time"])
         draft = await self.api("POST", self.vp("/appointments.json"), body={"appointment": {"staff_member_id": item["staff_id"], "time": time}})
         tw_id = ((draft or {}).get("appointment") or {}).get("id")
         if not tw_id:
-            raise TreatwellError("Treatwell non ha creato la bozza", retry=True)
+            raise TreatwellError("Il gestionale esterno non ha creato la bozza", retry=True)
         try:
             await self.api(
                 "PUT", self.vp(f"/appointments/{tw_id}/book.json"),
@@ -338,7 +338,7 @@ class Driver:
         service_id = item.get("service_id") or ((current.get("data") or {}).get("staff_member_treatment") or {}).get("venue_treatment_id")
         smt = self._smt(item["staff_id"], service_id)
         if smt is None:
-            raise TreatwellError(f"Su Treatwell {self._staff_name(item['staff_id'])} non fa questo servizio: controlla l'abbinamento")
+            raise TreatwellError(f"Sul gestionale esterno {self._staff_name(item['staff_id'])} non fa questo servizio: controlla l'abbinamento")
         conflict = await self.conflict_for(item, ids)
         item = {**item, "service_id": service_id}
         if current.get("state") not in ACTIVE:
@@ -376,7 +376,7 @@ class Driver:
             None,
         )
         if moved is None:
-            raise TreatwellError("Spostamento inviato a Treatwell ma il nuovo appuntamento non si ritrova: controlla l'agenda")
+            raise TreatwellError("Spostamento inviato al gestionale esterno ma il nuovo appuntamento non si ritrova: controlla l'agenda")
         if moved.get("staff_member_id") != item["staff_id"] or moved.get("staff_member_treatment_id") != smt["id"]:
             await put_time_and_staff(moved["id"])
         return await self._appointment(moved["id"]), tw_id, conflict

@@ -308,8 +308,8 @@ export default function ImpostazioniSection() {
             sub={t('Chiave per n8n, Make o Zapier: leggono gli appuntamenti e mandano messaggi per trattamento', 'Key for n8n, Make or Zapier: they read appointments and send messages by treatment')}
             value={autoKey?.active ? t('Attiva', 'Active') : t('Non attiva', 'Off')}
             onClick={() => setAutoKeyOpen(true)} />
-          <Row icon="calendar" label={t('Collegamento Treatwell', 'Treatwell link')} tag="Treatwell"
-            sub={t('Agenda allineata con Treatwell Pro tramite il plugin Chrome della reception', 'Calendar kept in sync with Treatwell Pro through the front-desk Chrome plugin')}
+          <Row icon="calendar" label={t('Collegamento agenda esterna', 'External calendar link')} tag="Plugin"
+            sub={t('L’agenda allineata con il gestionale della reception, tramite il plugin per Chrome: istruzioni e download', 'The calendar kept in sync with the front-desk software through the Chrome plugin: instructions and download')}
             value={{ unpaired: t('Non collegato', 'Not connected'), offline: t('Plugin spento', 'Plugin off'), no_login: t('Serve login', 'Login needed'), ok: t('Collegato', 'Connected') }[linkState(treatwell)] || ''}
             onClick={() => setTreatwellOpen(true)} />
         </Group>

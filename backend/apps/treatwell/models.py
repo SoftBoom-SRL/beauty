@@ -78,7 +78,7 @@ class TreatwellAppointment(models.Model):
     """
 
     class Origin(models.TextChoices):
-        TREATWELL = "treatwell", "Treatwell"
+        TREATWELL = "treatwell", "Gestionale esterno"
         YOUTY = "youty", "Agenda del portale"
 
     salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="+")

@@ -36,7 +36,10 @@ from .models import TreatwellAppointment, TreatwellConnection, TreatwellOp
 
 logger = logging.getLogger("youty.treatwell")
 
-PLACEHOLDER_SERVICE_NAME = "Prenotazione Treatwell"
+PLACEHOLDER_SERVICE_NAME = "Prenotazione da gestionale esterno"
+# Origine delle schede cliente e nota delle visite arrivate dal gestionale esterno.
+ORIGIN = "Gestionale esterno"
+NOTE = "Dal gestionale esterno"
 # Stati di Treatwell che occupano l'operatrice; «requested» è la bozza che il
 # gestionale crea appena si clicca uno slot vuoto, e sparisce se non si salva.
 ACTIVE_STATES = {"booked", "checked_in", "checked_out", "archived"}
@@ -44,7 +47,7 @@ CANCELLED_STATES = {"canceled", "cancelled", "discarded", "deleted"}
 NO_SHOW_STATES = {"missed"}
 # Il passato non serve a nessuno: app e assistente prenotano da oggi in avanti.
 HISTORY_DAYS = 1
-UNMAPPED_PREFIX = "Operatrici di Treatwell non abbinate:"
+UNMAPPED_PREFIX = "Operatrici del gestionale esterno non abbinate:"
 
 
 @dataclass
@@ -100,7 +103,7 @@ def placeholder_service(salon) -> Service:
     if svc is None:
         cat = (
             ServiceCategory.objects.filter(salon=salon).order_by("order", "id").first()
-            or ServiceCategory.objects.create(salon=salon, name_it="Treatwell")
+            or ServiceCategory.objects.create(salon=salon, name_it="Gestionale esterno")
         )
         svc = Service.objects.create(
             salon=salon, category=cat, name_it=PLACEHOLDER_SERVICE_NAME, duration_min=60, price=0, active=False
@@ -146,7 +149,7 @@ def client_for(salon, tw: dict, customers: dict) -> Client:
                     last_name=last,
                     phone=phone,
                     email=(info.get("email") or "")[:254],
-                    origin="Treatwell",
+                    origin=ORIGIN,
                     since=timezone.localdate(),
                 )
         except IntegrityError:
@@ -178,14 +181,14 @@ def _cancel(appt: Appointment, treatwell_id: int, status=Appointment.Status.CANC
     appt.status = status
     fields = ["status", "updated_at"]
     if status == Appointment.Status.CANCELLED:
-        appt.cancel_reason = "Annullato su Treatwell"
+        appt.cancel_reason = "Annullato sul gestionale esterno"
         fields.append("cancel_reason")
         if appt.deposit_status == Appointment.DepositStatus.PAID:
             appt.deposit_status = Appointment.DepositStatus.REFUND_DUE
             fields.append("deposit_status")
     appt.save(update_fields=fields)
     label = "annullato" if status == Appointment.Status.CANCELLED else "segnato come no-show"
-    _log(appt, "appointment.cancelled", f"Appuntamento di {appt.client.full_name} {label} su Treatwell", treatwell_id)
+    _log(appt, "appointment.cancelled", f"Appuntamento di {appt.client.full_name} {label} sul gestionale esterno", treatwell_id)
     if appt.start > timezone.now():
         free_slot_event(appt)
     return True
@@ -237,7 +240,7 @@ def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) 
         start=remote["remote_start"],
         status=Appointment.Status.CONFIRMED,
         created_via=Appointment.CreatedVia.TREATWELL,
-        note="Da Treatwell",
+        note=NOTE,
     )
     AppointmentService.objects.create(
         appointment=appt,
@@ -255,7 +258,7 @@ def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) 
         origin=TreatwellAppointment.Origin.TREATWELL,
         **remote,
     )
-    _log(appt, "appointment.created", f"Prenotazione da Treatwell per {client.full_name}", tw["id"])
+    _log(appt, "appointment.created", f"Prenotazione dal gestionale esterno per {client.full_name}", tw["id"])
     report.created += 1
 
 
@@ -278,7 +281,7 @@ def _update(link: TreatwellAppointment, tw: dict, remote: dict, report: ApplyRep
             if _cancel(appt, tw["id"], status):
                 report.cancelled += 1
         else:
-            _log(appt, "appointment.updated", f"Su Treatwell è stato tolto un servizio della visita di {appt.client.full_name}: da controllare", tw["id"])
+            _log(appt, "appointment.updated", f"Sul gestionale esterno è stato tolto un servizio della visita di {appt.client.full_name}: da controllare", tw["id"])
     elif appt is not None and state in ACTIVE_STATES and appt.status == Appointment.Status.CONFIRMED:
         items = list(appt.items.select_related("service", "operator"))
         moved = changed("remote_start") and remote["remote_start"] and appt.start != remote["remote_start"]
@@ -304,14 +307,14 @@ def _update(link: TreatwellAppointment, tw: dict, remote: dict, report: ApplyRep
             if fields:
                 appt.save(update_fields=fields + ["updated_at"])
             if moved:
-                _log(appt, "appointment.moved", f"Appuntamento di {appt.client.full_name} spostato su Treatwell", tw["id"], old_start=old_start.isoformat())
+                _log(appt, "appointment.moved", f"Appuntamento di {appt.client.full_name} spostato sul gestionale esterno", tw["id"], old_start=old_start.isoformat())
             else:
-                _log(appt, "appointment.updated", f"Appuntamento di {appt.client.full_name} aggiornato su Treatwell", tw["id"])
+                _log(appt, "appointment.updated", f"Appuntamento di {appt.client.full_name} aggiornato sul gestionale esterno", tw["id"])
             report.updated += 1
         elif len(items) > 1 and (moved or restaffed or resized):
             # Una visita con più servizi cambiata in un pezzo solo su Treatwell non
             # si ricompone da qui: lo dice alla reception invece di indovinare.
-            _log(appt, "appointment.updated", f"La visita di {appt.client.full_name} è cambiata su Treatwell: da controllare", tw["id"])
+            _log(appt, "appointment.updated", f"La visita di {appt.client.full_name} è cambiata sul gestionale esterno: da controllare", tw["id"])
     for name, value in remote.items():
         setattr(link, name, value)
     link.save()
