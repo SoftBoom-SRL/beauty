@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="ui.css">
+  <style>body { width: 340px; padding: 16px; }</style>
+</head>
+<body>
+  <div class="brand"><img src="icons/icon-48.png" alt="" width="28" height="28"><span>YouRang Collegamento Agenda</span></div>
+
+  <!-- Semaforo: una frase sola, quella che serve -->
+  <div id="light" class="light">
+    <span id="lightDot" class="big-dot"></span>
+    <div>
+      <div id="lightTitle" class="light-title">…</div>
+      <div id="lightText" class="muted small"></div>
+    </div>
+  </div>
+
+  <!-- Passo 1: collegamento al portale -->
+  <section id="stepPair" hidden>
+    <h2>1 · Collega al portale</h2>
+    <p class="small muted">Nel portale YouRang apri <b>Impostazioni → Collegamento agenda esterna</b> e premi <b>Collega questo computer</b>. Se non si collega da solo, scrivi qui il codice di 6 cifre.</p>
+    <input id="code" inputmode="numeric" maxlength="7" placeholder="123456" class="code">
+    <button id="pairBtn" class="primary wide">Collega</button>
+  </section>
+
+  <!-- Passo 2: login Treatwell -->
+  <section id="stepLogin" hidden>
+    <h2 id="loginTitle">2 · Accedi al gestionale</h2>
+    <p class="small muted">Le stesse credenziali con cui la reception entra nel gestionale. Restano solo in questo computer, cifrate: servono al plugin per rientrare da solo se la sessione si chiude.</p>
+    <input id="email" type="email" placeholder="Email del gestionale" autocomplete="username">
+    <input id="password" type="password" placeholder="Password del gestionale" autocomplete="current-password">
+    <button id="loginBtn" class="primary wide">Accedi</button>
+  </section>
+
+  <div id="msg" class="small"></div>
+
+  <section id="details" hidden>
+    <div class="row small muted" id="salon"></div>
+    <div class="row small muted" id="who"></div>
+    <div class="actions">
+      <button id="openTw">Apri il gestionale</button>
+      <button id="retry">Riprova</button>
+      <button id="changeLogin">Cambia login</button>
+    </div>
+    <h2>Ultime attività</h2>
+    <table><tbody id="log"></tbody></table>
+    <p id="empty" class="small muted">Ancora niente.</p>
+  </section>
+
+  <p class="small muted foot"><a href="#" id="options">Impostazioni avanzate</a> · <span id="version"></span></p>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

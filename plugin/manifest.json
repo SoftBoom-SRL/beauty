@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "YouRang Collegamento Agenda",
+  "version": "3.1.0",
+  "description": "Tiene allineata in tempo reale l'agenda del gestionale della reception con YouRang.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsIlJPOhVsTQ3qwgVLs8MZLrYWkfU24gC8Adx6KpDxyq4i/L1EJ4A/a7rAVT3Xyk+eEZd3C1yDwgJX8tbBwDDN9SufP8gFsyjr7qMkSiJkXSSfwfKNerqbrNrsdPS5wxYIqbPZsfsSz7Po7r+UjhX3RdDlsG1XLi/KsKsbv2HC3bUlpFEuxs3UIGgcVJsa49OZUXmR/fMxzBnBO4Er2eRJ7GTqYnqQx7+L1KQjaLwtnKg70rsR1O0mlFH2dtphZSQ+Xir8JmSdBAAnISZkdlCf9N3Qb3N2AxPn8YR9adzWAFUeqs1+7YWc5qAzuwkw0IM6uz/oLwodbL//Gz4Y57vsQIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "scripting",
+    "power"
+  ],
+  "host_permissions": [
+    "https://pro.treatwell.it/*",
+    "https://beautyapi.yourang.ai/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://beauty.yourang.ai/*",
+      "http://localhost/*"
+    ]
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pro.treatwell.it/*"
+      ],
+      "js": [
+        "vendor/paho-mqtt.js",
+        "lib/rules.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "YouRang Collegamento Agenda",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "options_page": "options.html"
+}

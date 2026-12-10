@@ -18,6 +18,9 @@ frontend/                npm workspaces
   apps/client-app/       web app delle clienti, white-label su /<slug-del-salone>
   packages/shared/       @youty/shared: client API, sessioni, date/soldi, telefoni, UI di base
 docs/                    indice in docs/README.md: rapporti delle cacce, prototipo, manuale
+plugin/                  plugin per Chrome «YouRang Collegamento Agenda» (collegamento agenda
+                         esterna, app treatwell): esegue e basta. Zip per la dashboard:
+                         python3 tools/plugin_zip.py (a ogni cambio, con la versione nel manifest)
 tools/smoke/             test di fumo nel browser: confronta due versioni schermata per schermata
 tools/test_a_ora.py      la suite del backend con l'orologio spostato (sera, mezzanotte, capodanno…)
 ```

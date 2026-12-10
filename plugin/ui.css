@@ -1,0 +1,44 @@
+:root {
+  --fg: #1f2328;
+  --muted: #656d76;
+  --line: #d0d7de;
+  --green: #1a7f37;
+  --red: #cf222e;
+  --yellow: #bf8700;
+  --brand: #4f46e5;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+}
+body { margin: 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; margin-bottom: 14px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
+.light { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.light-title { font-weight: 700; font-size: 15px; }
+.big-dot { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; flex: none; background: var(--line); }
+.big-dot.green { background: var(--green); }
+.big-dot.red { background: var(--red); }
+.big-dot.yellow { background: var(--yellow); }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.bad, tr.bad td { color: var(--red); }
+.row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.foot { margin-top: 16px; }
+button {
+  font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: #f6f8fa; cursor: pointer;
+}
+button.primary { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+button.wide { width: 100%; margin-top: 8px; padding: 9px; }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], input[type=email], input[type=password], input[type=url], input:not([type]) {
+  font: inherit; width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 6px;
+  border: 1px solid var(--line); border-radius: 8px;
+}
+input.code { font-size: 22px; letter-spacing: .3em; text-align: center; }
+label { display: block; font-weight: 600; margin: 12px 0 2px; }
+label.inline { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.hint { font-size: 12px; color: var(--muted); margin-top: 3px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+td { padding: 3px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+#msg { margin-top: 8px; min-height: 1em; }
