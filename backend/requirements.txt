@@ -17,4 +17,8 @@ httpx==0.28.1
 phonenumbers==9.0.41
 cryptography==50.0.1
 gunicorn==26.2.0
+# WebSocket del plugin Treatwell: processo ASGI a parte (config/asgi.py, SERVER=asgi)
+channels==4.3.2
+uvicorn==0.56.0
+websockets==17.4
 whitenoise==6.12.0

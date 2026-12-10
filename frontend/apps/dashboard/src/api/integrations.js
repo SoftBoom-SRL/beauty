@@ -31,3 +31,20 @@ export const automationKeyApi = {
   rotate: () => api.post('/api/integrations/automation/key'),
   revoke: () => api.del('/api/integrations/automation/key'),
 };
+
+/* Collegamento Treatwell Pro (/api/treatwell): il plugin Chrome del computer
+ * della reception tiene allineata l'agenda con Treatwell. `status` risponde
+ * { paired, online, treatwell_logged_in, writes_enabled, ops, … }; `pairing`
+ * { code, expires_at }, il codice di 6 cifre da dare al plugin. */
+export const treatwellApi = {
+  status: () => api.get('/api/treatwell/status'),
+  pairing: () => api.post('/api/treatwell/pairing'),
+  disconnect: () => api.del('/api/treatwell/connection'),
+  setWrites: (enabled) => api.put('/api/treatwell/settings', { writes_enabled: enabled }),
+  /* what: 'import' (operatrici, servizi, rubrica) | 'catalog' | 'resync' */
+  request: (what) => api.post('/api/treatwell/request', { what }),
+  mapping: () => api.get('/api/treatwell/mapping'),
+  saveMapping: (body) => api.put('/api/treatwell/mapping', body),
+  ops: () => api.get('/api/treatwell/ops'),
+  retryOp: (id) => api.post(`/api/treatwell/ops/${id}/retry`),
+};

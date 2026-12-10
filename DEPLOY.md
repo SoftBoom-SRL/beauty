@@ -466,6 +466,53 @@ Manca una delle due e il sintomo è lo stesso, la coda che si allunga. Nota che
 `YOURANG_CLIENT_*`: sono il canale di uscita dei messaggi, non l'integrazione
 OAuth.
 
+### Treatwell Pro (plugin Chrome «YouRang per Treatwell», `apps/treatwell`)
+
+Treatwell non ha API pubbliche: le sue chiamate le fa il plugin Chrome nel
+computer della reception, con la sessione di Treatwell. Il plugin resta collegato
+al portale con un **WebSocket**, che gunicorn non serve: serve un quarto servizio,
+`beauty-ws`, con la **stessa immagine** del backend e un processo ASGI (uvicorn),
+sullo stesso dominio delle API al percorso `/ws/`.
+Gli avvisi fra i due passano da PostgreSQL (`LISTEN/NOTIFY` sul canale
+`treatwell_bridge`): niente Redis.
+
+1. **Niente DNS nuovo**: il servizio risponde sullo stesso dominio delle API, sul
+   percorso `/ws/`. Traefik manda a lui solo quel percorso (la sua regola
+   `Host(beautyapi…) && PathPrefix(/ws)` è più specifica di quella di `beauty-api`).
+2. **Coolify → `beauty-api` → Clone** (stesso progetto e ambiente), poi sul clone:
+
+   | Campo | Valore |
+   |---|---|
+   | Nome | `beauty-ws` |
+   | Domains | `https://beautyapi.yourang.ai/ws` |
+   | Advanced → Strip Prefixes | **spento** (il percorso `/ws/treatwell` deve arrivare intero) |
+   | Advanced → Gzip | spento |
+   | Port | `8000` |
+
+   **Variabili**: quelle clonate da `beauty-api` **più `SERVER=asgi`**. Con
+   `SERVER=asgi` l'entrypoint salta migrazioni e collectstatic (le fa `beauty-api`)
+   e avvia uvicorn invece di gunicorn. **Scheduled Tasks**: togli quelle clonate
+   (`flush_outbox` e le altre devono girare una volta sola, su `beauty-api`).
+3. **Su `beauty-api`** aggiungi `TREATWELL_WS_URL=wss://beautyapi.yourang.ai/ws/treatwell`:
+   è l'indirizzo che il plugin riceve quando si collega.
+4. Il manual webhook del deploy automatico (vedi sotto) va messo anche su `beauty-ws`,
+   così si aggiorna insieme agli altri a ogni push su `main`.
+
+Verifica: una connessione WebSocket a `wss://beautyapi.yourang.ai/ws/treatwell` con una
+chiave sbagliata riceve `bad_key` e si chiude con il codice 4003; in dashboard
+Impostazioni → Collegamento Treatwell → «Collega questo computer» dal Chrome con il
+plugin installato, poi il semaforo del plugin diventa verde.
+
+Le scritture su Treatwell (prenotazioni dell'assistente vocale, dell'app e della
+dashboard) partono spente per ogni salone: le accende il titolare dal pannello,
+dopo aver controllato l'abbinamento di operatrici e servizi.
+
+**Se Treatwell cambia qualcosa** non si tocca il plugin nei saloni: le chiamate e
+la loro sequenza stanno in `apps/treatwell/driver.py`, login, canale in tempo
+reale e chiamate consentite in `apps/treatwell/plugin_config.py` (il plugin la
+riceve a ogni collegamento). Si corregge, si fa il deploy di `beauty-api` e
+`beauty-ws`, e i plugin si adeguano al collegamento successivo.
+
 ## 9. Aggiornare un'installazione già in produzione
 
 `entrypoint.sh` esegue `migrate` a ogni avvio: le migrazioni partono da sole
@@ -729,6 +776,8 @@ automazioni lo chiede): il loro token non ha gli scope WhatsApp.
 - **Aggiornamenti in tempo reale** fra postazioni: ogni dashboard aperta tiene UNA
   connessione Server-Sent Events su `GET /api/core/activity/stream` (HTTP normale,
   passa da Traefik senza configurazione; niente websocket, Redis o worker ASGI).
+  L'unico WebSocket è quello del plugin Treatwell, su un servizio a parte
+  (`beauty-ws`, vedi §8): gunicorn e le dashboard non cambiano.
   Per questo il Dockerfile del backend usa `gunicorn --worker-class gthread
   --threads 24`: una connessione aperta occupa un thread, non un processo. Le
   postazioni servite però non sono 3 × 24: il tetto vero è

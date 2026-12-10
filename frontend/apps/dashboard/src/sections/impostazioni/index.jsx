@@ -20,9 +20,11 @@ import BonusDrawer from './BonusDrawer.jsx';
 import ExclusiveDrawer from './ExclusiveDrawer.jsx';
 import VoiceDrawer from './VoiceDrawer.jsx';
 import AutomationKeyDrawer from './AutomationKeyDrawer.jsx';
+import TreatwellDrawer from './TreatwellDrawer.jsx';
+import { linkState } from './treatwell.js';
 import { CopyField } from './lib.jsx';
 import { outboxApi } from '../../api/core.js';
-import { automationKeyApi, voiceApi, yourangApi } from '../../api/integrations.js';
+import { automationKeyApi, treatwellApi, voiceApi, yourangApi } from '../../api/integrations.js';
 import { YOURANG_MSG, openYourangPopup, usePopupMessage } from '../../oauth/popup.js';
 
 /* Host dell'app cliente: la dashboard non può dedurlo (è un altro dominio),
@@ -77,6 +79,8 @@ export default function ImpostazioniSection() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [autoKey, setAutoKey] = useState(null);   // chiave n8n/Make/Zapier: { active, created_at }
   const [autoKeyOpen, setAutoKeyOpen] = useState(false);
+  const [treatwell, setTreatwell] = useState(null); // collegamento Treatwell: { paired, online, … }
+  const [treatwellOpen, setTreatwellOpen] = useState(false);
   const [outbox, setOutbox] = useState(null);     // stato consegna messaggi (OTP, conferme, promemoria)
 
   // deep link from agenda cash-up → activity log filtered to today
@@ -100,11 +104,13 @@ export default function ImpostazioniSection() {
   const loadYourang = () => yourangApi.status().then(setYourang).catch(() => setYourang(null));
   const loadVoice = () => voiceApi.status().then(setVoice).catch(() => setVoice(null));
   const loadAutoKey = () => automationKeyApi.status().then(setAutoKey).catch(() => setAutoKey(null));
+  const loadTreatwell = () => treatwellApi.status().then(setTreatwell).catch(() => setTreatwell(null));
   useEffect(() => {
     if (!canYourang) return;
     loadYourang();
     loadVoice();
     loadAutoKey();
+    loadTreatwell();
   }, [canYourang]);
   useEffect(() => {
     if (!isOwner) return;
@@ -302,6 +308,10 @@ export default function ImpostazioniSection() {
             sub={t('Chiave per n8n, Make o Zapier: leggono gli appuntamenti e mandano messaggi per trattamento', 'Key for n8n, Make or Zapier: they read appointments and send messages by treatment')}
             value={autoKey?.active ? t('Attiva', 'Active') : t('Non attiva', 'Off')}
             onClick={() => setAutoKeyOpen(true)} />
+          <Row icon="calendar" label={t('Collegamento Treatwell', 'Treatwell link')} tag="Treatwell"
+            sub={t('Agenda allineata con Treatwell Pro tramite il plugin Chrome della reception', 'Calendar kept in sync with Treatwell Pro through the front-desk Chrome plugin')}
+            value={{ unpaired: t('Non collegato', 'Not connected'), offline: t('Plugin spento', 'Plugin off'), no_login: t('Serve login', 'Login needed'), ok: t('Collegato', 'Connected') }[linkState(treatwell)] || ''}
+            onClick={() => setTreatwellOpen(true)} />
         </Group>
       )}
 
@@ -374,6 +384,7 @@ export default function ImpostazioniSection() {
       {exclusiveOpen && <ExclusiveDrawer onClose={() => setExclusiveOpen(false)} />}
       {voiceOpen && <VoiceDrawer onClose={() => setVoiceOpen(false)} onChange={loadVoice} onReconnect={connectYourang} />}
       {autoKeyOpen && <AutomationKeyDrawer onClose={() => setAutoKeyOpen(false)} onChange={loadAutoKey} />}
+      {treatwellOpen && <TreatwellDrawer onClose={() => setTreatwellOpen(false)} onChange={setTreatwell} />}
     </div>
   );
 }
