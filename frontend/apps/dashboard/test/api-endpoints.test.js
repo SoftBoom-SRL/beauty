@@ -17,7 +17,7 @@ import { communicationsApi, couponsApi, giftCardsApi, loyaltyApi } from '../src/
 import { automationsApi } from '../src/api/automations.js';
 import { insightsApi } from '../src/api/insights.js';
 import { invitationsApi, membersApi, rolesApi, staffAccountApi } from '../src/api/team.js';
-import { voiceApi, yourangApi } from '../src/api/integrations.js';
+import { treatwellApi, voiceApi, yourangApi } from '../src/api/integrations.js';
 
 /* Registratore al posto di `api` (test/shared-shim.mjs passa ogni chiamata a
  * globalThis.__api): la chiamata diventa { method, path, params?, body?, form? }
@@ -233,6 +233,15 @@ const CASES = [
   [() => voiceApi.install(), ['POST', '/api/integrations/voice/assistant']],
   [() => voiceApi.uninstall(), ['DELETE', '/api/integrations/voice/assistant']],
   [() => voiceApi.setTools(['list_services']), ['PUT', '/api/integrations/voice/assistant/tools', { body: { tools: ['list_services'] } }]],
+  [() => treatwellApi.status(), ['GET', '/api/treatwell/status']],
+  [() => treatwellApi.pairing(), ['POST', '/api/treatwell/pairing']],
+  [() => treatwellApi.disconnect(), ['DELETE', '/api/treatwell/connection']],
+  [() => treatwellApi.setWrites(true), ['PUT', '/api/treatwell/settings', { body: { writes_enabled: true } }]],
+  [() => treatwellApi.request('import'), ['POST', '/api/treatwell/request', { body: { what: 'import' } }]],
+  [() => treatwellApi.mapping(), ['GET', '/api/treatwell/mapping']],
+  [() => treatwellApi.saveMapping(B), ['PUT', '/api/treatwell/mapping', { body: B }]],
+  [() => treatwellApi.ops(), ['GET', '/api/treatwell/ops']],
+  [() => treatwellApi.retryOp(9), ['POST', '/api/treatwell/ops/9/retry']],
 ];
 
 const expected = ([method, path, rest = {}]) => ({ method, path, ...rest });
