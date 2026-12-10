@@ -2,7 +2,7 @@
 // filterable, paginated client list (left) and full client profile (right).
 // Ported from desktop-clienti.jsx (DkClienti) onto the real API.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, EmptyState, Icon, fmtEur, toastApiError } from '@youty/shared';
+import { Avatar, EmptyState, Icon, fmtEur, toastApiError, todayStr } from '@youty/shared';
 import { GroupedFilterMenu } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import ClientProfile from './ClientProfile.jsx';
@@ -10,6 +10,7 @@ import { CatChip, RelBadge } from './components.jsx';
 import { initialsOf, relRange, daysToBirthday, reactivationRequests, phoneLine, amountDue } from './helpers.js';
 import { genderGlyph, genderLabel } from '../../ui/GenderPicker.jsx';
 import { clientsApi } from '../../api/clients.js';
+import { clientsToCsv, fetchAllClients } from './exportCsv.js';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useOnModalClosed } from '../../hooks/useOnModalClosed.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
@@ -24,6 +25,7 @@ export default function ClientiSection() {
   const [items, setItems] = useState(null);       // null = loading skeleton
   const [count, setCount] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [catCounts, setCatCounts] = useState(null); // { __active: n, [catId]: n }
   const [refreshKey, setRefreshKey] = useState(0);
   const bump = useCallback(() => setRefreshKey((k) => k + 1), []);
@@ -87,6 +89,27 @@ export default function ClientiSection() {
         toastApiError(err, fireToast, t);
       });
   }, [listParams, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Scarica i contatti dell'elenco com'è filtrato (di default tutte le attive),
+   * leggendo le pagine una dopo l'altra: il file è completo anche con migliaia
+   * di schede, non solo le prime 50 a video. */
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const all = await fetchAllClients((page) => clientsApi.list({ ...listParams, ...page }));
+      const blob = new Blob([clientsToCsv(all)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `contatti-${todayStr()}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      fireToast({ msg: t(`${all.length} contatti esportati`, `${all.length} contacts exported`), icon: 'check' });
+    } catch (err) {
+      toastApiError(err, fireToast, t);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const loadMore = async () => {
     const seq = req.begin();
@@ -183,6 +206,7 @@ export default function ClientiSection() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 {(seg !== 'all' || relFilt !== 'all') && <button onClick={() => { setSeg('all'); setRelFilt('all'); }} style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'transparent', border: 'none' }}>{t('Azzera', 'Clear')}</button>}
                 <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} onClick={() => openModal('bulkimport')}><Icon name="arrowDn" size={15} />{t('Importa', 'Import')}</button>
+                <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} disabled={exporting || !count} onClick={exportCsv}><Icon name="arrowUp" size={15} />{exporting ? t('Esporto…', 'Exporting…') : t('Esporta', 'Export')}</button>
                 <button className="dk-btn dk-btn--clay" style={{ height: 34, fontSize: 12.5, padding: '0 13px' }} onClick={() => openModal('newclient')}><Icon name="plus" size={15} color="#fff" />{t('Nuovo', 'New')}</button>
               </div>
             </div>
