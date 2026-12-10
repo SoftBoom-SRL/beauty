@@ -25,7 +25,7 @@ from apps.agenda.schemas import AppointmentOut
 from apps.clients.models import Client
 from apps.core.services import log_activity
 
-from . import reports, serializers, stripe_service, stripe_webhooks
+from . import notes, reports, serializers, stripe_service, stripe_webhooks
 from .checkout import checkout_appointment, other_visits_to_cash
 from .dues import client_amount_due, open_dues
 from .models import Sale
@@ -39,6 +39,9 @@ from .schemas import (
     PosIn,
     SaleDetailOut,
     SaleListOut,
+    SalesNoteIn,
+    SalesNoteOut,
+    SalesNotesOut,
     SettleIn,
     SetupIntentOut,
     StripeConnectCallbackIn,
@@ -108,6 +111,39 @@ def pos_sale(request, data: PosIn):
 
 
 # ---- Conti da saldare --------------------------------------------------------
+
+
+# ---- Note di vendita ---------------------------------------------------------
+
+
+@router.get("/notes", auth=staff_auth, response=SalesNotesOut)
+def list_sales_notes(request, month: str = ""):
+    """Le note di vendita di un mese (`month` = AAAA-MM, default il mese in
+    corso nel fuso del salone) con il totale e i totali per operatrice."""
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    return notes.list_notes(ctx.salon, month or timezone.localdate().strftime("%Y-%m"))
+
+
+@router.post("/notes", auth=staff_auth, response=SalesNoteOut)
+def create_sales_note(request, data: SalesNoteIn):
+    """Annota una vendita (operatrice, importo, giorno). Non è una vendita di
+    cassa: non entra in cassa né nei report."""
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    return notes.create_note(
+        ctx.salon, amount=data.amount, sold_on=data.sold_on or timezone.localdate(),
+        operator_id=data.operator_id, label=data.label, actor=ctx.user,
+    )
+
+
+@router.delete("/notes/{int:note_id}", auth=staff_auth, response=OkOut)
+def delete_sales_note(request, note_id: int):
+    """Elimina una nota di vendita."""
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    notes.delete_note(ctx.salon, note_id, actor=ctx.user)
+    return {"ok": True}
 
 
 @router.post("/{int:sale_id}/settle", auth=staff_auth, response=SaleDetailOut)

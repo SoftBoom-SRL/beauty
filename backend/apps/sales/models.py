@@ -216,3 +216,36 @@ class DepositRefund(models.Model):
 
     def __str__(self):
         return f"Rimborso caparra · € {self.amount}"
+
+
+class SalesNote(models.Model):
+    """Nota di vendita: quanto una operatrice ha venduto, annotato a mano.
+
+    Il centro non usa ancora prodotti e cassa per le vendite al banco: le
+    operatrici scrivono «Michela: 20 €», «Michela: 100 €» e la sezione somma. È
+    un promemoria a sé, NON una vendita: non tocca cassa, report, magazzino né
+    punti fedeltà (per questo non è una `Sale`).
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="sales_notes")
+    # Chi ha venduto. SET_NULL: un'operatrice eliminata non deve far sparire
+    # l'importo dal totale; il nome resta in `operator_name`.
+    operator = models.ForeignKey(
+        "staff.Operator", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    operator_name = models.CharField(max_length=160, blank=True, default="")
+    label = models.CharField(max_length=200, blank=True, default="")
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    # Il giorno della vendita nel fuso del salone (non l'istante di inserimento).
+    sold_on = models.DateField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-sold_on", "-id"]
+        indexes = [models.Index(fields=["salon", "sold_on"])]
+
+    def __str__(self):
+        return f"{self.operator_name or '—'} · € {self.amount}"

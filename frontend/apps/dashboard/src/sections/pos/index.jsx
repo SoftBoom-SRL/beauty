@@ -1,9 +1,10 @@
 // Punto Vendita (POS) — Prodotti (counter-sale cart) + Storico (sales history).
-// Sub-tab ids match the shell's SECTION_SUBTABS for `pos`: 'products' | 'register' | 'history'.
+// Sub-tab ids match the shell's SECTION_SUBTABS for `pos`: 'products' | 'register' | 'history' | 'notes'.
 import { Icon } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import CartTab from './CartTab.jsx';
 import HistoryTab from './HistoryTab.jsx';
+import NotesTab from './NotesTab.jsx';
 import RegisterTab from './RegisterTab.jsx';
 
 export default function PosSection() {
@@ -17,6 +18,7 @@ export default function PosSection() {
           ['products', t('Prodotti', 'Products'), 'box'],
           ['register', t('Cassa', 'Register'), 'wallet'],
           ['history', t('Storico', 'History'), 'clock'],
+          ['notes', t('Note vendite', 'Sales notes'), 'edit'],
         ].map(([k, l, ic]) => {
           const on = tab === k;
           return (
@@ -28,6 +30,7 @@ export default function PosSection() {
         })}
       </div>
       {tab === 'history' ? <HistoryTab />
+        : tab === 'notes' ? <NotesTab />
         : tab === 'register' ? <RegisterTab />
         : <CartTab onGoHistory={() => setSubTab('history')} />}
     </div>

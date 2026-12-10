@@ -19,6 +19,10 @@ export const salesApi = {
   void: (id) => api.post(`/api/sales/${id}/void`),
   // la cassa di un giorno (YYYY-MM-DD): pagamenti arrivati, totali per metodo e scontrino
   register: (date) => api.get('/api/sales/register', { params: { date } }),
+  // note di vendita annotate a mano: un mese (AAAA-MM) con totale e totali per operatrice
+  notes: (month) => api.get('/api/sales/notes', { params: { month } }),
+  addNote: (body) => api.post('/api/sales/notes', body),
+  removeNote: (id) => api.del(`/api/sales/notes/${id}`),
 };
 
 /* Stripe Connect: `start` e `callback` li chiama la finestra di servizio
