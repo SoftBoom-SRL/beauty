@@ -3,7 +3,7 @@
 export default function NoReceiptBadge({ t }) {
   return (
     <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--ink-2)', background: 'var(--surface-2)', border: '1px dashed var(--muted-2)', padding: '1px 8px', borderRadius: 99, whiteSpace: 'nowrap' }}>
-      {t('Senza scontrino', 'No receipt')}
+      {t('Omaggio', 'Gift')}
     </span>
   );
 }
