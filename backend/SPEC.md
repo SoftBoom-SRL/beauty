@@ -502,8 +502,10 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   saldato, 422 se si paga più di quanto resta); log `sale.settled`.
 - `voiding.void_sale(salon, sale_id)`: annulla un conto chiuso per sbaglio. Lock
   del salone, poi della vendita; 422 con il motivo di `void_blocker(sale)` se il
-  conto ha caparra, buono, gift card/pacchetti/Exclusive Card o pagamento con
-  gift card (o è caparra / addebito no-show). Rimette a magazzino gli scarichi
+  conto ha caparra, buono, gift card/pacchetti/Exclusive Card già usati o
+  modificati, o pagamento con gift card (o è caparra / addebito no-show). Le carte
+  emesse intatte si annullano con `cancel_gift_card`, l'iscrizione Exclusive
+  torna com'era (solo se è l'ultima operazione). Rimette a magazzino gli scarichi
   della vendita (movimento «adjustment»), `marketing.loyalty.reverse_loyalty`,
   le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress` e
   visibili in agenda (log `appointment.reopened`); log `sale.voided` con righe e

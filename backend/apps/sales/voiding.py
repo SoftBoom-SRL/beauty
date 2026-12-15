@@ -7,10 +7,13 @@ Annullarlo cancella la vendita, rimette a magazzino i prodotti, toglie i punti
 fedeltà accreditati e riapre le visite che chiudeva, così il conto si rifà da
 capo. Nel registro attività resta tutto quello che c'era (righe e pagamenti).
 
-Si annullano solo le vendite fatte di servizi e prodotti pagati in contanti,
-carta, bonifico o altro: gift card, pacchetti, Exclusive Card, buoni sconto,
-caparre e pagamenti con carta regalo lasciano tracce in altre app (saldi,
-sedute, buoni consumati) che una cancellazione non riporterebbe indietro.
+Si annullano le vendite pagate in contanti, carta, bonifico o altro. Gift
+card, pacchetti ed Exclusive Card emessi dal conto si annullano solo se non
+sono ancora stati usati (carta intatta, sedute tutte da fare, iscrizione
+ancora quella della vendita): la carta viene annullata e l'iscrizione torna
+com'era. Buoni sconto, caparre e pagamenti con carta regalo lasciano tracce in
+altre app (saldi, sedute, buoni consumati) che una cancellazione non
+riporterebbe indietro (Beauty Boutique, 12/2026).
 """
 
 from decimal import Decimal
@@ -24,9 +27,91 @@ from apps.core.services import log_activity
 from .models import Payment, Sale, SaleLine
 
 _VOIDABLE_LINES = {SaleLine.LineType.SERVICE, SaleLine.LineType.PRODUCT}
+_ISSUING_LINES = {
+    SaleLine.LineType.GIFT_CARD, SaleLine.LineType.PACKAGE, SaleLine.LineType.MEMBERSHIP,
+}
 _VOIDABLE_PAYMENTS = {
     Payment.Method.CASH, Payment.Method.CARD, Payment.Method.OTHER, Payment.Method.TRANSFER,
 }
+
+
+def _card_untouched(card, expected_value: Decimal | None = None) -> bool:
+    """La carta è come l'ha emessa la vendita: nessun uso, ricarica o rettifica."""
+    from apps.marketing.models import GiftCard  # lazy
+
+    if card.status != GiftCard.Status.ACTIVE or card.balance != card.initial_value:
+        return False
+    if card.sessions_left != card.sessions_total:
+        return False
+    if expected_value is not None and card.initial_value != expected_value:
+        return False
+    return not card.redeemed_in_payments.exists() and not card.adjustments.exists()
+
+
+def _membership_undo(sale: Sale):
+    """Cosa fare dell'iscrizione Exclusive Card emessa da `sale`: `(piano, "")`
+    oppure `(None, motivo)`. Il piano è `("delete", m)` o `("restore", m, scadenza)`.
+
+    L'iscrizione cambia a ogni rinnovo e non porta il riferimento alla vendita:
+    si annulla solo se l'ultima operazione registrata è questa (stessa scadenza),
+    se no si toglierebbe un anno a una scadenza che nel frattempo è cambiata.
+    """
+    from apps.core.models import ActivityLog  # lazy
+    from apps.marketing.exclusive import add_year  # lazy
+    from apps.marketing.models import ExclusiveMembership  # lazy
+
+    blocked = "L'Exclusive Card di questo conto è stata modificata dopo: non si può annullare da qui"
+    member = (
+        ExclusiveMembership.objects.select_for_update()
+        .filter(salon=sale.salon, client_id=sale.client_id)
+        .first()
+    )
+    if member is None or sale.client_id is None:
+        return None, blocked
+    # Un rinnovo successivo ha già spostato la scadenza: si annulla prima quello.
+    later = Sale.objects.filter(
+        salon=sale.salon, client_id=sale.client_id, id__gt=sale.id,
+        lines__line_type=SaleLine.LineType.MEMBERSHIP,
+    )
+    if later.exists():
+        return None, blocked
+    logs = ActivityLog.objects.filter(
+        salon=sale.salon, type__in=["exclusive.subscribed", "exclusive.renewed"]
+    ).order_by("-id")
+    last = next((entry for entry in logs[:200] if entry.payload.get("client_id") == sale.client_id), None)
+    if last is None or abs((last.created_at - sale.created_at).total_seconds()) > 120:
+        return None, blocked
+    if last.payload.get("expires_on") != member.expires_on.isoformat():
+        return None, blocked
+    if not last.payload.get("renewal"):
+        # Prima iscrizione: si toglie. Un ritorno dopo la scadenza ha perso la data vecchia.
+        return (("delete", member), "") if member.renewals == 0 else (None, blocked)
+    try:
+        previous = member.expires_on.replace(year=member.expires_on.year - 1)
+    except ValueError:  # scadenza al 29 febbraio: l'anno prima non si ricostruisce
+        return None, blocked
+    if add_year(previous) != member.expires_on or member.renewals < 1:
+        return None, blocked
+    return ("restore", member, previous), ""
+
+
+def _issued_blocker(sale: Sale) -> str:
+    """Perché le carte o l'iscrizione emesse dal conto non si possono annullare."""
+    for line in sale.lines.all():
+        if line.line_type == SaleLine.LineType.GIFT_CARD:
+            card = line.gift_card
+            # Una ricarica della carta VIP (o con bonus) non è una carta nata da qui.
+            if card is None or card.sold_in_lines.count() != 1 or not _card_untouched(card, line.amount):
+                return "Una gift card di questo conto è già stata usata o ricaricata: non si può annullare da qui"
+        elif line.line_type == SaleLine.LineType.PACKAGE:
+            cards = list(line.package_credits.all())
+            if not cards or not all(_card_untouched(card) for card in cards):
+                return "Una seduta del pacchetto di questo conto è già stata usata: non si può annullare da qui"
+        elif line.line_type == SaleLine.LineType.MEMBERSHIP:
+            plan, reason = _membership_undo(sale)
+            if plan is None:
+                return reason
+    return ""
 
 
 def void_blocker(sale: Sale) -> str:
@@ -39,11 +124,38 @@ def void_blocker(sale: Sale) -> str:
         return "Il conto ha detratto una caparra: non si può annullare da qui"
     if sale.coupon_discount > 0 or sale.coupons.exists():
         return "Il conto ha usato un buono sconto: non si può annullare da qui"
-    if any(line.line_type not in _VOIDABLE_LINES for line in sale.lines.all()):
-        return "Il conto contiene gift card, pacchetti o Exclusive Card: non si può annullare da qui"
+    if any(line.line_type not in _VOIDABLE_LINES | _ISSUING_LINES for line in sale.lines.all()):
+        return "Il conto contiene righe che non si possono annullare da qui"
     if any(p.method not in _VOIDABLE_PAYMENTS for p in sale.payments.all()):
         return "Il conto è stato pagato con una gift card: non si può annullare da qui"
-    return ""
+    return _issued_blocker(sale)
+
+
+def _undo_issued(sale: Sale, actor) -> None:
+    """Annulla le carte (e l'iscrizione) emesse dal conto: `void_blocker` ha già
+    verificato che siano intatte."""
+    from apps.marketing.gift_cards import cancel_gift_card  # lazy
+
+    reason = f"Annullamento vendita #{sale.id}"
+    for line in sale.lines.all():
+        if line.line_type == SaleLine.LineType.GIFT_CARD and line.gift_card is not None:
+            cancel_gift_card(sale.salon, line.gift_card, reason=reason, actor=actor)
+        elif line.line_type == SaleLine.LineType.PACKAGE:
+            for card in line.package_credits.all():
+                cancel_gift_card(sale.salon, card, reason=reason, actor=actor)
+        elif line.line_type == SaleLine.LineType.MEMBERSHIP:
+            plan, _ = _membership_undo(sale)
+            if plan[0] == "delete":
+                plan[1].delete()
+            else:
+                member = plan[1]
+                member.expires_on = plan[2]
+                member.renewals -= 1
+                member.save(update_fields=["expires_on", "renewals", "updated_at"])
+            log_activity(
+                sale.salon, "exclusive.voided", f"Exclusive Card annullata con la vendita #{sale.id}",
+                actor=actor, payload={"sale_id": sale.id, "client_id": sale.client_id},
+            )
 
 
 def _restock(sale: Sale, actor) -> None:
@@ -117,6 +229,7 @@ def void_sale(salon, sale_id: int, *, actor=None) -> dict:
         payments = list(sale.payments.all())
 
         _restock(sale, actor)
+        _undo_issued(sale, actor)
         reverse_loyalty(sale)
         for visit in visits:
             _reopen(visit, sale, actor)
