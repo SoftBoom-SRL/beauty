@@ -551,7 +551,7 @@ export default function WeekView({ weekStart, operators, colorOf, itemColor, now
           l'intestazione fissa, anche la copia trascinata (vedi DayGrid) */}
       <div data-g0={G0} data-work-start={work.start} data-work-end={work.end} style={{ display: 'flex', height: gridH, position: 'relative', zIndex: 0, width: 'max-content', minWidth: '100%' }}>
         {/* colonna delle ore: etichette in grassetto centrate sulla riga, ":30" in piccolo, tacca allineata */}
-        <HourGutter g0={G0} g1={G1} pxm={pxm} variant="week" />
+        <HourGutter g0={G0} g1={G1} pxm={pxm} variant="week" step={step} />
         {dayData.map((d, i) => {
           if (d.hidden) return null;
           const isToday = d.date === today;
