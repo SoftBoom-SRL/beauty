@@ -124,7 +124,7 @@ def performance_series(operator, months: int = 6) -> list[dict]:
             m, y = 12, y - 1
     month_starts.reverse()
 
-    totals: dict[str, tuple[Decimal, int]] = {}
+    totals: dict[str, tuple[Decimal, int, Decimal, Decimal]] = {}
     first_year, first_month = month_starts[0]
     rows = (
         SaleLine.objects.filter(
@@ -133,7 +133,15 @@ def performance_series(operator, months: int = 6) -> list[dict]:
         )
         .annotate(month=TruncMonth("sale__created_at"))
         .values("month")
-        .annotate(revenue=Sum("amount"), sales_count=Count("sale", distinct=True))
+        .annotate(
+            revenue=Sum("amount"),
+            # Servizi e prodotti separati: il salone vuole vedere quanto
+            # incassa l'operatrice con i trattamenti e quanto con la vendita
+            # al banco, non un totale unico (richiesta 15/12).
+            services_revenue=Sum("amount", filter=Q(line_type=SaleLine.LineType.SERVICE)),
+            products_revenue=Sum("amount", filter=Q(line_type=SaleLine.LineType.PRODUCT)),
+            sales_count=Count("sale", distinct=True),
+        )
     )
     for row in rows:
         if row["month"] is None:
@@ -141,13 +149,18 @@ def performance_series(operator, months: int = 6) -> list[dict]:
         totals[row["month"].strftime("%Y-%m")] = (
             row["revenue"] or Decimal("0"),
             row["sales_count"] or 0,
+            row["services_revenue"] or Decimal("0"),
+            row["products_revenue"] or Decimal("0"),
         )
 
     series = []
     for y, m in month_starts:
         key = f"{y:04d}-{m:02d}"
-        revenue, sales_count = totals.get(key, (Decimal("0"), 0))
-        series.append({"month": key, "revenue": revenue, "sales_count": sales_count})
+        revenue, sales_count, services, products = totals.get(key, (Decimal("0"), 0, Decimal("0"), Decimal("0")))
+        series.append({
+            "month": key, "revenue": revenue, "sales_count": sales_count,
+            "services_revenue": services, "products_revenue": products,
+        })
     return series
 
 

@@ -357,6 +357,8 @@ def get_performance(request, operator_id: int, months: int = 6):
         # Il fatturato mese per mese dell'operatrice è un dato di cassa (C6).
         for row in series:
             row["revenue"] = None
+            row["services_revenue"] = None
+            row["products_revenue"] = None
             row["cash_hidden"] = True
     return series
 

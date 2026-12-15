@@ -187,6 +187,10 @@ class AbsenceOut(AbsenceIn):
 class PerformanceOut(Schema):
     month: str  # "YYYY-MM"
     revenue: Optional[Decimal] = None  # null senza il permesso vendite (C6)
+    # Il totale diviso: righe servizio e righe prodotto (il resto — gift card,
+    # pacchetti, tessere — sta solo nel totale). Null senza il permesso vendite.
+    services_revenue: Optional[Decimal] = None
+    products_revenue: Optional[Decimal] = None
     sales_count: int
     cash_hidden: bool = False
 

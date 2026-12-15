@@ -51,6 +51,21 @@ class PerformanceSeriesTests(TestCase):
         self.assertEqual(len(series), 24)
         self.assertEqual(series[-1]["month"], timezone.localdate().strftime("%Y-%m"))
 
+    def test_revenue_is_split_between_services_and_products(self):
+        """Il salone voleva servizi e prodotti separati, non un totale unico."""
+        from ..stats import performance_series
+
+        sale = Sale.objects.create(salon=self.salon, kind="pos", total=Decimal("100"))
+        for line_type, amount in (("service", "60"), ("product", "25"), ("gift_card", "15")):
+            SaleLine.objects.create(
+                sale=sale, operator=self.operator, line_type=line_type, qty=1,
+                unit_price=Decimal(amount), amount=Decimal(amount),
+            )
+        row = performance_series(self.operator, months=1)[-1]
+        self.assertEqual(row["revenue"], Decimal("100"))
+        self.assertEqual(row["services_revenue"], Decimal("60"))
+        self.assertEqual(row["products_revenue"], Decimal("25"))
+
 
 class CashDataVisibilityTests(_StaffSetup):
     """C6: il ruolo «Operatrice» è dato proprio perché non veda gli incassi."""

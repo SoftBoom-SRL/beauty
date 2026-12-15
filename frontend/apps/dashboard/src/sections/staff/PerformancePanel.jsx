@@ -7,10 +7,14 @@ import { HIDDEN, eur, monthShort, perfStats } from './lib.js';
 export default function PerformancePanel({ perf, clients, color, hourlyCost, rev, t, lang }) {
   const { hidden, max, last, delta, avg } = perfStats(perf);
   const chartH = 150;
+  const cur = perf[perf.length - 1] || {};
   const salesThisMonth = perf[perf.length - 1] ? perf[perf.length - 1].sales_count : 0;
 
   const metrics = [
     { label: t('Incasso mese', 'Month revenue'), value: rev(hidden ? null : last) },
+    // L'incasso diviso: trattamenti e vendita di prodotti (gift card e pacchetti restano solo nel totale).
+    { label: t('Di cui servizi', 'Of which services'), value: rev(hidden ? null : Number(cur.services_revenue) || 0) },
+    { label: t('Di cui prodotti', 'Of which products'), value: rev(hidden ? null : Number(cur.products_revenue) || 0) },
     { label: t('Vendite (mese)', 'Sales (month)'), value: salesThisMonth },
     { label: t('Clienti serviti', 'Clients served'), value: clients ? clients.length : '—' },
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
@@ -22,7 +26,7 @@ export default function PerformancePanel({ perf, clients, color, hourlyCost, rev
         <div className="t-meta" style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
           <Icon name="insights" size={14} color="var(--muted)" />{t('Performance del mese', 'This month’s performance')}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
           {metrics.map((m, i) => (
             <div key={i} className="dk-card" style={{ padding: 14, boxShadow: 'none', border: '1px solid var(--hair)' }}>
               <div className="t-meta" style={{ fontSize: 9.5, marginBottom: 5 }}>{m.label}</div>
