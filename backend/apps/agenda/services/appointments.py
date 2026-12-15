@@ -393,6 +393,7 @@ def move_appointment(
             ],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
+            cabin_ids=[item.service.cabin_id for item in items],
         )
         if not allow_past:
             # Dall'app cliente la posa di un'altra cliente resta intoccabile:

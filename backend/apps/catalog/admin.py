@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import Package, PackageItem, Service, ServiceCategory
+from .models import Cabin, Package, PackageItem, Service, ServiceCategory
 
 
 @admin.register(ServiceCategory)
@@ -31,3 +31,10 @@ class PackageAdmin(ModelAdmin):
     list_filter = ("salon", "active")
     search_fields = ("name",)
     inlines = [PackageItemInline]
+
+
+@admin.register(Cabin)
+class CabinAdmin(ModelAdmin):
+    list_display = ("name", "salon", "quantity", "active", "order")
+    list_filter = ("salon", "active")
+    search_fields = ("name",)

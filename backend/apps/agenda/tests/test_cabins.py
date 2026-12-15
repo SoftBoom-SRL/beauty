@@ -1,0 +1,88 @@
+"""Cabine: due visite non finiscono nella stessa cabina alla stessa ora.
+
+Scenario che si rompeva: l'assistente prenotava un semipermanente piedi alle 9
+con la cabina piedi già occupata da un'altra operatrice, perché la
+disponibilità guardava solo se l'operatrice era libera.
+"""
+
+
+from ninja.errors import HttpError
+
+from apps.catalog.models import Cabin
+from apps.clients.models import Client
+
+from ..services.appointments import create_appointment, move_appointment
+from ..services.availability import get_free_slots
+from .base import AgendaTestBase, _aware, hm
+
+
+class CabinTests(AgendaTestBase):
+    def setUp(self):
+        self.op2.services.add(self.svc60, self.svc30)
+        self.wide = {self.op1.id: [(8 * 60, 20 * 60)], self.op2.id: [(8 * 60, 20 * 60)]}
+        self.cabin = Cabin.objects.create(salon=self.salon, name="Cabina piedi", quantity=1)
+        self.svc60.cabin = self.cabin
+        self.svc60.save()
+        self.other = Client.objects.create(
+            salon=self.salon, first_name="Elena", last_name="Boschini", phone="+390000000002"
+        )
+
+    def _book(self, op, hour, client=None, **kwargs):
+        with self._windows(self.wide):
+            return create_appointment(
+                self.salon, client or self.client_obj,
+                [{"service_id": self.svc60.id, "operator_id": op.id}],
+                _aware(self.day, hour), via="dashboard", **kwargs,
+            )
+
+    def _starts(self, operator_id=None):
+        with self._windows(self.wide):
+            slots = get_free_slots(
+                self.salon, self.day, [{"service_id": self.svc60.id, "operator_id": operator_id}]
+            )
+        return [hm(s["start"]) for s in slots]
+
+    def test_search_skips_hours_when_the_cabin_is_taken(self):
+        self._book(self.op1, 9)
+        starts = self._starts(self.op2.id)  # Marta è libera, ma la cabina no
+        self.assertNotIn("09:00", starts)
+        self.assertNotIn("09:45", starts)
+        self.assertIn("10:00", starts)
+
+    def test_booking_in_a_taken_cabin_is_refused(self):
+        self._book(self.op1, 9)
+        with self.assertRaises(HttpError) as raised:
+            self._book(self.op2, 9, client=self.other)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_staff_can_force_into_a_taken_cabin(self):
+        self._book(self.op1, 9)
+        self._book(self.op2, 9, client=self.other, force=True)
+
+    def test_two_places_hold_two_visits(self):
+        self.cabin.quantity = 2
+        self.cabin.save()
+        self._book(self.op1, 9)
+        self._book(self.op2, 9, client=self.other)
+        self.assertNotIn("09:00", self._starts(self.op1.id))
+
+    def test_service_without_cabin_is_not_constrained(self):
+        self._book(self.op1, 9)
+        with self._windows(self.wide):
+            slots = get_free_slots(
+                self.salon, self.day, [{"service_id": self.svc30.id, "operator_id": self.op2.id}]
+            )
+        self.assertIn("09:00", [hm(s["start"]) for s in slots])
+
+    def test_moving_into_a_taken_cabin_is_refused(self):
+        self._book(self.op1, 9)
+        mine = self._book(self.op2, 14, client=self.other)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            move_appointment(mine, _aware(self.day, 9, 30))
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_moving_inside_the_same_cabin_ignores_itself(self):
+        mine = self._book(self.op1, 9)
+        with self._windows(self.wide):
+            moved = move_appointment(mine, _aware(self.day, 9, 15))
+        self.assertEqual(hm(moved.start.isoformat()), "09:15")

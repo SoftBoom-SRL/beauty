@@ -40,6 +40,26 @@ class ReorderIn(Schema):
     ids: list[int]
 
 
+# ---- Cabine -------------------------------------------------------------------
+
+
+class CabinOut(Schema):
+    """Una cabina (o risorsa) del salone, con quante postazioni ha."""
+
+    id: int
+    name: str
+    quantity: int
+    active: bool
+    order: int
+
+
+class CabinIn(Schema):
+    name: str = Field(max_length=120)
+    quantity: int = Field(1, ge=1, le=50)
+    active: bool = True
+    order: int = Field(0, ge=0, le=MAX_POSITIVE_INT)
+
+
 # ---- Servizi ------------------------------------------------------------------
 
 
@@ -64,6 +84,14 @@ class ServiceOut(Schema):
         ),
     )
     order: int
+    cabin_id: Optional[int] = Field(
+        None,
+        description=(
+            "Cabina che il servizio occupa per tutta la sua durata (posa compresa); "
+            "null = nessuna. Disponibilità e prenotazioni non mettono due visite nella "
+            "stessa cabina oltre le sue postazioni."
+        ),
+    )
     # "" = il colore della categoria; "#RRGGBB" = un colore suo, personalizzato.
     color: str = Field(
         "", description="Colore del servizio (#RRGGBB); vuoto = quello della categoria"
@@ -96,6 +124,8 @@ class ServiceIn(Schema):
     supplier_cost: Decimal = Field(Decimal("0"), ge=0, le=MAX_MONEY)
     active: bool = True
     order: int = Field(0, ge=0, le=MAX_POSITIVE_INT)
+    # Assente = invariata; null = toglie la cabina (vedi `ServiceOut.cabin_id`).
+    cabin_id: Optional[int] = None
     # Assente = «non toccare il colore» (come per le categorie): riattivare un
     # servizio dalla lista manda il servizio senza colore, e non deve togliere
     # quello scelto a mano. "" = torna al colore della categoria.
