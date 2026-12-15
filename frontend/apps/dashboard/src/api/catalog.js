@@ -28,3 +28,11 @@ export const serviceCategoriesApi = {
   remove: (id) => api.del(`/api/catalog/categories/${id}`),
   reorder: (ids) => api.post('/api/catalog/categories/reorder', { ids }),
 };
+
+// Cabine del salone (cabina piedi, laser…): ogni servizio può occuparne una.
+export const cabinsApi = {
+  list: () => api.get('/api/catalog/cabins'),
+  create: (body) => api.post('/api/catalog/cabins', body),
+  update: (id, body) => api.put(`/api/catalog/cabins/${id}`, body),
+  remove: (id) => api.del(`/api/catalog/cabins/${id}`),
+};

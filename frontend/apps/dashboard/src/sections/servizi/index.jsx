@@ -9,7 +9,8 @@ import PacchettiSub from './PacchettiSub.jsx';
 import SvcEditModal from './SvcEditModal.jsx';
 import PkgEditModal from './PkgEditModal.jsx';
 import SubTabs from '../../ui/SubTabs.jsx';
-import { packagesApi, serviceCategoriesApi, servicesApi } from '../../api/catalog.js';
+import CabinsModal from './CabinsModal.jsx';
+import { cabinsApi, packagesApi, serviceCategoriesApi, servicesApi } from '../../api/catalog.js';
 import { staffApi } from '../../api/staff.js';
 
 /** Riattiva un servizio. PUT = sostituzione completa (ServiceIn ha i
@@ -46,6 +47,8 @@ export default function ServiziSection() {
   const [packages, setPackages] = useState([]);
   const [loadingSvc, setLoadingSvc] = useState(true);
   const [loadingPkg, setLoadingPkg] = useState(true);
+  const [cabins, setCabins] = useState([]);
+  const [cabinsOpen, setCabinsOpen] = useState(false);
 
   const toastErr = useCallback((err) => toastApiError(err, fireToast, t), [fireToast, t]);
 
@@ -58,13 +61,18 @@ export default function ServiziSection() {
     setPackages(data);
   }, []);
 
+  const fetchCabins = useCallback(async () => {
+    setCabins(await cabinsApi.list());
+  }, []);
+
   useEffect(() => {
+    fetchCabins().catch(() => {}); // senza cabine il resto funziona uguale
     fetchServices().catch(toastErr).finally(() => setLoadingSvc(false));
     fetchPackages().catch(toastErr).finally(() => setLoadingPkg(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // modifiche da altre postazioni → lista sempre reale
-  useLive(/^(service|package|category|operator)\./, () => { fetchServices().catch(() => {}); fetchPackages().catch(() => {}); });
+  useLive(/^(service|package|category|operator|cabin)\./, () => { fetchCabins().catch(() => {}); fetchServices().catch(() => {}); fetchPackages().catch(() => {}); });
 
   /* ---- modal state ---- */
   const [editSvc, setEditSvc] = useState(null); // service object | {} for new
@@ -230,6 +238,7 @@ export default function ServiziSection() {
         <ServiziSub
           services={services} loading={loadingSvc}
           categories={serviceCategories} operators={operators}
+          cabins={cabins} onCabins={() => setCabinsOpen(true)}
           canEdit={canPricing}
           onCats={openCats}
           onEdit={setEditSvc}
@@ -263,6 +272,14 @@ export default function ServiziSection() {
           onCats={openCats}
           onCatColor={setCategoryColor}
           t={t} lang={lang}
+        />
+      )}
+      {cabinsOpen && (
+        <CabinsModal
+          cabins={cabins} canEdit={canPricing} t={t}
+          onChanged={async () => { await fetchCabins(); await fetchServices().catch(() => {}); }}
+          onError={toastErr}
+          onClose={() => setCabinsOpen(false)}
         />
       )}
       {editPkg && (
