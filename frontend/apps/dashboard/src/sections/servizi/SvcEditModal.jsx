@@ -14,7 +14,7 @@ import { pillVars } from '../../ui/colorTools.js';
 
 const catName = (cat, lang) => (cat ? nameIn(cat, lang) : '');
 
-export default function SvcEditModal({ service, categories, operators, canTeam, canPricing = true, onSave, onArchive = null, onRestore = null, onClose, onCats, onCatColor, t, lang }) {
+export default function SvcEditModal({ service, categories, operators, cabins = [], onCabins = null, canTeam, canPricing = true, onSave, onArchive = null, onRestore = null, onClose, onCats, onCatColor, t, lang }) {
   const isNew = !service?.id;
   // archiviato: fuori dalla lista e in pausa; riattivandolo e salvando esce dall'archivio
   const archived = !isNew && !!service.archived_at;
@@ -35,6 +35,8 @@ export default function SvcEditModal({ service, categories, operators, canTeam, 
     color: service?.color || '',
     // aggiuntivo: si fa durante un altro servizio (nail art durante la manicure)
     is_addon: !!service?.is_addon,
+    // cabina occupata per tutta la durata (posa compresa); null = nessuna
+    cabin_id: service?.cabin_id ?? null,
   }));
   // operators currently enabled for this service (existing services only until saved)
   const [opIds, setOpIds] = useState(() =>
@@ -84,6 +86,7 @@ export default function SvcEditModal({ service, categories, operators, canTeam, 
           order: draft.order,
           color: draft.color,
           is_addon: draft.is_addon,
+          cabin_id: draft.cabin_id,
         },
         opIds,
       );
@@ -284,6 +287,33 @@ export default function SvcEditModal({ service, categories, operators, canTeam, 
           <NumInput integer min={0} value={draft.order} onChange={(order) => set({ order })} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, width: '100%' }} />
         </div>
       </FRow>
+
+      {/* Cabina: due visite non finiscono nella stessa cabina oltre le sue
+          postazioni (prima l'assistente prenotava in una cabina già piena). */}
+      {!draft.is_addon && (cabins.length > 0 || onCabins) && (
+        <div style={{ padding: '12px 0', borderTop: '1px solid var(--hair)' }}>
+          <div className="t-meta" style={{ marginBottom: 8 }}>
+            {t('Cabina', 'Cabin')} <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0, color: 'var(--muted-2)' }}>· {t('occupata per tutta la durata, posa compresa', 'used for the whole duration, soak included')}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button type="button" aria-pressed={draft.cabin_id == null} onClick={() => set({ cabin_id: null })}
+              className={'dk-pill' + (draft.cabin_id == null ? ' dk-pill--on' : '')} style={{ padding: '5px 12px', fontSize: 12.5 }}>
+              {t('Nessuna', 'None')}
+            </button>
+            {cabins.filter((c) => c.active || c.id === draft.cabin_id).map((c) => (
+              <button key={c.id} type="button" aria-pressed={draft.cabin_id === c.id} onClick={() => set({ cabin_id: c.id })}
+                className={'dk-pill' + (draft.cabin_id === c.id ? ' dk-pill--on' : '')} style={{ padding: '5px 12px', fontSize: 12.5 }}>
+                {c.name}{c.quantity > 1 ? ` ×${c.quantity}` : ''}
+              </button>
+            ))}
+            {onCabins && (
+              <button type="button" onClick={onCabins} title={t('Gestisci cabine', 'Manage cabins')} style={{ width: 32, height: 32, borderRadius: 99, border: '1px dashed var(--hair)', background: 'var(--surface)', cursor: 'pointer', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                <Icon name="plus" size={15} color="var(--clay-ink)" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* operators */}
       <div style={{ padding: '12px 0', borderTop: '1px solid var(--hair)' }}>
