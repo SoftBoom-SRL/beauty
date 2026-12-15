@@ -146,11 +146,39 @@ class VoidSaleTests(TestCase):
         self.assertEqual(self._void(sale, auth=bearer(boss, other)).status_code, 404)
         self.assertTrue(Sale.objects.filter(pk=sale.id).exists())
 
-    def test_conto_con_gift_card_non_si_annulla_e_il_dettaglio_dice_perche(self):
-        sale = self._checkout(
+    def _attiva_exclusive(self):
+        from apps.core.models import SalonSettings
+
+        SalonSettings.objects.update_or_create(
+            salon=self.salon,
+            defaults={"exclusive_card": {"enabled": True, "price": "30", "renewal_price": "25"}},
+        )
+
+    def _gift_card_sale(self):
+        return self._checkout(
             payments=[{"method": "cash", "amount": "100.00"}],
             extra_lines=[{"line_type": "gift_card", "value": "50.00"}],
         )
+
+    def test_conto_con_gift_card_intatta_si_annulla_e_la_carta_viene_annullata(self):
+        from apps.marketing.models import GiftCard
+
+        sale = self._gift_card_sale()
+        card = GiftCard.objects.get(salon=self.salon)
+        detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
+        self.assertEqual(detail["void_blocker"], "")
+        res = self._void(sale)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(Sale.objects.filter(pk=sale.id).exists())
+        card.refresh_from_db()
+        self.assertEqual(card.status, GiftCard.Status.CANCELLED)
+        self.assertEqual(card.balance, Decimal("0.00"))
+
+    def test_conto_con_gift_card_gia_usata_non_si_annulla_e_il_dettaglio_dice_perche(self):
+        from apps.marketing.models import GiftCard
+
+        sale = self._gift_card_sale()
+        GiftCard.objects.filter(salon=self.salon).update(balance=Decimal("20.00"))
         detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
         self.assertIn("gift card", detail["void_blocker"])
         res = self._void(sale)
@@ -159,6 +187,36 @@ class VoidSaleTests(TestCase):
         self.assertTrue(Sale.objects.filter(pk=sale.id).exists())
         self.visit.refresh_from_db()
         self.assertEqual(self.visit.status, Appointment.Status.CLOSED)
+
+    def test_exclusive_card_appena_emessa_si_annulla_e_l_iscrizione_sparisce(self):
+        from apps.marketing import exclusive
+        from apps.marketing.models import ExclusiveMembership
+
+        self._attiva_exclusive()
+        member = exclusive.subscribe(self.salon, self.sofia, method="cash", actor=self.owner)
+        sale = Sale.objects.filter(salon=self.salon, lines__line_type="membership").get()
+        self.assertEqual(member.renewals, 0)
+        res = self._void(sale)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(ExclusiveMembership.objects.filter(salon=self.salon).exists())
+
+    def test_rinnovo_exclusive_card_riporta_la_scadenza_di_prima(self):
+        from apps.marketing import exclusive
+        from apps.marketing.models import ExclusiveMembership
+
+        self._attiva_exclusive()
+        first = exclusive.subscribe(self.salon, self.sofia, method="cash", actor=self.owner)
+        expires = first.expires_on
+        exclusive.subscribe(self.salon, self.sofia, method="cash", actor=self.owner)
+        renewal = Sale.objects.filter(salon=self.salon, lines__line_type="membership").order_by("-id").first()
+        # annullare il primo con un rinnovo già fatto non è possibile
+        oldest = Sale.objects.filter(salon=self.salon, lines__line_type="membership").order_by("id").first()
+        if oldest.id != renewal.id:
+            self.assertEqual(self._void(oldest).status_code, 422)
+        self.assertEqual(self._void(renewal).status_code, 200)
+        member = ExclusiveMembership.objects.get(salon=self.salon)
+        self.assertEqual(member.expires_on, expires)
+        self.assertEqual(member.renewals, 0)
 
     def test_dettaglio_annullabile_senza_motivo(self):
         sale = self._checkout()

@@ -164,7 +164,9 @@ def void(request, sale_id: int):
     La vendita sparisce da storico, cassa del giorno e report; i prodotti
     tornano a magazzino, i punti fedeltà accreditati si tolgono e le visite
     che chiudeva tornano «in corso», da incassare di nuovo. Solo per conti di
-    servizi e prodotti pagati in contanti, carta, bonifico o altro: negli altri
+    servizi e prodotti pagati in contanti, carta, bonifico o altro; gift card,
+    pacchetti ed Exclusive Card emessi dal conto si annullano se non sono ancora
+    stati usati (la carta viene annullata, l'iscrizione torna com'era). Negli altri
     casi 422 con il motivo (lo stesso di `void_blocker` nel dettaglio).
     """
     ctx = request.auth
