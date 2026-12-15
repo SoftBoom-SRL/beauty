@@ -27,6 +27,8 @@ def _item_out(item) -> dict:
         "soak_min": item.soak_min,
         "price": item.price,
         "order": item.order,
+        # la cabina che il servizio occupa (vuota se il servizio non ne ha una)
+        "cabin_name": item.service.cabin.name if item.service.cabin_id else "",
     }
 
 

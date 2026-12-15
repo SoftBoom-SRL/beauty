@@ -11,7 +11,7 @@ from ninja.errors import HttpError
 from apps.catalog.models import Cabin
 from apps.clients.models import Client
 
-from ..services.appointments import create_appointment, move_appointment
+from ..services.appointments import create_appointment, move_appointment, split_appointment
 from ..services.availability import get_free_slots
 from .base import AgendaTestBase, _aware, hm
 
@@ -86,3 +86,25 @@ class CabinTests(AgendaTestBase):
         with self._windows(self.wide):
             moved = move_appointment(mine, _aware(self.day, 9, 15))
         self.assertEqual(hm(moved.start.isoformat()), "09:15")
+
+    def test_splitting_a_service_into_a_taken_cabin_is_refused(self):
+        self._book(self.op1, 9)
+        with self._windows(self.wide):
+            visit = create_appointment(
+                self.salon, self.other,
+                [
+                    {"service_id": self.svc30.id, "operator_id": self.op2.id},
+                    {"service_id": self.svc60.id, "operator_id": self.op2.id},
+                ],
+                _aware(self.day, 14), via="dashboard",
+            )
+        item = visit.items.get(service=self.svc60)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            split_appointment(visit, item.id, _aware(self.day, 9, 30))
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_items_tell_the_cabin_name(self):
+        from ..presenters import _item_out
+
+        visit = self._book(self.op1, 9)
+        self.assertEqual(_item_out(visit.items.get())["cabin_name"], "Cabina piedi")

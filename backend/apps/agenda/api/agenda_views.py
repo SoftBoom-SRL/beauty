@@ -68,7 +68,7 @@ def agenda_day(request, date: str, location_id: int = None):
     operators = _operators_qs(ctx.salon, location_id or None)
 
     appointments = _visible_appointments(ctx.salon, location_id, start__date=day).prefetch_related(
-        "items__service", "items__operator"
+        "items__service__cabin", "items__operator"
     )
     pauses = (
         Pause.objects.filter(salon=ctx.salon, start__date=day)

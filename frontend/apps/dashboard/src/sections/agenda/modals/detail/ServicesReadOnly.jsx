@@ -16,7 +16,7 @@ export default function ServicesReadOnly({ appt, operators, t, lang }) {
         return (
           <div key={it.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: addon ? '2px 0 6px 16px' : '6px 0' }}>
             <span style={{ fontWeight: 600, fontSize: addon ? 13 : 14, color: addon ? 'var(--ink-2)' : undefined, flex: 1, minWidth: 0 }}>{addon ? '+ ' : ''}{it.service_name}{gift && <span title={creditTitle(gift, t, lang)} style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99, verticalAlign: 'middle' }}><Icon name={creditIcon(gift)} size={10} color="var(--clay-ink)" />{creditLabel(gift, t, { withFrom: false })}</span>}</span>
-            <span className="t-sm" style={{ color: 'var(--muted)' }}>{[operators.find((x) => x.id === it.operator_id)?.first_name || it.operator_name, addon ? '' : fmtDur(it.duration_min, lang), fmtEur(Number(it.price), lang)].filter(Boolean).join(' · ')}</span>
+            <span className="t-sm" style={{ color: 'var(--muted)' }}>{[operators.find((x) => x.id === it.operator_id)?.first_name || it.operator_name, addon ? '' : fmtDur(it.duration_min, lang), it.cabin_name ? t('Cabina', 'Room') + ' ' + it.cabin_name : '', fmtEur(Number(it.price), lang)].filter(Boolean).join(' · ')}</span>
           </div>
         );
       })}

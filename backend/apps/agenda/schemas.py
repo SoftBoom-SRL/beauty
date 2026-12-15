@@ -232,6 +232,7 @@ class ItemOut(Schema):
     soak_min: int = 0
     price: Decimal
     order: int
+    cabin_name: str = ""
 
 
 class GiftOut(Schema):
