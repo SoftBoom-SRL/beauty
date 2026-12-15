@@ -459,7 +459,7 @@ export default function DayGrid({
           operatrici quando lo si portava in cima. */}
       <div data-g0={G0} data-work-start={work.start} data-work-end={work.end} style={{ display: 'flex', position: 'relative', zIndex: 0, height: gridH, marginTop: 8 }}>
         {/* hour gutter (sticky left) */}
-        <HourGutter g0={G0} g1={G1} pxm={pxm} variant="day" />
+        <HourGutter g0={G0} g1={G1} pxm={pxm} variant="day" step={step} />
         {/* columns */}
         <div className="dk-tl-cols" style={{ flex: 1, display: 'flex', position: 'relative', gap: 6, paddingRight: 4 }}>
           <GridLines marks={marks} g0={G0} pxm={pxm} />
