@@ -642,6 +642,9 @@ def split_appointment(
             [(row.duration_min, row.soak_min, row.operator) for row in leaving],
             exclude_appointment_id=created.id,
             ignore_client_id=ignore_client,
+            # staccato in un altro orario, la cabina del servizio deve essere
+            # libera come per uno spostamento: senza, lo stacco la doppiava
+            cabin_ids=[row.service.cabin_id for row in leaving],
         )
 
     client_name = appointment.client.full_name
