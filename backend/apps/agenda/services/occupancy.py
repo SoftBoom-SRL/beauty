@@ -86,6 +86,77 @@ def _busy_map(
     return busy
 
 
+class CabinLoad:
+    """Quante visite occupano ogni cabina e quando: {cabina: intervalli} + capienza.
+
+    Una cabina da `quantity` postazioni è libera in [start, end) finché, in ogni
+    istante, le visite sovrapposte sono meno della capienza. Senza cabine nel
+    salone (il caso di sempre) è vuota e dice sempre «libera».
+    """
+
+    def __init__(self, quantity: dict[int, int], spans: dict[int, list[tuple[int, int]]]):
+        self.quantity = quantity
+        self.spans = spans
+
+    def free(self, cabin_id: int | None, start: int, end: int) -> bool:
+        capacity = self.quantity.get(cabin_id)
+        if capacity is None:  # nessuna cabina, o cabina spenta: nessun vincolo
+            return True
+        overlapping = [(s, e) for s, e in self.spans.get(cabin_id, ()) if s < end and e > start]
+        # il punto più carico dell'intervallo è sempre l'inizio di una delle visite
+        # sovrapposte (o `start`): basta contare lì
+        points = {start, *(s for s, _e in overlapping if s > start)}
+        return all(
+            sum(1 for s, e in overlapping if s <= point < e) < capacity for point in points
+        )
+
+
+def _cabin_load(
+    salon,
+    day: dt.date,
+    exclude_appointment_id: int | None = None,
+    ignore_client_id: int | None = None,
+) -> CabinLoad:
+    """Le cabine del salone e le visite che le occupano in quel giorno.
+
+    Una voce con cabina occupa la cabina per attivo + posa: la cliente resta lì
+    anche mentre l'operatrice è libera. Si legge anche il giorno prima, come per
+    le operatrici (`_busy_map`). `ignore_client_id`: i gesti dello staff
+    ammettono due trattamenti della stessa cliente nella stessa cabina.
+    """
+    from apps.catalog.models import Cabin  # lazy
+
+    quantity = dict(
+        Cabin.objects.filter(salon=salon, active=True).values_list("id", "quantity")
+    )
+    if not quantity:
+        return CabinLoad({}, {})
+    spans: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    previous = day - dt.timedelta(days=1)
+    appointments = (
+        Appointment.objects.filter(
+            salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
+        )
+        .exclude(status__in=Appointment.INACTIVE_STATUSES)
+        .prefetch_related("items__service")
+    )
+    if exclude_appointment_id:
+        appointments = appointments.exclude(id=exclude_appointment_id)
+    if ignore_client_id:
+        appointments = appointments.exclude(client_id=ignore_client_id)
+    for appointment in appointments:
+        start_day, offset = day_and_minute(appointment.start)
+        if start_day != day:
+            offset -= 1440
+        for item in appointment.items.all():
+            length = item.duration_min + item.soak_min
+            cabin_id = item.service.cabin_id
+            if cabin_id in quantity and length and offset + length > 0:
+                spans[cabin_id].append((offset, offset + length))
+            offset += length
+    return CabinLoad(quantity, spans)
+
+
 def _busy_maps(
     salon,
     day: dt.date,

@@ -26,6 +26,30 @@ class ServiceCategory(models.Model):
         return self.name_it
 
 
+class Cabin(models.Model):
+    """Una cabina (o risorsa) del salone: cabina piedi, laser, solarium…
+
+    Ha una `quantity` di postazioni uguali: con 2 cabine piedi due visite
+    possono stare lì insieme, la terza no. Scenario che si rompeva: due
+    operatrici diverse prenotate nella stessa cabina alla stessa ora, perché la
+    disponibilità guardava solo se l'operatrice era libera.
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="cabins")
+    name = models.CharField(max_length=120)
+    quantity = models.PositiveSmallIntegerField(default=1, db_default=1)
+    active = models.BooleanField(default=True, db_default=True)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["order", "id"]
+        verbose_name = "cabina"
+        verbose_name_plural = "cabine"
+
+    def __str__(self):
+        return self.name
+
+
 class Service(models.Model):
     salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="services")
     category = models.ForeignKey(
@@ -52,6 +76,11 @@ class Service(models.Model):
     # non il tempo: la sua voce ha durata 0 e si appoggia al servizio prima.
     # `duration_min` resta quella indicativa del listino.
     is_addon = models.BooleanField(default=False, db_default=False)
+    # Cabina che il servizio occupa (attivo + posa) per tutta la sua durata.
+    # Vuoto = nessuna cabina: il servizio dipende solo dall'operatrice.
+    cabin = models.ForeignKey(
+        Cabin, null=True, blank=True, on_delete=models.SET_NULL, related_name="services"
+    )
     # per stima margine (vedi agenda GET /appointments/{id}/margin)
     product_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     supplier_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0)

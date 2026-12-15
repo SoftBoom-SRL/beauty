@@ -21,6 +21,7 @@ from .addons import addon_operator, check_chain, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
+    _cabin_load,
     _chain_deadline,
     _opening_bands,
     _operators_qs,
@@ -129,13 +130,16 @@ def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_servic
     return None if unavailable else plan
 
 
-def _chain_at(plan, windows, busy, tick: int, bands):
+def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
     """Assegnazione della catena che parte al minuto `tick`, o None se non ci sta.
 
     Ritorna (assignment, segments): `segments` sono (operatrice, inizio, fine)
     con la POSA della voce compresa, per il calcolo dei buchi. Un aggiuntivo
     non ha segmento e non si cerca libero: va a chi fa il servizio a cui si
     appoggia, se lo sa fare, come alla conferma (`addons.addon_operator`).
+
+    `cabins` (`occupancy.CabinLoad`): un servizio con cabina vuole anche la
+    cabina libera per attivo + posa, oltre all'operatrice.
     """
     # Le voci sono sequenziali: dove cade ciascuna dipende solo da `tick`.
     positions = []
@@ -149,6 +153,9 @@ def _chain_at(plan, windows, busy, tick: int, bands):
         if plan[index].addon:
             return True  # non occupa tempo: non c'è niente da trovare libero
         start, end = positions[index]
+        cabin_id = plan[index].service.cabin_id
+        if cabins is not None and cabin_id and not cabins.free(cabin_id, start, end + plan[index].soak_min):
+            return False
         # disponibilità automatica: la posa altrui conta come occupata
         # (allow_soak=False), quindi uno slot non viene MAI offerto se
         # cadrebbe nella finestra di posa di un altro appuntamento.
@@ -197,7 +204,7 @@ def _search_context(
     salon, day: dt.date, items: list[dict], location, *, exclude_appointment_id, keep_service_ids,
     any_operator: bool = False,
 ):
-    """(piano, finestre di turno, impegni) per cercare in quel giorno; None se una voce non ha operatrici.
+    """(piano, finestre di turno, impegni, cabine) per cercare in quel giorno; None se una voce non ha operatrici.
 
     È lo stesso per la ricerca (`get_free_slots`) e per un orario solo
     (`slot_assignment`): la conferma applica proprio quello che la ricerca ha
@@ -215,7 +222,7 @@ def _search_context(
         return None
     windows = {op.id: shift_windows(op, day) for op in operators}
     busy = _busy_map(salon, day, exclude_appointment_id=exclude_appointment_id)
-    return plan, windows, busy
+    return plan, windows, busy, _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id)
 
 
 def get_free_slots(
@@ -267,7 +274,7 @@ def get_free_slots(
     )
     if context is None:
         return []
-    plan, windows, busy = context
+    plan, windows, busy, cabins = context
     min_useful = _min_useful_minutes(salon, step)
 
     # Le finestre di chi lavora davvero: quelle di chi può fare un aggiuntivo
@@ -285,7 +292,7 @@ def get_free_slots(
     bands = _opening_bands(salon, date)
     slots = []
     for tick in range(first_tick, grid_end, step):
-        chain = _chain_at(plan, windows, busy, tick, bands)
+        chain = _chain_at(plan, windows, busy, tick, bands, cabins)
         if chain is None:
             continue
         assignment, segments = chain
@@ -327,8 +334,8 @@ def slot_assignment(
     )
     if context is None:
         return None
-    plan, windows, busy = context
-    chain = _chain_at(plan, windows, busy, minute, _opening_bands(salon, day))
+    plan, windows, busy, cabins = context
+    chain = _chain_at(plan, windows, busy, minute, _opening_bands(salon, day), cabins)
     return chain[0] if chain else None
 
 

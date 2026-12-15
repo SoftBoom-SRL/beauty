@@ -20,8 +20,10 @@ from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color, validate_category_in
 
-from .models import Package, Service, ServiceCategory
+from .models import Cabin, Package, Service, ServiceCategory
 from .schemas import (
+    CabinIn,
+    CabinOut,
     PackageIn,
     PackageOut,
     PublicCategoryOut,
@@ -51,6 +53,66 @@ MAX_CATEGORY_ORDER = MAX_POSITIVE_INT
 # Endpoint pubblici senza auth: stesso tetto per IP della disponibilità in agenda.
 PUBLIC_CATALOG_MAX_PER_WINDOW = 120
 PUBLIC_CATALOG_WINDOW_SECONDS = 300
+
+
+# ---- Cabine --------------------------------------------------------------------
+
+
+@router.get("/cabins", auth=staff_auth, response=list[CabinOut])
+def list_cabins(request):
+    """Le cabine del salone (cabina piedi, laser, solarium…) con le loro postazioni."""
+    return Cabin.objects.filter(salon=request.auth.salon)
+
+
+@router.post("/cabins", auth=staff_auth, response=CabinOut)
+def create_cabin(request, data: CabinIn):
+    """Crea una cabina. `quantity` = quante visite possono usarla insieme."""
+    ctx = request.auth
+    require_scope(ctx, "pricing")
+    name = data.name.strip()
+    if not name:
+        raise HttpError(400, "Dai un nome alla cabina")
+    payload = {**data.dict(), "name": name}
+    cabin = Cabin.objects.create(salon=ctx.salon, **payload)
+    log_activity(
+        ctx.salon, "cabin.created", f"Cabina creata: {cabin.name}",
+        actor=ctx.user, payload={"cabin_id": cabin.id},
+    )
+    return cabin
+
+
+@router.put("/cabins/{int:cabin_id}", auth=staff_auth, response=CabinOut)
+def update_cabin(request, cabin_id: int, data: CabinIn):
+    """Cambia nome, postazioni o stato di una cabina."""
+    ctx = request.auth
+    require_scope(ctx, "pricing")
+    cabin = salon_get(Cabin, ctx, cabin_id)
+    name = data.name.strip()
+    if not name:
+        raise HttpError(400, "Dai un nome alla cabina")
+    for field, value in {**data.dict(), "name": name}.items():
+        setattr(cabin, field, value)
+    cabin.save()
+    log_activity(
+        ctx.salon, "cabin.updated", f"Cabina aggiornata: {cabin.name}",
+        actor=ctx.user, payload={"cabin_id": cabin.id},
+    )
+    return cabin
+
+
+@router.delete("/cabins/{int:cabin_id}", auth=staff_auth, response=OkOut)
+def delete_cabin(request, cabin_id: int):
+    """Elimina una cabina: i servizi che la usavano restano senza cabina."""
+    ctx = request.auth
+    require_scope(ctx, "pricing")
+    cabin = salon_get(Cabin, ctx, cabin_id)
+    name = cabin.name
+    cabin.delete()
+    log_activity(
+        ctx.salon, "cabin.deleted", f"Cabina eliminata: {name}",
+        actor=ctx.user, payload={"cabin_id": cabin_id},
+    )
+    return OkOut()
 
 
 # ---- Categorie servizi -------------------------------------------------------
@@ -159,6 +221,11 @@ def _service_color(color: str) -> str:
     return color
 
 
+def _service_cabin(ctx, cabin_id):
+    """La cabina del salone con quell'id (404 se è di un altro salone), None se vuoto."""
+    return salon_get(Cabin, ctx, cabin_id) if cabin_id is not None else None
+
+
 @router.get("/services", auth=staff_auth, response=list[ServiceOut])
 def list_services(request, category_id: Optional[int] = None, active: Optional[bool] = None):
     ctx = request.auth
@@ -178,6 +245,7 @@ def create_service(request, data: ServiceIn):
     category = salon_get(ServiceCategory, ctx, payload.pop("category_id"))
     payload["color"] = _service_color(payload["color"])
     payload["is_addon"] = bool(payload["is_addon"])  # assente = un servizio normale
+    payload["cabin"] = _service_cabin(ctx, payload.pop("cabin_id"))
     service = Service.objects.create(salon=ctx.salon, category=category, **payload)
     log_activity(
         ctx.salon,
@@ -197,6 +265,9 @@ def update_service(request, service_id: int, data: ServiceIn):
     old_price = service.price
     payload = data.dict()
     service.category = salon_get(ServiceCategory, ctx, payload.pop("category_id"))
+    cabin_id = payload.pop("cabin_id")
+    if "cabin_id" in data.model_fields_set:  # assente = resta la cabina di prima
+        payload["cabin"] = _service_cabin(ctx, cabin_id)
     if payload["color"] is None:
         del payload["color"]  # assente: resta quello di prima
     else:

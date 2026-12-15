@@ -17,6 +17,7 @@ from .occupancy import (
     _bookable_service,
     _busy_map,
     _busy_maps,
+    _cabin_load,
     _ensure_within_opening,
     _operators_qs,
     _shift_windows_memo,
@@ -40,6 +41,7 @@ class ChainStep(NamedTuple):
     duration_min: int
     soak_min: int
     addon: bool = False
+    cabin_id: int | None = None
 
 
 class ResolvedItem(NamedTuple):
@@ -132,11 +134,11 @@ def _chain_step(
             operator = operator or previous.operator
         elif operator is None or (operator.id not in eligible_ids and not any_operator):
             raise HttpError(400, "Operatrice non idonea per il servizio selezionato")
-        return ChainStep(operator, [], duration_min, soak_min, addon)
+        return ChainStep(operator, [], duration_min, soak_min, addon, service.cabin_id)
     eligible = [op for op in operators if op.id in eligible_ids]
     if not eligible:
         raise HttpError(400, NO_ELIGIBLE_OPERATOR_MESSAGE)
-    return ChainStep(None, eligible, duration_min, soak_min, addon)
+    return ChainStep(None, eligible, duration_min, soak_min, addon, service.cabin_id)
 
 
 def _assign_chain(
@@ -169,6 +171,13 @@ def _assign_chain(
     busy, same_client_busy = _busy_maps(
         salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
     )
+    cabins = (
+        _cabin_load(
+            salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
+        )
+        if not force
+        else None
+    )
     windows_of = _shift_windows_memo(day)
     chosen_operators = []
     timed_operators = []  # chi ha davvero del tempo nella catena: decide il turno
@@ -179,6 +188,9 @@ def _assign_chain(
             chosen_operators.append(step.requested or addon_operator(step.eligible, parent))
             continue
         end = cursor + step.duration_min
+        # la cabina resta occupata anche durante la posa; forzando (staff) si incastra
+        if cabins is not None and not cabins.free(step.cabin_id, cursor, end + step.soak_min):
+            raise HttpError(409, "Orario non più disponibile: la cabina è occupata")
         chosen = _pick_operator(
             step.requested, step.eligible, windows_of, busy, same_client_busy, cursor, end,
             force=force, allow_soak=allow_soak,
@@ -410,6 +422,7 @@ def _validate_segments(
     *,
     exclude_appointment_id: int | None = None,
     ignore_client_id: int | None = None,
+    cabin_ids: list | None = None,
 ) -> None:
     """Valida una sequenza già assegnata: segments = [(active_min, soak_min, operator)].
 
@@ -424,9 +437,19 @@ def _validate_segments(
     orari (vedi `_chain_deadline`): il vincolo viveva solo nella creazione, e
     spostando la stessa visita dall'app cliente la posa finiva a serranda
     abbassata.
+
+    `cabin_ids` (uno per segmento, None = nessuna cabina): la cabina del
+    servizio deve essere libera per attivo + posa, come per l'operatrice.
     """
     day, first_min = day_and_minute(start)
     cursor = first_min
+    cabins = (
+        _cabin_load(
+            salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
+        )
+        if cabin_ids
+        else None
+    )
     busy = _busy_map(
         salon,
         day,
@@ -434,8 +457,12 @@ def _validate_segments(
         ignore_client_id=ignore_client_id,
     )
     windows_of = _shift_windows_memo(day)
-    for active_min, soak_min, operator in segments:
+    for index, (active_min, soak_min, operator) in enumerate(segments):
         end = cursor + active_min
+        if cabins is not None and active_min and not cabins.free(
+            cabin_ids[index], cursor, end + (soak_min or 0)
+        ):
+            raise HttpError(409, "Orario non più disponibile: la cabina è occupata")
         # Un aggiuntivo (senza lavoro attivo) non occupa nessuno: niente da
         # verificare. Visto come un istante cadrebbe «fuori turno» quando la
         # posa del colore a cui si appoggia finisce dopo l'ultima finestra, e
