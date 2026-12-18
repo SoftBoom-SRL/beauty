@@ -193,7 +193,16 @@ def _restock(sale: Sale, actor, reason: str = "") -> None:
     from apps.inventory.models import StockMovement  # lazy
     from apps.inventory.services import apply_movement  # lazy
 
-    sold = sale.stock_movements.filter(kind=StockMovement.Kind.SALE).select_related("product")
+    # In ordine di prodotto, come la vendita (`deduct_stock_for_sale`) e
+    # l'accensione delle giacenze per sede: nell'ordine di serie dei movimenti
+    # (dal più recente) l'annullo o il rimborso di una tinta e una lacca
+    # bloccava prima la lacca, mentre una vendita al banco delle stesse due
+    # teneva la tinta e aspettava la lacca: deadlock su PostgreSQL, un 500.
+    sold = (
+        sale.stock_movements.filter(kind=StockMovement.Kind.SALE)
+        .select_related("product")
+        .order_by("product_id", "id")
+    )
     for movement in sold:
         if movement.qty >= 0:
             continue

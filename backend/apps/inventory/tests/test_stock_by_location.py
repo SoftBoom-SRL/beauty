@@ -246,6 +246,35 @@ class MovementsTests(_TwoLocations):
         self.assertEqual(self._level(self.tinta, self.centro), D("5"))
         self.assertSumsMatch()
 
+    def test_annullo_e_rimborso_bloccano_i_prodotti_in_ordine_di_id(self):
+        """Il ritorno a magazzino (annullo, rimborso di un altro giorno) prende i
+        prodotti in ordine di id, come la vendita e l'accensione (vedi locations.py).
+
+        Prendeva i movimenti dal più recente: la lacca prima della tinta, mentre
+        una vendita al banco delle stesse due teneva la tinta e aspettava la
+        lacca. Su PostgreSQL l'una aspettava l'altra (deadlock, un 500).
+        """
+        import datetime as dt
+
+        from apps.sales.voiding import _restock
+
+        lacca = self._product("Lacca")
+        self.assertEqual(self._load(lacca, 5, location=self.centro).status_code, 200)
+        self.assertLess(self.tinta.id, lacca.id)
+        sale = Sale.objects.create(salon=self.salon, kind=Sale.Kind.POS, total=D("20.00"))
+        for product in (self.tinta, lacca):
+            SaleLine.objects.create(sale=sale, line_type="product", product=product, qty=1,
+                                    unit_price=D("10.00"), amount=D("10.00"))
+        deduct_stock_for_sale(sale)
+        # il movimento della lacca è il più recente: nell'ordine di serie viene prima
+        first = StockMovement.objects.get(sale=sale, product=self.tinta).created_at
+        StockMovement.objects.filter(sale=sale, product=lacca).update(created_at=first + dt.timedelta(seconds=1))
+        with mock.patch("apps.inventory.services.apply_movement", wraps=apply_movement) as spy:
+            _restock(sale, None)
+        self.assertEqual([call.args[0].id for call in spy.call_args_list], [self.tinta.id, lacca.id])
+        self.assertEqual(self._total(self.tinta), D("5"))
+        self.assertEqual(self._total(lacca), D("5"))
+
     def test_ricezione_ordine_e_carico_csv_nella_sede(self):
         order = PurchaseOrder.objects.create(salon=self.salon, supplier=self.sup_a, status=PurchaseOrder.Status.SENT)
         line = PurchaseOrderLine.objects.create(order=order, product=self.tinta, qty_ordered=D("4"))
