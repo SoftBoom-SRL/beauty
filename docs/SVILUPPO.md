@@ -92,14 +92,16 @@ Le app, con i moduli di dominio principali:
   `connection.py` (collegamento, token, webhook), `login.py` («Accedi con
   Yourang»), `webhooks.py` (smistamento degli eventi in arrivo), `sync.py`
   (sincronizzazione di contatti, catalogo, eventi), `client.py` (client HTTP),
-  `voice.py` (l'agente vocale che prenota al telefono).
+  `voice.py` (l'agente vocale che prenota al telefono; con più sedi la sede
+  scelta dalla cliente).
 - **treatwell** — collegamento con Treatwell Pro tramite il plugin Chrome, che
   esegue soltanto: `driver.py` (tutto ciò che si sa delle API di Treatwell),
   `plugin_config.py` (configurazione mandata al plugin), `consumers.py` (il
   WebSocket, processo ASGI), `listener.py` (LISTEN/NOTIFY), `inbound.py` (da
   Treatwell all'agenda), `outbound.py` (dall'agenda a Treatwell: differenze →
   operazioni), `schedule.py` (turni su Treatwell, per i conflitti), `signals.py`
-  (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`,
+  (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`
+  (abbinamenti, e la sede del collegamento: `location_for`, `serves`),
   `pairing.py` (codice → chiave, venue fissata per salone).
 
 ### 1.2 `backend/common/`
