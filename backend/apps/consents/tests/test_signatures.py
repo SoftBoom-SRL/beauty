@@ -153,3 +153,57 @@ class SignatureFlagsTests(ConsentsTestCase):
         from ..signatures import decode_signature_png
 
         self.assertTrue(decode_signature_png(png_data_url()).startswith(b"\x89PNG"))
+
+
+class SignatureBoundToTheTextReadTests(ConsentsTestCase):
+    """Rilievo 30: la firma porta l'impronta del testo letto; se nel frattempo il
+    modulo (mai firmato, quindi corretto sul posto) è cambiato, 409."""
+
+    def test_a_text_corrected_while_she_reads_it_cannot_be_signed(self):
+        doc = self.make_doc()
+        read_hash = doc.content_hash
+        # Il titolare corregge il testo mentre la cliente lo legge sul tablet.
+        self.put(f"/api/consents/documents/{doc.id}", {"body_it": "Testo corretto"})
+        doc.refresh_from_db()
+        self.assertNotEqual(doc.content_hash, read_hash)
+        res = self.sign(doc, content_hash=read_hash)
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("cambiato", res.json()["detail"])
+        self.assertFalse(ConsentSignature.objects.exists())
+        # Riletto il testo nuovo, la firma passa e porta la sua impronta.
+        res = self.sign(doc, content_hash=doc.content_hash)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(ConsentSignature.objects.get().content_hash, doc.content_hash)
+
+    def test_the_same_from_the_app(self):
+        self.enable_app()
+        doc = self.make_doc(kind="privacy", service_ids=[])
+        read_hash = doc.content_hash
+        self.put(f"/api/consents/documents/{doc.id}", {"body_it": "Informativa aggiornata"})
+        body = {"document_id": doc.id, "signature_png": png_data_url(), "content_hash": read_hash}
+        res = self.post("/api/consents/client/signatures", body, auth=self.client_auth)
+        self.assertEqual(res.status_code, 409)
+        self.assertFalse(ConsentSignature.objects.exists())
+
+    def test_without_the_fingerprint_it_signs_as_before(self):
+        """Una dashboard aperta prima di questo controllo non manda l'impronta: firma come prima."""
+        doc = self.make_doc()
+        self.assertEqual(self.sign(doc).status_code, 200)
+
+    def test_the_document_row_is_locked_while_signing(self):
+        """Firma e correzione sul posto bloccano la stessa riga: non si incrociano."""
+        from django.db import connection
+
+        from common.testing import postgres_row_locks
+
+        doc = self.make_doc()
+        seen = []
+
+        def spy(execute, sql, params, many, context):
+            seen.append(sql)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(spy), postgres_row_locks():
+            res = self.sign(doc, content_hash=doc.content_hash)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(any("FOR UPDATE" in q and "consents_consentdocument" in q.split("FOR UPDATE")[0] for q in seen))

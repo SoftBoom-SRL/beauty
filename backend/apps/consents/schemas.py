@@ -164,7 +164,9 @@ class HealthIn(Schema):
 class ConsentSignIn(Schema):
     """Firma raccolta in salone. `signature_png`: data URL PNG del disegno
     (obbligatoria se il modulo la chiede, tranne con `channel: paper`).
-    `health`: la dichiarazione di salute confermata insieme alla firma."""
+    `health`: la dichiarazione di salute confermata insieme alla firma.
+    `content_hash`: l'impronta del testo mostrato alla cliente (409 se il
+    modulo è stato corretto nel frattempo; assente = non si confronta)."""
 
     document_id: int
     channel: SignatureChannel = "tablet"
@@ -174,11 +176,13 @@ class ConsentSignIn(Schema):
     accepted: bool = False
     appointment_id: Optional[int] = None
     health: Optional[HealthIn] = None
+    content_hash: Optional[str] = Field(None, max_length=64)
 
 
 class ConsentClientSignIn(Schema):
     """Firma dall'app: il disegno col dito (`signature_png`) o, per i moduli senza
-    firma, l'accettazione (`accepted: true`)."""
+    firma, l'accettazione (`accepted: true`). `content_hash`: l'impronta del
+    testo letto (409 se nel frattempo è cambiato)."""
 
     document_id: int
     lang: Literal["it", "en"] = "it"
@@ -186,6 +190,7 @@ class ConsentClientSignIn(Schema):
     signature_png: str = Field("", max_length=MAX_SIGNATURE_CHARS)
     accepted: bool = False
     health: Optional[HealthIn] = None
+    content_hash: Optional[str] = Field(None, max_length=64)
 
 
 class ConsentRevokeIn(Schema):

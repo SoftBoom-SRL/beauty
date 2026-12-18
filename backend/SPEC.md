@@ -1288,10 +1288,12 @@ quello. Il lato staff non dipende dagli interruttori.
 - GET `/clients/{id}/signatures/{sid}` (testo della versione firmata, immagine con
   URL firmato, health_snapshot, ip, user_agent); POST `/clients/{id}/signatures`
   {document_id, channel tablet|paper|staff, lang, signer_name, signature_png
-  (data URL PNG), accepted, appointment_id?, health?} (firma obbligatoria se il
-  modulo la chiede, tranne su carta; senza disegno serve `accepted`; 409 se la
-  versione non è più in uso); POST `/clients/{id}/signatures/{sid}/revoke`
-  {reason}.
+  (data URL PNG), accepted, appointment_id?, health?, content_hash?} (firma
+  obbligatoria se il modulo la chiede, tranne su carta; senza disegno serve
+  `accepted`; 409 se la versione non è più in uso o se `content_hash`, l'impronta
+  del testo mostrato, non è più quella del modulo, corretto sul posto nel
+  frattempo; la riga del modulo è bloccata durante la firma, come durante la
+  modifica); POST `/clients/{id}/signatures/{sid}/revoke` {reason}.
 - PUT `/clients/{id}/health` {campi…, expected_updated_at?} (412 se la copia è
   vecchia); GET `/clients/{id}/health/revisions`.
 - PUT `/clients/{id}/preferences` {marketing?, channels?: {canale: bool}}.
@@ -1315,8 +1317,8 @@ quello. Il lato staff non dipende dagli interruttori.
   `health` è null se il salone non raccoglie la dichiarazione dall'app.
 - GET `/client/documents/{id}` (in uso e attivo, o una versione che ha firmato),
   GET `/client/signatures/{id}`, POST `/client/signatures` {document_id, lang,
-  signer_name, signature_png | accepted, health?} (`health` con la dichiarazione
-  spenta → 400), PUT `/client/preferences` {marketing?, channels?}, PUT
+  signer_name, signature_png | accepted, health?, content_hash?} (`health` con
+  la dichiarazione spenta → 400; `content_hash` come per lo staff → 409), PUT `/client/preferences` {marketing?, channels?}, PUT
   `/client/health` (404 se la dichiarazione dall'app è spenta).
 
 ## 13d. apps/shop — negozio online (vetrina, ordini, pagamento con Stripe)

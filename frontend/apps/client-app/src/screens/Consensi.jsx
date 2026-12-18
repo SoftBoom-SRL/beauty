@@ -16,7 +16,7 @@ import {
   getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
 } from '../api/consents.js';
 import {
-  asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+  appSignBody, asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign,
 } from '../lib/consents.js';
 
 const fieldCss = {
@@ -190,11 +190,9 @@ function DocSign({ id, health, onBack, onSigned }) {
     if (problem) { fireToast({ msg: problem, icon: 'info' }); return; }
     setBusy(true);
     try {
-      const body = { document_id: doc.id, lang, signer_name: name.trim(), accepted: !doc.requires_signature && accepted };
-      if (doc.requires_signature) body.signature_png = pad.png;
       const changes = asksHealthAtSigning(doc, health) ? healthChanges(hForm, health) : null;
-      if (changes) { delete changes.expected_updated_at; body.health = changes; }
-      await signConsent(body);
+      if (changes) delete changes.expected_updated_at;
+      await signConsent(appSignBody(doc, { lang, name, png: pad.png, accepted, health: changes }));
       fireToast({ msg: t('Grazie, modulo firmato', 'Thank you, form signed'), icon: 'check' });
       onSigned();
     } catch (err) {

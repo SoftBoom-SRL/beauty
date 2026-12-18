@@ -134,9 +134,12 @@ export function signBlocker({ document, channel, valid, accepted }, t) {
   return '';
 }
 
-/** Il corpo della firma raccolta in salone. */
+/** Il corpo della firma raccolta in salone. `content_hash` è l'impronta del
+ *  testo mostrato: se nel frattempo il modulo è stato corretto il server
+ *  risponde 409 invece di legare la firma a un testo che la cliente non ha letto. */
 export function signBody({ document, channel, lang, signerName, png, accepted, appointmentId, health }) {
   const body = { document_id: document.id, channel, lang, signer_name: (signerName || '').trim(), accepted: !!accepted };
+  if (document.content_hash) body.content_hash = document.content_hash;
   if (png && channel !== 'paper') body.signature_png = png;
   if (appointmentId) body.appointment_id = appointmentId;
   if (health) body.health = health;

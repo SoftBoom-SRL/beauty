@@ -67,6 +67,19 @@ export function signProblem(doc, { valid, accepted }, t) {
   return '';
 }
 
+/**
+ * Il corpo della firma dall'app: il disegno o la spunta, e l'impronta del testo
+ * che la cliente ha letto (`content_hash`): se nel frattempo il salone l'ha
+ * corretto il server risponde 409 e lei rilegge quello nuovo.
+ */
+export function appSignBody(doc, { lang, name, png, accepted, health }) {
+  const body = { document_id: doc.id, lang, signer_name: (name || '').trim(), accepted: !doc.requires_signature && !!accepted };
+  if (doc.requires_signature) body.signature_png = png;
+  if (doc.content_hash) body.content_hash = doc.content_hash;
+  if (health) body.health = health;
+  return body;
+}
+
 /** Il testo nella lingua della cliente, con l'italiano come ripiego. */
 export function docText(doc, lang) {
   const pick = (it, en) => (lang === 'en' && (en || '').trim() ? en : it) || '';

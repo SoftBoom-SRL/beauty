@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import { loadModule } from './load.mjs';
 import {
-  asksHealthAtSigning, channelRows, consentsEntryVisible, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+  appSignBody, asksHealthAtSigning, channelRows, consentsEntryVisible, docText, healthChanges, healthForm, signProblem, signedList, toSign,
 } from '../src/lib/consents.js';
 
 const SHARED = `
@@ -82,6 +82,14 @@ test('si firma solo col disegno (o la spunta, se il modulo non chiede la firma)'
   assert.equal(signProblem({ requires_signature: false }, { accepted: false }, t), 'Spunta «Ho letto e accetto»');
   assert.equal(signProblem({ requires_signature: false }, { accepted: true }, t), '');
   assert.equal(signProblem(null, {}, t), 'Modulo non disponibile');
+});
+
+test('la firma dall’app porta l’impronta del testo letto', () => {
+  const doc = { id: 4, requires_signature: true, content_hash: 'f00d' };
+  assert.deepEqual(appSignBody(doc, { lang: 'en', name: ' Giada ', png: 'data:image/png;base64,AA', accepted: true }),
+    { document_id: 4, lang: 'en', signer_name: 'Giada', accepted: false, signature_png: 'data:image/png;base64,AA', content_hash: 'f00d' });
+  const tick = appSignBody({ id: 5, requires_signature: false }, { lang: 'it', name: 'G', accepted: true, health: { allergies: 'Nichel' } });
+  assert.deepEqual(tick, { document_id: 5, lang: 'it', signer_name: 'G', accepted: true, health: { allergies: 'Nichel' } });
 });
 
 test('il testo nella lingua della cliente, con l’italiano come ripiego', () => {

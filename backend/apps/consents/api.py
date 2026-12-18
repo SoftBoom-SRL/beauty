@@ -217,7 +217,8 @@ def client_signature(request, client_id: int, signature_id: int):
 def sign_in_salon(request, client_id: int, data: ConsentSignIn):
     """Firma raccolta in salone: sul tablet (`tablet`), registrata dallo staff
     (`staff`, con la spunta di conferma) o da modulo cartaceo (`paper`, la
-    firma è sul foglio)."""
+    firma è sul foglio). Con `content_hash` (l'impronta del testo mostrato) un
+    modulo corretto nel frattempo risponde 409."""
     ctx = request.auth
     client = _client(ctx, client_id)
     document = salon_get(ConsentDocument, ctx, data.document_id)
@@ -242,6 +243,7 @@ def sign_in_salon(request, client_id: int, data: ConsentSignIn):
         user_agent=_user_agent(request),
         appointment=appointment,
         health=data.health.dict(exclude_unset=True, exclude={"expected_updated_at"}) if data.health else None,
+        content_hash=data.content_hash,
     )
     return signature_out(sig, detail=True)
 
@@ -414,6 +416,7 @@ def client_sign(request, data: ConsentClientSignIn):
         ip=ratelimit.client_ip(request),
         user_agent=_user_agent(request),
         health=data.health.dict(exclude_unset=True, exclude={"expected_updated_at"}) if data.health else None,
+        content_hash=data.content_hash,
     )
     return signature_out(sig, for_client=True)
 

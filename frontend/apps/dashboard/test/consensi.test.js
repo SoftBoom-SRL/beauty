@@ -103,6 +103,8 @@ test('la firma: cosa manca, e il corpo che parte', () => {
 
   assert.deepEqual(signBody({ document: doc, channel: 'tablet', lang: 'en', signerName: ' Sofia ', png: 'data:image/png;base64,AA', accepted: false, appointmentId: 41 }),
     { document_id: 3, channel: 'tablet', lang: 'en', signer_name: 'Sofia', accepted: false, signature_png: 'data:image/png;base64,AA', appointment_id: 41 });
+  // l'impronta del testo mostrato parte con la firma (409 se il modulo è cambiato nel frattempo)
+  assert.equal(signBody({ document: { ...doc, content_hash: 'abc' }, channel: 'tablet', png: 'x' }).content_hash, 'abc');
   // su carta il disegno non parte, anche se c'è
   assert.equal('signature_png' in signBody({ document: doc, channel: 'paper', png: 'data:image/png;base64,AA', accepted: true }), false);
 });

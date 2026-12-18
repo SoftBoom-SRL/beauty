@@ -93,11 +93,17 @@ def sign_document(
     user_agent: str = "",
     appointment=None,
     health: dict | None = None,
+    content_hash: str | None = None,
 ) -> ConsentSignature:
     """Registra la firma della cliente su `document` (la versione in uso).
 
     - Si firma solo la versione in uso di un modulo attivo: chi aveva davanti
       un testo poi aggiornato riceve 409 e rilegge quello nuovo.
+    - `content_hash`: l'impronta del testo che la cliente ha letto (quella che
+      il modulo aveva quando è stato aperto). Una versione mai firmata si
+      corregge sul posto: se nel frattempo il testo è cambiato, 409, così la
+      firma non prova l'accettazione di un testo che lei non ha mai visto.
+      Assente (una dashboard aperta prima di questo controllo) = non si confronta.
     - Firma disegnata obbligatoria se il modulo la chiede, tranne per il
       cartaceo (la firma è sul foglio, conservato dal salone).
     - Senza firma disegnata serve l'accettazione esplicita (`accepted`).
@@ -106,10 +112,7 @@ def sign_document(
     """
     if document.salon_id != salon.id or client.salon_id != salon.id:
         raise HttpError(404, "Modulo non trovato")
-    if not document.is_current:
-        raise HttpError(409, "Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare")
-    if not document.is_active:
-        raise HttpError(400, "Il modulo è archiviato: non si può più firmare")
+    _check_signable(document, content_hash)
     if channel not in ConsentSignature.Channel.values:
         raise HttpError(400, "Modalità di raccolta non valida (tablet, app, paper, staff)")
     image = decode_signature_png(signature_png) if signature_png else None
@@ -119,6 +122,13 @@ def sign_document(
         raise HttpError(400, "Per accettare il modulo spunta la conferma")
     source = "app" if channel == ConsentSignature.Channel.APP else "dashboard"
     with transaction.atomic():
+        # Riletto sotto lock, la stessa riga che blocca `documents.update_document`:
+        # una correzione sul posto e una firma nello stesso istante non si
+        # incrociano più (la firma poteva salvare l'impronta vecchia di un testo
+        # già riscritto, che non era conservato da nessuna parte). Il modulo si
+        # blocca prima della scheda, come in ogni altra via che li tocca entrambi.
+        document = ConsentDocument.objects.select_for_update().get(pk=document.pk)
+        _check_signable(document, content_hash)
         if health:
             health_rules.update_health(
                 salon, client, health, actor=actor, source="signature"
@@ -160,6 +170,16 @@ def sign_document(
         payload={"client_id": client.id, "document_id": document.id, "signature_id": signature.id},
     )
     return signature
+
+
+def _check_signable(document: ConsentDocument, content_hash: str | None) -> None:
+    """409 se la versione non è più in uso o il testo non è quello letto; 400 se archiviato."""
+    if not document.is_current:
+        raise HttpError(409, "Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare")
+    if not document.is_active:
+        raise HttpError(400, "Il modulo è archiviato: non si può più firmare")
+    if content_hash and content_hash != document.content_hash:
+        raise HttpError(409, "Il testo del modulo è cambiato mentre lo leggevi: rileggilo prima di firmare")
 
 
 def _sync_flags_after_signature(salon, client, document, *, actor, ip, source) -> None:
