@@ -4,7 +4,7 @@
 // pacchetti e trattamenti già pagati (sedute della
 // cliente scelta), si lascia da saldare una parte del conto (con la cliente) e
 // si saldano i conti che la cliente ha lasciato aperti (DuesBanner).
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import ClientPicker from './ClientPicker.jsx';
@@ -30,13 +30,19 @@ import {
 import useProductCatalog from './useProductCatalog.js';
 import { salesApi } from '../../api/sales.js';
 import { posLocationParams } from '../../app/locationAccess.js';
+import { servicesForSale } from '../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, emptyPayments, lineCents, money, opName,
   paymentsError, resolvePayments, saleTotals, toCents,
 } from './lib.js';
 
 export default function CartTab({ onGoHistory }) {
-  const { t, lang, operators, services, serviceCategories, opColors, fireToast, hasScope, salon, locationId } = useDash();
+  const { t, lang, operators, services: allServices, serviceCategories, opColors, fireToast, hasScope, salon, locationId } = useDash();
+  // I prezzi della sede attiva, come la nuova prenotazione (app/locationPrices.js).
+  const services = useMemo(
+    () => servicesForSale(allServices, salon?.locations?.length || 0, locationId),
+    [allServices, salon?.locations?.length, locationId],
+  );
   const canSell = hasScope('sales');
   const packages = usePackages(canSell);
 

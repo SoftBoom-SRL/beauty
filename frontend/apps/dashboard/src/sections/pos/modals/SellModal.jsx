@@ -9,7 +9,7 @@
 // same «permanenza» (one after the other: agenda/lib/stay.js) arrive already ticked.
 // Submit → POST /api/sales/checkout/{appointment_id} → shows CheckoutOut.breakdown.
 // Optional `onDone(checkoutOut)` prop lets the caller refetch its data.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
 import DkModal from '../../../ui/DkModal.jsx';
 import { useDash } from '../../../ctx.jsx';
@@ -40,6 +40,7 @@ import useProductCatalog from '../useProductCatalog.js';
 import { stayMateIds } from '../../agenda/lib/stay.js';
 import { salesApi } from '../../../api/sales.js';
 import { useResource } from '../../../hooks/useResource.js';
+import { servicesForSale } from '../../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, giftLabel, lineCents,
   money, opName, paymentsError, resolvePayments, saleTotals, svcLabel, toCents,
@@ -48,8 +49,13 @@ import {
 const newKey = (prefix) => prefix + Date.now() + Math.round(Math.random() * 1e4);
 
 export default function SellModal({ appointment, onDone, onClose }) {
-  const { t, lang, services, serviceCategories, operators, opColors, fireToast, hasScope } = useDash();
+  const { t, lang, services: allServices, serviceCategories, operators, opColors, fireToast, hasScope, salon } = useDash();
   const appt = appointment || null;
+  // Un servizio aggiunto al check-out costa quanto nella sede della visita.
+  const services = useMemo(
+    () => servicesForSale(allServices, salon?.locations?.length || 0, appt?.location_id),
+    [allServices, salon?.locations?.length, appt?.location_id],
+  );
   const canSell = hasScope('sales');
 
   /* ---- lines, pre-populated from the appointment items ----

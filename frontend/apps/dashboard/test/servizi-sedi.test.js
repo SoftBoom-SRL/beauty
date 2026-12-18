@@ -6,9 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  bookableAt, locationPriceRows, locationPricesPayload, serviceAt, servicesAt,
-} from '../src/app/locationPrices.js';
+import { bookableAt, locationPriceRows, locationPricesPayload, serviceAt, servicesAt, servicesForSale } from '../src/app/locationPrices.js';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const { default: SvcEditModal } = await loadComponent('apps/dashboard/src/sections/servizi/SvcEditModal.jsx');
@@ -175,4 +173,15 @@ test('un prezzo di sede a 0 € resta 0 €: non diventa «come il listino»', a
   assert.deepEqual(onSave.calls.at(-1)[0].location_prices, [
     { location_id: 2, price: '0.00', duration_min: null, available: true },
   ]);
+});
+
+test('in cassa i servizi costano quanto nella sede della vendita', () => {
+  // A Nord la manicure costa 25 € (listino 20 €): al banco partiva a 20 €.
+  const nord = servicesForSale([CUT], 2, 2);
+  assert.equal(nord[0].price, '30.00');
+  // una sede sola, o nessuna sede scelta: il listino del salone, lo stesso array
+  const list = [CUT];
+  assert.equal(servicesForSale(list, 1, 2), list);
+  assert.equal(servicesForSale(list, 2, null), list);
+  assert.equal(servicesForSale(list, 2, 1)[0].price, CUT.price);  // al Centro nessuna riga: il listino
 });
