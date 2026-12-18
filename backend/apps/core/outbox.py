@@ -164,6 +164,10 @@ EXPIRY_AGES = {
     "visit.completed": dt.timedelta(hours=48),
     "waitlist.deleted": dt.timedelta(hours=48),
     "supplier.order": dt.timedelta(days=3),
+    # «Sotto scorta» (apps.inventory.alerts): dopo qualche giorno il prodotto
+    # è spesso già riordinato, e una raffica di avvisi vecchi alla ripresa
+    # della consegna farebbe partire automazioni superate.
+    "stock.low": dt.timedelta(days=3),
     "loyalty.reward": dt.timedelta(days=7),
     "deposit.paid_after_release": dt.timedelta(days=7),
     # Negozio online (apps.shop): la conferma d'ordine e il rimborso hanno

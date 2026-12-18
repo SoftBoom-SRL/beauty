@@ -540,6 +540,16 @@ class StaleMessagesExpireTests(TestCase):
             self.assertEqual(event.status, OutboxEvent.Status.EXPIRED, event.event_type)
             self.assertIn("Scaduto", event.last_error)
 
+    def test_an_old_stock_alert_expires(self):
+        """Un «sotto scorta» rimasto in coda una settimana (Yourang giù) non parte più:
+        il prodotto nel frattempo è spesso già riordinato."""
+        old_alert = emit_event(self.salon, "stock.low", {"product_id": 1})
+        self._age(old_alert, days=4)
+        fresh_alert = emit_event(self.salon, "stock.low", {"product_id": 2})
+        self.assertEqual(self._flush(), {fresh_alert.id})
+        old_alert.refresh_from_db()
+        self.assertEqual(old_alert.status, OutboxEvent.Status.EXPIRED)
+
     def test_a_scheduled_campaign_that_hits_a_hiccup_is_not_thrown_away(self):
         """Programmata giorni fa per un'ora fa, primo invio fallito: è ancora in tempo."""
         campaign = emit_event(self.salon, "communication.send", {"title": "Autunno"}, delay_seconds=60)
