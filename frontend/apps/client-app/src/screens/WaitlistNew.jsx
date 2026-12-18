@@ -38,8 +38,10 @@ export default function WaitlistNew() {
 
   React.useEffect(() => { if (catError) toastApiError(catError, fireToast, t); }, [catError]); // eslint-disable-line react-hooks/exhaustive-deps
   // Cambiata la sede, un servizio che lì non c'è non resta scelto di nascosto.
+  // Solo col listino della sede scelta (`cats` è sempre di `chosenLocation`):
+  // quello della principale, arrivato prima della scelta, non conta.
   React.useEffect(() => {
-    if (multiLocation && cats && serviceId && !cats.some((c) => c.services.some((sv) => sv.id === serviceId && !sv.is_addon))) {
+    if (chosenLocation && cats && serviceId && !cats.some((c) => c.services.some((sv) => sv.id === serviceId && !sv.is_addon))) {
       setServiceId(null);
     }
   }, [cats]); // eslint-disable-line react-hooks/exhaustive-deps -- conta il listino arrivato
