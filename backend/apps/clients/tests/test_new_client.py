@@ -3,6 +3,10 @@
 La regola è quella delle visite di `client_stats` (giorni con una visita
 chiusa o un passaggio al banco): `first_visit_days` la calcola per tante
 clienti insieme, l'elenco e l'agenda la mostrano. Niente si scrive.
+
+Il segno si vede solo se il titolare lo accende (`new_client_badge`, spento di
+serie): un salone che usa solo l'agenda, o che ha importato la rubrica, non
+chiude visite in Youty e avrebbe visto «Nuova» su tutte le clienti di sempre.
 """
 
 import datetime as dt
@@ -14,6 +18,12 @@ from common.testing import aware
 
 
 class NewClientTests(RealShiftsTestBase):
+    def setUp(self):
+        super().setUp()
+        from apps.core.models import SalonSettings
+
+        SalonSettings.objects.update_or_create(salon=self.salon, defaults={"new_client_badge": True})
+
     def close(self, client, day, hour=10):
         visit = self.book(client, self.giulia, aware(day, hour), [(self.cut30, 30, 0)])
         Appointment.objects.filter(pk=visit.pk).update(status=Appointment.Status.CLOSED)
@@ -81,3 +91,33 @@ class NewClientTests(RealShiftsTestBase):
     def test_without_new_params_the_list_is_unchanged(self):
         res = self.client.get("/api/clients/", **self.staff_auth(("clients",))).json()
         self.assertEqual(res["count"], 2)
+
+
+class NewClientBadgeOffTests(RealShiftsTestBase):
+    """Senza la scelta del titolare nessuna cliente è «Nuova»: agenda ed elenco come prima."""
+
+    def test_nobody_is_new_until_the_owner_turns_it_on(self):
+        # Il salone che usa solo l'agenda: nessuna visita chiusa, eppure Anna viene da anni.
+        visit = self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        auth = self.staff_auth(("agenda", "clients"))
+        self.assertFalse(self.client.get(f"/api/agenda/appointments/{visit.id}", **auth).json()["client_is_new"])
+        day = self.client.get(f"/api/agenda/day?date={self.day.isoformat()}", **auth).json()
+        self.assertEqual([a["client_is_new"] for col in day for a in col["appointments"]], [False])
+        week = self.client.get(f"/api/agenda/week?start={self.day.isoformat()}", **auth).json()
+        self.assertEqual([a["client_is_new"] for d in week for a in d["appointments"]], [False])
+        rows = {c["id"]: c["is_new"] for c in self.client.get("/api/clients/", **auth).json()["items"]}
+        self.assertEqual(rows, {self.anna.id: False, self.bea.id: False})
+
+    def test_the_owner_turns_it_on_from_the_settings(self):
+        from apps.accounts.models import Membership, User
+        from common.testing import bearer, put_json
+
+        owner = User.objects.create_user(email="titolare@nuova.it", password="x" * 10)
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        auth = bearer(owner, self.salon)
+        self.assertFalse(self.client.get("/api/core/salon", **auth).json()["settings"]["new_client_badge"])
+        res = put_json(self.client, "/api/core/settings", {"new_client_badge": True}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json()["new_client_badge"])
+        visit = self.book(self.bea, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        self.assertTrue(self.client.get(f"/api/agenda/appointments/{visit.id}", **auth).json()["client_is_new"])

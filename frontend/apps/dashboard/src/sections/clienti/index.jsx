@@ -18,7 +18,7 @@ import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 const PAGE = 50;
 
 export default function ClientiSection() {
-  const { t, lang, search, setSearch, selClient, setSelClient, clientCategories, openModal, modal, fireToast, live } = useDash();
+  const { t, lang, search, setSearch, selClient, setSelClient, clientCategories, openModal, modal, fireToast, live, settings } = useDash();
 
   const [seg, setSeg] = useState('all');          // 'all' | '__active' | '__birthday' | '__new' | '__blacklist' | '__archived' | category id (number)
   const [relFilt, setRelFilt] = useState('all');  // 'all' | 'good' | 'watch' | 'risk'
@@ -152,7 +152,9 @@ export default function ClientiSection() {
     ['all', t('Tutti', 'All')],
     ['__active', t('Attivi', 'Active')],
     ['__birthday', t('Compleanni oggi', 'Birthdays today')],
-    ['__new', t('Nuove', 'New')],
+    // «Nuove» solo col segno acceso dal titolare (Impostazioni): senza, chi non
+    // chiude le visite in Youty si ritrovava tutta la rubrica fra le nuove.
+    ...(settings?.new_client_badge ? [['__new', t('Nuove', 'New')]] : []),
     ['__blacklist', t('Lista nera', 'Blacklist')],
     ...clientCategories.map((cc) => [cc.id, cc.name]),
     ['__archived', t('Archiviati', 'Archived')],

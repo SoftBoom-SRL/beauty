@@ -232,7 +232,12 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - «Nuova» (`first_visit_days(salon, client_ids)` → {cliente: primo giorno in
   salone}, `never_visited(salon)` → Q): la stessa regola delle visite qui sopra
   (giorni con una visita chiusa o un passaggio al banco), per tante clienti in
-  due query. Calcolata, mai scritta.
+  due query. Calcolata, mai scritta. Il segno (`is_new`, `client_is_new`) esce vero
+  solo se il titolare l'ha acceso: `core.SalonSettings.new_client_badge` (bool, falso
+  di serie, con `db_default`; PUT `/api/core/settings`, letto in `settings`). Spento,
+  nessuna cliente è «Nuova»: chi usa solo l'agenda o ha importato la rubrica non
+  chiude visite in Youty e vedrebbe «Nuova» su tutte. Il filtro `is_new` dell'elenco
+  resta com'è (la dashboard lo offre solo col segno acceso).
 - Lista nera (`clients.blacklist`): `set_blacklist` / `clear_blacklist` (lock
   sulla riga, log `client.updated` con `fields` e `blacklisted`). Effetti: l'app
   rifiuta prenotazione e lista d'attesa con 403 «Per prenotare contatta il

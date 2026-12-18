@@ -61,6 +61,7 @@ def _settings_out(s: SalonSettings) -> dict:
         "slot_recovery": s.slot_recovery,
         "slot_interval_min": s.slot_interval_min,
         "checkin_starts_treatment": s.checkin_starts_treatment,
+        "new_client_badge": s.new_client_badge,
         "lastminute_discount_cap": s.lastminute_discount_cap,
         "lastminute_monthly_budget": s.lastminute_monthly_budget,
         "flexible_enabled": s.flexible_enabled,

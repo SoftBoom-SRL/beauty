@@ -128,6 +128,12 @@ class SalonSettings(TimeStampedModel):
     # dell'appuntamento c'è un bottone solo invece di due. `db_default`: vedi
     # automation_delay_seconds.
     checkin_starts_treatment = models.BooleanField(default=False, db_default=False)
+    # Il segno «Nuova» (agenda, scheda, elenco clienti e filtro «Nuove»). Si
+    # basa sulle visite chiuse in cassa e sui passaggi al banco: un salone che
+    # usa solo l'agenda, o che ha importato la rubrica, vedrebbe «Nuova» su
+    # clienti di sempre. Spento di serie: lo accende il titolare quando lo
+    # storico in Youty è affidabile. `db_default`: vedi sopra.
+    new_client_badge = models.BooleanField(default=False, db_default=False)
     # Informativa privacy del SALONE: il titolare del trattamento dei dati delle
     # clienti è il salone, non la piattaforma. Mostrata nel form pubblico /<slug>/hook.
     privacy_policy_url = models.URLField(blank=True, default="")

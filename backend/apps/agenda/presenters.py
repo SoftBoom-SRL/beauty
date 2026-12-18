@@ -37,24 +37,30 @@ def _item_out(item) -> dict:
     }
 
 
-def first_visit_index(salon, client_ids) -> dict:
+def first_visit_index(salon, client_ids) -> dict | None:
     """{cliente: primo giorno in salone} per il segno «Nuova» (clients.services.first_visit_days).
 
     Calcolato una volta per vista, come `gift_index`: le viste dell'agenda non
-    fanno due query per appuntamento.
+    fanno due query per appuntamento. None se il titolare non ha acceso il
+    segno (`SalonSettings.new_client_badge`): nessuna visita è «Nuova».
     """
-    from apps.clients.services import first_visit_days  # lazy: regola dell'anagrafica
+    from apps.clients.services import first_visit_days, new_client_badge_on  # lazy: regola dell'anagrafica
 
+    if not new_client_badge_on(salon):
+        return None
     return first_visit_days(salon, client_ids)
 
 
-def is_new_client(appointment, first_days: dict) -> bool:
+def is_new_client(appointment, first_days: dict | None) -> bool:
     """«Nuova»: prima del giorno di questa visita la cliente in salone non c'era mai stata.
 
     Il giorno della prima visita resta «Nuova» per tutte le sue visite di quel
     giorno (mani e piedi con due operatrici sono una visita sola, come in
-    `client_stats`), anche dopo l'incasso.
+    `client_stats`), anche dopo l'incasso. Con il segno spento (`first_days`
+    None) mai.
     """
+    if first_days is None:
+        return False
     first = first_days.get(appointment.client_id)
     return first is None or first >= timezone.localdate(appointment.start)
 
@@ -138,15 +144,20 @@ def _gifts_out(appointment, gifts_by_client, hide_codes: bool = False) -> list[d
     ]
 
 
-def _appointment_out(appointment, gifts_by_client=None, viewer=None, first_days=None) -> dict:
+# `first_days` non passato: si legge per questa visita. None vuol dire «segno spento».
+_FIRST_DAYS_UNREAD = object()
+
+
+def _appointment_out(appointment, gifts_by_client=None, viewer=None, first_days=_FIRST_DAYS_UNREAD) -> dict:
     """La visita come la vede lo staff. `viewer` (il contesto di chi chiede)
     decide se i codici delle gift card escono interi: senza, restano interi.
     `first_days` (`first_visit_index`) serve al segno «Nuova»: chi serializza
-    molte visite lo calcola una volta; senza, lo si legge per questa."""
+    molte visite lo calcola una volta (None = segno spento); senza, lo si legge
+    per questa."""
     client = appointment.client
     if gifts_by_client is None:
         gifts_by_client = gift_index(appointment.salon, [appointment.client_id])
-    if first_days is None:
+    if first_days is _FIRST_DAYS_UNREAD:
         first_days = first_visit_index(appointment.salon, [appointment.client_id])
     return {
         "id": appointment.id,

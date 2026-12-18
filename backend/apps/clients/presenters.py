@@ -11,7 +11,7 @@ from decimal import Decimal
 from common.permissions import has_scope
 
 from .models import Client
-from .services import client_stats, first_visit_days, reliability_basis
+from .services import client_stats, first_visit_days, new_client_badge_on, reliability_basis
 
 
 def contact_out(client: Client) -> dict:
@@ -76,9 +76,14 @@ def attach_new_flags(salon, clients: list) -> list:
 
     Nuova = in salone non è ancora venuta (`services.first_visit_days`, la
     regola delle visite di `client_stats`). Non serve il permesso «vendite»:
-    è un sì/no, non un importo né un conteggio.
+    è un sì/no, non un importo né un conteggio. Solo se il titolare ha acceso
+    il segno (`services.new_client_badge_on`): altrimenti nessuna è «Nuova».
     """
     if not clients:
+        return clients
+    if not new_client_badge_on(salon):
+        for client in clients:
+            client.is_new = False
         return clients
     seen = first_visit_days(salon, [c.id for c in clients])
     for client in clients:

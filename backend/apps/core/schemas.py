@@ -55,6 +55,8 @@ class SettingsOut(Schema):
     slot_interval_min: int
     # Un bottone solo per check-in e inizio del trattamento (dettaglio appuntamento).
     checkin_starts_treatment: bool = False
+    # Il segno «Nuova» sulle clienti mai venute (spento di serie).
+    new_client_badge: bool = False
     lastminute_discount_cap: int
     lastminute_monthly_budget: Decimal
     flexible_enabled: bool
@@ -103,6 +105,7 @@ class SettingsIn(Schema):
     slot_recovery: Optional[str] = None
     slot_interval_min: Optional[int] = None
     checkin_starts_treatment: Optional[bool] = None
+    new_client_badge: Optional[bool] = None
     lastminute_discount_cap: Optional[int] = None
     lastminute_monthly_budget: Optional[Decimal] = None
     flexible_enabled: Optional[bool] = None

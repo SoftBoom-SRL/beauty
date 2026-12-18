@@ -60,6 +60,7 @@ export default function BookingsOptimPage({ onBack }) {
 
   const [slotInterval, setSlotInterval] = useState(s.slot_interval_min || 15);
   const [oneStep, setOneStep] = useState(!!s.checkin_starts_treatment);
+  const [newBadge, setNewBadge] = useState(!!s.new_client_badge);
   const [fill, setFill] = useState(s.agenda_fill || 'free');
   const [recovery, setRecovery] = useState(s.slot_recovery || 'notify');
   const [cap, setCap] = useState(s.lastminute_discount_cap || 0);
@@ -84,6 +85,7 @@ export default function BookingsOptimPage({ onBack }) {
       await settingsApi.update({
         slot_interval_min: slotInterval,
         checkin_starts_treatment: oneStep,
+        new_client_badge: newBadge,
         agenda_fill: fill,
         slot_recovery: recovery,
         lastminute_discount_cap: cap,
@@ -148,6 +150,17 @@ export default function BookingsOptimPage({ onBack }) {
             {t('Con «Un passaggio» c’è un bottone solo, «Check-in e inizia trattamento». Il check-in resta registrato (e le automazioni che partono dal check-in partono lo stesso); «Torna indietro» riporta l’appuntamento a confermato.', 'With «One step» there is a single button, «Check in and start treatment». The check-in is still recorded (and automations triggered by check-in still run); «Undo» takes the appointment back to confirmed.')}
           </React.Fragment>}>
           <DkSeg value={oneStep ? 'one' : 'two'} onChange={(v) => !ro && setOneStep(v === 'one')} options={[{ value: 'two', label: t('Due passaggi', 'Two steps') }, { value: 'one', label: t('Un passaggio', 'One step') }]} />
+        </AoCtrl>
+
+        {/* Spento di serie: il segno conta le visite chiuse in cassa e i
+          * passaggi al banco, e chi usa solo l'agenda (o ha importato la
+          * rubrica) vedrebbe «Nuova» su tutte le clienti di sempre. */}
+        <AoCtrl t={t} icon="sparkle" title={t('Segno «Nuova» sulle clienti', '«New» mark on clients')} micro={t('In agenda e nell’elenco clienti, un segno sulle clienti che in salone non sono ancora venute.', 'In the agenda and the client list, a mark on clients who have not been to the salon yet.')}
+          how={<React.Fragment>
+            {t('Una cliente è «Nuova» finché non ha una visita chiusa in cassa o un passaggio al banco registrato in Youty. Il giorno della prima visita resta «Nuova» per tutte le visite di quel giorno.', 'A client is «New» until she has a visit closed at the till or a counter sale recorded in Youty. On the day of her first visit she stays «New» for all that day’s visits.')}<br /><br />
+            <span style={{ color: 'var(--muted)', fontSize: 12 }}>{t('Accendilo se chiudi le visite in cassa con Youty: se incassi altrove o hai importato la rubrica da un altro gestionale, le clienti di sempre risulterebbero nuove.', 'Turn it on if you close visits at the till with Youty: if you take payments elsewhere or imported your client list from another system, long-standing clients would show as new.')}</span>
+          </React.Fragment>}>
+          <DkSeg value={newBadge ? 'on' : 'off'} onChange={(v) => !ro && setNewBadge(v === 'on')} options={[{ value: 'off', label: t('Nascosto', 'Hidden') }, { value: 'on', label: t('Mostrato', 'Shown') }]} />
         </AoCtrl>
 
         <AoCtrl t={t} icon="grid" title={t('Riempimento del calendario', 'Calendar fill')} micro={t('Quanto il sistema ottimizza gli orari proposti in prenotazione online.', 'How much the system optimizes the times offered in online booking.')}

@@ -144,6 +144,18 @@ def visit_days(client: Client, *, counter_sales: bool = True) -> tuple[set, dt.d
     return days, last
 
 
+def new_client_badge_on(salon) -> bool:
+    """Il titolare ha acceso il segno «Nuova» (`SalonSettings.new_client_badge`)?
+
+    Spento di serie: la regola delle visite conta quelle chiuse in cassa e i
+    passaggi al banco, e un salone che usa solo l'agenda (o che ha importato la
+    rubrica) vedrebbe «Nuova» su tutte le clienti di sempre.
+    """
+    from apps.core.models import SalonSettings  # lazy
+
+    return bool(SalonSettings.objects.filter(salon=salon).values_list("new_client_badge", flat=True).first())
+
+
 def first_visit_days(salon, client_ids) -> dict[int, dt.date]:
     """{cliente: il primo giorno in cui è venuta in salone}, per tante clienti in due query.
 
