@@ -53,6 +53,11 @@ class WithoutChoiceTests(TreatwellLocationTestBase):
             op = self.queued(self.book_here(location, hour))
             self.assertEqual(op.kind, TreatwellOp.Kind.BOOK, location)
 
+    def test_treatwell_bookings_keep_the_salon_price(self):
+        inbound.apply_changes(self.conn, [tw_appointment(9001, date=self.day)], [])
+        item = Appointment.objects.get(treatwell_links__treatwell_id=9001).items.get()
+        self.assertEqual(item.price, self.man60.price)
+
     def test_imported_operators_have_no_location(self):
         conn = TreatwellConnection.objects.create(salon=Salon.objects.create(name="Nuovo", slug="nuovo-tw"))
         catalog.import_catalog(conn, CATALOG)
@@ -62,6 +67,20 @@ class WithoutChoiceTests(TreatwellLocationTestBase):
 
 
 class ChosenLocationTests(TreatwellLocationTestBase):
+    def test_treatwell_bookings_take_the_price_of_the_connected_location(self):
+        """La manicure costa di più al Mare: la visita presa su Treatwell nasceva col prezzo
+        del salone e al checkout la cassa proponeva quello, incassando meno."""
+        from decimal import Decimal
+
+        from apps.catalog.models import ServiceLocationOverride
+
+        ServiceLocationOverride.objects.create(service=self.man60, location=self.mare, price=Decimal("45.00"))
+        self.connect_to(self.mare)
+        inbound.apply_changes(self.conn, [tw_appointment(9001, date=self.day)], [])
+        item = Appointment.objects.get(treatwell_links__treatwell_id=9001).items.get()
+        self.assertEqual(item.price, Decimal("45.00"))
+        self.assertNotEqual(self.man60.price, Decimal("45.00"))
+
     def test_treatwell_bookings_land_in_the_connected_location(self):
         self.connect_to(self.mare)
         inbound.apply_changes(self.conn, [tw_appointment(9001, date=self.day)], [])

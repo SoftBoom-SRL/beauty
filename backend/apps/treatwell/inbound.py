@@ -269,13 +269,18 @@ def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) 
         created_via=Appointment.CreatedVia.TREATWELL,
         note=NOTE,
     )
+    from apps.catalog.services import price_for  # lazy: il listino per sede è del catalogo
+
     AppointmentService.objects.create(
         appointment=appt,
         service=service,
         operator=operator,
         duration_min=duration,
         soak_min=0,
-        price=service.price if service.name_it != PLACEHOLDER_SERVICE_NAME else 0,
+        # Il prezzo della sede collegata, come al banco e dall'app: con il listino
+        # del salone la piega da 35 € a Nord nasceva a 30 € e la cassa incassava meno.
+        # Senza righe di listino per sede è il prezzo di sempre.
+        price=price_for(service, appt.location) if service.name_it != PLACEHOLDER_SERVICE_NAME else 0,
     )
     TreatwellAppointment.objects.create(
         salon=salon,
