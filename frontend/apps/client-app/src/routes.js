@@ -18,6 +18,9 @@ import WaitlistNew from './screens/WaitlistNew.jsx';
 import Pacchetti from './screens/Pacchetti.jsx';
 import Sposta from './screens/Sposta.jsx';
 import Annulla from './screens/Annulla.jsx';
+import Negozio from './screens/Negozio.jsx';
+import Carrello from './screens/Carrello.jsx';
+import Ordini from './screens/Ordini.jsx';
 
 export const ROUTES = {
   home: { Screen: Home, nav: true },
@@ -31,6 +34,12 @@ export const ROUTES = {
   pacchetti: { Screen: Pacchetti, nav: true },
   sposta: { Screen: Sposta, personal: true },
   annulla: { Screen: Annulla, personal: true },
+  // Negozio online: c'è solo se il salone l'ha aperto (la voce sta nella Home
+  // e nel Profilo). Vetrina e carrello senza barra, come la prenotazione: la
+  // barra del carrello sta in fondo; per pagare serve l'accesso.
+  negozio: { Screen: Negozio },
+  carrello: { Screen: Carrello },
+  ordini: { Screen: Ordini, personal: true, nav: true, navParent: 'profilo' },
 };
 
 /** Lo schermo della vista; una vista sconosciuta apre la Home. */

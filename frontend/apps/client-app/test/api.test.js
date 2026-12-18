@@ -28,6 +28,8 @@ const CASES = [
     ['get', '/api/agenda/public/availability', { params: { salon: 'the-parlour', date: '2026-09-24', items }, auth: false }]],
   [() => C.sendHook({ salon_slug: 'the-parlour', first_name: 'Sofia' }),
     ['post', '/api/clients/public/hook', { salon_slug: 'the-parlour', first_name: 'Sofia' }, { auth: false }]],
+  [() => C.getShop('the-parlour'), ['get', '/api/shop/public/shop', { params: { salon: 'the-parlour' }, auth: false }]],
+  [() => C.getShopProducts('the-parlour'), ['get', '/api/shop/public/products', { params: { salon: 'the-parlour' }, auth: false }]],
   // della cliente: con la sessione (nessuna opzione)
   [() => C.getAvailability({ date: '2026-09-24', items }), ['get', '/api/agenda/client/availability', { params: { date: '2026-09-24', items } }]],
   [() => C.getAvailability({ date: '2026-09-24', items, exclude_appointment_id: 12 }),
@@ -47,6 +49,9 @@ const CASES = [
   [() => C.setMarketingConsent(false), ['post', '/api/marketing/client/marketing-consent', { accepted: false }]],
   [() => C.getMe(), ['get', '/api/auth/client/me']],
   [() => C.updateMe({ lang: 'en' }), ['put', '/api/auth/client/me', { lang: 'en' }]],
+  [() => C.shopCheckout({ lines: [{ listing_id: 4, qty: 2 }], fulfilment: 'pickup', notes: '' }),
+    ['post', '/api/shop/client/checkout', { lines: [{ listing_id: 4, qty: 2 }], fulfilment: 'pickup', notes: '' }]],
+  [() => C.getShopOrders(), ['get', '/api/shop/client/orders']],
 ];
 
 test('ogni endpoint: stesso metodo, percorso, corpo e opzioni', async () => {

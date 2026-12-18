@@ -405,6 +405,12 @@ Eventi da selezionare su entrambi: `checkout.session.completed`,
 Gli eventi `refund.*` non sono facoltativi: portano ogni rimborso con il suo
 stato, e senza di loro una caparra con un rimborso ancora in corso (o fallito)
 può risultare detraibile per l'importo sbagliato al checkout.
+Per il negozio online (app `shop`, spento finché un titolare non lo accende)
+servono anche, sull'endpoint degli account collegati, `checkout.session.expired`,
+`checkout.session.async_payment_succeeded` e `checkout.session.async_payment_failed`:
+senza il primo un ordine abbandonato resta «in attesa di pagamento» nella lista
+del salone (i pezzi tornano comunque liberi alla scadenza del link), senza gli
+altri due un pagamento con un metodo differito non si chiude da solo.
 Solo sull'endpoint degli account collegati vanno aggiunti anche
 `account.updated` e `account.application.deauthorized`. Il primo dice quando
 Stripe attiva (o sospende) l'account di un salone: senza, il salone resta «in

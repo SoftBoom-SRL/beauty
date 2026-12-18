@@ -54,6 +54,9 @@ LIVE_FEED_SCOPES = {
     # solo marketing restava con i nomi vecchi dopo un rinomina (15-07).
     "client_category.": ("clients", "marketing"),
     "sale.": ("sales",),
+    # Negozio online (apps.shop): ordini pagati, pronti, rimborsati. Sono
+    # incassi: li vede chi ha la cassa, come le vendite.
+    "shop.": ("sales",),
     # Listino: l'agenda prenota da lì, quindi serve anche a chi ha solo agenda.
     "service.": ("agenda", "pricing"),
     "category.": ("agenda", "pricing"),

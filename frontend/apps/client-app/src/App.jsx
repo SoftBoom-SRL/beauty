@@ -8,6 +8,7 @@ import NavBar from './components/NavBar.jsx';
 import Utility from './components/Utility.jsx';
 import Hook from './screens/Hook.jsx';
 import Privacy from './screens/Privacy.jsx';
+import { clearCart } from './hooks/useCart.js';
 
 /* Il primo segmento del path è lo slug del salone (vedi shared/salon.js), il
  * secondo sceglie la pagina: /<slug> è l'app, /<slug>/hook il form contatti,
@@ -39,6 +40,27 @@ function Root() {
     else fireToast({ msg: t('Pagamento non completato: puoi riprovare dalle tue prenotazioni.', 'Payment not completed: you can try again from your bookings.'), icon: 'info' });
     params.delete('deposit');
     params.delete('appointment');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? '?' + qs : ''));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Ritorno dal pagamento di un ordine del negozio (Stripe Checkout rimanda a
+   * /<slug>?shop=paid|cancelled): pagato, il carrello si svuota e si aprono i
+   * suoi ordini; non completato, si torna al carrello, che è ancora lì. */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get('shop');
+    if (!outcome) return;
+    if (outcome === 'paid') {
+      clearCart();
+      fireToast({ msg: t('Ordine ricevuto, grazie! Ti avvisiamo quando è pronto.', 'Order received, thank you! We will let you know when it is ready.'), icon: 'check' });
+      setView('ordini', { from: 'home' });
+    } else {
+      fireToast({ msg: t('Pagamento non completato: il carrello ti aspetta.', 'Payment not completed: your cart is still here.'), icon: 'info' });
+      setView('carrello');
+    }
+    params.delete('shop');
+    params.delete('order');
     const qs = params.toString();
     window.history.replaceState({}, '', window.location.pathname + (qs ? '?' + qs : ''));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

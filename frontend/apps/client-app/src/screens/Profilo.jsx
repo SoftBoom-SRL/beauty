@@ -10,6 +10,7 @@ import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import Consensi from './Consensi.jsx';
+import { useShop } from '../hooks/useShop.js';
 
 export default function Profilo() {
   const { t, lang, setLang, brand, client, setView, fireToast, logout } = useApp();
@@ -18,6 +19,8 @@ export default function Profilo() {
   // arrivano si legge 0, senza toast. Il conto si fa appena arriva la risposta.
   const waitlist = useApiData(() => getWaitlist().then((l) => (l || []).filter((w) => w.status === 'active').length), []);
   const loyalty = useApiData(() => getWallet().then((w) => (w?.loyalty || []).reduce((s, p) => s + Number(p.points || 0), 0)), []);
+  // «I miei ordini» solo se il salone ha il negozio aperto (null = chiuso o non si sa).
+  const shop = useShop();
   const wlCount = waitlist.error ? 0 : waitlist.data;
   const points = loyalty.error ? 0 : loyalty.data;
   const [saving, setSaving] = React.useState(false);
@@ -165,6 +168,19 @@ export default function Profilo() {
           </div>
           <Icon name="chevR" size={20} color="var(--brand-on)" />
         </button>
+        {shop && (
+          <button className="press card" onClick={() => setView('ordini', { from: 'profilo' })}
+            style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 14, padding: 16, marginBottom: 10 }}>
+            <div style={{ width: 44, height: 44, borderRadius: 13, background: 'var(--brand-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <Icon name="tag" size={22} color="var(--brand-ink)" />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{t('I miei ordini', 'My orders')}</div>
+              <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>{t('Gli acquisti dal negozio del salone', 'Your purchases from the salon shop')}</div>
+            </div>
+            <Icon name="chevR" size={20} color="var(--muted-2)" />
+          </button>
+        )}
 
         {/* preferences */}
         <div className="t-meta" style={{ margin: '18px 0 10px' }}>{t('Preferenze', 'Preferences')}</div>

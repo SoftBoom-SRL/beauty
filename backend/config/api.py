@@ -35,6 +35,7 @@ from apps.integrations.api import router as integrations_router  # noqa: E402
 from apps.inventory.api import router as inventory_router  # noqa: E402
 from apps.marketing.api import router as marketing_router  # noqa: E402
 from apps.sales.api import router as sales_router  # noqa: E402
+from apps.shop.api import router as shop_router  # noqa: E402
 from apps.staff.api import router as staff_router  # noqa: E402
 from apps.treatwell.api import router as treatwell_router  # noqa: E402
 
@@ -52,3 +53,4 @@ api.add_router("/insights", insights_router)
 api.add_router("/integrations", integrations_router)
 api.add_router("/treatwell", treatwell_router)
 api.add_router("/consents", consents_router)
+api.add_router("/shop", shop_router)

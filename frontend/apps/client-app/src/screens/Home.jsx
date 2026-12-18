@@ -11,6 +11,7 @@ import { useClientAppointments } from '../hooks/useClientAppointments.js';
 import { apptMinutes, apptServiceNames } from '../lib/appointments.js';
 import { relLabel, fmtDayMed } from '../lib/dates.js';
 import { mapsUrl, downloadIcs } from '../lib/links.js';
+import { useShop } from '../hooks/useShop.js';
 
 /* La copertina della Home, col monogramma e il logo del salone. Accesso e
  * modulo contatti hanno un'altra testata, più bassa: BrandHero. */
@@ -29,6 +30,30 @@ function Cover({ brand, t }) {
         <div style={{ color: 'var(--brand-on)', opacity: 0.72, fontSize: 13, fontWeight: 600, marginTop: 6, letterSpacing: '0.04em' }}>{t('La tua area personale', 'Your personal area')}</div>
       </div>
     </div>
+  );
+}
+
+/* La voce del negozio online: c'è solo se il salone l'ha aperto (useShop dà
+ * null per un negozio chiuso, e allora niente, nemmeno lo spazio). Senza hook:
+ * `shop` lo legge lo schermo. */
+function ShopCard({ shop, t, setView }) {
+  if (!shop) return null;
+  return (
+    <button className="press card" onClick={() => setView('negozio')}
+      style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 14, padding: 16, marginBottom: 18 }}>
+      <div style={{ width: 44, height: 44, borderRadius: 13, background: 'var(--brand-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+        <Icon name="tag" size={22} color="var(--brand-ink)" />
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 700, fontSize: 16 }}>{t('Negozio', 'Shop')}</div>
+        <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
+          {shop.shipping_enabled
+            ? t('I prodotti del salone, ritiro in salone o a casa tua', 'Salon products, pickup or delivered to you')
+            : t('I prodotti del salone, da ritirare in salone', 'Salon products, to pick up at the salon')}
+        </div>
+      </div>
+      <Icon name="chevR" size={20} color="var(--muted-2)" />
+    </button>
   );
 }
 
@@ -57,6 +82,7 @@ function SalonFooter({ brand, t }) {
 
 export default function Home() {
   const { session, setView, brand, t } = useApp();
+  const shop = useShop();
 
   /* ---- HOME ANONIMA ---- */
   if (!session) {
@@ -74,6 +100,7 @@ export default function Home() {
           <button className="btn btn--brand btn--block press" style={{ marginBottom: 18, height: 54 }} onClick={() => setView('prenota')}>
             <Icon name="plus" size={18} color="var(--brand-on)" />{t('Prenota ora', 'Book now')}
           </button>
+          <ShopCard shop={shop} t={t} setView={setView} />
           <SalonFooter brand={brand} t={t} />
         </div>
       </div>
@@ -87,6 +114,7 @@ export default function Home() {
 function HomeLogged() {
   const { t, lang, brand, client, setView, fireToast } = useApp();
   const { data, error, reload } = useClientAppointments();
+  const shop = useShop();
   React.useEffect(() => { if (error) toastApiError(error, fireToast, t); }, [error]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const next = data?.upcoming?.[0] || null;
@@ -190,6 +218,7 @@ function HomeLogged() {
           <Icon name="plus" size={18} color="var(--brand-on)" />{next ? t('Prenota un appuntamento', 'Book an appointment') : t('Prenota ora', 'Book now')}
         </button>
 
+        <ShopCard shop={shop} t={t} setView={setView} />
         <SalonFooter brand={brand} t={t} />
       </div>
     </div>

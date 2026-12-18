@@ -1,0 +1,402 @@
+"""Ordini del negozio online: carrello → ordine → link di pagamento, stati, annullo e rimborso.
+
+Il pagamento lo conferma solo Stripe (payments.py): qui l'ordine nasce «in
+attesa di pagamento», con le righe al prezzo del momento e i pezzi tenuti
+finché il link è aperto (`services.reserved_qty`). Nessuna vendita e nessuno
+scarico di magazzino finché i soldi non sono arrivati.
+
+Lock: sempre prima il salone (`agenda.services.locking.lock_salon`, lo stesso
+di cassa e annullo vendite), poi la riga dell'ordine, poi i prodotti.
+"""
+
+from decimal import Decimal
+
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+from ninja.errors import HttpError
+
+from apps.core.services import default_location, log_activity
+from common.money import CENT
+
+from . import services
+from .models import ShopListing, ShopOrder, ShopOrderLine
+from .notify import emit_order_event
+
+# Il minimo che Stripe accetta per un pagamento in euro.
+MIN_ONLINE_TOTAL = Decimal("0.50")
+
+# Stati in cui i soldi sono arrivati e l'ordine è ancora in piedi.
+PAID_STATES = (
+    ShopOrder.Status.PAID,
+    ShopOrder.Status.READY,
+    ShopOrder.Status.SHIPPED,
+    ShopOrder.Status.COMPLETED,
+)
+# Rimborsi che valgono come «fatto» (pending: Stripe ci sta lavorando).
+REFUND_DONE = ("succeeded", "pending", "requires_action")
+# Da quali stati si arriva a ciascuno stato che il salone può dare a mano.
+TRANSITIONS = {
+    ShopOrder.Status.READY: (ShopOrder.Status.PAID,),
+    ShopOrder.Status.SHIPPED: (ShopOrder.Status.PAID, ShopOrder.Status.READY),
+    ShopOrder.Status.COMPLETED: (ShopOrder.Status.PAID, ShopOrder.Status.READY, ShopOrder.Status.SHIPPED),
+}
+STATUS_EVENTS = {
+    ShopOrder.Status.READY: "shop.order_ready",
+    ShopOrder.Status.SHIPPED: "shop.order_shipped",
+}
+STATUS_LOG = {
+    ShopOrder.Status.READY: "pronto",
+    ShopOrder.Status.SHIPPED: "spedito",
+    ShopOrder.Status.COMPLETED: "completato",
+}
+
+
+def _lock_salon(salon) -> None:
+    from apps.agenda.services.locking import lock_salon  # lazy
+
+    lock_salon(salon)
+
+
+def shipping_cost_for(shop_settings, fulfilment: str, subtotal: Decimal) -> Decimal:
+    """Costo di spedizione dell'ordine: zero col ritiro, zero oltre la soglia della spedizione gratuita."""
+    if fulfilment != ShopOrder.Fulfilment.SHIPPING:
+        return Decimal("0.00")
+    threshold = shop_settings.free_shipping_over
+    if threshold is not None and subtotal >= threshold:
+        return Decimal("0.00")
+    return Decimal(shop_settings.shipping_cost or 0).quantize(CENT)
+
+
+def _merged_lines(lines: list[dict]) -> dict[int, int]:
+    """{listing_id: qty} dal carrello, con le righe dello stesso prodotto sommate."""
+    merged: dict[int, int] = {}
+    for line in lines or []:
+        listing_id = int(line.get("listing_id") or 0)
+        qty = int(line.get("qty") or 0)
+        if listing_id <= 0 or qty <= 0:
+            raise HttpError(422, "Riga del carrello non valida")
+        merged[listing_id] = merged.get(listing_id, 0) + qty
+    if not merged:
+        raise HttpError(422, "Il carrello è vuoto")
+    if len(merged) > services.MAX_ORDER_LINES:
+        raise HttpError(422, f"Al massimo {services.MAX_ORDER_LINES} prodotti diversi per ordine")
+    for qty in merged.values():
+        if qty > services.MAX_LINE_QTY:
+            raise HttpError(422, f"Al massimo {services.MAX_LINE_QTY} pezzi per prodotto")
+    return merged
+
+
+def _shipping_fields(fulfilment: str, shipping: dict | None) -> dict:
+    if fulfilment != ShopOrder.Fulfilment.SHIPPING:
+        return {}
+    shipping = shipping or {}
+    fields = {
+        "shipping_name": (shipping.get("name") or "").strip(),
+        "shipping_address": (shipping.get("address") or "").strip(),
+        "shipping_zip": (shipping.get("zip") or "").strip(),
+        "shipping_city": (shipping.get("city") or "").strip(),
+        "shipping_province": (shipping.get("province") or "").strip(),
+        "shipping_phone": (shipping.get("phone") or "").strip(),
+    }
+    if not (fields["shipping_name"] and fields["shipping_address"] and fields["shipping_zip"] and fields["shipping_city"]):
+        raise HttpError(422, "Per la spedizione servono nome, indirizzo, CAP e città")
+    return fields
+
+
+def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping: dict | None = None,
+                 notes: str = "", lang: str = "it") -> ShopOrder:
+    """Ordine «in attesa di pagamento» dal carrello della cliente, con i pezzi tenuti.
+
+    404 se il negozio è chiuso; 422 per un carrello o un indirizzo non validi;
+    409 se un prodotto non è più in vendita o non ce n'è abbastanza (il
+    messaggio dice quanti ne restano). I prezzi sono quelli di adesso: il
+    carrello della web app è solo una proposta.
+    """
+    shop_settings = services.require_open(salon)
+    if fulfilment not in ShopOrder.Fulfilment.values:
+        raise HttpError(422, "Modo di consegna non valido")
+    if fulfilment == ShopOrder.Fulfilment.PICKUP and not shop_settings.pickup_enabled:
+        raise HttpError(422, "Il ritiro in salone non è disponibile")
+    if fulfilment == ShopOrder.Fulfilment.SHIPPING and not shop_settings.shipping_enabled:
+        raise HttpError(422, "La spedizione non è disponibile")
+    wanted = _merged_lines(lines)
+    shipping_fields = _shipping_fields(fulfilment, shipping)
+    now = timezone.now()
+    from apps.sales.stripe_service import SHOP_CHECKOUT_LIFETIME  # lazy
+
+    with transaction.atomic():
+        # Il lock del salone serializza la numerazione e il conteggio dei pezzi
+        # tenuti: due clienti che ordinano l'ultimo pezzo nello stesso istante
+        # non lo prendono tutte e due.
+        _lock_salon(salon)
+        listings = {
+            listing.id: listing
+            for listing in ShopListing.objects.filter(
+                salon=salon, id__in=list(wanted), active=True, product__active=True,
+            ).select_related("product")
+            if listing.product.usage != "internal"
+        }
+        if set(wanted) - set(listings):
+            raise HttpError(409, "Un prodotto del carrello non è più in vendita: aggiorna il carrello")
+        reserved = services.reserved_qty(salon, now=now)
+        prepared = []
+        subtotal = Decimal("0.00")
+        for listing_id, qty in wanted.items():
+            listing = listings[listing_id]
+            product = listing.product
+            name = listing.title_it or product.name
+            left = services.available_qty(product, reserved)
+            if qty > left:
+                if left <= 0:
+                    raise HttpError(409, f"«{name}» è esaurito: toglilo dal carrello")
+                raise HttpError(409, f"«{name}»: ne restano {left}")
+            unit_price = Decimal(listing.price or 0).quantize(CENT)
+            if unit_price <= 0:
+                raise HttpError(409, f"«{name}» non ha un prezzo: non si può ordinare")
+            amount = (unit_price * qty).quantize(CENT)
+            subtotal += amount
+            prepared.append((listing, product, name, qty, unit_price, amount))
+        shipping_cost = shipping_cost_for(shop_settings, fulfilment, subtotal)
+        total = subtotal + shipping_cost
+        if total < MIN_ONLINE_TOTAL:
+            raise HttpError(422, f"L'importo minimo per pagare online è € {MIN_ONLINE_TOTAL}")
+        number = (ShopOrder.objects.filter(salon=salon).aggregate(m=Max("number"))["m"] or 0) + 1
+        order = ShopOrder.objects.create(
+            salon=salon,
+            location=default_location(salon),
+            client=client,
+            number=number,
+            fulfilment=fulfilment,
+            notes=(notes or "").strip()[:500],
+            subtotal=subtotal,
+            shipping_cost=shipping_cost,
+            total=total,
+            lang=lang if lang in ("it", "en") else "it",
+            checkout_expires_at=now + SHOP_CHECKOUT_LIFETIME,
+            **shipping_fields,
+        )
+        ShopOrderLine.objects.bulk_create([
+            ShopOrderLine(
+                order=order, listing=listing, product=product, name=name[:160],
+                qty=qty, unit_price=unit_price, amount=amount,
+            )
+            for listing, product, name, qty, unit_price, amount in prepared
+        ])
+    return order
+
+
+def start_checkout(order: ShopOrder) -> ShopOrder:
+    """Crea il link di pagamento Stripe dell'ordine appena nato e lo salva sull'ordine.
+
+    Se Stripe non lo crea, l'ordine si annulla subito: non deve tenere i
+    pezzi per mezz'ora senza che nessuno possa pagarlo.
+    """
+    from apps.sales.stripe_service import create_shop_checkout  # lazy: i test lo sostituiscono
+
+    try:
+        session = create_shop_checkout(order, list(order.lines.all()))
+    except HttpError:
+        ShopOrder.objects.filter(pk=order.pk, status=ShopOrder.Status.PENDING_PAYMENT).update(
+            status=ShopOrder.Status.CANCELLED, cancel_reason="checkout_failed",
+            cancelled_at=timezone.now(), updated_at=timezone.now(),
+        )
+        raise
+    order.stripe_session_id = session["id"]
+    order.checkout_url = session["url"]
+    order.checkout_expires_at = session["expires_at"]
+    order.stripe_account = session["account"]
+    order.save(update_fields=[
+        "stripe_session_id", "checkout_url", "checkout_expires_at", "stripe_account", "updated_at",
+    ])
+    return order
+
+
+def checkout_open(order: ShopOrder, now=None) -> bool:
+    """Il link di pagamento si può ancora usare (ordine in attesa e non scaduto)."""
+    now = now or timezone.now()
+    return (
+        order.status == ShopOrder.Status.PENDING_PAYMENT
+        and bool(order.checkout_url)
+        and order.checkout_expires_at is not None
+        and order.checkout_expires_at > now
+    )
+
+
+# ---- Stati dati dal salone -----------------------------------------------------------
+
+
+def _locked_order(salon, order_id: int) -> ShopOrder:
+    order = (
+        ShopOrder.objects.select_for_update()
+        .select_related("client", "location", "salon")
+        .filter(pk=order_id, salon=salon)
+        .first()
+    )
+    if order is None:
+        raise HttpError(404, "Ordine non trovato")
+    return order
+
+
+def set_status(salon, order_id: int, status: str, *, tracking: str = "", actor=None) -> ShopOrder:
+    """Pronto, spedito, completato (ritirato): solo in avanti, e «spedito» solo per le spedizioni."""
+    if status not in TRANSITIONS:
+        raise HttpError(422, "Stato non valido: pronto, spedito o completato")
+    with transaction.atomic():
+        _lock_salon(salon)
+        order = _locked_order(salon, order_id)
+        if status == ShopOrder.Status.SHIPPED and order.fulfilment != ShopOrder.Fulfilment.SHIPPING:
+            raise HttpError(400, "È un ritiro in salone: non si spedisce")
+        if order.status == status:
+            return order  # doppio clic: già fatto
+        if order.status not in TRANSITIONS[status]:
+            raise HttpError(400, f"L'ordine è «{order.get_status_display()}»: non può diventare «{ShopOrder.Status(status).label}»")
+        now = timezone.now()
+        order.status = status
+        fields = ["status", "updated_at"]
+        stamp = {"ready": "ready_at", "shipped": "shipped_at", "completed": "completed_at"}[status]
+        setattr(order, stamp, now)
+        fields.append(stamp)
+        if tracking:
+            order.tracking = tracking.strip()[:200]
+            fields.append("tracking")
+        order.save(update_fields=fields)
+        who = f" — {order.client.full_name}" if order.client else ""
+        log_activity(
+            salon, "shop.order_status", f"Ordine online n. {order.code} {STATUS_LOG[status]}{who}",
+            actor=actor, location=order.location,
+            payload={"order_id": order.id, "status": status, "client_id": order.client_id},
+        )
+        if status in STATUS_EVENTS:
+            emit_order_event(order, STATUS_EVENTS[status])
+    return order
+
+
+# ---- Annullo e rimborso ----------------------------------------------------------------
+
+
+def refund_due(order: ShopOrder) -> bool:
+    """Soldi arrivati su un ordine che non li deve tenere (annullato o esaurito) e non ancora restituiti."""
+    return (
+        order.status == ShopOrder.Status.CANCELLED
+        and order.paid_at is not None
+        and order.refund_status not in REFUND_DONE
+    )
+
+
+def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) -> ShopOrder:
+    """Annulla un ordine. In attesa di pagamento: si chiude e basta (anche il link su Stripe).
+
+    Pagato (o pronto, spedito, completato): rimborso su Stripe, la merce torna a
+    magazzino e la vendita si annulla come dalla cassa (`sales.voiding`), punti
+    fedeltà compresi. Il rimborso lo decide il titolare (`can_refund`), come
+    l'annullo di una vendita in cassa.
+    """
+    order = ShopOrder.objects.filter(pk=order_id, salon=salon).first()
+    if order is None:
+        raise HttpError(404, "Ordine non trovato")
+    if order.status in PAID_STATES or refund_due(order):
+        if not can_refund:
+            raise HttpError(403, "Il rimborso di un ordine pagato lo fa il titolare")
+        return refund_order(salon, order_id, actor=actor)
+    if order.status != ShopOrder.Status.PENDING_PAYMENT:
+        raise HttpError(400, f"L'ordine è già «{order.get_status_display()}»")
+    with transaction.atomic():
+        _lock_salon(salon)
+        order = _locked_order(salon, order_id)
+        if order.status != ShopOrder.Status.PENDING_PAYMENT:
+            raise HttpError(400, f"L'ordine è già «{order.get_status_display()}»")
+        order.status = ShopOrder.Status.CANCELLED
+        order.cancel_reason = "staff"
+        order.cancelled_at = timezone.now()
+        order.save(update_fields=["status", "cancel_reason", "cancelled_at", "updated_at"])
+        log_activity(
+            salon, "shop.order_cancelled", f"Ordine online n. {order.code} annullato (non pagato)",
+            actor=actor, location=order.location, payload={"order_id": order.id, "client_id": order.client_id},
+        )
+    from apps.sales.stripe_service import expire_shop_checkout  # lazy
+
+    # Dopo il commit e senza fermarsi su un errore: se la cliente paga
+    # nell'istante dell'annullo, il webhook trova l'ordine annullato e la
+    # rimborsa (payments.py).
+    expire_shop_checkout(order)
+    return order
+
+
+def refund_order(salon, order_id: int, *, actor=None) -> ShopOrder:
+    """Rimborso intero su Stripe, poi (sotto lock) ordine rimborsato, vendita annullata e merce a magazzino.
+
+    Prima si controlla che la vendita si possa annullare: se no il rimborso
+    non parte (422 con il motivo). Il rimborso sta fuori dalla transazione,
+    come tutte le chiamate a Stripe; con la chiave per ordine due richieste
+    insieme non restituiscono due volte, e la seconda trova l'ordine già
+    rimborsato.
+    """
+    from apps.sales.stripe_service import refund_shop_order  # lazy: i test lo sostituiscono
+    from apps.sales.voiding import content_blocker  # lazy
+
+    order = ShopOrder.objects.select_related("sale", "salon").filter(pk=order_id, salon=salon).first()
+    if order is None:
+        raise HttpError(404, "Ordine non trovato")
+    if not (order.status in PAID_STATES or refund_due(order)):
+        raise HttpError(400, f"L'ordine è «{order.get_status_display()}»: non c'è niente da rimborsare")
+    if not order.stripe_payment_intent_id:
+        raise HttpError(400, "Il pagamento di questo ordine non è su Stripe: rimborsalo a mano")
+    if order.sale is not None:
+        reason = content_blocker(order.sale)
+        if reason:
+            raise HttpError(422, reason)
+    refund = refund_shop_order(order)
+    refund_status = (refund or {}).get("status") or ""
+    if refund is None or refund_status not in REFUND_DONE:
+        raise HttpError(400, "Rimborso non riuscito su Stripe: riprova, o rimborsa dalla dashboard di Stripe")
+    return _record_refund(salon, order_id, refund, actor=actor, reason="staff")
+
+
+def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: str) -> ShopOrder:
+    """Scrive il rimborso riuscito: ordine rimborsato, vendita annullata (merce a magazzino), log ed evento."""
+    from apps.sales.voiding import void_sale  # lazy
+
+    with transaction.atomic():
+        _lock_salon(salon)
+        order = _locked_order(salon, order_id)
+        if order.status == ShopOrder.Status.REFUNDED:
+            return order  # l'ha già scritto un'altra richiesta
+        now = timezone.now()
+        order.status = ShopOrder.Status.REFUNDED
+        order.refunded_at = now
+        order.cancelled_at = order.cancelled_at or now
+        order.cancel_reason = order.cancel_reason or reason
+        order.refund_id = refund.get("id") or ""
+        order.refund_status = refund.get("status") or ""
+        voided = None
+        if order.sale_id:
+            try:
+                with transaction.atomic():
+                    voided = void_sale(salon, order.sale_id, actor=actor, from_shop=True)
+            except HttpError as exc:
+                # I soldi sono già tornati alla cliente: l'ordine è rimborsato
+                # comunque, la vendita resta e la si sistema a mano dalla cassa.
+                log_activity(
+                    salon, "shop.order_refund_unvoided",
+                    f"Ordine online n. {order.code} rimborsato, ma la vendita #{order.sale_id} "
+                    f"non si è annullata: {exc}",
+                    actor=actor, location=order.location,
+                    payload={"order_id": order.id, "sale_id": order.sale_id},
+                )
+            else:
+                # La vendita non c'è più: la riga in memoria non deve riscriverne l'id.
+                order.sale = None
+        order.save()
+        who = f" — {order.client.full_name}" if order.client else ""
+        log_activity(
+            salon, "shop.order_refunded", f"Ordine online n. {order.code} rimborsato € {order.total}{who}",
+            actor=actor, location=order.location,
+            payload={
+                "order_id": order.id, "client_id": order.client_id, "total": str(order.total),
+                "refund_id": order.refund_id, "refund_status": order.refund_status,
+                "voided_sale_id": voided["sale_id"] if voided else None, "reason": order.cancel_reason,
+            },
+        )
+        emit_order_event(order, "shop.order_refunded")
+    return order

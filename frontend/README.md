@@ -43,7 +43,7 @@ log del backend.
 | `ctx.jsx` | il contesto (`DashboardProvider`, `useDash`, `useLive`): una facciata che mette insieme i pezzi di `app/` |
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, colori delle operatrici, schermate di avvio |
 | `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`) e selettore del salone (`salons_count`) |
-| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations) |
+| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop) |
 | `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useStoredState`, `useOnModalClosed` |
 | `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), …; `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |
@@ -70,10 +70,12 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 
 **Web app clienti** (`apps/client-app/src`): `routes.js` (tutte le viste, con
 `personal` e `nav`), `ctx.jsx` (brand, sessione, vista corrente), `api/client.js`
-(una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, …), `lib/`
-(funzioni pure: date nel fuso del salone, appuntamenti, catalogo, portafoglio,
-link), `components/`, `screens/` (la prenotazione è divisa per passi in
-`screens/prenota/`), `theme.js`.
+(una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, `useShop`
+e `useCart` del negozio online, …), `lib/` (funzioni pure: date nel fuso del
+salone, appuntamenti, catalogo, portafoglio, link, carrello in `shop.js`),
+`components/`, `screens/` (la prenotazione è divisa per passi in
+`screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
+nella Home solo se il salone l'ha aperto), `theme.js`.
 
 **Pacchetto condiviso** (`packages/shared/src`): `api.js` (client HTTP),
 `apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `staffAuth.js` /

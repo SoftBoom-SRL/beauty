@@ -110,6 +110,12 @@ Le app, con i moduli di dominio principali:
   operazioni), `schedule.py` (turni su Treatwell, per i conflitti), `signals.py`
   (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`,
   `pairing.py` (codice → chiave, venue fissata per salone).
+- **shop** — negozio online, spento di serie: `services.py` (impostazioni,
+  vetrina, pezzi tenuti dagli ordini in attesa), `orders.py` (carrello →
+  ordine → link Stripe, stati, annullo e rimborso), `payments.py` (eventi Stripe
+  degli ordini: pagato → vendita con `sales.services`, scaduto, esaurito →
+  rimborso), `notify.py` (eventi `shop.*` per Yourang, mail al salone),
+  `presenters.py`. Le chiamate a Stripe stanno in `sales/stripe_service.py`.
 
 ### 1.2 `backend/common/`
 

@@ -58,7 +58,8 @@ in cui vivono le funzioni principali.
   `deposit.reminder`, `deposit.paid`, `deposit.paid_after_release`,
   `visit.completed`, `loyalty.reward`, `communication.send`,
   `communication.cancel`, `supplier.order`, `team.invitation`, `waitlist.deleted`,
-  `automation.updated`, `automation.triggered`. Payload: id + dati utili a Yourang
+  `automation.updated`, `automation.triggered`, `shop.order_paid`, `shop.order_ready`,
+  `shop.order_shipped`, `shop.order_refunded` (negozio online, §13d). Payload: id + dati utili a Yourang
   (nome cliente, telefono, lingua, orari ISO).
 - **Ordine per oggetto**: gli eventi con la stessa `coalesce_key` partono
   nell'ordine in cui sono nati; uno aspetta che quelli più vecchi con la stessa
@@ -66,7 +67,7 @@ in cui vivono le funzioni principali.
   non quelli soltanto trattenuti dal ritardo di sicurezza (mai tentati).
   Chiavi: `appointment:<id>` (anche caparra e `visit.completed`, che NON si
   fondono con i messaggi dell'appuntamento), `slot:<id>`, `automation:<id>`,
-  `communication:<id>`.
+  `communication:<id>`, `shop_order:<id>`.
 - **Ritardo di sicurezza**: gli eventi dell'agenda passano da
   `agenda.services.messages.emit_appointment_event`, che li TRATTIENE per
   `SalonSettings.automation_delay_seconds` (30 di serie, 0 = subito) con una
@@ -102,6 +103,7 @@ in cui vivono le funzioni principali.
 | integrations | /api/integrations |
 | treatwell | /api/treatwell (+ WebSocket `/ws/treatwell`, processo ASGI) |
 | consents | /api/consents |
+| shop | /api/shop |
 
 ---
 
@@ -601,7 +603,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   response include KPI header {revenue, count, items_count, due_total} sul filtro corrente.
   SaleOut porta `amount_due` e `written_off` (abbuono); ogni pagamento la sua `created_at`.
 - GET `/{id}` → dettaglio con righe (anche `package_id`/`package_name`), pagamenti e
-  `covered_appointment_ids` (conto unico).
+  `covered_appointment_ids` (conto unico); `online_order` {id, code, status} se la
+  vendita nasce da un ordine del negozio online (§13d), che dalla cassa non si
+  annulla (`void_blocker`).
 - GET `/today-summary` (staff_auth) → {total, count, checkout_total, pos_total,
   gift_card_sold, package_sold, gift_card_redeemed, deposit_used, deposit_cashed,
   deposit_refunded, due_left, settled, written_off, cash_in} di oggi (il box dell'agenda): il
@@ -1042,3 +1046,91 @@ segue il consenso principale.
   signer_name, signature_png | accepted, health?}, PUT `/client/preferences`
   {marketing?, channels?}, PUT `/client/health`.
 
+## 13d. apps/shop — negozio online (vetrina, ordini, pagamento con Stripe)
+
+Spento di serie: un salone che non lo accende non ha né vetrina né ordini, gli
+endpoint pubblici e della cliente rispondono 404 e la web app non mostra nessuna
+voce. «Aperto» = acceso dal titolare E pagamenti online attivi
+(`stripe_service.payments_enabled`): con Stripe scollegato il negozio resta
+acceso ma per le clienti è chiuso.
+
+**Models**
+- `ShopSettings` (OneToOne salone, nasce al primo salvataggio; senza riga valgono i
+  default): `enabled` False, `pickup_enabled` True, `shipping_enabled` False,
+  `shipping_cost` Decimal, `free_shipping_over` Decimal null (null = mai gratuita),
+  `terms_it`/`terms_en`, `notify_email` (mail «nuovo ordine pagato» al salone).
+- `ShopListing`: salon FK, `product` OneToOne "inventory.Product" (un prodotto del
+  magazzino, a rivendita o misto), titolo e descrizione it/en (vuoti = nome del
+  prodotto), `image` (in `shop/`, pubblica), `online_price` null (null = `sale_price`
+  del prodotto), `active`, `order`. La giacenza è quella del magazzino.
+- `ShopOrder`: salon FK, `location` (sede predefinita: ritiro e vendita), `client` FK
+  SET_NULL, `number` progressivo per salone (`code` = «00012»), `status`
+  pending_payment | paid | ready | shipped | completed | cancelled | refunded,
+  `fulfilment` pickup | shipping (+ `shipping_name/address/zip/city/province/phone`),
+  `notes`, `tracking`, `subtotal`/`shipping_cost`/`total` Decimal, sessione Checkout,
+  PaymentIntent e account Stripe, `checkout_url`/`checkout_expires_at`, `sale`
+  OneToOne "sales.Sale" (related_name `shop_order`), istanti di ogni stato,
+  `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed),
+  `refund_id`/`refund_status`. `ShopOrderLine`: nome, qty, prezzo e importo copiati
+  al momento dell'ordine (listing e prodotto SET_NULL).
+
+**Regole** (`services.py`, `orders.py`, `payments.py`)
+- Carrello → `orders.create_order` sotto `lock_salon`: righe dello stesso prodotto
+  sommate, al più 30 prodotti e 20 pezzi per prodotto, prezzi del server; i pezzi
+  disponibili sono la giacenza intera meno quelli tenuti dagli ordini in attesa con
+  il link non scaduto (`reserved_qty`): 409 «ne restano N» / «esaurito»; spedizione
+  = `shipping_cost`, zero dalla soglia `free_shipping_over`; totale minimo € 0,50.
+  Poi `stripe_service.create_shop_checkout` (account collegato del salone, metadata
+  `kind=shop_order`, `shop_order_id`, `salon_id`, `acct` firmato, scadenza 31 minuti,
+  righe in centesimi più la spedizione); se Stripe non crea la sessione l'ordine si
+  annulla (`checkout_failed`). Nessuna vendita, nessuno scarico.
+- Webhook (`sales.stripe_webhooks.handle_event` smista a `payments.handle_stripe_event`
+  ogni evento con `metadata.kind=shop_order`): `checkout.session.completed` (pagato),
+  `checkout.session.async_payment_succeeded`, `payment_intent.succeeded` → pagato,
+  una volta sola (`paid_at`), sotto lock salone → ordine → prodotti; account
+  riconosciuto come per le caparre; importo ≠ totale → non pagato, log
+  `shop.payment_mismatch`. Pagato: `sales.services.finalize_sale(kind=pos,
+  pagamento card, cliente, sede)` con le righe prodotto (scarico di magazzino, punti
+  fedeltà) e la spedizione come riga senza servizio; log `shop.order_paid`, evento
+  `shop.order_paid`, mail a `notify_email` dopo il commit. Prodotto finito nel
+  frattempo, o ordine già annullato → niente vendita, rimborso automatico
+  (`stripe_service.refund_shop_order`): `refunded`, oppure `cancelled` con
+  `refund_status=failed` e log `shop.order_refund_failed` (il titolare lo rimborsa).
+  `checkout.session.expired` / `async_payment_failed` → `cancelled` (expired |
+  payment_failed), niente vendita né scarico.
+- Stati dal salone (`orders.set_status`): paid → ready → shipped (solo spedizioni) →
+  completed (anche direttamente); eventi `shop.order_ready`, `shop.order_shipped`.
+- Annullo (`orders.cancel_order`): non pagato → `cancelled` (staff) e link chiuso su
+  Stripe. Pagato → solo il titolare: controllo `sales.voiding.content_blocker`,
+  rimborso intero su Stripe (chiave per ordine), poi `refunded`, vendita annullata
+  con `void_sale(from_shop=True)` (merce a magazzino, punti tolti, log `sale.voided`),
+  evento `shop.order_refunded`. Stripe che non rimborsa → 400 e niente cambia.
+- La vendita di un ordine non si annulla dalla cassa: `void_blocker` lo dice, e il
+  dettaglio vendita porta `online_order` {id, code, status}.
+
+**Endpoint staff** (/api/shop)
+- GET `/settings` (scope sales) → impostazioni + `payments_ready`, `open`.
+  PUT `/settings` (titolare; solo i campi mandati): accendere senza Stripe attivo → 400,
+  senza modo di consegna → 400.
+- GET `/showcase` (staff) → `{enabled, product_ids}`: il segno «in vetrina» nel Magazzino.
+- GET/POST `/listings`, PUT/DELETE `/listings/{id}`, POST/DELETE `/listings/{id}/image`
+  (scope sales): prodotto a uso interno o disattivato → 400, già in vetrina → 409.
+- GET `/orders` (scope sales) `?status=` (uno stato, o `open` | `pending` | `done` |
+  `closed`) `&q=` (cliente o numero) `&limit&offset` → `{items, count, open_count}`.
+  GET `/orders/{id}`. POST `/orders/{id}/status` `{status: ready|shipped|completed,
+  tracking?}`. POST `/orders/{id}/cancel` (rimborso solo il titolare: 403).
+
+**Endpoint pubblici** (rate limit per IP; 404 se il negozio è chiuso)
+- GET `/public/shop?salon=` → consegne, spedizione, condizioni, indirizzo del ritiro.
+- GET `/public/products?salon=` → vetrina con `price`, `in_stock`, `max_qty`
+  (disponibilità con il tetto per riga, non la giacenza).
+
+**Endpoint cliente** (client_auth)
+- POST `/client/checkout` `{lines:[{listing_id, qty}], fulfilment, shipping?, notes?}` →
+  `{order, checkout_url}` (10 tentativi ogni 10 minuti per cliente).
+- GET `/client/orders` (gli ultimi 50, senza quelli mai pagati e chiusi),
+  GET `/client/orders/{id}`: `checkout_url` solo finché si può ancora pagare.
+
+Eventi Yourang (`notify.order_event_payload`, chiave `shop_order:<id>`): ordine,
+numero, stato, consegna, cliente (nome, telefono, email, lingua, `wa`), importi,
+righe, indirizzo del ritiro, tracciamento. Feed live: prefisso `shop.` con scope `sales`.
