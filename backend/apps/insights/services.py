@@ -4,6 +4,13 @@ apps.insights non ha modelli propri: aggrega dati di agenda, sales, clients,
 catalog e staff. Ogni funzione qui dentro DEVE degradare a 0 (o lista vuota)
 quando i dati mancano — mai sollevare eccezioni per un dataset vuoto.
 
+Sedi: ogni funzione accetta `location_ids` (None = tutte, cioè i numeri di
+sempre). Con un insieme di sedi vale la regola dell'agenda
+(`common.permissions.location_q`): i dati di quelle sedi più quelli senza
+sede (vendite al banco di prima, visite importate), che altrimenti non
+comparirebbero da nessuna parte. Con None nessun filtro: le query sono quelle
+di prima, una per una.
+
 Import cross-app: i modelli sono importati a livello di modulo (a runtime le
 altre app esisteranno, vedi SPEC.md §0). `staff.services.shift_windows` viene
 invece importato dentro la funzione che lo usa, a ogni chiamata: così chi lo
@@ -26,6 +33,7 @@ from apps.clients.models import Client, ClientCategory
 from apps.sales.models import DepositRefund, Sale, SaleLine
 from apps.staff.models import Operator
 from common.money import CENT
+from common.permissions import location_q
 
 from .periods import GRANULARITIES, dates_in_range, resolve_range
 
@@ -85,7 +93,7 @@ def _operator_shift_minutes(operator, d: date_cls) -> int:
 
 
 def _daily_shift_minutes(
-    salon, days: list[date_cls], extra_operator_ids=()
+    salon, days: list[date_cls], extra_operator_ids=(), location_ids=None
 ) -> dict[date_cls, int]:
     """Minuti di turno del salone per ciascun giorno.
 
@@ -95,6 +103,9 @@ def _daily_shift_minutes(
     riscriveva l'occupazione di giornate già chiuse — i suoi appuntamenti
     restavano al numeratore e il suo turno usciva dal denominatore, e il mese
     scorso passava da 33 % a 67 % da solo.
+
+    `location_ids`: solo le operatrici di quelle sedi e quelle senza sede, come
+    le colonne dell'agenda della sede.
     """
     if not days:
         return {}
@@ -104,6 +115,7 @@ def _daily_shift_minutes(
     operators = list(
         Operator.objects.filter(salon=salon)
         .filter(Q(active=True) | Q(id__in=set(extra_operator_ids or ())))
+        .filter(location_q(location_ids))
         .select_related("salon__settings")
         .prefetch_related("shifts", "absences")
     )
@@ -112,28 +124,35 @@ def _daily_shift_minutes(
     return {d: sum(_operator_shift_minutes(op, d) for op in operators) for d in days}
 
 
-def _worked_operator_ids(salon, start: datetime, end: datetime, statuses) -> set[int]:
+def _booked_services(salon, start: datetime, end: datetime, statuses, location_ids=None):
+    """I servizi prenotati del periodo; con `location_ids` quelli delle visite
+    delle sedi (o senza sede) fatti dalle operatrici delle sedi (o senza sede):
+    numeratore e capacità riguardano le stesse persone, come nell'agenda."""
+    services = AppointmentService.objects.filter(
+        appointment__salon=salon,
+        appointment__status__in=statuses,
+        appointment__start__gte=start,
+        appointment__start__lt=end,
+    )
+    if location_ids is not None:
+        services = services.filter(location_q(location_ids, "appointment__location")).filter(
+            location_q(location_ids, "operator__location")
+        )
+    return services
+
+
+def _worked_operator_ids(salon, start: datetime, end: datetime, statuses, location_ids=None) -> set[int]:
     """Operatrici con almeno un servizio nel periodo (attive o no)."""
     return set(
-        AppointmentService.objects.filter(
-            appointment__salon=salon,
-            appointment__status__in=statuses,
-            appointment__start__gte=start,
-            appointment__start__lt=end,
-        )
+        _booked_services(salon, start, end, statuses, location_ids)
         .values_list("operator_id", flat=True)
         .distinct()
     )
 
 
-def _daily_booked_minutes(salon, start: datetime, end: datetime, statuses) -> dict[date_cls, int]:
+def _daily_booked_minutes(salon, start: datetime, end: datetime, statuses, location_ids=None) -> dict[date_cls, int]:
     rows = (
-        AppointmentService.objects.filter(
-            appointment__salon=salon,
-            appointment__status__in=statuses,
-            appointment__start__gte=start,
-            appointment__start__lt=end,
-        )
+        _booked_services(salon, start, end, statuses, location_ids)
         .annotate(day=TruncDate("appointment__start", output_field=DateField()))
         .values("day")
         .annotate(total=Sum("duration_min"))
@@ -149,12 +168,15 @@ def _occupancy_for_days(
     return _safe_pct(booked, available)
 
 
-def occupancy_by_weekday(salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None, date_to: date_cls | None = None) -> list[dict]:
+def occupancy_by_weekday(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> list[dict]:
     start, end = resolve_range(period, date, date_from, date_to)
     days = dates_in_range(start, end)
-    booked_by_day = _daily_booked_minutes(salon, start, end, _OCCUPIED_STATUSES)
+    booked_by_day = _daily_booked_minutes(salon, start, end, _OCCUPIED_STATUSES, location_ids)
     shift_by_day = _daily_shift_minutes(
-        salon, days, _worked_operator_ids(salon, start, end, _OCCUPIED_STATUSES)
+        salon, days, _worked_operator_ids(salon, start, end, _OCCUPIED_STATUSES, location_ids), location_ids
     )
     result = []
     for weekday in range(7):
@@ -196,7 +218,7 @@ def _buckets(days: list[date_cls], granularity: str) -> list[date_cls]:
 
 def revenue_series(
     salon, period: str, granularity: str = "day", date: date_cls | None = None,
-    date_from: date_cls | None = None, date_to: date_cls | None = None,
+    date_from: date_cls | None = None, date_to: date_cls | None = None, location_ids=None,
 ) -> list[dict]:
     if granularity not in GRANULARITIES:
         raise HttpError(400, "Granularità non valida: usa day, week o month")
@@ -211,6 +233,7 @@ def revenue_series(
             created_at__lt=end,
             deposit_appointment__isnull=True,
         )
+        .filter(location_q(location_ids))
         .annotate(bucket=trunc("created_at", output_field=DateField()))
         .values("bucket")
         # `sales_count`: i passaggi in cassa del giorno (scontrini), sulla
@@ -227,9 +250,13 @@ def revenue_series(
     return points
 
 
-def revenue_by_category(salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None, date_to: date_cls | None = None) -> list[dict]:
+def revenue_by_category(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> list[dict]:
     """Ricavi per categoria servizio nel periodo; le righe prodotto confluiscono in "Prodotti"."""
     start, end = resolve_range(period, date, date_from, date_to)
+    in_locations = location_q(location_ids, "sale__location")
     service_rows = (
         SaleLine.objects.filter(
             sale__salon=salon,
@@ -237,6 +264,7 @@ def revenue_by_category(salon, period: str, date: date_cls | None = None, date_f
             sale__created_at__lt=end,
             line_type="service",
         )
+        .filter(in_locations)
         .values("service__category_id")
         .annotate(revenue=Sum("amount"))
     )
@@ -253,7 +281,7 @@ def revenue_by_category(salon, period: str, date: date_cls | None = None, date_f
             sale__created_at__gte=start,
             sale__created_at__lt=end,
             line_type="product",
-        ).aggregate(total=Sum("amount"))["total"]
+        ).filter(in_locations).aggregate(total=Sum("amount"))["total"]
         or ZERO
     )
     result.append({"category": "Prodotti", "revenue": product_revenue})
@@ -273,7 +301,7 @@ def revenue_by_category(salon, period: str, date: date_cls | None = None, date_f
 HISTORIC_SINCE_DAYS = 90
 
 
-def _new_client_ids(salon, start: datetime, end: datetime) -> set:
+def _new_client_ids(salon, start: datetime, end: datetime, location_ids=None) -> set:
     """Clienti acquisite nel periodo [start, end): la PRIMA visita (non annullata
     né no-show) o il primo acquisto della cliente cade nel periodo.
 
@@ -283,6 +311,10 @@ def _new_client_ids(salon, start: datetime, end: datetime) -> set:
     tornata quel giorno non era «di ritorno». Ora conta il primo contatto reale;
     `since` può solo dire che una cliente è più vecchia (vedi
     HISTORIC_SINCE_DAYS), mai renderla nuova da sola.
+
+    Con `location_ids`: le clienti nuove per il SALONE (il primo contatto si
+    cerca in tutte le sedi) passate nel periodo da quelle sedi. Chi era già
+    cliente a Nord e prova il Centro non è una cliente nuova.
     """
     visits = Appointment.objects.filter(status__in=_OCCUPIED_STATUSES)
     # Le vendite-caparra no: sono l'anticipo di una visita, che conta da sé.
@@ -291,14 +323,14 @@ def _new_client_ids(salon, start: datetime, end: datetime) -> set:
     # NEL periodo: si parte da quelle e si guarda indietro. Così il conto non
     # scorre l'anagrafica intera a ogni apertura della dashboard.
     seen_in_period = set(
-        visits.filter(salon=salon, start__gte=start, start__lt=end).values_list(
-            "client_id", flat=True
-        )
+        visits.filter(salon=salon, start__gte=start, start__lt=end)
+        .filter(location_q(location_ids))
+        .values_list("client_id", flat=True)
     )
     seen_in_period.update(
-        sales.filter(salon=salon, created_at__gte=start, created_at__lt=end).values_list(
-            "client_id", flat=True
-        )
+        sales.filter(salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids))
+        .values_list("client_id", flat=True)
     )
     if not seen_in_period:
         return set()
@@ -335,34 +367,44 @@ def _new_client_ids(salon, start: datetime, end: datetime) -> set:
 # ---------------------------------------------------------------------------
 
 
-def kpis(salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None, date_to: date_cls | None = None) -> dict:
+def kpis(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> dict:
     """I KPI del cruscotto per il periodo: vendite, visite, clienti.
 
     Tre parti, nello stesso ordine di sempre (le query sono quelle di prima,
     una dopo l'altra): `_sales_figures`, poi le visite chiuse e il riferimento
-    temporale, `_visit_figures` e `_client_figures`.
+    temporale, `_visit_figures` e `_client_figures`. `location_ids`: vedi in
+    testa al modulo.
     """
     start, end = resolve_range(period, date, date_from, date_to)
     days = dates_in_range(start, end)
 
     # --- vendite -------------------------------------------------------
-    sales_qs = Sale.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end)
-    sales = _sales_figures(salon, sales_qs, start, end)
+    sales_qs = Sale.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end).filter(
+        location_q(location_ids)
+    )
+    sales = _sales_figures(salon, sales_qs, start, end, location_ids)
 
     # --- appuntamenti ----------------------------------------------------
-    appts_qs = Appointment.objects.filter(salon=salon, start__gte=start, start__lt=end)
+    appts_qs = Appointment.objects.filter(salon=salon, start__gte=start, start__lt=end).filter(
+        location_q(location_ids)
+    )
     closed_qs = appts_qs.filter(status=_CLOSED)
     appointments_count = closed_qs.count()
     # Per il periodo in corso il riferimento è adesso, per quelli passati la fine.
     reference = min(end, timezone.now())
-    visits = _visit_figures(salon, appts_qs, reference, start, end, days)
+    visits = _visit_figures(salon, appts_qs, reference, start, end, days, location_ids)
 
     # --- clienti -----------------------------------------------------------
-    clients = _client_figures(salon, closed_qs, sales_qs, reference, start, end, appointments_count)
+    clients = _client_figures(
+        salon, closed_qs, sales_qs, reference, start, end, appointments_count, location_ids
+    )
     return {**sales, "appointments_count": appointments_count, **visits, **clients}
 
 
-def _sales_figures(salon, sales_qs, start: datetime, end: datetime) -> dict:
+def _sales_figures(salon, sales_qs, start: datetime, end: datetime, location_ids=None) -> dict:
     """Fatturato, caparre, scontrini, prodotti e gift card del periodo (`sales_qs`)."""
     # La caparra è un anticipo, non un conto: entra in cassa il giorno in cui
     # arriva con una vendita sua (`record_deposit_cashed`), e al checkout il
@@ -378,9 +420,9 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime) -> dict:
     # restava per sempre in `deposit_cashed` e in `cash_in` (08-17). Il
     # rimborso conta nel periodo in cui avviene, come l'incasso.
     deposit_refunded = (
-        DepositRefund.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end).aggregate(
-            total=Sum("amount")
-        )["total"]
+        DepositRefund.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "appointment__location"))
+        .aggregate(total=Sum("amount"))["total"]
         or ZERO
     )
     deposit_cashed = (
@@ -395,7 +437,7 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime) -> dict:
             sale__created_at__gte=start,
             sale__created_at__lt=end,
             line_type="product",
-        ).aggregate(total=Sum("amount"))["total"]
+        ).filter(location_q(location_ids, "sale__location")).aggregate(total=Sum("amount"))["total"]
         or ZERO
     )
     # Gift card: vendute (già nel ricavo) e riscattate (pagamenti con gift card,
@@ -404,7 +446,7 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime) -> dict:
     gift_card_sold = (
         SaleLine.objects.filter(
             sale__salon=salon, sale__created_at__gte=start, sale__created_at__lt=end, line_type="gift_card"
-        ).aggregate(total=Sum("amount"))["total"]
+        ).filter(location_q(location_ids, "sale__location")).aggregate(total=Sum("amount"))["total"]
         or ZERO
     )
     # Il denaro entra quando arriva, non quando si vende: la parte del venduto
@@ -413,7 +455,7 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime) -> dict:
     # quelle del riepilogo di cassa (`sales.reports.cash_movements`).
     from apps.sales.reports import cash_movements  # lazy: regola della cassa
 
-    moves = cash_movements(salon, start, end)
+    moves = cash_movements(salon, start, end, location_ids)
     gift_card_redeemed = moves["gift_card_redeemed"]
     # Caparre versate prima e detratte al checkout: denaro incassato in un altro
     # periodo, da non sommare di nuovo qui.
@@ -438,7 +480,7 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime) -> dict:
     }
 
 
-def _visit_figures(salon, appts_qs, reference, start: datetime, end: datetime, days) -> dict:
+def _visit_figures(salon, appts_qs, reference, start: datetime, end: datetime, days, location_ids=None) -> dict:
     """No-show e annullamenti sugli appuntamenti già passati, e occupazione del periodo."""
     # No-show e annullamenti sugli appuntamenti già passati: un confermato di
     # domani non può ancora essere un no-show, e contandolo al denominatore il
@@ -451,9 +493,9 @@ def _visit_figures(salon, appts_qs, reference, start: datetime, end: datetime, d
     noshow_rate = _safe_div(noshow_count, elapsed_appointments)
     cancel_rate = _safe_div(cancel_count, elapsed_appointments)
 
-    booked_by_day = _daily_booked_minutes(salon, start, end, _OCCUPIED_STATUSES)
+    booked_by_day = _daily_booked_minutes(salon, start, end, _OCCUPIED_STATUSES, location_ids)
     shift_by_day = _daily_shift_minutes(
-        salon, days, _worked_operator_ids(salon, start, end, _OCCUPIED_STATUSES)
+        salon, days, _worked_operator_ids(salon, start, end, _OCCUPIED_STATUSES, location_ids), location_ids
     )
     occupancy_pct = _occupancy_for_days(booked_by_day, shift_by_day, days)
     return {
@@ -463,7 +505,10 @@ def _visit_figures(salon, appts_qs, reference, start: datetime, end: datetime, d
     }
 
 
-def _client_figures(salon, closed_qs, sales_qs, reference, start: datetime, end: datetime, appointments_count: int) -> dict:
+def _client_figures(
+    salon, closed_qs, sales_qs, reference, start: datetime, end: datetime, appointments_count: int,
+    location_ids=None,
+) -> dict:
     """Ritorno, riaggancio, clienti nuove e di ritorno, frequenza e clienti per categoria."""
     closed_client_ids = set(closed_qs.values_list("client_id", flat=True).distinct())
     clients_1plus = len(closed_client_ids)
@@ -482,6 +527,8 @@ def _client_figures(salon, closed_qs, sales_qs, reference, start: datetime, end:
     # il riferimento non contano, come non possono contare per il periodo in
     # corso.
     future_client_ids: set = set()
+    # La visita successiva vale in qualunque sede: è la cliente che torna,
+    # anche quando la statistica è di una sede sola.
     if closed_client_ids:
         future_client_ids = set(
             Appointment.objects.filter(
@@ -495,7 +542,7 @@ def _client_figures(salon, closed_qs, sales_qs, reference, start: datetime, end:
         )
     rebooking_rate = _safe_div(len(future_client_ids), clients_1plus)
 
-    new_client_ids = _new_client_ids(salon, start, end)
+    new_client_ids = _new_client_ids(salon, start, end, location_ids)
     new_clients = len(new_client_ids)
     returning_clients = len(closed_client_ids - new_client_ids)
 
@@ -525,4 +572,59 @@ def _client_figures(salon, closed_qs, sales_qs, reference, start: datetime, end:
         "returning_clients": returning_clients,
         "avg_frequency": avg_frequency,
         "clients_by_category": clients_by_category,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Confronto fra sedi
+# ---------------------------------------------------------------------------
+
+# I KPI che il confronto mette affiancati: i principali del cruscotto.
+COMPARISON_KPIS = (
+    "revenue", "cash_in", "sales_count", "avg_ticket", "appointments_count",
+    "noshow_rate", "occupancy_pct", "new_clients",
+)
+
+
+def by_location(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> dict:
+    """I KPI principali del periodo sede per sede, con la regola dei filtri.
+
+    Ogni riga è quello che si vede in Analisi scegliendo quella sede: i suoi
+    dati più quelli senza sede. Questi ultimi quindi compaiono in ogni riga, e
+    `unassigned` dice quanto pesano, perché chi confronta lo sappia (sono le
+    vendite al banco di prima che le vendite avessero una sede, e le visite
+    importate senza sede). `location_ids` (None = tutte) limita le righe alle
+    sedi di chi chiama.
+    """
+    from apps.core.models import Location  # lazy: core non dipende dagli insight
+
+    start, end = resolve_range(period, date, date_from, date_to)
+    locations = Location.objects.filter(salon=salon).order_by("-is_default", "id")
+    if location_ids is not None:
+        locations = locations.filter(id__in=location_ids)
+    rows = []
+    for location in locations:
+        figures = kpis(salon, period, date, date_from, date_to, location_ids=frozenset({location.id}))
+        rows.append({
+            "location_id": location.id,
+            "name": location.name,
+            **{key: figures[key] for key in COMPARISON_KPIS},
+        })
+    unassigned_sales = Sale.objects.filter(
+        salon=salon, created_at__gte=start, created_at__lt=end,
+        deposit_appointment__isnull=True, location__isnull=True,
+    ).aggregate(total=Sum("total"), count=Count("id"))
+    unassigned_visits = Appointment.objects.filter(
+        salon=salon, start__gte=start, start__lt=end, status=_CLOSED, location__isnull=True,
+    ).count()
+    return {
+        "locations": rows,
+        "unassigned": {
+            "revenue": unassigned_sales["total"] or ZERO,
+            "sales_count": unassigned_sales["count"] or 0,
+            "appointments_count": unassigned_visits,
+        },
     }

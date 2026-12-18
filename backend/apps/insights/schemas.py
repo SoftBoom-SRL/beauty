@@ -61,5 +61,33 @@ class WeekdayOccupancyOut(Schema):
     occupancy_pct: float | None
 
 
+class LocationKpisOut(Schema):
+    """I KPI principali di una sede nel periodo (i suoi dati più quelli senza sede)."""
+
+    location_id: int
+    name: str
+    revenue: Decimal
+    cash_in: Decimal
+    sales_count: int
+    avg_ticket: Decimal
+    appointments_count: int
+    noshow_rate: float
+    occupancy_pct: float
+    new_clients: int
+
+
+class UnassignedOut(Schema):
+    """Vendite e visite del periodo senza sede: contate in ogni riga del confronto."""
+
+    revenue: Decimal
+    sales_count: int
+    appointments_count: int
+
+
+class LocationComparisonOut(Schema):
+    locations: list[LocationKpisOut]
+    unassigned: UnassignedOut
+
+
 class AskIn(Schema):
     question: str

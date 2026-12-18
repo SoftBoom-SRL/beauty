@@ -3,6 +3,10 @@
 Lo scope `insights` si poteva assegnare dall'editor dei ruoli ma nessun
 endpoint lo leggeva (require_owner ovunque): la Manager a cui la titolare dava
 «Analisi dati» trovava «Funzione riservata al titolare».
+
+Ogni endpoint accetta `location_id` (facoltativo): i numeri di quella sede, con
+i dati senza sede, come l'agenda della sede. Senza, i numeri di tutto il salone
+come sempre; chi vede solo alcune sedi ha quelli delle sue (403 per le altre).
 """
 
 from django.utils.dateparse import parse_date
@@ -10,10 +14,17 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import location_scope, require_scope
 
-from .schemas import AskIn, CategoryRevenueOut, KpisOut, RevenuePointOut, WeekdayOccupancyOut
-from .services import kpis, occupancy_by_weekday, revenue_by_category, revenue_series
+from .schemas import (
+    AskIn,
+    CategoryRevenueOut,
+    KpisOut,
+    LocationComparisonOut,
+    RevenuePointOut,
+    WeekdayOccupancyOut,
+)
+from .services import by_location, kpis, occupancy_by_weekday, revenue_by_category, revenue_series
 
 router = Router(tags=["insights"])
 
@@ -39,34 +50,73 @@ def _period_dates(date, date_from, date_to):
 
 
 @router.get("/kpis", auth=staff_auth, response=KpisOut)
-def get_kpis(request, period: str = "month", date: str | None = None, date_from: str | None = None, date_to: str | None = None):
+def get_kpis(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None, location_id: int | None = None,
+):
     ctx = request.auth
     require_scope(ctx, "insights")
-    return kpis(ctx.salon, period, *_period_dates(date, date_from, date_to))
+    return kpis(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
 
 
 @router.get("/revenue-series", auth=staff_auth, response=list[RevenuePointOut])
 def get_revenue_series(
     request, period: str = "month", granularity: str = "day", date: str | None = None,
-    date_from: str | None = None, date_to: str | None = None,
+    date_from: str | None = None, date_to: str | None = None, location_id: int | None = None,
 ):
     ctx = request.auth
     require_scope(ctx, "insights")
-    return revenue_series(ctx.salon, period, granularity, *_period_dates(date, date_from, date_to))
+    return revenue_series(
+        ctx.salon, period, granularity, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
 
 
 @router.get("/revenue-by-category", auth=staff_auth, response=list[CategoryRevenueOut])
-def get_revenue_by_category(request, period: str = "month", date: str | None = None, date_from: str | None = None, date_to: str | None = None):
+def get_revenue_by_category(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None, location_id: int | None = None,
+):
     ctx = request.auth
     require_scope(ctx, "insights")
-    return revenue_by_category(ctx.salon, period, *_period_dates(date, date_from, date_to))
+    return revenue_by_category(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
 
 
 @router.get("/occupancy-by-weekday", auth=staff_auth, response=list[WeekdayOccupancyOut])
-def get_occupancy_by_weekday(request, period: str = "month", date: str | None = None, date_from: str | None = None, date_to: str | None = None):
+def get_occupancy_by_weekday(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None, location_id: int | None = None,
+):
     ctx = request.auth
     require_scope(ctx, "insights")
-    return occupancy_by_weekday(ctx.salon, period, *_period_dates(date, date_from, date_to))
+    return occupancy_by_weekday(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
+
+
+@router.get("/by-location", auth=staff_auth, response=LocationComparisonOut)
+def get_by_location(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None,
+):
+    """Confronto fra sedi: i KPI principali del periodo (venduto, incassato,
+    passaggi in cassa, scontrino medio, visite chiuse, no-show, occupazione,
+    clienti nuove) una riga per sede, ognuna con la regola del filtro per sede
+    (i suoi dati più quelli senza sede, che `unassigned` quantifica). Chi vede
+    solo alcune sedi ha le righe delle sue."""
+    ctx = request.auth
+    require_scope(ctx, "insights")
+    return by_location(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, None),
+    )
 
 
 @router.post("/ask", auth=staff_auth)
