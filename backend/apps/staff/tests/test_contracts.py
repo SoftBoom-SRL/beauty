@@ -102,6 +102,24 @@ class ContractApiTests(_StaffSetup):
         self.assertIsNone(res.json()["document_url"])
 
 
+    def test_the_document_leaves_with_the_contract_row(self):
+        """Un'operatrice cancellata per intero (dall'admin, o con il salone di prova)
+        portava via i contratti in cascata, ma il PDF restava su disco."""
+        import os
+
+        from ..models import Operator
+
+        contract = post_json(self.client, self.url, self.body, **self.owner).json()
+        pdf = SimpleUploadedFile("contratto.pdf", b"%PDF-1.4 contratto", content_type="application/pdf")
+        res = self.client.post(f"{self.url}/{contract['id']}/document", data={"file": pdf}, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        path = OperatorContract.objects.get(pk=contract["id"]).document.path
+        self.assertTrue(os.path.exists(path))
+        with self.captureOnCommitCallbacks(execute=True):
+            Operator.objects.filter(pk=self.anna.pk).delete()
+        self.assertFalse(os.path.exists(path))
+
+
 class DeleteOperatorWithHrDataTests(_StaffSetup):
     """Contratti e monte ferie sono storico: l'operatrice si archivia, non si cancella."""
 

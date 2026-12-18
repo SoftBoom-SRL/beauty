@@ -151,6 +151,25 @@ class NoteAttachmentsApiTests(TestCase):
         notes = self.client.get(f"/api/clients/{self.client_obj.id}/notes", **self.auth).json()
         self.assertEqual(len(notes[0]["attachments"]), 1)
 
+    def test_erasing_the_client_removes_her_files(self):
+        """La cliente eliminata (diritto all'oblio) portava via note e schede in
+        cascata, ma foto e documenti allegati restavano su disco."""
+        import os
+
+        png = SimpleUploadedFile("prima.png", b"\x89PNG\r\n\x1a\n" + b"0" * 64, content_type="image/png")
+        res = self.client.post(
+            f"/api/clients/{self.client_obj.id}/notes/upload",
+            data={"text": "Prima seduta", "visibility": "private", "files": [png]}, **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        sheet = TechnicalSheet.objects.create(client=self.client_obj, category="hair", treatment="Colore")
+        sheet.photo.save("dopo.png", SimpleUploadedFile("dopo.png", b"\x89PNG\r\n\x1a\n"))
+        paths = [ClientNoteAttachment.objects.get().file.path, sheet.photo.path]
+        self.assertTrue(all(os.path.exists(p) for p in paths))
+        with self.captureOnCommitCallbacks(execute=True):
+            Client.objects.filter(pk=self.client_obj.pk).delete()
+        self.assertEqual([p for p in paths if os.path.exists(p)], [], paths)
+
     def test_private_attachment_requires_signed_url(self):
         content = b"\x89PNG\r\n\x1a\n" + b"7" * 64
         png = SimpleUploadedFile("riservata.png", content, content_type="image/png")
