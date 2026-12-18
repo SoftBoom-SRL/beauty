@@ -390,3 +390,14 @@ class CorrectionsHistoryTests(CorrectionTestBase):
         item = self.client.get("/api/sales/corrections", **self.auth).json()["items"][0]
         self.assertEqual(item["sale_id"], sale.id)
         self.assertEqual(item["after"]["payments"][0]["method"], "card")
+
+
+class CorrectionActivityTextTests(CorrectionTestBase):
+    def test_il_registro_attivita_dice_i_metodi_in_italiano(self):
+        sale = self._sale([{"method": "cash", "amount": "100.00"}])
+        self._correct(sale, [{"method": "card", "amount": "100.00"}])
+        self._move("-5.00", reason="Spesa caffè")
+        corrected = ActivityLog.objects.get(type="sale.payments_corrected")
+        self.assertIn("contanti € 100.00 → carta € 100.00", corrected.summary)
+        moved = ActivityLog.objects.get(type="sale.cash_movement")
+        self.assertIn("uscita € 5.00 (contanti) — Spesa caffè", moved.summary)

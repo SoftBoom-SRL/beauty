@@ -42,6 +42,8 @@ EDITABLE_METHODS = (
 )
 # Un motivo di poche lettere («x», «ok») non spiega niente a chi controllerà i conti.
 MIN_REASON = 3
+# I metodi come li legge chi apre il registro attività (la riga è in italiano).
+METHOD_LABELS = {"cash": "contanti", "card": "carta", "transfer": "bonifico", "other": "altro"}
 
 
 def correction_blocker(sale: Sale) -> str:
@@ -83,8 +85,8 @@ def _snapshot(payment: Payment) -> dict:
 
 
 def _describe(rows) -> str:
-    """«cash € 60.00, card € 40.00»: i pagamenti in una riga del registro attività."""
-    return ", ".join(f"{row['method']} € {row['amount']}" for row in rows)
+    """«contanti € 60.00, carta € 40.00»: i pagamenti in una riga del registro attività."""
+    return ", ".join(f"{METHOD_LABELS.get(row['method'], row['method'])} € {row['amount']}" for row in rows)
 
 
 def _by_method(rows) -> dict:
@@ -254,7 +256,8 @@ def record_cash_movement(
         log_activity(
             salon,
             "sale.cash_movement",
-            f"Movimento di cassa del {day.strftime('%d/%m/%Y')}: {sign} € {abs(amount)} ({method}) — {reason}",
+            f"Movimento di cassa del {day.strftime('%d/%m/%Y')}: {sign} € {abs(amount)} "
+            f"({METHOD_LABELS.get(method, method)}) — {reason}",
             actor=actor,
             location=location,
             payload={**after, "reason": reason},
