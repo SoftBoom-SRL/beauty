@@ -14,6 +14,7 @@ import { nextDays } from '../../lib/dates.js';
 import { toastSlotTaken } from '../../lib/errors.js';
 import { giftServiceCards } from '../../lib/wallet.js';
 import { addonsOf, bookingItems, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
+import { bookingBody } from './note.js';
 import { STEP } from './steps.js';
 
 /** `app`: t, lang, session e fireToast dal contesto. Restituisce quello che
@@ -30,6 +31,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const [booking, setBooking] = React.useState(false);
   const [booked, setBooked] = React.useState(null);     // AppointmentOut on success
   const [ident, setIdent] = React.useState({ first_name: '', last_name: '', phone: '' });
+  const [clientNote, setClientNote] = React.useState('');  // «Note per il salone», facoltative
   const [otp, setOtp] = React.useState('');
   // Il codice via SMS di chi prenota senza sessione: i rifiuti noti sotto il
   // campo, gli altri errori nel toast (vedi useOtpFlow).
@@ -162,7 +164,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
       if (existing) return existing;
     }
     postedFor.current = attempt;
-    return createAppointment({ items, start: slot.start });
+    return createAppointment(bookingBody(items, slot.start, clientNote));
   };
 
   /* La prenotazione, uguale da «Conferma» con la sessione e dopo il codice
@@ -265,7 +267,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   return {
     step, setStep, cats, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
     dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots,
-    booking, booked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days,
+    booking, booked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
     giftFor, giftedSelected, svcs, s, dur, price, eligibleOperators, splitVisit, selectedOperator,
     confirm, sendBookingOtp, registerAndOtp, verifyAndBook,
   };
