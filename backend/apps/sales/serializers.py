@@ -7,6 +7,7 @@ funzioni private, e lo storico della scheda cliente (clients) importava
 
 from decimal import Decimal
 
+from .corrections import correction_blocker
 from .models import Sale, SaleLine
 from .voiding import void_blocker
 
@@ -77,6 +78,8 @@ def sale_detail(sale: Sale) -> dict:
             for line in sale.lines.select_related("operator", "gift_card", "product", "service", "package")
         ],
         "payments": [payment_out(p) for p in sale.payments.select_related("gift_card")],
+        "correction_blocker": correction_blocker(sale),
+        "corrected": sale.corrections.exists(),
         "covered_appointment_ids": list(
             sale.covered_appointments.order_by("start", "id").values_list("id", flat=True)
         ),

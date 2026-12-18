@@ -18,7 +18,7 @@ from ninja.errors import HttpError
 from common.money import CENT
 
 from . import serializers
-from .models import DepositRefund, Payment, Sale, SaleLine
+from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine
 
 
 def day_bounds(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
@@ -46,6 +46,10 @@ def cash_movements(salon, start, end) -> dict:
       saldi compresi: denaro già incassato quando la carta fu venduta. Un saldo
       pagato con una gift card entra in `settled` ed esce da qui, e la cassa
       non cambia.
+    - `adjustments`: i movimenti di cassa manuali del titolare nei giorni del
+      periodo (`CashAdjustment`, voce «Rettifiche»): denaro entrato (+) o
+      uscito (−) fuori da una vendita. Senza movimenti è 0 e la cassa è quella
+      di sempre.
 
     Le vendite-caparra restano fuori: si pagano per intero quando arrivano, e
     stanno in `deposit_cashed`.
@@ -69,12 +73,14 @@ def cash_movements(salon, start, end) -> dict:
         SaleLine.objects.filter(sale__in=billed, line_type=SaleLine.LineType.PACKAGE).aggregate(t=Sum("amount"))["t"]
         or zero
     )
+    adjustments = cash_adjustments(salon, start, end).aggregate(t=Sum("amount"))["t"] or zero
     return {
         "due_left": still_due + paid_later,
         "settled": settled,
         "written_off": written_off,
         "gift_card_redeemed": gift_card_redeemed,
         "package_sold": package_sold,
+        "adjustments": adjustments,
     }
 
 
@@ -87,7 +93,7 @@ def day_summary(salon, today: dt.date) -> dict:
     """Incassi del giorno `today` (box agenda, e al passaggio sulla testata di un
     giorno in vista settimana): {total, count, checkout_total, pos_total,
     gift_card_sold, package_sold, gift_card_redeemed, deposit_used, deposit_cashed,
-    deposit_refunded, due_left, settled, written_off, cash_in}.
+    deposit_refunded, due_left, settled, written_off, adjustments, cash_in}.
 
     `total` è il venduto di oggi: le vendite-caparra restano fuori, perché sono
     un anticipo sul conto che al checkout verrà fatturato per intero — contarle
@@ -99,10 +105,11 @@ def day_summary(salon, today: dt.date) -> dict:
     oggi (rimborso all'annullamento, eccedenza al conto, restituzione a mano):
     denaro uscito. `due_left` è la parte del venduto di oggi lasciata da
     saldare e `settled` i saldi arrivati oggi per conti di altri giorni
-    (vedi `cash_movements`), `written_off` gli abbuoni sul venduto di oggi.
+    (vedi `cash_movements`), `written_off` gli abbuoni sul venduto di oggi,
+    `adjustments` i movimenti di cassa manuali del titolare (± «Rettifiche»).
     `cash_in` è quello entrato davvero oggi, al netto di quello uscito:
     total + deposit_cashed − gift_card_redeemed − deposit_used − deposit_refunded
-    − due_left − written_off + settled.
+    − due_left − written_off + settled + adjustments.
     Così né un regalo né un anticipo vengono contati due volte, una caparra
     restituita non resta in cassa, e un conto lasciato da saldare entra il
     giorno in cui la cliente lo paga.
@@ -139,9 +146,10 @@ def day_summary(salon, today: dt.date) -> dict:
         "due_left": moves["due_left"],
         "settled": moves["settled"],
         "written_off": moves["written_off"],
+        "adjustments": moves["adjustments"],
         "cash_in": (
             total + deposit_cashed - moves["gift_card_redeemed"] - deposit_used - deposit_refunded
-            - moves["due_left"] - moves["written_off"] + moves["settled"]
+            - moves["due_left"] - moves["written_off"] + moves["settled"] + moves["adjustments"]
         ),
     }
 
@@ -292,7 +300,10 @@ def day_register(salon, day: dt.date) -> dict:
     - `receipt` / `no_receipt`: gli stessi pagamenti divisi per scontrino della
       vendita (`Sale.receipt_issued`);
     - `refunded`: le caparre restituite quel giorno (denaro uscito);
-    - `payments`: l'elenco, dal più recente.
+    - `payments`: l'elenco, dal più recente;
+    - `adjustments`, `adjustments_by_method`, `movements`: i movimenti di cassa
+      manuali del titolare in quel giorno (voce «Rettifiche», già dentro
+      `cash_in`, fuori da `by_method`, che resta dei soli pagamenti).
     """
     zero = Decimal("0.00")
     start, end = day_bounds(day)
@@ -339,4 +350,97 @@ def day_register(salon, day: dt.date) -> dict:
         "no_receipt": no_receipt.quantize(CENT),
         "refunded": refunded.quantize(CENT),
         "payments": rows,
+        **_register_adjustments(salon, start, end),
     }
+
+
+# ---- Rettifiche di cassa del titolare ----------------------------------------
+
+
+def _first_day_from(moment: dt.datetime) -> dt.date:
+    """Il primo giorno del salone che comincia in `moment` o dopo."""
+    local = timezone.localtime(moment)
+    return local.date() if local.time() == dt.time.min else local.date() + dt.timedelta(days=1)
+
+
+def cash_adjustments(salon, start, end, location_ids=None):
+    """I movimenti di cassa manuali (`CashAdjustment`) dei giorni che cominciano in [start, end).
+
+    Il movimento appartiene a un giorno (`day`), non a un istante: conta nel
+    periodo se la mezzanotte di quel giorno ci sta dentro, come un giorno
+    intero di `day_bounds`. `location_ids` (None = tutte) tiene i movimenti di
+    quelle sedi e quelli senza sede.
+    """
+    qs = CashAdjustment.objects.filter(
+        salon=salon, day__gte=_first_day_from(start), day__lt=_first_day_from(end)
+    )
+    if location_ids is not None:
+        qs = qs.filter(Q(location_id__in=list(location_ids)) | Q(location__isnull=True))
+    return qs
+
+
+def movement_out(movement: CashAdjustment) -> dict:
+    """Un movimento di cassa manuale come lo restituiscono le API."""
+    author = movement.created_by
+    return {
+        "id": movement.id,
+        "day": movement.day,
+        "amount": movement.amount,
+        "method": movement.method,
+        "reason": movement.reason,
+        "location_id": movement.location_id,
+        "created_by_name": (author.get_full_name() or author.email) if author is not None else "",
+        "created_at": movement.created_at,
+    }
+
+
+def _register_adjustments(salon, start, end) -> dict:
+    """La voce «Rettifiche» della cassa di un giorno: totale, totali per metodo, elenco."""
+    zero = Decimal("0.00")
+    movements = list(cash_adjustments(salon, start, end).select_related("created_by").order_by("-created_at", "-id"))
+    by_method: dict[str, Decimal] = {}
+    for movement in movements:
+        by_method[movement.method] = by_method.get(movement.method, zero) + movement.amount
+    return {
+        "adjustments": sum((m.amount for m in movements), zero).quantize(CENT),
+        "adjustments_by_method": {k: v.quantize(CENT) for k, v in by_method.items()},
+        "movements": [movement_out(m) for m in movements],
+    }
+
+
+def correction_out(correction: CashCorrection) -> dict:
+    """Una riga del registro delle rettifiche come la restituiscono le API."""
+    after = correction.after if isinstance(correction.after, dict) else {}
+    before = correction.before if isinstance(correction.before, dict) else {}
+    return {
+        "id": correction.id,
+        "kind": correction.kind,
+        # La vendita annullata dopo la rettifica non c'è più: l'id resta nella fotografia.
+        "sale_id": correction.sale_id or after.get("sale_id") or before.get("sale_id"),
+        "adjustment_id": correction.adjustment_id,
+        "day": after.get("day") or before.get("day"),
+        "before": before,
+        "after": after,
+        "reason": correction.reason,
+        "actor_name": correction.actor_name,
+        "created_at": correction.created_at,
+    }
+
+
+def corrections_history(salon, *, date_from="", date_to="", kind="", limit=50, offset=0) -> dict:
+    """Il registro delle rettifiche del salone, dalla più recente: {count, items}.
+
+    `date_from` / `date_to` (YYYY-MM-DD, nel fuso del salone) filtrano il giorno
+    in cui la rettifica è stata fatta; `kind` payments | movement.
+    """
+    qs = CashCorrection.objects.filter(salon=salon)
+    if kind:
+        if kind not in CashCorrection.Kind.values:
+            raise HttpError(400, "Tipo di rettifica non valido")
+        qs = qs.filter(kind=kind)
+    if d := _filter_day(date_from):
+        qs = qs.filter(created_at__gte=day_bounds(d)[0])
+    if d := _filter_day(date_to):
+        qs = qs.filter(created_at__lt=day_bounds(d)[1])
+    qs = qs.order_by("-created_at", "-id")
+    return {"count": qs.count(), "items": [correction_out(c) for c in qs[offset : offset + limit]]}
