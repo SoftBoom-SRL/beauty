@@ -104,8 +104,16 @@ def _customer(appt: Appointment) -> dict:
     }
 
 
-def plan(appt: Appointment | None, links: list[TreatwellAppointment]) -> tuple[str, dict] | None:
-    """L'operazione che porta Treatwell allo stato della visita, o None se coincidono."""
+def plan(appt: Appointment | None, links: list[TreatwellAppointment], *, in_scope: bool = True) -> tuple[str, dict] | None:
+    """L'operazione che porta Treatwell allo stato della visita, o None se coincidono.
+
+    `in_scope` falso: la visita è di un'altra sede (`mapping.serves`). Là non si
+    prenota, e non resta «ferma» per operatrici che non c'entrano; ma se è già
+    su Treatwell (scritta prima della scelta della sede, o arrivata da lì) la si
+    tiene allineata come sempre, così una disdetta qui non lascia l'orario
+    occupato là. Disdire là una visita viva solo perché ha cambiato sede no:
+    la decisione resta alla reception.
+    """
     live = [link for link in links if link.remote_state in ACTIVE_STATES]
     gone = appt is None or appt.status in Appointment.INACTIVE_STATUSES or appt.removed_from_agenda_at
     if gone:
@@ -113,6 +121,8 @@ def plan(appt: Appointment | None, links: list[TreatwellAppointment]) -> tuple[s
             return None
         return TreatwellOp.Kind.CANCEL, {"treatwell_ids": [link.treatwell_id for link in live]}
     if appt.status != Appointment.Status.CONFIRMED or appt.start < timezone.now() - PAST_GRACE:
+        return None
+    if not live and not in_scope:
         return None
     want = desired_items(appt)
     if live and len(live) == len(want) and all(_matches(link, w) for link, w in zip(live, want)):
@@ -155,8 +165,9 @@ def reconcile(appointment_id: int, salon_id: int) -> TreatwellOp | None:
             # Il plugin sta già lavorando su questa visita: si ricontrolla
             # quando arriva l'esito (vedi `apply_result`).
             return None
+        in_scope = appt is None or mapping.serves(conn, appt)
         try:
-            planned = plan(appt, links)
+            planned = plan(appt, links, in_scope=in_scope)
         except Blocked as exc:
             return _upsert(conn, appointment_id, open_ops, None, {}, blocked=str(exc))
         if planned is None:

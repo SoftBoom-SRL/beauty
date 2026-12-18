@@ -27,7 +27,7 @@ from apps.agenda.services.freed_slots import free_slot_event
 from apps.agenda.services.locking import lock_salon
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
-from apps.core.services import default_location, log_activity
+from apps.core.services import log_activity
 from apps.staff.models import Operator
 from common.phone import find_client_by_phone, normalize_phone
 
@@ -234,7 +234,8 @@ def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) 
         return
     appt = Appointment.objects.create(
         salon=salon,
-        location=default_location(salon),
+        # La sede collegata a Treatwell (senza scelta, la principale come prima).
+        location=mapping.location_for(conn),
         client=client,
         operator=operator,
         start=remote["remote_start"],

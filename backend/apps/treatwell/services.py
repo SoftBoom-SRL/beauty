@@ -6,6 +6,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.catalog.models import Service
+from apps.core.models import Location
 from apps.core.services import log_activity
 from apps.staff.models import Operator
 
@@ -43,6 +44,7 @@ def status(salon) -> dict:
         "last_change_at": conn.last_change_at,
         "imported_at": conn.imported_at,
         "writes_enabled": conn.writes_enabled,
+        "location_id": conn.location_id,
         "last_error": conn.last_error,
         "ops": {
             "pending": counts[TreatwellOp.Status.PENDING] + counts[TreatwellOp.Status.SENT],
@@ -72,6 +74,33 @@ def set_writes(salon, enabled: bool, actor) -> None:
         "integration.treatwell",
         "Scritture sul gestionale esterno " + ("accese" if enabled else "spente"),
         actor=actor,
+    )
+
+
+def set_location(salon, location_id, actor) -> None:
+    """Sceglie la sede che corrisponde al salone su Treatwell (None = come prima).
+
+    Vale da subito per le prenotazioni che arrivano da Treatwell e per le
+    visite prese qui da allora in poi; quelle già su Treatwell restano
+    allineate come prima (vedi `outbound.plan`), nessuna si disdice là.
+    """
+    conn = _conn(salon)
+    location = None
+    if location_id is not None:
+        location = Location.objects.filter(salon=salon, pk=location_id).first()
+        if location is None:
+            raise HttpError(404, "Sede non trovata")
+    if conn.location_id == (location.id if location else None):
+        return
+    conn.location = location
+    conn.save(update_fields=["location", "updated_at"])
+    log_activity(
+        salon,
+        "integration.treatwell",
+        "Sede collegata al gestionale esterno: "
+        + (location.name if location else "nessuna scelta (sede principale, come prima)"),
+        actor=actor,
+        payload={"location_id": location.id if location else None},
     )
 
 

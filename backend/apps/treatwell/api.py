@@ -16,6 +16,7 @@ from common.schemas import OkOut
 from . import outbound, pairing, services
 from .models import TreatwellOp
 from .schemas import (
+    LocationIn,
     MappingIn,
     MappingOut,
     OpOut,
@@ -77,6 +78,20 @@ def treatwell_settings(request, payload: SettingsIn):
     ctx = request.auth
     require_scope(ctx, "integrations")
     services.set_writes(ctx.salon, payload.writes_enabled, ctx.user)
+    return services.status(ctx.salon)
+
+
+@router.put("/location", auth=staff_auth, response=StatusOut)
+def treatwell_location(request, payload: LocationIn):
+    """Sceglie la sede del salone collegata a Treatwell (null = come prima).
+
+    Le prenotazioni prese su Treatwell arrivano in quella sede; da qui verso
+    Treatwell si prenotano solo le visite di quella sede (con la principale,
+    anche quelle senza sede). Le visite già su Treatwell restano allineate.
+    """
+    ctx = request.auth
+    require_scope(ctx, "integrations")
+    services.set_location(ctx.salon, payload.location_id, ctx.user)
     return services.status(ctx.salon)
 
 
