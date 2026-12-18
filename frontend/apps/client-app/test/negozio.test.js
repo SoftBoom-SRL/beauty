@@ -112,3 +112,19 @@ test('Home: negozio aperto = la voce «Negozio» porta alla vetrina', async () =
     assert.deepEqual(views, [['negozio', undefined]]);
   } finally { s.unmount(); }
 });
+
+test('«I miei ordini» scrive la data nella lingua della cliente', async () => {
+  // Era sempre in italiano (fmtDateIt): in inglese «Order #12 · 3 novembre».
+  const { default: Ordini } = await loadScreen('src/screens/Ordini.jsx');
+  fakeCtx({ lang: 'en', t: (it, en) => en });
+  const s = mount(Ordini);
+  try {
+    await reply(pending('get', '/api/shop/client/orders')[0], [{
+      id: 12, code: '00012', status: 'paid', fulfilment: 'pickup', created_at: '2026-11-03T10:00:00+01:00',
+      total: '18.50', lines: [{ name: 'Shampoo', qty: 1, amount: '18.50' }],
+    }]);
+    s.render();
+    assert.match(text(s), /Order #00012.*Nov/);
+    assert.doesNotMatch(text(s), /novembre/);
+  } finally { s.unmount(); }
+});

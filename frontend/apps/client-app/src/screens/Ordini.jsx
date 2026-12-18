@@ -1,12 +1,13 @@
 // Ordini.jsx — «I miei ordini» del negozio online: stato, righe, totale, il
 // tracciamento della spedizione e «Paga ora» per un ordine ancora da pagare
 // (finché il link di Stripe è aperto). Data: GET /api/shop/client/orders.
-import { Icon, fmtDateIt, fmtEur, toastApiError } from '@youty/shared';
+import { Icon, fmtEur, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
 import { getShopOrders } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
 import { useApiData } from '../hooks/useApiData.js';
+import { fmtDayMed } from '../lib/dates.js';
 import { orderStatusLabel } from '../lib/shop.js';
 
 export default function Ordini() {
@@ -30,7 +31,7 @@ export default function Ordini() {
                 <div key={o.id} className="card" style={{ padding: 16, opacity: done ? 0.85 : 1 }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
                     <div style={{ fontWeight: 800, flex: 1 }}>{t('Ordine', 'Order')} #{o.code}</div>
-                    <div className="t-sm" style={{ color: 'var(--muted)' }}>{fmtDateIt(o.created_at, { weekday: false })}</div>
+                    <div className="t-sm" style={{ color: 'var(--muted)' }}>{fmtDayMed(o.created_at, lang)}</div>
                   </div>
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 99, background: 'var(--brand-tint)', color: 'var(--brand-ink)', fontWeight: 700, fontSize: 12.5, marginBottom: 10 }}>
                     <Icon name={o.fulfilment === 'shipping' ? 'send' : 'mapPin'} size={13} color="var(--brand-ink)" />
