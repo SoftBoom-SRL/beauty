@@ -50,6 +50,7 @@ from .services import min_to_hm, roster, today_status
 from .stats import (
     first_work_day,
     month_revenue_by_operator,
+    occupancy_series,
     performance_series,
     served_clients,
     today_clients_by_operator,
@@ -377,9 +378,14 @@ def delete_absence(request, operator_id: int, absence_id: int):
 
 @router.get("/{int:operator_id}/performance", auth=staff_auth, response=list[PerformanceOut])
 def get_performance(request, operator_id: int, months: int = 6):
+    """Serie mensile: incassi (null senza il permesso vendite), vendite e
+    occupazione (minuti prenotati / minuti di turno, la regola di Analisi)."""
     ctx = request.auth
     operator = salon_get(Operator, ctx, operator_id)
     series = performance_series(operator, months=months)
+    occupancy = {row["month"]: row for row in occupancy_series(_hr_operator(ctx, operator_id), months=months)}
+    for row in series:
+        row.update({k: v for k, v in occupancy.get(row["month"], {}).items() if k != "month"})
     if not _sees_cash(ctx):
         # Il fatturato mese per mese dell'operatrice è un dato di cassa (C6).
         for row in series:

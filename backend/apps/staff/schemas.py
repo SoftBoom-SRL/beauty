@@ -193,6 +193,14 @@ class PerformanceOut(Schema):
     products_revenue: Optional[Decimal] = None
     sales_count: int
     cash_hidden: bool = False
+    # Occupazione del mese (stessa regola di Analisi): minuti dei suoi servizi
+    # negli stati che occupano / minuti delle sue finestre di turno. Null se
+    # nel mese non ha turni.
+    booked_min: Optional[int] = None
+    shift_min: Optional[int] = None
+    occupancy_pct: Optional[float] = Field(
+        None, description="Minuti prenotati / minuti di turno del mese, 0–100; null senza turni"
+    )
 
 
 class ServedClientOut(Schema):
