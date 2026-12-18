@@ -1029,6 +1029,10 @@ segue il consenso principale.
 - GET `/appointments/{id}/check` (scope `agenda` o `clients`) → {missing:
   [{document_id, title_it/en, version, status missing|outdated, service_ids}],
   has_alerts, health|null}: solo avvisi, niente si blocca.
+- Profili sede: le clienti e i loro consensi sono condivisi fra le sedi, ma la
+  visita no. Per un membro limitato ad alcune sedi il controllo di una visita di
+  un'altra sede e l'`appointment_id` di una firma che la indica rispondono 404,
+  come gli altri endpoint della visita.
 
 **Endpoint cliente** (web app, `client_auth`; scritture con tetto orario)
 - GET `/client/overview` → {documents, signatures, health, preferences}: i

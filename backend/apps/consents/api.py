@@ -19,7 +19,7 @@ from apps.agenda.models import Appointment
 from apps.clients.models import Client
 from common import ratelimit
 from common.auth import client_auth, staff_auth
-from common.permissions import has_scope, require_scope
+from common.permissions import can_see_location, has_scope, require_scope, visible_or_404
 from common.utils import salon_get
 
 from . import checks, documents, health, preferences, signatures
@@ -194,7 +194,9 @@ def sign_in_salon(request, client_id: int, data: ConsentSignIn):
     appointment = None
     if data.appointment_id:
         appointment = Appointment.objects.filter(salon=ctx.salon, client=client, id=data.appointment_id).first()
-        if appointment is None:
+        # La visita di una sede che il membro non vede risponde come una che non
+        # esiste (profili sede): la firma non si lega a una visita fuori dalle sue sedi.
+        if appointment is None or not can_see_location(ctx, appointment.location_id):
             raise HttpError(404, "Appuntamento non trovato per questa cliente")
     sig = signatures.sign_document(
         ctx.salon,
@@ -280,6 +282,9 @@ def appointment_check(request, appointment_id: int):
     if not (has_scope(ctx, "agenda") or has_scope(ctx, "clients")):
         raise HttpError(403, "Permesso mancante: agenda")
     appointment = salon_get(Appointment.objects.select_related("client", "salon"), ctx, appointment_id)
+    # Come ogni endpoint di una visita: quella di un'altra sede è un 404 per chi
+    # è limitato ad alcune sedi (chi le vede tutte non cambia niente).
+    visible_or_404(ctx, appointment)
     result = checks.appointment_check(appointment)
     profile = result["health"]
     return {
