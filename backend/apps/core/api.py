@@ -29,6 +29,7 @@ from .schemas import (
     SettingsOut,
 )
 from .services import default_location, get_salon_by_slug, log_activity, make_only_default_location
+from .services import set_location_opening_hours
 from .validation import clean_settings_payload, deposit_rule_fields
 from .views import STREAM_TICKET_TTL, issue_stream_ticket
 
@@ -181,26 +182,51 @@ def list_locations(request):
 
 def _location_fields(data: LocationIn) -> dict:
     """I campi da scrivere: `bookable_online` solo se arriva (la dashboard di
-    prima non lo manda, e non deve spegnere quello che il titolare ha acceso)."""
+    prima non lo manda, e non deve spegnere quello che il titolare ha acceso).
+    Gli orari della sede non sono una colonna: vedi `_location_hours`."""
     fields = data.dict()
+    fields.pop("opening_hours_week", None)
     if fields.get("bookable_online") is None:
         fields.pop("bookable_online", None)
     return fields
 
 
+def _location_hours(ctx, location, data: LocationIn) -> None:
+    """Orari propri della sede, solo se il corpo li porta (la dashboard di prima
+    non li manda e non deve toglierli): null o {} = come il salone."""
+    if "opening_hours_week" not in data.model_fields_set:
+        return
+    try:
+        week = set_location_opening_hours(location, data.opening_hours_week)
+    except ValueError as exc:
+        raise HttpError(400, str(exc))
+    log_activity(
+        ctx.salon,
+        "settings.updated",
+        f"Orari della sede {location.name}: " + ("propri" if week else "come il salone"),
+        actor=ctx.user,
+        payload={"location_id": location.id},
+    )
+
+
 @router.post("/locations", auth=staff_auth, response=LocationOut)
 def create_location(request, data: LocationIn):
+    """Nuova sede (solo il titolare). `opening_hours_week`: orari suoi, se non
+    sono quelli del salone."""
     ctx = request.auth
     require_owner(ctx)
     with transaction.atomic():
         location = Location.objects.create(salon=ctx.salon, **_location_fields(data))
         if location.is_default:
             make_only_default_location(ctx.salon, location)
-    return location
+        _location_hours(ctx, location, data)
+    return Location.objects.select_related("salon__settings").get(pk=location.pk)
 
 
 @router.put("/locations/{int:location_id}", auth=staff_auth, response=LocationOut)
 def update_location(request, location_id: int, data: LocationIn):
+    """Modifica la sede (solo il titolare). I campi facoltativi che mancano
+    (`bookable_online`, `opening_hours_week`) restano com'erano."""
     ctx = request.auth
     require_owner(ctx)
     with transaction.atomic():
@@ -210,7 +236,9 @@ def update_location(request, location_id: int, data: LocationIn):
         loc.save()
         if loc.is_default:
             make_only_default_location(ctx.salon, loc)
-    return loc
+        _location_hours(ctx, loc, data)
+    # riletta: gli orari della risposta sono quelli appena salvati
+    return Location.objects.select_related("salon__settings").get(pk=loc.pk)
 
 
 @router.delete("/locations/{int:location_id}", auth=staff_auth, response=OkOut)

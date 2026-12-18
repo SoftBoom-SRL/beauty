@@ -61,7 +61,31 @@ class SalonSettingsAdminForm(forms.ModelForm):
                 'Es. {"0": [["09:00", "13:00"], ["14:00", "19:00"]], …, "6": []} — '
                 "0 = lunedì … 6 = domenica, lista vuota = chiuso; {} = orari non impostati."
             ),
+            "location_opening_hours": (
+                'Orari propri delle sedi, per id di sede: {"12": {"0": [["09:00", "19:00"]], …}}. '
+                "Una sede che non c'è segue gli orari del salone. Si cambiano da Impostazioni → Sedi."
+            ),
         }
+
+    def clean_location_opening_hours(self):
+        """Ogni sede con gli stessi controlli degli orari del salone: un formato
+        sbagliato mandava in errore (500) agenda e disponibilità di quella sede."""
+        value = self.cleaned_data.get("location_opening_hours")
+        if not value:
+            return None
+        if not isinstance(value, dict):
+            raise forms.ValidationError("Orari delle sedi non validi: serve {\"<id sede>\": {orari}}")
+        out = {}
+        for key, week in value.items():
+            if not str(key).isdigit():
+                raise forms.ValidationError(f"Sede non valida: {key}")
+            try:
+                cleaned = normalize_opening_hours_week(week)
+            except ValueError as exc:
+                raise forms.ValidationError(f"Sede {key}: {exc}")
+            if cleaned:
+                out[str(key)] = cleaned
+        return out or None
 
     def clean_opening_hours_week(self):
         value = self.cleaned_data.get("opening_hours_week")

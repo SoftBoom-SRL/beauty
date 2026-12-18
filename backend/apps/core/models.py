@@ -111,6 +111,14 @@ class SalonSettings(TimeStampedModel):
     # Orari del centro per giorno: {"0": [["09:00","13:00"],["14:00","19:00"]], …, "6": []}
     # (0 = lunedì; lista vuota = chiuso). Fonte unica per agenda, app cliente e impostazioni.
     opening_hours_week = models.JSONField(default=dict, blank=True)
+    # Orari propri delle sedi che non seguono quelli del salone (Impostazioni →
+    # Sedi): {"<id della sede>": {"0": [["09:00","13:00"]], …}}, stesso formato
+    # di `opening_hours_week`. Una sede che non c'è (o null, il codice di prima
+    # durante un deploy) segue gli orari del salone. Stanno qui e non sulla
+    # sede perché `staff.services.shift_windows` li legge per ogni operatrice e
+    # ogni giorno: le impostazioni del salone le ha già lette (select_related),
+    # una sede no, e la vista mese avrebbe pagato una query per operatrice.
+    location_opening_hours = models.JSONField(null=True, blank=True)
     # "max_revenue" (default): la disponibilità proposta alle clienti evita i buchi
     # invendibili (slot adiacenti a prenotazioni e bordi turno); "free": tutti gli orari.
     agenda_fill = models.CharField(

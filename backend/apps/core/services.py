@@ -218,6 +218,42 @@ def opening_hours_text(week: dict) -> str:
     return " · ".join(parts)
 
 
+def location_opening_week(location) -> dict | None:
+    """Gli orari propri della sede (Impostazioni → Sedi), None se segue quelli del salone.
+
+    Stanno in `SalonSettings.location_opening_hours`, per id di sede: vedi il
+    modello per il perché.
+    """
+    salon_settings = getattr(location.salon, "settings", None)
+    return (getattr(salon_settings, "location_opening_hours", None) or {}).get(str(location.pk)) or None
+
+
+def set_location_opening_hours(location, week) -> dict | None:
+    """Dà alla sede orari di apertura suoi, o la rimette su quelli del salone.
+
+    `week` nel formato di `opening_hours_week`; None o {} = come il salone.
+    Ritorna gli orari salvati (None = come il salone). ValueError con il
+    messaggio per l'utente se non sono validi. Sotto lock sulla riga delle
+    impostazioni: due sedi salvate insieme non si cancellano a vicenda.
+    """
+    from django.db import transaction
+
+    cleaned = normalize_opening_hours_week(week)
+    with transaction.atomic():
+        salon_settings = (
+            SalonSettings.objects.select_for_update().filter(salon_id=location.salon_id).first()
+            or SalonSettings.objects.create(salon_id=location.salon_id)
+        )
+        hours = dict(salon_settings.location_opening_hours or {})
+        if cleaned:
+            hours[str(location.pk)] = cleaned
+        else:
+            hours.pop(str(location.pk), None)
+        salon_settings.location_opening_hours = hours or None
+        salon_settings.save(update_fields=["location_opening_hours", "updated_at"])
+    return cleaned or None
+
+
 # ---- Salone e sede predefinita ---------------------------------------------------
 
 
