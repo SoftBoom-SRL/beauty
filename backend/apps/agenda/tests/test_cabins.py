@@ -225,12 +225,26 @@ class CabinLocationTests(CabinTests):
         self.assertEqual(raised.exception.status_code, 409)
 
     def test_the_visit_tells_the_cabin_of_its_location(self):
-        from ..presenters import _item_out
+        from ..models import Appointment
+        from ..presenters import _appointment_out
 
         twin = self.one_cabin_per_location()
         twin.name = "Laser Periferia"
         twin.save()
         visit = self._book(self.op1, 9, location=self.periferia)
-        self.assertEqual(_item_out(visit.items.get())["cabin_name"], "Laser Periferia")
+        self.assertEqual(_appointment_out(visit)["items"][0]["cabin_name"], "Laser Periferia")
         visit = self._book(self.op2, 14, client=self.other, location=self.centro)
-        self.assertEqual(_item_out(visit.items.get())["cabin_name"], "Cabina piedi")
+        self.assertEqual(_appointment_out(visit)["items"][0]["cabin_name"], "Cabina piedi")
+        # e nella vista giorno, che legge il listino per sede di tutte le visite
+        self.assertEqual(Appointment.objects.filter(salon=self.salon).count(), 2)
+        from apps.accounts.models import Membership, User
+        from common.testing import bearer
+
+        owner = User.objects.create_user(email="titolare@cabine.it", password="pw-lunga-123")
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        with self._windows(self.wide):
+            res = self.client.get("/api/agenda/day", {"date": self.day.isoformat()}, **bearer(owner, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        day = res.json()
+        names = {i["cabin_name"] for row in day for a in row["appointments"] for i in a["items"]}
+        self.assertEqual(names, {"Laser Periferia", "Cabina piedi"})
