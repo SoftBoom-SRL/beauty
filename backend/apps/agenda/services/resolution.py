@@ -12,7 +12,7 @@ from typing import NamedTuple
 from ninja.errors import HttpError
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, extension_candidates, is_timeless
+from .addons import addon_operator, check_addon_targets, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -290,7 +290,8 @@ def resolve_items(
     scelto la stilista finiva nella posa di un'altra. In auto-assegnazione mai.
     Solleva, idoneità PRIMA della libertà (il banco riprova forzando solo i 409):
     - 404 servizio inesistente, 400 operatrice non idonea o nessuna abilitata,
-    - 422 un aggiuntivo da solo o in testa alla catena (vedi `addons`),
+    - 422 un aggiuntivo da solo o in testa alla catena, o sotto un servizio a cui
+      non si applica (`Service.addon_for`, vedi `addons`),
     - 409 "Orario non più disponibile" se lo slot non è libero.
 
     Ritorna le voci (`ResolvedItem`, col listino di oggi) nell'ordine richiesto.
@@ -325,6 +326,7 @@ def resolve_items(
         services.append(service)
         prices.append(terms.price)
     check_chain(step.addon or step.extends for step in steps)
+    check_addon_targets(services)
     chosen = _assign_chain(
         salon, day, first_min, steps,
         exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
@@ -352,6 +354,7 @@ def resolve_items_edit(
     ignore_client_id: int | None = None,
     any_operator: bool = False,
     infer_requested: bool = True,
+    addon_targets: bool = True,
 ) -> list[tuple]:
     """Come resolve_items ma con durata per-item sovrascrivibile manualmente.
 
@@ -404,7 +407,10 @@ def resolve_items_edit(
     in creazione, un aggiuntivo non può restare da solo né in testa (422).
     Una voce nuova di un aggiuntivo che allunga (`addon_adds_time`) ha invece
     il suo tempo: lo 0 che la dashboard manda per le righe degli aggiuntivi
-    vale «quella del listino».
+    vale «quella del listino». Una voce NUOVA di un aggiuntivo legato ad alcuni
+    servizi (`Service.addon_for`) sotto un altro servizio è un 422; quelle già
+    sulla visita restano. `addon_targets=False` (import da un altro
+    gestionale): le visite arrivano già concordate, il controllo non si fa.
 
     Ritorna le voci (`ResolvedItem`) nell'ordine richiesto.
     """
@@ -489,6 +495,10 @@ def resolve_items_edit(
         # l'agenda, non dice che la cliente l'ha chiesta.
         kept_flags.append((True, previous.operator_requested) if previous is not None else (False, None))
     check_chain(step.addon or step.extends for step in steps)
+    if addon_targets:
+        check_addon_targets(
+            [service for service, *_rest in agreed], checked=[not existed for existed, _kept in kept_flags],
+        )
     # Le righe già sulla visita portano il loro segno: un aggiuntivo aggiunto
     # sotto un servizio che c'era prende quello, non uno ricalcolato.
     flag_items = [

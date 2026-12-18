@@ -36,6 +36,7 @@ from .schemas import (
     ServiceOut,
 )
 from .services import (
+    clean_addon_for,
     clean_location_prices,
     package_out,
     public_location,
@@ -273,8 +274,8 @@ def list_services(request, category_id: Optional[int] = None, active: Optional[b
         qs = qs.filter(category_id=category_id)
     if active is not None:
         qs = qs.filter(active=active)
-    # il listino per sede di ogni servizio, in una query sola
-    return qs.prefetch_related("location_overrides").order_by("category__order", "order", "id")
+    # il listino per sede e gli aggiuntivi di ogni servizio, in una query sola ciascuno
+    return qs.prefetch_related("location_overrides", "addon_for").order_by("category__order", "order", "id")
 
 
 @router.post("/services", auth=staff_auth, response=ServiceOut)
@@ -291,10 +292,14 @@ def create_service(request, data: ServiceIn):
     payload.pop("location_prices")
     location_prices = _location_price_rows(data)
     location_rows = clean_location_prices(ctx, location_prices) if location_prices else []
+    addon_for = payload.pop("addon_for")
+    addon_targets = clean_addon_for(ctx, addon_for) if addon_for else []
     with transaction.atomic():
         service = Service.objects.create(salon=ctx.salon, category=category, **payload)
         if location_rows:
             set_location_prices(service, location_rows)
+        if addon_targets:
+            service.addon_for.set(addon_targets)
     log_activity(
         ctx.salon,
         "service.created",
@@ -321,6 +326,8 @@ def update_service(request, service_id: int, data: ServiceIn):
     cabin_id = payload.pop("cabin_id")
     if "cabin_id" in data.model_fields_set:  # assente = resta la cabina di prima
         payload["cabin"] = _service_cabin(ctx, cabin_id)
+    addon_for = payload.pop("addon_for")  # assente (None) = invariato
+    addon_targets = clean_addon_for(ctx, addon_for) if addon_for is not None else None
     if payload["color"] is None:
         del payload["color"]  # assente: resta quello di prima
     else:
@@ -346,6 +353,8 @@ def update_service(request, service_id: int, data: ServiceIn):
     with transaction.atomic():
         service.save(update_fields=fields)
         location_changed = location_rows is not None and set_location_prices(service, location_rows)
+        if addon_targets is not None:
+            service.addon_for.set(addon_targets)
     log_activity(
         ctx.salon,
         "service.updated",

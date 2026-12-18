@@ -91,6 +91,15 @@ class Service(models.Model):
     # di lui (mai da solo né in testa), ma la sua voce ha la durata del
     # listino invece di 0. Falso (di serie) = l'aggiuntivo di sempre, senza tempo.
     addon_adds_time = models.BooleanField(default=False, db_default=False)
+    # Solo per un aggiuntivo: i servizi a cui si applica. Vuoto (di serie) = a
+    # tutti, com'era. Scenario: l'aggiuntivo «Capelli lunghi +15'» compariva
+    # anche sotto la manicure, e scelto lì dava a una parrucchiera un quarto
+    # d'ora dopo la manicure. Con dei servizi, app e dashboard lo propongono
+    # solo sotto di loro e la prenotazione lo rifiuta altrove (422).
+    addon_for = models.ManyToManyField(
+        "self", symmetrical=False, blank=True, related_name="addons",
+        verbose_name="aggiuntivo per",
+    )
     # Cabina che il servizio occupa (attivo + posa) per tutta la sua durata.
     # Vuoto = nessuna cabina: il servizio dipende solo dall'operatrice.
     cabin = models.ForeignKey(

@@ -520,6 +520,73 @@ class ServiceAddonTests(_CatalogSetup):
         self.assertEqual(res.status_code, 422)
 
 
+class ServiceAddonForTests(_CatalogSetup):
+    """Un aggiuntivo legato ai suoi servizi (`addon_for`): «Capelli lunghi +15'»
+    compariva anche sotto la manicure. Vuoto = sotto tutti, come prima."""
+
+    def setUp(self):
+        super().setUp()
+        self.cut = Service.objects.create(
+            salon=self.salon, category=self.cat, name_it="Taglio", duration_min=30, price=Decimal("30"),
+        )
+        self.long_hair = Service.objects.create(
+            salon=self.salon, category=self.cat, name_it="Capelli lunghi", duration_min=15,
+            price=Decimal("8"), is_addon=True, addon_adds_time=True,
+        )
+
+    def put(self, **body):
+        base = {"category_id": self.cat.id, "name_it": "Capelli lunghi", "duration_min": 15, "price": "8.00"}
+        return self.client.put(
+            f"/api/catalog/services/{self.long_hair.id}", data=json.dumps({**base, **body}),
+            content_type="application/json", **self.auth,
+        )
+
+    def listed(self):
+        return {s["id"]: s["addon_for"] for s in self.client.get("/api/catalog/services", **self.auth).json()}
+
+    def test_empty_by_default(self):
+        self.assertEqual(self.listed(), {self.color.id: [], self.cut.id: [], self.long_hair.id: []})
+
+    def test_put_writes_them_and_absent_keeps_them(self):
+        res = self.put(addon_for=[self.cut.id, self.color.id])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["addon_for"], sorted([self.cut.id, self.color.id]))
+        # la riattivazione dalla lista (e la dashboard di prima) non manda il campo
+        self.assertEqual(self.put().status_code, 200)
+        self.assertEqual(self.listed()[self.long_hair.id], sorted([self.cut.id, self.color.id]))
+        # [] = di nuovo sotto tutti
+        self.put(addon_for=[])
+        self.assertEqual(self.listed()[self.long_hair.id], [])
+
+    def test_post_writes_them(self):
+        res = self.client.post(
+            "/api/catalog/services",
+            data=json.dumps({
+                "category_id": self.cat.id, "name_it": "Frangia", "duration_min": 10, "price": "5.00",
+                "is_addon": True, "addon_for": [self.cut.id],
+            }),
+            content_type="application/json", **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["addon_for"], [self.cut.id])
+
+    def test_a_service_of_another_salon_changes_nothing(self):
+        other = Salon.objects.create(name="Altro", slug="altro")
+        cat = ServiceCategory.objects.create(salon=other, name_it="Altro")
+        foreign = Service.objects.create(salon=other, category=cat, name_it="Fuori", duration_min=30, price=Decimal("1"))
+        res = self.put(name_it="Capelli lunghissimi", addon_for=[self.cut.id, foreign.id])
+        self.assertEqual(res.status_code, 404)
+        self.long_hair.refresh_from_db()
+        self.assertEqual((self.long_hair.name_it, list(self.long_hair.addon_for.all())), ("Capelli lunghi", []))
+
+    def test_the_public_list_says_under_which_services(self):
+        self.long_hair.addon_for.set([self.cut])
+        res = self.client.get(f"/api/catalog/public/services?salon={self.salon.slug}")
+        self.assertEqual(res.status_code, 200, res.content)
+        listed = {s["name_it"]: s["addon_for"] for s in res.json()[0]["services"]}
+        self.assertEqual(listed, {"Colore": [], "Taglio": [], "Capelli lunghi": [self.cut.id]})
+
+
 class ServiceArchiveTests(_CatalogSetup):
     """16/10: un servizio che il salone non fa più si archivia, non solo si
     mette in pausa. Esce dalla lista ma resta per lo storico; archiviato vuol

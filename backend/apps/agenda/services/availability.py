@@ -18,7 +18,7 @@ from apps.core.services import default_location
 from common.intervals import merge_intervals
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, extension_candidates, is_timeless
+from .addons import addon_operator, check_addon_targets, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -145,8 +145,10 @@ def _slot_plan(
         ))
     if not moving:
         # Prima dell'esito «nessun orario»: chi chiede la sola nail art deve
-        # sapere perché, non vedere una giornata vuota.
+        # sapere perché, non vedere una giornata vuota. Lo stesso per un
+        # aggiuntivo sotto un servizio a cui non si applica.
         check_chain(step.addon or step.extends for step in plan)
+        check_addon_targets([step.service for step in plan])
     return None if unavailable else plan
 
 

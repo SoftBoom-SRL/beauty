@@ -16,7 +16,7 @@
 // a mano (il server lo accetta solo dallo staff).
 // `stepRef` è la ref del passo (la checklist del piede ci porta).
 import { Avatar, Icon, fmtDur, fmtEur } from '@youty/shared';
-import { addonGroups, addonMinutes, firstName, isAddonRow } from '../../lib.js';
+import { addonGroups, addonMinutes, addonsForService, firstName, isAddonRow } from '../../lib.js';
 import { creditIcon, creditLabel, creditTitle } from '../../../fedelta/credits.js';
 import StepLabel from './StepLabel.jsx';
 import { inkOn, pillVars } from '../../../../ui/colorTools.js';
@@ -114,6 +114,8 @@ export default function ServiceStep({
             const assigned = it.operator_id === null && selSlot ? assignedName(it.service_id) : null;
             const picking = addonFor === it.key;
             const gift = giftFor(s.id);
+            // solo gli aggiuntivi di questo servizio (`addon_for`), o di tutti
+            const ownAddons = addonsForService(addonServices, it.service_id);
             return (
               <div key={it.key} style={{ border: '1px solid var(--hair)', borderRadius: 12, overflow: 'hidden', background: 'var(--surface)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 11px', background: `color-mix(in srgb, ${svcColor(s)} 16%, var(--surface))`, borderBottom: '1px solid var(--hair)' }}>
@@ -179,7 +181,7 @@ export default function ServiceStep({
                 </div>
                 {/* Gli aggiuntivi di questo servizio: si fanno durante lui,
                     col loro prezzo e senza allungare la durata qui sopra. */}
-                {(addons.length > 0 || (addonServices.length > 0 && addAddon)) && (
+                {(addons.length > 0 || (ownAddons.length > 0 && addAddon)) && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: '0 11px 9px' }}>
                     {addons.map((x) => {
                       const a = svcOf(x.service_id);
@@ -201,9 +203,9 @@ export default function ServiceStep({
                         </div>
                       );
                     })}
-                    {addonServices.length > 0 && addAddon && (picking ? (
+                    {ownAddons.length > 0 && addAddon && (picking ? (
                       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingTop: 2 }}>
-                        {addonServices.map((a) => (
+                        {ownAddons.map((a) => (
                           <button key={a.id} type="button" onClick={() => { addAddon(it.key, a.id); setAddonFor(null); }} className="dk-pill"
                             style={{ padding: '3px 9px', fontSize: 12, borderWidth: 1.5, borderColor: `color-mix(in srgb, ${svcColor(a)} 50%, transparent)`, background: `color-mix(in srgb, ${svcColor(a)} 20%, var(--surface))`, color: 'var(--ink)' }}>
                             + {svcName(a, lang)}

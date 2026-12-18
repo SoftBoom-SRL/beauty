@@ -16,6 +16,14 @@ export const isAddonItem = (it) => !!it && it.duration_min === 0 && !(Number(it.
 /** Un servizio del listino che è un aggiuntivo. */
 export const isAddonService = (s) => !!s?.is_addon;
 
+/** Gli aggiuntivi da proporre sotto il servizio `serviceId`: quelli legati a
+ *  lui (`addon_for`) e quelli senza servizi legati, che vanno sotto tutti.
+ *  «Capelli lunghi +15'» compariva anche sotto la manicure, e il server ora
+ *  lo rifiuta lì (422). */
+export const addonsForService = (addons, serviceId) => (addons || []).filter(
+  (a) => !(a?.addon_for || []).length || a.addon_for.includes(serviceId),
+);
+
 /** Un aggiuntivo che ALLUNGA la visita (`addon_adds_time`): la variante
  *  «Capelli lunghi +15'». Si aggiunge col «+» come gli altri, ma il server ne
  *  scrive la voce col suo tempo, in coda al servizio e alla stessa operatrice;

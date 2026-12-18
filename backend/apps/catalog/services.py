@@ -266,6 +266,19 @@ def set_location_prices(service: Service, rows: list[dict]) -> bool:
     return changed
 
 
+def clean_addon_for(ctx, ids) -> list[Service]:
+    """I servizi a cui si applica un aggiuntivo (`Service.addon_for`), validati prima di salvare.
+
+    Devono essere del salone (404 altrimenti, come `salon_get`): un id
+    sbagliato non deve lasciare il servizio salvato a metà.
+    """
+    wanted = set(ids)
+    found = list(Service.objects.filter(salon=ctx.salon, id__in=wanted))
+    if len(found) != len(wanted):
+        raise HttpError(404, "Servizio non trovato")
+    return found
+
+
 def public_location(salon, location_id):
     """La sede chiesta da un endpoint pubblico: None se non indicata, 404 se non è del salone."""
     if location_id is None:
@@ -290,7 +303,8 @@ def public_price_list(salon, location=None) -> list[dict]:
     letto, che serve solo per la risposta e non si salva mai.
     """
     location = location if location is not None else default_location(salon)
-    services = Service.objects.filter(active=True).order_by("order", "id")
+    # i servizi a cui si applica ogni aggiuntivo, in una query per tutto il listino
+    services = Service.objects.filter(active=True).order_by("order", "id").prefetch_related("addon_for")
     if location is not None:
         services = services.prefetch_related(overrides_for_location(location))
     categories = ServiceCategory.objects.filter(salon=salon).order_by("order", "id").prefetch_related(

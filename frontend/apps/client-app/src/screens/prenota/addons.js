@@ -14,6 +14,14 @@ function groupEnd(ids, at, isAddon) {
   return end;
 }
 
+/** Gli aggiuntivi da proporre sotto il servizio `mainId`: quelli legati a
+ *  lui (`addon_for`) e quelli senza servizi legati, che vanno sotto tutti.
+ *  «Capelli lunghi +15'» compariva anche sotto la manicure, e scelto lì il
+ *  server dava a una parrucchiera un quarto d'ora dopo la manicure. */
+export function addonsFor(addons, mainId) {
+  return (addons || []).filter((a) => !(a.addon_for || []).length || a.addon_for.includes(mainId));
+}
+
 /** Sceglie o toglie il servizio `id`; togliendolo se ne vanno anche i suoi
  *  aggiuntivi, che senza di lui resterebbero da soli o appoggiati a un altro. */
 export function toggleMain(ids, id, isAddon) {

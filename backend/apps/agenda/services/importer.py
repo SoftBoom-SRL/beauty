@@ -152,7 +152,9 @@ def _resolve(salon, visit: dict, client, location):
             # nessun segno, come per le visite di prima.
             "operator_requested": None,
         })
-    kwargs = {"location": location, "ignore_client_id": client.id if client else None}
+    # Le visite arrivano già concordate nell'altro gestionale: un aggiuntivo
+    # legato ad altri servizi (`Service.addon_for`) non le fa rifiutare.
+    kwargs = {"location": location, "ignore_client_id": client.id if client else None, "addon_targets": False}
     forced = False
     try:
         resolved = resolve_items_edit(salon, items, visit["start"], **kwargs)

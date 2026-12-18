@@ -162,10 +162,22 @@ class ServiceOut(Schema):
             "diversi; una sede che non c'è usa il listino del salone."
         ),
     )
+    addon_for: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Solo per un aggiuntivo: gli id dei servizi a cui si applica (app e dashboard lo "
+            "propongono solo sotto di loro, e la prenotazione lo rifiuta con 422 sotto un altro "
+            "servizio). Vuoto = a tutti i servizi."
+        ),
+    )
 
     @staticmethod
     def resolve_location_prices(obj):
         return list(obj.location_overrides.all())
+
+    @staticmethod
+    def resolve_addon_for(obj):
+        return sorted(service.id for service in obj.addon_for.all())
 
 
 class ServiceIn(Schema):
@@ -212,6 +224,16 @@ class ServiceIn(Schema):
         description=(
             "Aggiuntivo che allunga la visita della sua durata (vedi `ServiceOut`); assente = "
             "invariato (falso per un servizio nuovo)"
+        ),
+    )
+    # Assente = invariato, come `is_addon`: la riattivazione dalla lista e la
+    # dashboard di prima non lo mandano, e non devono slegare l'aggiuntivo.
+    addon_for: Optional[list[int]] = Field(
+        None,
+        max_length=500,
+        description=(
+            "Solo per un aggiuntivo: gli id dei servizi del salone a cui si applica; [] = a tutti; "
+            "assente = invariato"
         ),
     )
     # Assente = invariato: i moduli che non conoscono i prezzi per sede (la
@@ -296,6 +318,15 @@ class PublicServiceOut(Schema):
     is_addon: bool = False
     # Aggiuntivo che invece allunga la visita della sua durata («Capelli lunghi +15'»).
     addon_adds_time: bool = False
+    # I servizi sotto cui l'app propone l'aggiuntivo; vuoto = sotto tutti.
+    addon_for: list[int] = Field(
+        default_factory=list,
+        description="Solo per un aggiuntivo: gli id dei servizi a cui si applica; vuoto = a tutti",
+    )
+
+    @staticmethod
+    def resolve_addon_for(obj):
+        return sorted(service.id for service in obj.addon_for.all())
 
 
 class PublicCategoryOut(Schema):
