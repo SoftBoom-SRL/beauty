@@ -91,6 +91,35 @@ def channel_allowed(client, channel: str) -> bool:
     return pref is None or pref.allowed
 
 
+def channel_fields(clients) -> dict:
+    """I canali marketing di più clienti per gli strumenti esterni (n8n, Make), in una query.
+
+    {client_id: {"marketing_channels": {canale: bool}, "marketing_whatsapp": bool, …}}.
+    `marketing_channels` è la scelta della cliente (tutti true se non ha mai
+    scelto: il comportamento di sempre); `marketing_<canale>` è pronto da usare:
+    consenso principale E canale ammesso, la stessa regola di
+    `channel_allowed` e delle automazioni WhatsApp interne. Senza, il flusso
+    esterno vedeva `marketing: true` e scriveva su WhatsApp a chi l'aveva
+    spento (rilievo 25).
+    """
+    clients = list(clients)
+    stored = {}
+    rows = MarketingPreference.objects.filter(client_id__in=[c.id for c in clients]).values_list(
+        "client_id", "channel", "allowed"
+    )
+    for client_id, channel, allowed in rows:
+        stored.setdefault(client_id, {})[channel] = bool(allowed)
+    out = {}
+    for client in clients:
+        prefs = stored.get(client.id, {})
+        channels = {channel: prefs.get(channel, True) for channel in CHANNELS}
+        main = main_marketing(client)
+        fields = {"marketing_channels": channels}
+        fields.update({f"marketing_{channel}": main and channels[channel] for channel in CHANNELS})
+        out[client.id] = fields
+    return out
+
+
 def preferences_out(client) -> dict:
     stored = {
         p.channel: p

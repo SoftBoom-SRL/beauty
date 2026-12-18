@@ -213,3 +213,25 @@ class ConsentRegisterTests(ConsentsTestCase):
         event = record_event(self.client_obj, "privacy", True, source="form", ip="unknown")
         event.refresh_from_db()
         self.assertIsNone(event.ip)
+
+
+class ChannelFieldsTests(ConsentsTestCase):
+    """I canali per gli strumenti esterni: tutte le clienti di un elenco in una query sola."""
+
+    def test_one_query_for_the_whole_list(self):
+        from apps.clients.models import Client
+
+        from ..preferences import channel_fields
+
+        others = [
+            Client.objects.create(salon=self.salon, first_name=f"C{i}", phone=f"+39333000010{i}", consents={"marketing": True})
+            for i in range(5)
+        ]
+        MarketingPreference.objects.create(salon=self.salon, client=others[0], channel="sms", allowed=False)
+        with self.assertNumQueries(1):
+            fields = channel_fields([self.client_obj, *others])
+        self.assertFalse(fields[others[0].id]["marketing_sms"])
+        self.assertTrue(fields[others[1].id]["marketing_sms"])
+        self.assertTrue(fields[self.client_obj.id]["marketing_whatsapp"])
+        with self.assertNumQueries(0):
+            self.assertEqual(channel_fields([]), {})

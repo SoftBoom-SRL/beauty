@@ -380,7 +380,11 @@ def automation_visits(request, start: str, end: str):
     Per ogni visita: `sale_id`, `appointment_id`, `closed_at` (ISO), cliente
     (`client_id`, `client_name`, `phone`, `lang`, `wa`, `marketing`),
     `services` (nomi), `total` e `first_visit` (true se è la prima visita
-    incassata della cliente). Le vendite al banco non ci sono.
+    incassata della cliente), più i canali marketing (`marketing_channels`
+    {whatsapp, email, sms, phone: bool}, tutti true se la cliente non ha mai
+    scelto, e `marketing_whatsapp` / `marketing_email` / `marketing_sms` /
+    `marketing_phone`: consenso E canale, pronti da usare). Le vendite al banco
+    non ci sono.
     Uso tipico: ogni ora, la finestra dell'ora appena passata, per mandare la
     richiesta di recensione a chi è alla prima visita.
     """
@@ -393,7 +397,10 @@ def automation_birthdays(request, date: str = None):
 
     Stessa chiave degli appuntamenti. Per ogni cliente: `client_id`,
     `client_name`, `phone`, `lang`, `wa`, `marketing` (consenso ai messaggi
-    promozionali) e `birthday` ('AAAA-MM-GG', o '--MM-GG' se l'anno non è noto).
+    promozionali), `birthday` ('AAAA-MM-GG', o '--MM-GG' se l'anno non è noto)
+    e i canali marketing come nelle visite (`marketing_channels`,
+    `marketing_whatsapp`… : per gli auguri su WhatsApp si guarda
+    `marketing_whatsapp`).
     Il 28 febbraio degli anni non bisestili ci sono anche le nate il 29.
     Uso tipico: ogni mattina alle 9, senza parametri.
     """
@@ -408,7 +415,8 @@ def automation_exclusive_cards(request, status: str = None, days: int = None):
     scadono entro `days` giorni, 30 se manca) o `expired`; senza, tutte. Per
     ogni iscritta: `client_id`, `client_name`, `phone`, `lang`, `wa`,
     `marketing`, `started_on`, `expires_on` (AAAA-MM-GG, compreso), `active`,
-    `days_left` (negativo se scaduta), `renewals`.
+    `days_left` (negativo se scaduta), `renewals` e i canali marketing come
+    nelle visite (`marketing_channels`, `marketing_whatsapp`…).
     Uso tipico: ogni mattina `?status=expiring&days=7`.
     """
     from apps.marketing import exclusive  # lazy: il marketing non serve al resto del modulo

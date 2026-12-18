@@ -1268,7 +1268,14 @@ quello. Il lato staff non dipende dagli interruttori.
   principale li spegne tutti; ridato, i canali spenti prima restano spenti. Le
   automazioni WhatsApp di categoria MARKETING saltano chi ha spento WhatsApp
   (`automations.whatsapp.skip_reason`); le comunicazioni non hanno un canale
-  proprio: il canale lo sceglie Yourang, che riceve `channels`.
+  proprio: il canale lo sceglie Yourang, che riceve `channels`. Gli strumenti
+  esterni con la chiave automazioni (n8n, Make: `/api/integrations/automation/
+  birthdays`, `/visits`, `/exclusive-cards`) ricevono, accanto a `marketing`
+  (il consenso principale, com'era), `marketing_channels` {whatsapp, email,
+  sms, phone: bool} (tutti true se la cliente non ha mai scelto) e i campi
+  pronti `marketing_whatsapp`, `marketing_email`, `marketing_sms`,
+  `marketing_phone` (consenso E canale), con le preferenze lette in una query
+  sola (`preferences.channel_fields`).
 - Il registro attività dice quali campi della dichiarazione di salute sono
   cambiati, mai il contenuto (`client.health_updated`). Altri tipi:
   `client.consent_signed`, `client.consent_revoked`, `client.consent_updated`

@@ -261,3 +261,66 @@ class AutomationVisitsTest(RealShiftsTestBase):
         self.assertEqual(self.fetch(aware(self.day, 9), aware(self.day, 11), key="yta_sbagliata").status_code, 401)
         start = aware(self.day, 9)
         self.assertEqual(self.fetch(start, start + dt.timedelta(days=8)).status_code, 400)
+
+
+class AutomationMarketingChannelsTest(RealShiftsTestBase):
+    """Rilievo 25: chi ha spento WhatsApp per il marketing non deve risultare
+    «marketing: true» e basta per il flusso n8n che manda gli auguri su WhatsApp."""
+
+    def setUp(self):
+        self.key = automation_key.rotate_key(self.salon, None)
+        Client.objects.filter(pk__in=[self.anna.pk, self.bea.pk]).update(
+            birthday=dt.date(1990, 5, 14), consents={"marketing": True}
+        )
+
+    def birthdays(self):
+        res = self.client.get(
+            "/api/integrations/automation/birthdays?date=2027-05-14", HTTP_AUTHORIZATION=f"Bearer {self.key}"
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {row["client_id"]: row for row in res.json()}
+
+    def test_without_preferences_every_channel_follows_the_main_consent(self):
+        """Senza preferenze i campi di prima sono quelli di prima, e ogni canale è ammesso."""
+        row = self.birthdays()[self.anna.id]
+        self.assertTrue(row["marketing"])
+        self.assertEqual(row["marketing_channels"], {"whatsapp": True, "email": True, "sms": True, "phone": True})
+        self.assertTrue(row["marketing_whatsapp"])
+        self.assertEqual(
+            set(row) - {"marketing_channels", "marketing_whatsapp", "marketing_email", "marketing_sms", "marketing_phone"},
+            {"client_id", "client_name", "phone", "lang", "wa", "marketing", "birthday"},
+        )
+
+    def test_a_revoked_whatsapp_is_said_in_the_payload(self):
+        from apps.consents.models import MarketingPreference
+
+        MarketingPreference.objects.create(salon=self.salon, client=self.anna, channel="whatsapp", allowed=False)
+        rows = self.birthdays()
+        anna = rows[self.anna.id]
+        self.assertTrue(anna["marketing"])  # il consenso principale resta quello
+        self.assertFalse(anna["marketing_channels"]["whatsapp"])
+        self.assertFalse(anna["marketing_whatsapp"])
+        self.assertTrue(anna["marketing_email"])
+        self.assertTrue(rows[self.bea.id]["marketing_whatsapp"])
+
+    def test_without_the_main_consent_no_channel_is_ready(self):
+        Client.objects.filter(pk=self.anna.pk).update(consents={"marketing": False})
+        anna = self.birthdays()[self.anna.id]
+        self.assertTrue(anna["marketing_channels"]["whatsapp"])
+        self.assertFalse(anna["marketing_whatsapp"])
+
+    def test_the_visits_carry_the_channels_too(self):
+        from decimal import Decimal
+
+        from apps.consents.models import MarketingPreference
+        from apps.sales.models import Sale
+
+        MarketingPreference.objects.create(salon=self.salon, client=self.anna, channel="whatsapp", allowed=False)
+        sale = Sale.objects.create(salon=self.salon, kind="checkout", client=self.anna, total=Decimal("30.00"))
+        Sale.objects.filter(pk=sale.pk).update(created_at=aware(self.day, 10))
+        query = urlencode({"start": aware(self.day, 9).isoformat(), "end": aware(self.day, 11).isoformat()})
+        [row] = self.client.get(
+            f"/api/integrations/automation/visits?{query}", HTTP_AUTHORIZATION=f"Bearer {self.key}"
+        ).json()
+        self.assertTrue(row["marketing"])
+        self.assertFalse(row["marketing_whatsapp"])

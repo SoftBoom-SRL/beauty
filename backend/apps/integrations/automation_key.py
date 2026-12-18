@@ -141,6 +141,21 @@ def visits(salon, start: str, end: str) -> list[dict]:
             "total": str(sale.total),
             "first_visit": not earlier.exists(),
         })
+    return _with_channels(rows, [sale.client for sale in sales])
+
+
+def _with_channels(rows: list[dict], clients) -> list[dict]:
+    """Aggiunge a ogni riga i canali marketing della sua cliente (una query per tutte).
+
+    `marketing` resta il consenso principale, come prima; `marketing_channels`
+    e `marketing_whatsapp` (email, sms, phone) dicono se quel canale si può
+    usare: chi ha spento WhatsApp non deve ricevere la promozione lì.
+    """
+    from apps.consents.preferences import channel_fields  # lazy: i consensi non servono al resto
+
+    fields = channel_fields({c.id: c for c in clients}.values())
+    for row in rows:
+        row.update(fields.get(row["client_id"], {}))
     return rows
 
 
@@ -149,7 +164,8 @@ def birthdays(salon, date: str | None = None) -> list[dict]:
 
     Chi è nata il 29 febbraio, negli anni non bisestili, compare il 28.
     `marketing` è il consenso della cliente: il messaggio di auguri è
-    promozionale, decide lo strumento esterno se mandarlo (come per `wa`).
+    promozionale, decide lo strumento esterno se mandarlo (come per `wa`), e
+    `marketing_whatsapp` (e gli altri canali) se mandarlo su quel canale.
     """
     if date:
         day = parse_date(date)
@@ -162,7 +178,8 @@ def birthdays(salon, date: str | None = None) -> list[dict]:
         .select_related("contact_client")
         .order_by("first_name", "last_name", "id")
     )
-    return [
+    clients = list(clients)
+    rows = [
         {
             "client_id": c.id,
             "client_name": c.full_name,
@@ -174,3 +191,4 @@ def birthdays(salon, date: str | None = None) -> list[dict]:
         }
         for c in clients
     ]
+    return _with_channels(rows, clients)
