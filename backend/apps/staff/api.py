@@ -1,5 +1,7 @@
-"""Endpoint /api/staff — operatrici, turni, assenze, performance, clienti serviti."""
+"""Endpoint /api/staff — operatrici, turni, assenze, performance, clienti serviti,
+orario di un giorno (dall'agenda)."""
 
+from datetime import date as date_cls
 from decimal import Decimal
 
 from django.db.models import Q
@@ -15,6 +17,7 @@ from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import require_hex_color
 
+from . import days as day_rules
 from .models import Absence, Operator
 from .operators import (
     absence_or_404,
@@ -26,6 +29,8 @@ from .operators import (
 from .schemas import (
     AbsenceIn,
     AbsenceOut,
+    DayAbsenceIn,
+    DayScheduleOut,
     OperatorColorIn,
     OperatorDeleteOut,
     OperatorDetailOut,
@@ -37,6 +42,7 @@ from .schemas import (
     PublicOperatorOut,
     RosterOut,
     ServedClientOut,
+    ShiftOverrideIn,
     ShiftsReplaceIn,
     WeeklyShiftOut,
 )
@@ -65,7 +71,7 @@ def _operators_qs(ctx):
     return (
         Operator.objects.filter(salon=ctx.salon)
         .select_related("salon", "salon__settings")
-        .prefetch_related("services", "new_client_services", "shifts", "absences")
+        .prefetch_related("services", "new_client_services", "shifts", "absences", "shift_overrides")
     )
 
 
@@ -83,6 +89,27 @@ def _sees_cash(ctx) -> bool:
 def _sees_hourly_cost(ctx) -> bool:
     """Il costo orario è un dato salariale: lo vede chi gestisce il personale."""
     return has_scope(ctx, "team")
+
+
+def _hr_operator(ctx, operator_id: int) -> Operator:
+    """L'operatrice del salone con turni, assenze, orari del giorno e impostazioni
+    del salone già letti: riepiloghi e occupazione guardano centinaia di giorni,
+    e senza prefetch sarebbero tre query per giorno."""
+    operator = (
+        Operator.objects.filter(salon=ctx.salon, pk=operator_id)
+        .select_related("salon", "salon__settings")
+        .prefetch_related("shifts", "absences", "shift_overrides")
+        .first()
+    )
+    if operator is None:
+        raise HttpError(404, "Operatrice non trovata")
+    return operator
+
+
+def _parse_date(raw: str) -> date_cls:
+    from apps.agenda.api.params import _parse_day  # lazy: l'agenda dipende dallo staff
+
+    return _parse_day(raw)
 
 
 def _operator_out(op: Operator, ctx) -> dict:
@@ -375,6 +402,93 @@ def get_served_clients(request, operator_id: int, q: str = ""):
         for row in rows:
             row.update(visits=None, last_visit=None, total_spent=None, cash_hidden=True)
     return rows
+
+
+# ---- Orario di un giorno (dall'agenda) ---------------------------------------------
+
+
+def _day_out(ctx, operator_id: int, day: date_cls) -> dict:
+    return day_rules.day_schedule(_hr_operator(ctx, operator_id), day)
+
+
+@router.get("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
+def get_day(request, operator_id: int, day: str):
+    """Cosa vale per l'operatrice in quel giorno: il pattern, l'orario del
+    giorno se è stato cambiato, le finestre vere (quelle dell'agenda), le
+    assenze e le visite da fare che restano fuori turno. Permesso «team»,
+    come i turni."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    return _day_out(ctx, operator_id, _parse_date(day))
+
+
+@router.put("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
+def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn):
+    """Cambia l'orario di QUEL giorno soltanto (il pattern resta com'è):
+    `windows` vuoto = riposo. Con visite ancora da fare fuori dal nuovo orario
+    risponde 409 e non salva; con `force: true` salva e le visite restano dove
+    sono, da spostare a mano. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    on = _parse_date(day)
+    operator = salon_get(Operator, ctx, operator_id)
+    override, outside = day_rules.set_day_override(
+        operator, on, data.windows, data.note.strip(), force=data.force
+    )
+    name = f"{operator.first_name} {operator.last_name}"
+    log_activity(
+        ctx.salon,
+        "operator.shift_override_set",
+        f"Orario del {on.strftime('%d/%m/%Y')} cambiato per {name}"
+        + (" (riposo)" if override.is_rest else ""),
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "date": on.isoformat(), "rest": override.is_rest,
+                 "visits_outside": len(outside)},
+    )
+    return _day_out(ctx, operator_id, on)
+
+
+@router.delete("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
+def clear_day(request, operator_id: int, day: str):
+    """Ripristina il turno del pattern per quel giorno (toglie l'orario del
+    giorno). Le visite fuori dal turno ripristinato, se ce ne sono, si leggono
+    in `outside_visits`. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    on = _parse_date(day)
+    operator = salon_get(Operator, ctx, operator_id)
+    if day_rules.clear_day_override(operator, on):
+        log_activity(
+            ctx.salon,
+            "operator.shift_override_deleted",
+            f"Ripristinato il turno del {on.strftime('%d/%m/%Y')} per {operator.first_name} {operator.last_name}",
+            actor=ctx.user,
+            payload={"operator_id": operator.id, "date": on.isoformat()},
+        )
+    return _day_out(ctx, operator_id, on)
+
+
+@router.post("/{int:operator_id}/days/{day}/absence", auth=staff_auth, response=DayScheduleOut)
+def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn):
+    """Assente tutto quel giorno (ferie, permesso, malattia, formazione, altro):
+    un'assenza come quelle della scheda Staff. Con visite ancora da fare quel
+    giorno risponde 409; con `force: true` la segna e le visite restano da
+    spostare. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    on = _parse_date(day)
+    operator = salon_get(Operator, ctx, operator_id)
+    absence, _outside = day_rules.mark_day_absent(
+        operator, on, data.type, data.note.strip(), force=data.force
+    )
+    log_activity(
+        ctx.salon,
+        "operator.absence_created",
+        f"Assenza registrata per {operator.first_name} {operator.last_name}",
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "absence_id": absence.id},
+    )
+    return _day_out(ctx, operator_id, on)
 
 
 # ---- Endpoint pubblico (web app cliente, no auth) -------------------------------

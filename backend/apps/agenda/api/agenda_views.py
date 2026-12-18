@@ -112,7 +112,7 @@ def agenda_day(request, date: str, location_id: int = None):
         orphans = list(
             Operator.objects.filter(salon=ctx.salon, id__in=orphan_ids)
             .select_related("salon__settings")
-            .prefetch_related("shifts", "absences")
+            .prefetch_related("shifts", "absences", "shift_overrides")
             .order_by("order", "id")
         )
         operators = operators + orphans
@@ -193,7 +193,7 @@ def agenda_week(request, start: str, location_id: int = None):
         orphans = list(
             Operator.objects.filter(salon=ctx.salon, id__in=orphan_ids)
             .select_related("salon__settings")
-            .prefetch_related("shifts", "absences")
+            .prefetch_related("shifts", "absences", "shift_overrides")
             .order_by("order", "id")
         )
         operators += orphans
@@ -329,7 +329,7 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
     operators = list(
         Operator.objects.filter(salon=ctx.salon, active=True)
         .select_related("salon", "salon__settings")
-        .prefetch_related("shifts", "absences")
+        .prefetch_related("shifts", "absences", "shift_overrides")
         .order_by("order", "id")
     )
     if location_id:

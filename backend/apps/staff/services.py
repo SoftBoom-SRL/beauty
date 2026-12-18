@@ -13,6 +13,30 @@ from django.utils import timezone
 from common.intervals import merge_intervals
 
 
+def shift_override_on(operator, on_date: date_cls):
+    """L'orario del giorno (`ShiftOverride`) che sostituisce il pattern, o None.
+
+    `.all()` + filtro in Python come per le assenze: con
+    `prefetch_related("shift_overrides")` a monte la vista settimana non fa una
+    query per operatrice e giorno.
+    """
+    for override in operator.shift_overrides.all():
+        if override.date == on_date:
+            return override
+    return None
+
+
+def override_out(override) -> dict | None:
+    """L'orario del giorno com'è nelle risposte (ShiftOverrideOut): finestre «HH:MM»."""
+    if override is None:
+        return None
+    return {
+        "date": override.date,
+        "windows": [(min_to_hm(int(a)), min_to_hm(int(b))) for a, b in override.windows or []],
+        "note": override.note,
+        "updated_at": override.updated_at,
+    }
+
 
 def _absences_on(operator, on_date: date_cls) -> list:
     # `.all()` + filtro in Python: così un `prefetch_related("absences")` a monte
@@ -125,6 +149,72 @@ def out_of_team(operator, date: date_cls) -> str | None:
     return None
 
 
+def _pattern_windows(
+    operator, date: date_cls, *, use_override: bool = True
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """(finestre, pause) che il turno prevede quel giorno, prima delle assenze.
+
+    Con un orario del giorno (`ShiftOverride`) valgono le sue finestre, già
+    con i buchi delle pause; senza (o con `use_override=False`, per dire che
+    cosa prevederebbe il pattern), le righe del pattern del ciclo.
+    """
+    override = shift_override_on(operator, date) if use_override else None
+    if override is not None:
+        windows = [(int(start), int(end)) for start, end in override.windows or [] if int(start) < int(end)]
+        return windows, []
+
+    cycle_weeks = operator.cycle_weeks or 1
+    week_index = _week_index(date, cycle_weeks)
+    weekday = date.weekday()  # 0 = lunedì
+
+    windows: list[tuple[int, int]] = []
+    breaks: list[tuple[int, int]] = []
+    for shift in operator.shifts.all():
+        if shift.week_index != week_index or shift.weekday != weekday:
+            continue
+        start, end = shift.start_min, shift.end_min
+        windows.append((start, end))
+        if shift.break_start_min is not None and shift.break_end_min is not None:
+            break_start = max(shift.break_start_min, start)
+            break_end = min(shift.break_end_min, end)
+            if break_start < break_end:
+                breaks.append((break_start, break_end))
+    return windows, breaks
+
+
+def _working_windows(
+    operator, date: date_cls, *, absences: bool, use_override: bool = True
+) -> list[tuple[int, int]]:
+    if out_of_team(operator, date):
+        return []
+    if absences and _current_absence(operator, date) is not None:
+        return []
+    windows, breaks = _pattern_windows(operator, date, use_override=use_override)
+    if absences:
+        # I permessi a ore si tolgono come le pause, dopo la fusione dei turni.
+        for absence in partial_absences(operator, date):
+            breaks.append((_time_to_min(absence.start_time), _time_to_min(absence.end_time)))
+    # Prima si fondono le righe contigue (9–13 e 13–18 sono lo stesso turno
+    # diviso in due: separate, un servizio che attraversa le 13 non entrerebbe
+    # per intero in nessuna delle due), POI si tolgono le pause: al contrario la
+    # fusione richiudeva il buco appena ritagliato (vedi `_subtract`).
+    windows = _subtract(merge_intervals(windows), breaks)
+    bounds = opening_windows(operator.salon, date)
+    if bounds is not None:
+        windows = merge_intervals(_intersect(windows, bounds))
+    return windows
+
+
+def planned_windows(operator, date: date_cls) -> list[tuple[int, int]]:
+    """Le finestre che il turno prevedeva quel giorno, SENZA togliere le assenze.
+
+    Serve a contare ferie e permessi (riepilogo HR): un giorno di ferie pesa se
+    quel giorno avrebbe lavorato, e un permesso dalle 15 alle 17 pesa per le ore
+    che toglie davvero al turno. Per tutto il resto vale `shift_windows`.
+    """
+    return _working_windows(operator, date, absences=False)
+
+
 def shift_windows(operator, date: date_cls) -> list[tuple[int, int]]:
     """Finestre lavorabili (minuti da mezzanotte) per l'operatrice in quella data.
 
@@ -143,38 +233,15 @@ def shift_windows(operator, date: date_cls) -> list[tuple[int, int]]:
     dell'arrivo e dopo l'uscita il pattern non vale. Contandolo, le statistiche
     di riempimento del passato mettevano al denominatore i turni di chi non
     c'era ancora, e l'agenda la proponeva in date in cui non lavora.
+
+    Un orario del giorno (`ShiftOverride`, cambiato dall'agenda «solo per
+    oggi») prende il posto delle righe del pattern per quella data: finestre
+    sue, o nessuna se è un riposo. Assenze, orari del centro e rapporto di
+    lavoro valgono sopra come sempre. Senza orari del giorno il risultato è
+    quello di prima, identico: agenda, disponibilità e statistiche leggono
+    tutte da qui, e restano d'accordo.
     """
-    if out_of_team(operator, date) or _current_absence(operator, date) is not None:
-        return []
-
-    cycle_weeks = operator.cycle_weeks or 1
-    week_index = _week_index(date, cycle_weeks)
-    weekday = date.weekday()  # 0 = lunedì
-
-    windows: list[tuple[int, int]] = []
-    breaks: list[tuple[int, int]] = []
-    for shift in operator.shifts.all():
-        if shift.week_index != week_index or shift.weekday != weekday:
-            continue
-        start, end = shift.start_min, shift.end_min
-        windows.append((start, end))
-        if shift.break_start_min is not None and shift.break_end_min is not None:
-            break_start = max(shift.break_start_min, start)
-            break_end = min(shift.break_end_min, end)
-            if break_start < break_end:
-                breaks.append((break_start, break_end))
-    # I permessi a ore si tolgono come le pause, dopo la fusione dei turni.
-    for absence in partial_absences(operator, date):
-        breaks.append((_time_to_min(absence.start_time), _time_to_min(absence.end_time)))
-    # Prima si fondono le righe contigue (9–13 e 13–18 sono lo stesso turno
-    # diviso in due: separate, un servizio che attraversa le 13 non entrerebbe
-    # per intero in nessuna delle due), POI si tolgono le pause: al contrario la
-    # fusione richiudeva il buco appena ritagliato (vedi `_subtract`).
-    windows = _subtract(merge_intervals(windows), breaks)
-    bounds = opening_windows(operator.salon, date)
-    if bounds is not None:
-        windows = merge_intervals(_intersect(windows, bounds))
-    return windows
+    return _working_windows(operator, date, absences=True)
 
 
 def roster(salon, operators, start: date_cls, days: int) -> list[dict]:
@@ -184,8 +251,9 @@ def roster(salon, operators, start: date_cls, days: int) -> list[dict]:
     se chiuso) e per ogni operatrice le finestre di turno (`shift_windows`:
     ciclo, pause, assenze e orari del centro), la settimana del suo ciclo e
     l'assenza che copre il giorno (`partial_absences`: quelle a ore, già tolte
-    dalle finestre), e `out_of_team` («before»/«after») per i
-    giorni fuori dal rapporto di lavoro. Serve a «Turni del team», dove si guarda se
+    dalle finestre), `out_of_team` («before»/«after») per i
+    giorni fuori dal rapporto di lavoro e `shift_override`, l'orario del giorno
+    cambiato dall'agenda al posto del pattern (None se vale il pattern). Serve a «Turni del team», dove si guarda se
     i turni coprono l'apertura, e al calendario della scheda: prima ognuna si
     controllava a parte, e un buco del sabato pomeriggio si scopriva in agenda.
     `operators` deve avere turni e assenze già letti (prefetch).
@@ -205,6 +273,7 @@ def roster(salon, operators, start: date_cls, days: int) -> list[dict]:
                     "absence": absence,
                     "partial_absences": partial_absences(operator, day),
                     "out_of_team": out_of_team(operator, day),
+                    "shift_override": override_out(shift_override_on(operator, day)),
                 }
             )
         out.append(

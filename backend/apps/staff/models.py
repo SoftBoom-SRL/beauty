@@ -151,3 +151,39 @@ class Absence(models.Model):
 
     def __str__(self):
         return f"{self.operator} · {self.type} · {self.date_from}–{self.date_to}"
+
+
+class ShiftOverride(models.Model):
+    """L'orario di UN giorno che sostituisce il pattern settimanale.
+
+    Il turno si cambiava solo riscrivendo il pattern, che vale per tutte le
+    settimane: per «oggi Anna fa 10–16» bisognava cambiarlo e ricordarsi di
+    rimetterlo il giorno dopo, oppure inventare un'assenza a ore. Con una riga
+    qui il pattern resta com'è e quel giorno vale `windows` (minuti da
+    mezzanotte, [[540, 780], [840, 1140]]: il buco è la pausa); `windows` vuoto
+    vuol dire riposo. Le assenze contano comunque sopra (`shift_windows`), e
+    senza righe i turni sono quelli di sempre.
+    """
+
+    operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="shift_overrides")
+    date = models.DateField()
+    windows = models.JSONField(default=list, blank=True)
+    note = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["date"]
+        constraints = [
+            models.UniqueConstraint(fields=["operator", "date"], name="staff_shift_override_one_per_day"),
+        ]
+        verbose_name = "orario del giorno"
+        verbose_name_plural = "orari del giorno"
+
+    def __str__(self):
+        return f"{self.operator} · {self.date}"
+
+    @property
+    def is_rest(self) -> bool:
+        return not self.windows
+

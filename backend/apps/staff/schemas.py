@@ -238,6 +238,9 @@ class RosterCellOut(Schema):
     out_of_team: Optional[str] = Field(
         None, description="«before»/«after»: quel giorno non è (ancora, più) nel team, niente turni"
     )
+    shift_override: Optional["ShiftOverrideOut"] = Field(
+        None, description="L'orario di quel giorno cambiato dall'agenda al posto del pattern (null = vale il pattern)"
+    )
 
 
 class RosterDayOut(Schema):
@@ -254,3 +257,69 @@ class RosterOut(Schema):
 
     operators: list[RosterOperatorOut]
     days: list[RosterDayOut]
+
+
+# ---- Orario di un giorno (dall'agenda) ------------------------------------------
+
+
+class ShiftWindowIn(Schema):
+    start_min: int
+    end_min: int
+
+
+class ShiftOverrideIn(Schema):
+    """PUT /api/staff/{id}/days/{date}: l'orario di quel giorno al posto del
+    pattern. `windows` vuoto = riposo; una pausa è il buco fra due finestre
+    (9–13 e 14–19). Con visite ancora da fare fuori dal nuovo orario risponde
+    409 (le visite non si toccano); `force: true` salva comunque."""
+
+    windows: list[ShiftWindowIn] = []
+    note: str = Field("", max_length=255)
+    force: bool = False
+
+
+class ShiftOverrideOut(Schema):
+    date: date
+    windows: list[tuple[str, str]] = Field(description="Finestre «HH:MM» del giorno; vuoto = riposo")
+    note: str = ""
+    updated_at: datetime
+
+
+class DayAbsenceIn(Schema):
+    """POST /api/staff/{id}/days/{date}/absence: assente tutto quel giorno
+    (ferie, malattia…). Con visite ancora da fare quel giorno risponde 409;
+    `force: true` la segna comunque e le visite restano da spostare."""
+
+    type: str
+    note: str = Field("", max_length=255)
+    force: bool = False
+
+
+class DayVisitOut(Schema):
+    appointment_id: int
+    start_min: int
+    end_min: int
+    client_name: str = ""
+
+
+class DayScheduleOut(Schema):
+    """Un giorno di un'operatrice: cosa prevede il pattern, l'orario del
+    giorno se è stato cambiato, le finestre che valgono davvero (le stesse
+    dell'agenda), le assenze e le visite da fare che restano fuori turno."""
+
+    operator_id: int
+    date: date
+    pattern_windows: list[tuple[str, str]] = Field(
+        description="Cosa prevede il pattern settimanale (con gli orari del centro, senza assenze)"
+    )
+    override: Optional[ShiftOverrideOut] = None
+    windows: list[tuple[str, str]] = Field(description="Finestre che valgono davvero quel giorno")
+    absence: Optional[AbsenceOut] = None
+    partial_absences: list[AbsenceOut] = []
+    out_of_team: Optional[str] = None
+    opening: Optional[list[tuple[str, str]]] = None
+    outside_visits: list[DayVisitOut] = []
+
+
+RosterCellOut.model_rebuild()
+
