@@ -297,19 +297,25 @@ def location_delete_blocker(location, *, deleting=()) -> str | None:
     - è l'unica sede di qualche membro (o di un invito in attesa, vedi
       `accounts.team.members_only_in`), che resterebbe senza sedi, cioè con
       tutte: si chiede prima di assegnargliene un'altra, invece di allargarle
-      l'accesso in silenzio;
+      l'accesso in silenzio. Con `deleting` contano anche le sedi eliminate
+      insieme: chi ha Nord e Sud, tolte in un colpo dall'admin, restava senza;
     - è collegata a Treatwell, o ha cabine sue: senza sede tornerebbero «per
       tutte le sedi» (SET_NULL), le visite di ogni altra sede partirebbero
       verso la venue Treatwell di questa e la sua cabina laser vincolerebbe
       anche le altre. Lo si decide prima.
     """
-    others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *deleting})
+    together = set(deleting) - {location.pk}
+    others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *together})
     if not others.exists():
-        together = set(deleting) - {location.pk}
         return "Il salone resterebbe senza sedi" if together else "Impossibile eliminare l'unica sede"
     from apps.accounts.team import members_only_in  # lazy: core non dipende dagli account
 
-    only_here = members_only_in(location)
+    only_here = members_only_in(location, together)
+    if only_here and together:
+        return (
+            "Con le altre sedi eliminate insieme resterebbero senza sedi " + ", ".join(only_here)
+            + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarle"
+        )
     if only_here:
         return (
             "Questa sede è l'unica di " + ", ".join(only_here)

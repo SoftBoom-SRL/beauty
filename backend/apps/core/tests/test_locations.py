@@ -77,6 +77,29 @@ class LocationAdminDeleteTests(_Locations):
         })
         self.assertEqual(Location.objects.filter(salon=self.salon).count(), 2)
 
+    def test_the_admin_does_not_delete_together_every_location_of_a_member_or_an_invitation(self):
+        # Eliminate insieme Nord e Sud, la receptionist limitata a Nord e Sud (e
+        # l'invito in attesa con le stesse sedi) restava senza sedi, cioè con
+        # tutte: la regola guardava una sede alla volta, e nessuna delle due era
+        # «l'unica» sua. Centro resta, quindi il salone una sede ce l'ha.
+        from apps.accounts.models import Invitation, Membership, Role, User
+
+        sud = Location.objects.create(salon=self.salon, name="Sud")
+        user = User.objects.create_user(email="banco@parlour.it", password="pw-lunga-123")
+        Membership.objects.create(user=user, salon=self.salon).locations.set([self.nord, sud])
+        role = Role.objects.create(salon=self.salon, name="Reception", scopes=["agenda"])
+        Invitation.objects.create(salon=self.salon, email="nuova@parlour.it", role=role).locations.set(
+            [self.nord, sud]
+        )
+        self.assertIsNone(location_delete_blocker(self.nord))  # da sola si può: le resta Sud
+        reason = location_delete_blocker(self.nord, deleting=[self.nord.id, sud.id])
+        self.assertIn("banco@parlour.it", reason)
+        self.assertIn("nuova@parlour.it (invito)", reason)
+        self.client.post("/admin/core/location/", {
+            "action": "delete_selected", "_selected_action": [self.nord.pk, sud.pk], "post": "yes",
+        })
+        self.assertEqual(Location.objects.filter(salon=self.salon).count(), 3)
+
     def test_the_admin_deletes_a_free_location_as_before(self):
         res = self.client.post(f"/admin/core/location/{self.nord.pk}/delete/", {"post": "yes"})
         self.assertEqual(res.status_code, 302, res.content)

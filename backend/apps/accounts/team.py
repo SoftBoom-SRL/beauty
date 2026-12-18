@@ -211,19 +211,28 @@ def set_member_locations(ctx, membership, location_ids) -> list:
     return found
 
 
-def members_only_in(location) -> list[str]:
+def members_only_in(location, together=()) -> list[str]:
     """Le email dei membri, e degli inviti in attesa, che hanno SOLO questa sede.
 
     Eliminandola resterebbero senza sedi, cioè con tutte: la receptionist
     limitata a una sede si ritroverebbe a vedere le altre senza che nessuno
     l'abbia deciso. Lo stesso per chi accetta dopo un invito per quella sede.
+
+    `together`: gli id delle sedi eliminate insieme a questa (l'azione
+    «elimina» sull'elenco dell'admin). Contano come già andate: chi ha Nord e
+    Sud, eliminate insieme, resterebbe senza sedi anche se nessuna delle due
+    era la sua unica.
     """
-    from django.db.models import Count
+    from django.db.models import Count, F, Q
 
     from .models import Invitation, Membership
 
-    # Sottoquery e non `locations=location`: il filtro sulla stessa relazione
-    # restringerebbe anche il conteggio, che verrebbe sempre 1.
+    gone = {location.id, *together}
+    # Tutte le sue sedi (`n`) sono fra quelle che se ne vanno (`n_gone`): con
+    # la sola sede eliminata è «ha solo questa», come prima. Sottoquery e non
+    # `locations=location`: il filtro sulla stessa relazione restringerebbe
+    # anche il conteggio, che verrebbe sempre 1.
+    counts = {"n": Count("locations"), "n_gone": Count("locations", filter=Q(locations__in=gone))}
     with_location = Membership.locations.through.objects.filter(location_id=location.id)
     members = list(
         Membership.objects.filter(
@@ -231,8 +240,8 @@ def members_only_in(location) -> list[str]:
             is_owner=False,
             id__in=with_location.values("membership_id"),
         )
-        .annotate(n=Count("locations"))
-        .filter(n=1)
+        .annotate(**counts)
+        .filter(n=F("n_gone"))
         .order_by("id")
         .values_list("user__email", flat=True)
     )
@@ -244,8 +253,8 @@ def members_only_in(location) -> list[str]:
             status__in=[Invitation.Status.PENDING, Invitation.Status.EXPIRED],
             id__in=invited.values("invitation_id"),
         )
-        .annotate(n=Count("locations"))
-        .filter(n=1)
+        .annotate(**counts)
+        .filter(n=F("n_gone"))
         .order_by("id")
         .values_list("email", flat=True)
     )
