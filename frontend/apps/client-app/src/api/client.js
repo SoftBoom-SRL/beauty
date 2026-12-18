@@ -26,6 +26,12 @@ export const getPublicAvailability = (params) => api.get('/api/agenda/public/ava
 /** Modulo contatti pubblico di /<slug>/hook. */
 export const sendHook = (body) => api.post('/api/clients/public/hook', body, { auth: false });
 
+/** Negozio online: consegne, spedizione, condizioni. 404 = negozio chiuso (nessuna voce nell'app). */
+export const getShop = (salon) => api.get('/api/shop/public/shop', { params: { salon }, auth: false });
+
+/** La vetrina del negozio: prodotti con prezzo e disponibilità (`max_qty`). */
+export const getShopProducts = (salon) => api.get('/api/shop/public/products', { params: { salon }, auth: false });
+
 /* ---- della cliente, con la sessione ---- */
 
 /** Orari liberi: { date, items } (+ exclude_appointment_id per lo spostamento). */
@@ -63,3 +69,9 @@ export const setMarketingConsent = (accepted) => api.post('/api/marketing/client
 export const getMe = () => api.get('/api/auth/client/me');
 
 export const updateMe = (patch) => api.put('/api/auth/client/me', patch);
+
+/** Dal carrello all'ordine: { lines, fulfilment, shipping?, notes } → { order, checkout_url } (Stripe). */
+export const shopCheckout = (body) => api.post('/api/shop/client/checkout', body);
+
+/** I suoi ordini del negozio online, dal più recente. */
+export const getShopOrders = () => api.get('/api/shop/client/orders');

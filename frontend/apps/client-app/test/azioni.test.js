@@ -21,8 +21,10 @@ test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non a
   const { toasts } = fakeCtx({ client: { first_name: 'Giada' } });
   const s = mount(Profilo);
   try {
+    // in fondo il negozio online, per la voce «I miei ordini» (letto una volta sola per apertura)
     assert.deepEqual(calls().map((c) => c.slice(0, 2)), [
       ['get', '/api/auth/client/me'], ['get', '/api/agenda/client/waitlist'], ['get', '/api/marketing/client/wallet'],
+      ['get', '/api/shop/public/shop'],
     ]);
     await reply(pending('get', '/api/auth/client/me')[0], ME);
     await lost(pending('get', '/api/agenda/client/waitlist')[0]);
