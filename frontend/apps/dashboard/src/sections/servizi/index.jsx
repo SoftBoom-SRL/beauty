@@ -263,6 +263,7 @@ export default function ServiziSection() {
         <SvcEditModal
           service={editSvc.id ? editSvc : null}
           categories={serviceCategories} operators={operators}
+          cabins={cabins} onCabins={canPricing ? () => setCabinsOpen(true) : null}
           canTeam={canTeam}
           canPricing={canPricing}
           onSave={saveService}

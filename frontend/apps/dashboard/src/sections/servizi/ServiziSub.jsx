@@ -24,7 +24,7 @@ const SMALL_BTN = { height: 30, padding: '0 10px', fontSize: 12.5, gap: 5 };
 
 export const isArchived = (s) => !!s?.archived_at;
 
-export default function ServiziSub({ services, loading, categories, operators, canEdit, onCats, onEdit, onNew, onToggleActive, onArchive, onRestore, t, lang }) {
+export default function ServiziSub({ services, loading, categories, operators, canEdit, onCats, onCabins = null, onEdit, onNew, onToggleActive, onArchive, onRestore, t, lang }) {
   const [q, setQ] = useState('');
   const [catF, setCatF] = useState('all');
   const [statusF, setStatusF] = useState('all');
@@ -88,6 +88,12 @@ export default function ServiziSub({ services, loading, categories, operators, c
             <button className="dk-btn dk-btn--ghost" onClick={onCats} style={{ flexShrink: 0 }}>
               <Icon name="tag" size={16} />{t('Categorie', 'Categories')}
             </button>
+            {/* le cabine (cabina piedi, laser…) che i servizi occupano */}
+            {onCabins && (
+              <button data-cabins className="dk-btn dk-btn--ghost" onClick={onCabins} style={{ flexShrink: 0 }}>
+                <Icon name="grid" size={16} />{t('Cabine', 'Cabins')}
+              </button>
+            )}
           </React.Fragment>
         )}
       />
