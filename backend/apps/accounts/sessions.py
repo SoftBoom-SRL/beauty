@@ -10,7 +10,7 @@ il suo messaggio, lo stream che si chiude) e come legge i claim del token.
 """
 
 from django.conf import settings
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, IntegerField, Q, Value, When
 
 from .models import Membership
 
@@ -101,9 +101,30 @@ def membership_location_ids(membership) -> frozenset | None:
     return ids or None
 
 
-def salons_count(user) -> int:
+def _enterable(qs, current_salon_id=None):
+    """Le membership da cui si entra in un salone col selettore: titolare o con un ruolo.
+
+    Il supporto Yourang ha il suo ruolo, quindi c'è. Una membership SENZA ruolo
+    non apre niente: la collaboratrice che ha lasciato il salone A, e a cui la
+    titolare di A ha messo «Nessun ruolo», col selettore rientrava in A e
+    leggeva clienti, magazzino e gift card (il login la portava sempre nel suo
+    salone B, quindi prima A le era irraggiungibile). Il salone in cui la
+    sessione è già resta nell'elenco, per sapere dove si è.
+    """
+    q = Q(is_owner=True) | Q(role__isnull=False)
+    if current_salon_id is not None:
+        q |= Q(salon_id=current_salon_id)
+    return qs.filter(q)
+
+
+def salons_count(user, current_salon_id=None) -> int:
     """In quanti saloni entra l'utente: con più di uno la dashboard mostra il selettore."""
-    return Membership.objects.filter(user=user).count()
+    return _enterable(Membership.objects.filter(user=user), current_salon_id).count()
+
+
+def can_switch_into(membership) -> bool:
+    """Vero se col selettore si può entrare in questa membership (vedi `_enterable`)."""
+    return membership.is_owner or membership.role_id is not None
 
 
 def user_out(user) -> dict:
@@ -130,7 +151,7 @@ def session_payload(membership, tokens: dict | None = None) -> dict:
         # null = tutte le sedi: la dashboard limita il selettore della sede
         # solo quando c'è una lista (il server filtra comunque da sé).
         "location_ids": sorted(location_ids) if location_ids is not None else None,
-        "salons_count": salons_count(membership.user),
+        "salons_count": salons_count(membership.user, membership.salon_id),
     }
     if tokens:
         out.update(tokens)
@@ -147,14 +168,18 @@ def _membership_order(qs):
 
 
 def user_salons(user, current_salon_id=None) -> list[dict]:
-    """I saloni in cui l'utente entra, per il selettore della dashboard.
+    """I saloni in cui l'utente entra, per il selettore della dashboard: dove è
+    titolare o ha un ruolo, più quello della sessione (vedi `_enterable`).
 
     Nello stesso ordine della scelta al login (`first_membership`): il primo
     della lista è quello in cui si entra facendo login.
     """
     memberships = _membership_order(
-        Membership.objects.select_related("user", "salon", "role").filter(
-            user=user, user__is_active=True
+        _enterable(
+            Membership.objects.select_related("user", "salon", "role").filter(
+                user=user, user__is_active=True
+            ),
+            current_salon_id,
         )
     )
     return [

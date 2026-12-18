@@ -139,11 +139,14 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - GET `/me` (staff_auth) → utente + salone + scopes + is_owner.
 - Login, refresh, /me, accettazione invito e cambio salone portano anche `location_ids` (le sedi
   di cui si vedono i dati operativi, null = tutte) e `salons_count` (in quanti saloni entra
-  l'utente). Il login sceglie con `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
+  l'utente: dove è titolare o ha un ruolo, più quello della sessione). Il login sceglie con
+  `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
 - GET `/staff/salons` (staff_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
-  nell'ordine della scelta al login (profilo Master).
+  dove è titolare o ha un ruolo (più quello della sessione), nell'ordine della scelta al login
+  (profilo Master).
 - POST `/staff/switch-salon` (staff_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
-  salone; 404 se non ne fa parte (membership viva, utente attivo). Con `refresh` la sessione di
+  salone; 404 se non ne fa parte (membership viva, utente attivo) o se lì non ha ruolo né
+  titolarità («Nessun ruolo» non apre il salone). Con `refresh` la sessione di
   partenza si chiude come in un rinnovo (rotated, pochi secondi di tolleranza).
 - GET `/members` (scope team) → membri con ruolo. POST `/members/{id}/role` {role_id} (scope team).
   DELETE `/members/{id}` (scope team; vietato rimuovere l'owner → 400).

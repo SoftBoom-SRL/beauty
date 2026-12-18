@@ -29,7 +29,14 @@ from ..schemas import (
     StaffLoginIn,
     SwitchSalonIn,
 )
-from ..sessions import find_membership, first_membership, session_payload, tv_matches, user_salons
+from ..sessions import (
+    can_switch_into,
+    find_membership,
+    first_membership,
+    session_payload,
+    tv_matches,
+    user_salons,
+)
 
 # Sotto «youty», come gli altri logger del progetto: la configurazione
 # (LOGGING) stampa gli INFO solo lì. Col nome di prima, «apps.accounts.api», le
@@ -230,7 +237,10 @@ def staff_switch_salon(request, data: SwitchSalonIn):
     """
     ctx = request.auth
     membership = find_membership(ctx.user.id, data.salon_id)
-    if membership is None:
+    # Senza ruolo né titolarità non si entra: è la regola dell'elenco
+    # (`user_salons`), e la chiamata diretta la scavalcava aprendo clienti e
+    # magazzino del salone dove la titolare le aveva tolto il ruolo.
+    if membership is None or not can_switch_into(membership):
         raise HttpError(404, "Non fai parte di questo salone")
     # La versione della password l'ha già controllata l'autenticazione: è lo
     # stesso utente. Qui resta da chiudere la sessione da cui si parte.
