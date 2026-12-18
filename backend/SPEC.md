@@ -1212,9 +1212,18 @@ Si affianca a `Client.consents` senza cambiarne il significato: il flag
 `marketing` resta il consenso principale (il cancello di audience, automazioni e
 Yourang), `privacy` il flag della scheda. Nessun modulo configurato e nessuna
 preferenza = nessun cambiamento: niente avvisi, niente da firmare, ogni canale
-segue il consenso principale.
+segue il consenso principale. La web app delle clienti non cambia finché il
+titolare non accende «Privacy e consensi nell'app» (`ConsentSettings`, spento di
+serie): spento, il Profilo non ha la voce e gli endpoint `/client/...` rispondono
+404; la dichiarazione di salute dall'app ha un interruttore suo, spento anche
+quello. Il lato staff non dipende dagli interruttori.
 
 **Models**
+- `ConsentSettings` (OneToOne salone, nasce al primo salvataggio; senza riga
+  valgono i default): `app_enabled` False («Privacy e consensi» nel Profilo
+  dell'app: moduli da firmare col dito, firmati, canali delle promozioni),
+  `app_health` False (dichiarazione di salute dall'app; vale solo con
+  `app_enabled`), updated_at/by.
 - `ConsentDocument`: salon, `series` (UUID comune a tutte le versioni), `version`,
   `is_current` (una sola per serie), kind privacy|informed|marketing|other,
   title/body/warnings it/en, requires_signature, is_active (falso = archiviato),
@@ -1257,13 +1266,18 @@ segue il consenso principale.
   live: scope `clients`).
 
 **Endpoint staff** (/api/consents; scope `clients`)
+- GET `/settings` → {app_enabled, app_health, updated_at}; PUT `/settings`
+  {app_enabled?, app_health?} solo il titolare (403 per gli altri), solo i campi
+  mandati; registro attività `consent_settings.updated`.
 - GET `/documents?archived=` (versioni in uso, con `signatures_count`), POST
   `/documents`, GET `/documents/{id}` (anche versioni vecchie), GET
   `/documents/{id}/versions`, PUT `/documents/{id}` → {document, new_version}
   (409 su una versione non più in uso), DELETE `/documents/{id}` → {ok,
   archived} (mai firmato: eliminato; firmato: archiviato).
 - GET `/clients/{id}` → {documents: [{document_id, kind, title_it/en, version,
-  status signed|outdated|missing, …}], signatures, health, preferences, events}.
+  status signed|outdated|missing, …}], signatures, health, preferences, events,
+  app_enabled, app_health} (gli ultimi due: se la cliente può firmare e dare la
+  dichiarazione anche dall'app).
 - GET `/clients/{id}/signatures/{sid}` (testo della versione firmata, immagine con
   URL firmato, health_snapshot, ip, user_agent); POST `/clients/{id}/signatures`
   {document_id, channel tablet|paper|staff, lang, signer_name, signature_png
@@ -1285,12 +1299,18 @@ segue il consenso principale.
   come gli altri endpoint della visita.
 
 **Endpoint cliente** (web app, `client_auth`; scritture con tetto orario)
-- GET `/client/overview` → {documents, signatures, health, preferences}: i
-  consensi informati solo se generali o legati a una sua visita in arrivo.
+- GET `/client/settings` → {app_enabled, health_enabled}: risponde sempre; il
+  Profilo mostra «Privacy e consensi» solo con `app_enabled`.
+- Con `app_enabled` spento tutti gli altri rispondono 404 «Privacy e consensi non
+  sono attivi nell'app di questo salone».
+- GET `/client/overview` → {documents, signatures, health | null, preferences}: i
+  consensi informati solo se generali o legati a una sua visita in arrivo;
+  `health` è null se il salone non raccoglie la dichiarazione dall'app.
 - GET `/client/documents/{id}` (in uso e attivo, o una versione che ha firmato),
   GET `/client/signatures/{id}`, POST `/client/signatures` {document_id, lang,
-  signer_name, signature_png | accepted, health?}, PUT `/client/preferences`
-  {marketing?, channels?}, PUT `/client/health`.
+  signer_name, signature_png | accepted, health?} (`health` con la dichiarazione
+  spenta → 400), PUT `/client/preferences` {marketing?, channels?}, PUT
+  `/client/health` (404 se la dichiarazione dall'app è spenta).
 
 ## 13d. apps/shop — negozio online (vetrina, ordini, pagamento con Stripe)
 

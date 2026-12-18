@@ -1,7 +1,8 @@
 // Profilo.jsx — identity + contacts (GET/PUT /api/auth/client/me), language
 // toggle, WhatsApp reminders toggle, waitlist summary, loyalty snapshot, logout.
 // «Privacy e consensi» apre Consensi.jsx qui dentro (moduli da firmare,
-// canali delle promozioni, dichiarazione di salute).
+// canali delle promozioni, dichiarazione di salute), solo se il salone l'ha
+// accesa (Impostazioni → Moduli e consensi): spenta, il Profilo è quello di prima.
 import React from 'react';
 import { Icon, Toggle, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
@@ -10,6 +11,8 @@ import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import Consensi from './Consensi.jsx';
+import { getConsentSettings } from '../api/consents.js';
+import { consentsEntryVisible } from '../lib/consents.js';
 import { useShop } from '../hooks/useShop.js';
 
 export default function Profilo() {
@@ -27,9 +30,11 @@ export default function Profilo() {
   const [consentBusy, setConsentBusy] = React.useState(false);
   // La lingua toccata mentre un altro salvataggio era in corso (vedi chooseLang).
   const [langQueued, setLangQueued] = React.useState(null);
-  // «Privacy e consensi», aperta dentro il Profilo. Il Profilo non la legge
-  // all'apertura: le chiamate di sempre restano quelle (la pagina carica i
-  // suoi dati quando la cliente la apre).
+  // «Privacy e consensi», aperta dentro il Profilo. All'apertura il Profilo
+  // chiede solo se il salone l'ha accesa (spenta di serie: niente voce, come
+  // prima); la pagina carica i suoi dati quando la cliente la apre. Senza
+  // risposta la voce non c'è, senza toast.
+  const consentsApp = useApiData(() => getConsentSettings(), []);
   const [consentsOpen, setConsentsOpen] = React.useState(false);
 
   /* `onFail(prev)`: dopo che la scheda è tornata com'era (`prev`). */
@@ -214,13 +219,15 @@ export default function Profilo() {
           )}
         </div>
 
-        {/* privacy e consensi: moduli firmati e da firmare, canali, salute */}
-        <button className="press card" onClick={() => setConsentsOpen(true)}
-          style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
-          <Icon name="lock" size={18} color="var(--brand)" />
-          <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Privacy e consensi', 'Privacy & consents')}</span>
-          <Icon name="chevR" size={16} color="var(--muted)" />
-        </button>
+        {/* privacy e consensi: moduli firmati e da firmare, canali, salute (se il salone l'ha accesa) */}
+        {consentsEntryVisible(consentsApp.data) && (
+          <button className="press card" onClick={() => setConsentsOpen(true)}
+            style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+            <Icon name="lock" size={18} color="var(--brand)" />
+            <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Privacy e consensi', 'Privacy & consents')}</span>
+            <Icon name="chevR" size={16} color="var(--muted)" />
+          </button>
+        )}
 
         {/* uscita: prima la home, poi il logout (vedi logout in ctx.jsx, 16-09) */}
         <button className="press"

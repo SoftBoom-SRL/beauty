@@ -7,6 +7,13 @@ import { api } from '@youty/shared';
 const doc = (id) => `/api/consents/documents/${id}`;
 const client = (id) => `/api/consents/clients/${id}`;
 
+export const consentSettingsApi = {
+  /* { app_enabled, app_health, updated_at }: «Privacy e consensi» e la dichiarazione di salute nell'app. */
+  get: () => api.get('/api/consents/settings'),
+  /* Solo il titolare; solo i campi mandati. */
+  update: (body) => api.put('/api/consents/settings', body),
+};
+
 export const consentDocsApi = {
   /* `{ archived: true }` per vedere anche gli archiviati. */
   list: (params) => api.get('/api/consents/documents', params ? { params } : undefined),

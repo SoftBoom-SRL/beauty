@@ -6,12 +6,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { clientConsentsApi, consentDocsApi } from '../src/api/consents.js';
+import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
   docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, signBlocker, signBody, sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
-import { changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice } from '../src/sections/impostazioni/consentDocs.js';
+import {
+  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice,
+} from '../src/sections/impostazioni/consentDocs.js';
 import { find, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const t = (it) => it;
@@ -40,6 +42,8 @@ test('le chiamate di /api/consents: percorso, metodo e corpo come li vuole il se
   clientConsentsApi.updatePreferences(7, B);
   getConsentCheck(41);
   getClientConsents(7);
+  consentSettingsApi.get();
+  consentSettingsApi.update(B);
   assert.deepEqual(calls, [
     ['GET', '/api/consents/documents', undefined, undefined],
     ['GET', '/api/consents/documents', { params: { archived: true } }, undefined],
@@ -57,6 +61,8 @@ test('le chiamate di /api/consents: percorso, metodo e corpo come li vuole il se
     ['PUT', '/api/consents/clients/7/preferences', B, undefined],
     ['GET', '/api/consents/appointments/41/check', undefined, undefined],
     ['GET', '/api/consents/clients/7', undefined, undefined],
+    ['GET', '/api/consents/settings', undefined, undefined],
+    ['PUT', '/api/consents/settings', B, undefined],
   ]);
 });
 
@@ -148,6 +154,22 @@ test('un modulo nuovo si manda intero; uno esistente con i soli campi cambiati',
   const text = docBody({ ...same, warnings_it: 'Niente sole' }, original);
   assert.deepEqual(text, { warnings_it: 'Niente sole' });
   assert.equal(changesSignedText(text), true);
+});
+
+test('gli interruttori dell’app: spenti finché non si sa; la salute vale solo con l’app accesa', () => {
+  assert.deepEqual(appSwitches(null), { app: false, health: false });
+  assert.deepEqual(appSwitches({ app_enabled: false, app_health: true }), { app: false, health: false });
+  assert.deepEqual(appSwitches({ app_enabled: true, app_health: true }), { app: true, health: true });
+});
+
+test('moduli in uso e app spenta: l’avviso che si firmano solo in salone', () => {
+  const docs = [{ id: 1, is_active: true }];
+  assert.equal(appOffNotice(null, docs, t), '', 'impostazioni non ancora lette');
+  assert.equal(appOffNotice({ app_enabled: true }, docs, t), '');
+  assert.equal(appOffNotice({ app_enabled: false }, [], t), '', 'nessun modulo: niente da dire');
+  assert.equal(appOffNotice({ app_enabled: false }, [{ id: 2, is_active: false }], t), '');
+  assert.equal(appOffNotice({ app_enabled: false }, 'error', t), '');
+  assert.match(appOffNotice({ app_enabled: false }, docs, t), /si firmano solo in salone/);
 });
 
 test('l’avviso della versione nuova solo per i moduli già firmati', () => {

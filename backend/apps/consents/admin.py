@@ -6,6 +6,7 @@ from unfold.admin import ModelAdmin
 from .models import (
     ConsentDocument,
     ConsentEvent,
+    ConsentSettings,
     ConsentSignature,
     HealthProfile,
     HealthProfileRevision,
@@ -60,3 +61,12 @@ class MarketingPreferenceAdmin(_ReadOnly):
 class ConsentEventAdmin(_ReadOnly):
     list_display = ("client", "kind", "channel", "granted", "at", "source", "salon")
     list_filter = ("salon", "kind", "source")
+
+
+@admin.register(ConsentSettings)
+class ConsentSettingsAdmin(ModelAdmin):
+    """Gli interruttori della web app: configurazione, non prove; si cambiano anche da qui."""
+
+    list_display = ("salon", "app_enabled", "app_health", "updated_at")
+    list_filter = ("app_enabled", "app_health")
+    readonly_fields = ("updated_at", "updated_by")

@@ -6,6 +6,14 @@ export const CHANNELS = ['whatsapp', 'email', 'sms', 'phone'];
 const HEALTH_FIELDS = ['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy', 'notes'];
 const KIND_ORDER = { privacy: 0, informed: 1, other: 2, marketing: 3 };
 
+/** La voce «Privacy e consensi» nel Profilo: solo se il salone l'ha accesa
+ *  (senza risposta, o con un errore, non c'è: la web app resta quella di prima). */
+export const consentsEntryVisible = (settings) => !!settings?.app_enabled;
+
+/** Le domande sulla salute dentro la firma: solo per un consenso informato e
+ *  solo se il salone raccoglie la dichiarazione dall'app (`health` non null). */
+export const asksHealthAtSigning = (doc, health) => doc?.kind === 'informed' && !!health;
+
 /** I moduli ancora da firmare (mai firmati o con una versione nuova), privacy per prima. */
 export function toSign(documents) {
   return (documents || [])

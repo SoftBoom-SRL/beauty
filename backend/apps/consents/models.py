@@ -23,6 +23,45 @@ from django.db import models
 from django.utils import timezone
 
 
+class ConsentSettings(models.Model):
+    """Cosa offre alla cliente la web app sui consensi: tutto spento di serie.
+
+    «Privacy e consensi» nell'app raccoglie dati che il salone, titolare del
+    trattamento, deve aver deciso di raccogliere: la dichiarazione di salute è
+    un dato sanitario (art. 9 GDPR) e i canali marketing sono una promessa
+    («non ti scriviamo su SMS») che il salone deve poter mantenere. Un salone
+    che non accende niente non vede cambiare la sua web app (niente voce nel
+    Profilo, gli endpoint della cliente rispondono 404); il lato staff (moduli,
+    firma in salone, scheda «Moduli e salute») non dipende da qui.
+    Nasce al primo salvataggio: senza riga valgono questi default.
+    """
+
+    salon = models.OneToOneField(
+        "core.Salon", on_delete=models.CASCADE, related_name="consent_settings"
+    )
+    # «Privacy e consensi» nel Profilo della web app: moduli da firmare col
+    # dito, moduli firmati, canali delle promozioni.
+    app_enabled = models.BooleanField(default=False, db_default=False)
+    # La dichiarazione di salute dall'app (anche dentro la firma di un consenso
+    # informato). Vale solo con `app_enabled`.
+    app_health = models.BooleanField(default=False, db_default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        verbose_name = "impostazioni dei consensi"
+        verbose_name_plural = "impostazioni dei consensi"
+
+    def __str__(self):
+        return f"Consensi · {self.salon}"
+
+
 class ConsentDocument(models.Model):
     """Una versione di un modulo: informativa privacy, consenso informato, marketing, altro.
 

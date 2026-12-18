@@ -4,7 +4,9 @@ Staff: tutto con il permesso «clienti» (lettura e scrittura: sono dati
 sanitari e prove legali); il controllo di una visita in agenda anche con il
 permesso «agenda», perché chi fa il trattamento deve sapere dell'allergia.
 Cliente (web app): i suoi moduli, la sua firma, le sue preferenze, la sua
-dichiarazione.
+dichiarazione; solo se il titolare ha acceso «Privacy e consensi nell'app»
+(e, per la dichiarazione, «Dichiarazione di salute dall'app»): spenti, gli
+endpoint della cliente rispondono 404 (`app_settings`).
 
 Le regole stanno nei moduli accanto: `documents` (versioni), `signatures`
 (firma e revoca), `health`, `preferences` (canali e registro), `checks` (cosa
@@ -19,10 +21,10 @@ from apps.agenda.models import Appointment
 from apps.clients.models import Client
 from common import ratelimit
 from common.auth import client_auth, staff_auth
-from common.permissions import can_see_location, has_scope, require_scope, visible_or_404
+from common.permissions import can_see_location, has_scope, require_owner, require_scope, visible_or_404
 from common.utils import salon_get
 
-from . import checks, documents, health, preferences, signatures
+from . import app_settings, checks, documents, health, preferences, signatures
 from .models import ConsentDocument, ConsentSignature
 from .presenters import (
     document_out,
@@ -35,6 +37,7 @@ from .presenters import (
 )
 from .schemas import (
     AppointmentConsentCheckOut,
+    ClientAppConsentSettingsOut,
     ClientAppConsentsOut,
     ClientConsentsOut,
     ConsentClientSignIn,
@@ -46,6 +49,8 @@ from .schemas import (
     ConsentRevokeIn,
     ConsentSignatureDetailOut,
     ConsentSignatureOut,
+    ConsentSettingsIn,
+    ConsentSettingsOut,
     ConsentSignIn,
     HealthIn,
     HealthOut,
@@ -72,6 +77,27 @@ def _client_write_limit(ctx) -> None:
         3600,
         "Troppe richieste: riprova fra qualche minuto",
     )
+
+
+# ---- Impostazioni (staff) ------------------------------------------------------
+
+
+@router.get("/settings", auth=staff_auth, response=ConsentSettingsOut)
+def get_consent_settings(request):
+    """Gli interruttori della web app sui consensi (chi ha il permesso clienti li legge)."""
+    ctx = request.auth
+    require_scope(ctx, "clients")
+    return app_settings.settings_out(app_settings.get_settings(ctx.salon))
+
+
+@router.put("/settings", auth=staff_auth, response=ConsentSettingsOut)
+def put_consent_settings(request, data: ConsentSettingsIn):
+    """Accende o spegne «Privacy e consensi» e la dichiarazione di salute nell'app
+    (solo il titolare: decide lui quali dati raccogliere; solo i campi mandati)."""
+    ctx = request.auth
+    require_owner(ctx)
+    current = app_settings.update_settings(ctx.salon, data.dict(exclude_unset=True), actor=ctx.user)
+    return app_settings.settings_out(current)
 
 
 # ---- Moduli (staff) ----------------------------------------------------------
@@ -162,12 +188,15 @@ def client_consents(request, client_id: int):
     ctx = request.auth
     client = _client(ctx, client_id)
     rows = checks.documents_for_client(client)
+    current = app_settings.get_settings(ctx.salon)
     return {
         "documents": [status_row(d, s) for d, s in rows],
         "signatures": [signature_out(s) for s in signatures.signatures_of(client)],
         "health": health_out(health.profile_of(client)),
         "preferences": preferences.preferences_out(client),
         "events": [event_out(e) for e in preferences.events_of(client)],
+        "app_enabled": current.app_enabled,
+        "app_health": current.app_enabled and current.app_health,
     }
 
 
@@ -302,17 +331,32 @@ def appointment_check(request, appointment_id: int):
 # ---- Web app cliente ---------------------------------------------------------
 
 
+@router.get("/client/settings", auth=client_auth, response=ClientAppConsentSettingsOut)
+def client_settings(request):
+    """Cosa mostra l'app: la voce «Privacy e consensi» del Profilo e la
+    dichiarazione di salute. Risponde sempre (anche spento): è la domanda che
+    il Profilo fa per decidere se mostrare la voce."""
+    ctx = request.auth
+    return {
+        "app_enabled": app_settings.app_enabled(ctx.salon),
+        "health_enabled": app_settings.health_enabled(ctx.salon),
+    }
+
+
 @router.get("/client/overview", auth=client_auth, response=ClientAppConsentsOut)
 def client_overview(request):
     """I moduli da firmare e firmati, le preferenze marketing e la dichiarazione di
-    salute della cliente. I consensi informati compaiono solo se generali o
-    legati a una sua visita in arrivo."""
-    client = request.auth.client
+    salute della cliente (`null` se il salone non la raccoglie dall'app). I
+    consensi informati compaiono solo se generali o legati a una sua visita in
+    arrivo. 404 se «Privacy e consensi» non è acceso."""
+    ctx = request.auth
+    app_settings.require_app(ctx.salon)
+    client = ctx.client
     rows = checks.documents_for_client(client, for_app=True)
     return {
         "documents": [status_row(d, s) for d, s in rows],
         "signatures": [signature_out(s, for_client=True) for s in signatures.signatures_of(client)],
-        "health": health_out(health.profile_of(client)),
+        "health": health_out(health.profile_of(client)) if app_settings.health_enabled(ctx.salon) else None,
         "preferences": preferences.preferences_out(client),
     }
 
@@ -321,6 +365,7 @@ def client_overview(request):
 def client_document(request, document_id: int):
     """Il testo di un modulo: uno in uso e attivo, o una versione che ha firmato."""
     ctx = request.auth
+    app_settings.require_app(ctx.salon)
     doc = ConsentDocument.objects.filter(salon=ctx.salon, id=document_id).first()
     if doc is None or not (
         (doc.is_current and doc.is_active)
@@ -334,6 +379,7 @@ def client_document(request, document_id: int):
 def client_signature_detail(request, signature_id: int):
     """Una sua firma, con il testo firmato."""
     ctx = request.auth
+    app_settings.require_app(ctx.salon)
     sig = ConsentSignature.objects.select_related("document").filter(
         salon=ctx.salon, client=ctx.client, id=signature_id
     ).first()
@@ -344,9 +390,15 @@ def client_signature_detail(request, signature_id: int):
 
 @router.post("/client/signatures", auth=client_auth, response=ConsentSignatureOut)
 def client_sign(request, data: ConsentClientSignIn):
-    """La cliente firma dall'app: col dito, o con la spunta per i moduli senza firma."""
+    """La cliente firma dall'app: col dito, o con la spunta per i moduli senza firma.
+    `health` solo se il salone raccoglie la dichiarazione dall'app (altrimenti 400)."""
     ctx = request.auth
+    app_settings.require_app(ctx.salon)
     _client_write_limit(ctx)
+    if data.health and not app_settings.health_enabled(ctx.salon):
+        # La dichiarazione di salute dall'app la decide il titolare: un client
+        # che la manda comunque non la deve far salvare di nascosto.
+        raise HttpError(400, app_settings.HEALTH_OFF)
     document = ConsentDocument.objects.filter(salon=ctx.salon, id=data.document_id).first()
     if document is None:
         raise HttpError(404, "Modulo non trovato")
@@ -370,6 +422,7 @@ def client_sign(request, data: ConsentClientSignIn):
 def client_preferences(request, data: MarketingPrefsIn):
     """Le sue preferenze: consenso marketing principale e canali, revocabili con un tocco."""
     ctx = request.auth
+    app_settings.require_app(ctx.salon)
     _client_write_limit(ctx)
     client = ctx.client
     ip = ratelimit.client_ip(request)
@@ -383,8 +436,10 @@ def client_preferences(request, data: MarketingPrefsIn):
 
 @router.put("/client/health", auth=client_auth, response=HealthOut)
 def client_health(request, data: HealthIn):
-    """La sua dichiarazione di salute (allergie, sensibilità, controindicazioni…)."""
+    """La sua dichiarazione di salute (allergie, sensibilità, controindicazioni…).
+    404 se il salone non la raccoglie dall'app."""
     ctx = request.auth
+    app_settings.require_health(ctx.salon)
     _client_write_limit(ctx)
     payload = data.dict(exclude_unset=True)
     expected = payload.pop("expected_updated_at", None)

@@ -133,7 +133,11 @@ export default function ModuliTab({ c }) {
                 ))}
               </div>
             ) : (
-              <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Nessuna dichiarazione: la cliente può darla dall’app o firmando un consenso informato.', 'No declaration yet: the client can give it in the app or when signing an informed consent.')}</div>
+              <div className="t-sm" style={{ color: 'var(--muted)' }}>
+                {data.app_health
+                  ? t('Nessuna dichiarazione: la cliente può darla dall’app o firmando un consenso informato.', 'No declaration yet: the client can give it in the app or when signing an informed consent.')
+                  : t('Nessuna dichiarazione: compilala qui o falla confermare firmando un consenso informato in salone.', 'No declaration yet: fill it in here or have it confirmed when signing an informed consent in the salon.')}
+              </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
               {health.updated_at && <span className="t-sm" style={{ color: 'var(--muted-2)', flex: 1 }}>{t('Aggiornata il', 'Updated on')} {dateTimeLabel(health.updated_at, lang)}{health.updated_by_name ? ' · ' + health.updated_by_name : ''}</span>}

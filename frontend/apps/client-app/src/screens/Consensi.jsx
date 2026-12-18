@@ -2,9 +2,10 @@
 // col dito nel riquadro, o la spunta per quelli che non chiedono la firma), i
 // moduli firmati con il testo e la data, le comunicazioni promozionali per
 // canale con la revoca in un tocco, la dichiarazione di salute (allergie,
-// sensibilità, controindicazioni). Si apre dentro il Profilo (`onBack` torna
-// lì). Dati da /api/consents/client/… (api/consents.js); logica pura in
-// lib/consents.js.
+// sensibilità, controindicazioni: solo se il salone la raccoglie dall'app,
+// altrimenti `health` arriva null). Si apre dentro il Profilo (`onBack` torna
+// lì), che mostra la voce solo se il salone l'ha accesa. Dati da
+// /api/consents/client/… (api/consents.js); logica pura in lib/consents.js.
 import React from 'react';
 import { Icon, SignaturePad, Toggle, fmtTime, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
@@ -14,7 +15,9 @@ import { fmtDayMed } from '../lib/dates.js';
 import {
   getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
 } from '../api/consents.js';
-import { channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign } from '../lib/consents.js';
+import {
+  asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+} from '../lib/consents.js';
 
 const fieldCss = {
   width: '100%', boxSizing: 'border-box', border: '1px solid var(--hair)', borderRadius: 12, padding: '10px 12px',
@@ -38,7 +41,7 @@ const PREGNANCY = (t) => [
 export default function Consensi({ onBack }) {
   const { t, lang, brand, fireToast } = useApp();
   const [tick, setTick] = React.useState(0);
-  const { data, setData } = useApiData(getConsents, [tick], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data, error, setData } = useApiData(getConsents, [tick], { onError: (e) => toastApiError(e, fireToast, t) });
   const [open, setOpen] = React.useState(null); // { kind: 'doc' | 'sig' | 'health', id? }
   const [busy, setBusy] = React.useState(false);
   const reload = () => setTick((n) => n + 1);
@@ -71,7 +74,12 @@ export default function Consensi({ onBack }) {
     <div style={{ paddingBottom: 30 }}>
       <ClientSubHead brand={brand} title={t('Privacy e consensi', 'Privacy & consents')} onBack={onBack} />
       <div style={{ padding: '4px 22px' }} className="stagger">
-        {!data && <div className="skel" style={{ height: 160, borderRadius: 'var(--r-md)', marginBottom: 20 }} />}
+        {!data && !error && <div className="skel" style={{ height: 160, borderRadius: 'var(--r-md)', marginBottom: 20 }} />}
+        {!data && error && (
+          <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginBottom: 20 }}>
+            {t('Pagina non disponibile in questo momento.', 'Page not available right now.')}
+          </div>
+        )}
 
         {pending.length > 0 && (
           <React.Fragment>
@@ -184,7 +192,7 @@ function DocSign({ id, health, onBack, onSigned }) {
     try {
       const body = { document_id: doc.id, lang, signer_name: name.trim(), accepted: !doc.requires_signature && accepted };
       if (doc.requires_signature) body.signature_png = pad.png;
-      const changes = doc.kind === 'informed' ? healthChanges(hForm, health) : null;
+      const changes = asksHealthAtSigning(doc, health) ? healthChanges(hForm, health) : null;
       if (changes) { delete changes.expected_updated_at; body.health = changes; }
       await signConsent(body);
       fireToast({ msg: t('Grazie, modulo firmato', 'Thank you, form signed'), icon: 'check' });
@@ -214,7 +222,7 @@ function DocSign({ id, health, onBack, onSigned }) {
               </div>
             )}
 
-            {doc.kind === 'informed' && (
+            {asksHealthAtSigning(doc, health) && (
               <div style={{ marginBottom: 16 }}>
                 <div className="t-meta" style={{ marginBottom: 8 }}>{t('Conferma o aggiorna', 'Confirm or update')}</div>
                 {['allergies', 'sensitivities', 'contraindications', 'medications'].map((f) => (

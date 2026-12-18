@@ -66,6 +66,16 @@ class ConsentsTestCase(TestCase):
             salon=self.salon, category=self.category, name_it="Manicure", duration_min=30, price="25.00"
         )
 
+    # ---- impostazioni ----
+
+    def enable_app(self, *, health: bool = True):
+        """Accende «Privacy e consensi» nell'app (e la dichiarazione di salute), come il titolare."""
+        from ..models import ConsentSettings
+
+        ConsentSettings.objects.update_or_create(
+            salon=self.salon, defaults={"app_enabled": True, "app_health": health}
+        )
+
     # ---- staff ----
 
     def staff_with(self, scopes, email="reception@theparlour.it"):

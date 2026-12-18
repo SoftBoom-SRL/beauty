@@ -3,23 +3,30 @@
 // consenso marketing, altro), con l'editor, le versioni e i servizi collegati.
 // Un modulo già firmato non cambia: salvando un testo diverso il server crea la
 // versione successiva (consentDocs.js spiega cosa si manda). Lettura e
-// scrittura con il permesso «clienti» (il titolare ce l'ha).
+// scrittura con il permesso «clienti» (il titolare ce l'ha). In cima gli
+// interruttori della web app, spenti di serie e cambiati solo dal titolare:
+// «Privacy e consensi nell'app» e «Dichiarazione di salute dall'app».
 import React, { useCallback, useEffect, useState } from 'react';
-import { Icon, fmtDateIt, nameIn, toastApiError } from '@youty/shared';
+import { Icon, Toggle, fmtDateIt, nameIn, toastApiError } from '@youty/shared';
 import DkModal from '../../ui/DkModal.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import DkSeg from '../../ui/DkSeg.jsx';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
-import { consentDocsApi } from '../../api/consents.js';
+import { consentDocsApi, consentSettingsApi } from '../../api/consents.js';
 import { kindLabel } from '../clienti/consents.js';
-import { changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice } from './consentDocs.js';
+import {
+  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice,
+} from './consentDocs.js';
 
 const areaCss = { ...inputCss, width: '100%', boxSizing: 'border-box', resize: 'vertical', lineHeight: 1.5 };
 
 export default function ConsentDocsPage({ onBack }) {
-  const { t, lang, hasScope, services, fireToast } = useDash();
+  const { t, lang, hasScope, session, services, fireToast } = useDash();
   const canWrite = hasScope('clients');
+  const isOwner = !!session?.is_owner;
+  const [appSettings, setAppSettings] = useState(null); // null = non ancora letti
+  const [savingSwitch, setSavingSwitch] = useState(false);
   const [list, setList] = useState(null);         // null = caricamento
   const [archived, setArchived] = useState(false);
   const [edit, setEdit] = useState(null);         // { original | null, form }
@@ -34,6 +41,26 @@ export default function ConsentDocsPage({ onBack }) {
     catch (err) { toastApiError(err, fireToast, t); setList([]); }
   }, [archived, canWrite, fireToast, t]);
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!canWrite) return undefined;
+    let alive = true;
+    consentSettingsApi.get()
+      .then((s) => { if (alive) setAppSettings(s); })
+      .catch((err) => { if (alive) toastApiError(err, fireToast, t); });
+    return () => { alive = false; };
+  }, [canWrite]); // eslint-disable-line react-hooks/exhaustive-deps -- si leggono una volta all'apertura
+
+  const switches = appSwitches(appSettings);
+  const setSwitch = async (field, value) => {
+    if (!isOwner || savingSwitch || !appSettings) return;
+    setSavingSwitch(true);
+    try {
+      setAppSettings(await consentSettingsApi.update({ [field]: value }));
+      fireToast({ msg: value ? t('Acceso nell’app delle clienti', 'Turned on in the client app') : t('Spento nell’app delle clienti', 'Turned off in the client app'), icon: 'check' });
+    } catch (err) { toastApiError(err, fireToast, t); }
+    finally { setSavingSwitch(false); }
+  };
 
   const serviceName = (id) => {
     const s = (services || []).find((x) => x.id === id);
@@ -117,6 +144,38 @@ export default function ConsentDocsPage({ onBack }) {
       </div>
 
       {!canWrite && <LockNote t={t} msg={t('Serve il permesso Clienti per gestire i moduli.', 'The Clients permission is needed to manage forms.')} />}
+
+      {canWrite && appSettings && (
+        <div className="dk-card" style={{ padding: '6px 16px', boxShadow: 'none', border: '1px solid var(--hair)', marginBottom: 14 }}>
+          {[
+            ['app_enabled', switches.app, t('Privacy e consensi nell’app', 'Privacy & consents in the app'),
+              t('Nel Profilo dell’app le clienti firmano i moduli col dito, rileggono quelli firmati e scelgono i canali delle promozioni (WhatsApp, email, SMS, telefono).', 'In the app Profile clients sign forms with a finger, re-read signed ones and choose promotion channels (WhatsApp, email, SMS, phone).')],
+            ['app_health', switches.health, t('Dichiarazione di salute dall’app', 'Health declaration from the app'),
+              t('Le clienti scrivono allergie, farmaci, gravidanza o allattamento dall’app (anche firmando un consenso informato). Sono dati sanitari: accendila se la tua informativa privacy li copre.', 'Clients enter allergies, medications, pregnancy or breastfeeding in the app (also when signing an informed consent). This is health data: turn it on if your privacy notice covers it.')],
+          ].map(([field, on, title, micro], i) => {
+            const locked = !isOwner || (field === 'app_health' && !switches.app);
+            return (
+              <div key={field} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.45 }}>{micro}</div>
+                </div>
+                <span style={{ opacity: locked || savingSwitch ? 0.55 : 1, pointerEvents: locked || savingSwitch ? 'none' : 'auto' }}>
+                  <Toggle on={on} label={title} onChange={(v) => setSwitch(field, v)} />
+                </span>
+              </div>
+            );
+          })}
+          {!isOwner && <div className="t-sm" style={{ color: 'var(--muted-2)', padding: '0 0 10px' }}>{t('Solo il titolare può accenderli o spegnerli.', 'Only the owner can turn them on or off.')}</div>}
+        </div>
+      )}
+
+      {canWrite && appOffNotice(appSettings, list, t) && (
+        <div style={{ display: 'flex', gap: 9, padding: '10px 13px', background: 'var(--warn-tint)', borderRadius: 11, marginBottom: 14 }}>
+          <Icon name="info" size={16} color="var(--warn)" style={{ flexShrink: 0, marginTop: 1 }} />
+          <span className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.45 }}>{appOffNotice(appSettings, list, t)}</span>
+        </div>
+      )}
 
       {canWrite && (
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }} className="t-sm">

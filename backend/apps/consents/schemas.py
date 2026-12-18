@@ -21,6 +21,36 @@ MAX_DOC_TEXT = 60_000
 MAX_HEALTH_TEXT = 2000
 
 
+# ---- Impostazioni --------------------------------------------------------------
+
+
+class ConsentSettingsOut(Schema):
+    """Gli interruttori della web app, spenti di serie. `app_enabled`: «Privacy e
+    consensi» nel Profilo dell'app (moduli da firmare col dito, firmati, canali
+    delle promozioni); `app_health`: la dichiarazione di salute dall'app (vale
+    solo con `app_enabled`). Spenti, l'app è quella di prima e gli endpoint
+    `/client/...` rispondono 404. Il lato staff non dipende da qui."""
+
+    app_enabled: bool
+    app_health: bool
+    updated_at: Optional[datetime] = None
+
+
+class ConsentSettingsIn(Schema):
+    """Solo i campi presenti cambiano."""
+
+    app_enabled: Optional[bool] = None
+    app_health: Optional[bool] = None
+
+
+class ClientAppConsentSettingsOut(Schema):
+    """Cosa la web app mostra alla cliente: `app_enabled` (la voce «Privacy e
+    consensi» del Profilo) e `health_enabled` (la dichiarazione di salute)."""
+
+    app_enabled: bool
+    health_enabled: bool
+
+
 # ---- Moduli ------------------------------------------------------------------
 
 
@@ -276,22 +306,27 @@ class ConsentEventOut(Schema):
 
 
 class ClientConsentsOut(Schema):
-    """Tutto quello che la scheda «Moduli e salute» mostra, in una risposta."""
+    """Tutto quello che la scheda «Moduli e salute» mostra, in una risposta.
+    `app_enabled` / `app_health`: se la cliente può firmare e dare la
+    dichiarazione di salute anche dall'app (impostazioni del salone)."""
 
     documents: list[ConsentStatusOut]
     signatures: list[ConsentSignatureOut]
     health: HealthOut
     preferences: MarketingPrefsOut
     events: list[ConsentEventOut]
+    app_enabled: bool = False
+    app_health: bool = False
 
 
 class ClientAppConsentsOut(Schema):
     """La pagina «Privacy e consensi» dell'app: moduli da firmare e firmati,
-    preferenze, dichiarazione di salute."""
+    preferenze, dichiarazione di salute (`null` se il salone non la raccoglie
+    dall'app)."""
 
     documents: list[ConsentStatusOut]
     signatures: list[ConsentSignatureOut]
-    health: HealthOut
+    health: Optional[HealthOut] = None
     preferences: MarketingPrefsOut
 
 

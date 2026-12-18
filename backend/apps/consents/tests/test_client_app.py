@@ -8,6 +8,10 @@ from .base import ConsentsTestCase, png_data_url
 
 
 class ClientAppTests(ConsentsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enable_app()
+
     def overview(self):
         res = self.get("/api/consents/client/overview", auth=self.client_auth)
         self.assertEqual(res.status_code, 200, res.content)
