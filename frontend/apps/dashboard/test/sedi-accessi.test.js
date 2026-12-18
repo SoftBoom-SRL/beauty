@@ -139,3 +139,23 @@ test('team: chi è limitato ad alcune sedi non dà «tutte le sedi»', async () 
   const row = find(m.tree, (el) => el.props?.['data-member-locations'] !== undefined);
   assert.equal(find(row, (el) => el.props?.['data-all-locations'] !== undefined).props.disabled, true);
 });
+
+const { default: LocationCompare } = await loadComponent('apps/dashboard/src/sections/insight/LocationCompare.jsx');
+
+test('confronto sedi: le vendite senza sede si dicono prima della tabella', () => {
+  // In fondo alla tabella la nota passava inosservata, e due sedi diverse
+  // sembravano vendere uguale (le vendite al banco storiche sono in ogni riga).
+  installDom();
+  const data = {
+    locations: [{ location_id: 1, name: 'Centro', revenue: '900' }, { location_id: 2, name: 'Nord', revenue: '850' }],
+    unassigned: { revenue: '800', sales_count: 40, appointments_count: 0 },
+  };
+  const m = mount(LocationCompare, { data, loading: false, eur: (n) => '€' + n, t, onPick: spy() });
+  mounted.push(m);
+  const card = find(m.tree, (el) => el.props?.['data-location-compare'] != null);
+  const kids = [].concat(card.props.children).filter(Boolean);
+  const noteAt = kids.findIndex((el) => el.props?.['data-unassigned-note'] != null);
+  const tableAt = kids.findIndex((el) => find(el, (x) => x.type === 'table'));
+  assert.ok(noteAt >= 0 && noteAt < tableAt, 'la nota sta sopra la tabella');
+  assert.match(textOf(kids[noteAt]), /Senza sede \(contate in ogni riga\): €800 di vendite\./);
+});

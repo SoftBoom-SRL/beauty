@@ -1,6 +1,7 @@
 // insight/LocationCompare.jsx — «Confronto sedi»: i KPI principali del periodo
 // una riga per sede (GET /api/insights/by-location). Si mostra solo con più di
 // una sede; i conti stanno in locationCompare.js.
+import { Icon } from '@youty/shared';
 import { compareRows, unassignedNote } from './locationCompare.js';
 
 export default function LocationCompare({ data, loading, eur, t, onPick }) {
@@ -13,6 +14,14 @@ export default function LocationCompare({ data, loading, eur, t, onPick }) {
   return (
     <div data-location-compare className="dk-card" style={{ padding: 22, marginBottom: 16 }}>
       <div className="t-meta" style={{ marginBottom: 14 }}>{t('Confronto sedi', 'Locations compared')}</div>
+      {/* Prima della tabella, non in fondo: le vendite senza sede (il banco di
+        * prima che le vendite avessero una sede) sono in ogni riga, e chi
+        * confronta le cifre lo deve sapere prima di leggerle. */}
+      {note && (
+        <div data-unassigned-note className="t-sm" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, color: 'var(--ink-2)', background: 'var(--surface-2)', borderRadius: 10, padding: '9px 12px', marginBottom: 12, lineHeight: 1.45 }}>
+          <Icon name="info" size={14} color="var(--muted)" style={{ flexShrink: 0, marginTop: 2 }} />{note}
+        </div>
+      )}
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
@@ -53,7 +62,6 @@ export default function LocationCompare({ data, loading, eur, t, onPick }) {
           </tbody>
         </table>
       </div>
-      {note && <div data-unassigned-note className="t-sm" style={{ color: 'var(--muted)', marginTop: 12, lineHeight: 1.45 }}>{note}</div>}
     </div>
   );
 }

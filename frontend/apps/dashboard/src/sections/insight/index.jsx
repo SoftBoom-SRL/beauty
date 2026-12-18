@@ -62,6 +62,10 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
   const activeLocId = multiLocation && locations.some((l) => l.id === locId) ? locId : null;
   const [compare, setCompare] = useState(null);
   const [compareLoading, setCompareLoading] = useState(false);
+  /* Il confronto si apre a richiesta: comparso da solo in cima, spingeva in
+   * basso i KPI di sempre e, con le vendite al banco storiche senza sede
+   * contate in ogni riga, faceva sembrare uguali due sedi diverse. */
+  const [compareOpen, setCompareOpen] = useState(false);
   const [mode, setMode] = useState('period');   // 'period' | 'custom'
   const [rFrom, setRFrom] = useState('');        // data iniziale intervallo (YYYY-MM-DD)
   const [rTo, setRTo] = useState('');            // data finale intervallo
@@ -138,7 +142,7 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
   /* Confronto sedi: stesso periodo, tutte le sedi che si vedono, a prescindere
    * dal filtro (è il confronto). Un errore qui non copre il resto della pagina. */
   useEffect(() => {
-    if (!multiLocation || (mode === 'custom' && !applied)) { setCompare(null); return undefined; }
+    if (!multiLocation || !compareOpen || (mode === 'custom' && !applied)) { setCompare(null); return undefined; }
     let alive = true;
     setCompareLoading(true);
     insightsApi.byLocation(isCustom ? { date_from: applied.from, date_to: applied.to } : { period })
@@ -146,7 +150,7 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
       .catch(() => { if (alive) setCompare(null); })
       .finally(() => { if (alive) setCompareLoading(false); });
     return () => { alive = false; };
-  }, [multiLocation, period, mode, applied, isCustom]);
+  }, [multiLocation, compareOpen, period, mode, applied, isCustom]);
 
   // fmtEur(0) says "Gratis" (price convention) — for KPI money we want "€0".
   // Niente arrotondamento all'euro prima di formattare: con i centesimi a
@@ -239,9 +243,15 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
             </select>
           </label>
         )}
+        {multiLocation && (
+          <button type="button" data-compare-toggle className="dk-btn dk-btn--ghost" aria-pressed={compareOpen}
+            onClick={() => setCompareOpen((o) => !o)} style={{ padding: '6px 11px', fontSize: 12.5 }}>
+            <Icon name="grid" size={14} />{compareOpen ? t('Chiudi confronto', 'Close comparison') : t('Confronta le sedi', 'Compare locations')}
+          </button>
+        )}
       </div>
 
-      {multiLocation && (compareLoading || compare) && (
+      {multiLocation && compareOpen && (compareLoading || compare) && (
         <LocationCompare data={compare} loading={compareLoading && !compare} eur={eur} t={t} onPick={setLocId} />
       )}
 
