@@ -8,5 +8,7 @@ export const insightsApi = {
   revenueSeries: (params) => api.get('/api/insights/revenue-series', { params }),
   revenueByCategory: (params) => api.get('/api/insights/revenue-by-category', { params }),
   occupancyByWeekday: (params) => api.get('/api/insights/occupancy-by-weekday', { params }),
+  // i KPI principali sede per sede (Confronto sedi)
+  byLocation: (params) => api.get('/api/insights/by-location', { params }),
   ask: (body) => api.post('/api/insights/ask', body),
 };

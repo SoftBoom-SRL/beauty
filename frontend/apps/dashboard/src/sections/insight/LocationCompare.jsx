@@ -1,0 +1,59 @@
+// insight/LocationCompare.jsx — «Confronto sedi»: i KPI principali del periodo
+// una riga per sede (GET /api/insights/by-location). Si mostra solo con più di
+// una sede; i conti stanno in locationCompare.js.
+import { compareRows, unassignedNote } from './locationCompare.js';
+
+export default function LocationCompare({ data, loading, eur, t, onPick }) {
+  if (loading) return <div className="skel" style={{ height: 150, borderRadius: 16, marginBottom: 16 }} />;
+  const rows = compareRows(data);
+  if (!rows.length) return null;
+  const note = unassignedNote(data?.unassigned, eur, t);
+  const th = { textAlign: 'right', padding: '0 10px 10px', fontSize: 11, fontWeight: 700, color: 'var(--muted)', whiteSpace: 'nowrap' };
+  const td = { textAlign: 'right', padding: '10px', fontSize: 13.5, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', borderTop: '1px solid var(--hair)' };
+  return (
+    <div data-location-compare className="dk-card" style={{ padding: 22, marginBottom: 16 }}>
+      <div className="t-meta" style={{ marginBottom: 14 }}>{t('Confronto sedi', 'Locations compared')}</div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={{ ...th, textAlign: 'left', paddingLeft: 0 }}>{t('Sede', 'Location')}</th>
+              <th style={th}>{t('Venduto', 'Sold')}</th>
+              <th style={th}>{t('Incassato', 'Cashed in')}</th>
+              <th style={th}>{t('Passaggi cassa', 'Checkouts')}</th>
+              <th style={th}>{t('Scontrino medio', 'Avg ticket')}</th>
+              <th style={th}>{t('Visite chiuse', 'Closed visits')}</th>
+              <th style={th}>{t('Occupazione', 'Occupancy')}</th>
+              <th style={th}>{t('No-show', 'No-show')}</th>
+              <th style={th}>{t('Clienti nuove', 'New clients')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} data-compare-row={r.id}>
+                <td style={{ ...td, textAlign: 'left', paddingLeft: 0 }}>
+                  <button type="button" onClick={() => onPick?.(r.id)} title={t('Guarda solo questa sede', 'Show only this location')}
+                    style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', fontWeight: 700, fontSize: 13.5, color: 'var(--ink)', fontFamily: 'var(--sans)' }}>
+                    {r.name}{r.best && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99 }}>{t('prima', 'top')}</span>}
+                  </button>
+                  <div style={{ height: 4, borderRadius: 99, background: 'var(--surface-2)', marginTop: 6, maxWidth: 160 }}>
+                    <div style={{ width: r.share + '%', height: '100%', borderRadius: 99, background: 'var(--clay)' }} />
+                  </div>
+                </td>
+                <td style={{ ...td, fontWeight: 700 }}>{eur(r.revenue)}</td>
+                <td style={td}>{eur(r.cashIn)}</td>
+                <td style={td}>{r.sales}</td>
+                <td style={td}>{eur(r.avgTicket)}</td>
+                <td style={td}>{r.visits}</td>
+                <td style={td}>{Math.round(r.occupancy)}%</td>
+                <td style={td}>{r.noShowPct}%</td>
+                <td style={td}>{r.newClients}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {note && <div data-unassigned-note className="t-sm" style={{ color: 'var(--muted)', marginTop: 12, lineHeight: 1.45 }}>{note}</div>}
+    </div>
+  );
+}

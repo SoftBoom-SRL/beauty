@@ -8,6 +8,8 @@
 //   has no scope filter on the insights endpoints.
 // - AI suggestion cards (INSIGHTS mock) replaced by one static "fase 2" card.
 // - Analyst drawer wired to POST /api/insights/ask which 501s until fase 2.
+// - Con più sedi: filtro della sede (location_id su ogni chiamata; «Tutte» =
+//   i numeri di sempre) e «Confronto sedi» (GET /api/insights/by-location).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EmptyState, Icon, fmtDateIt, fmtEurOrZero, apiErrorText } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -16,19 +18,21 @@ import KpiBand from './KpiBand.jsx';
 import { BarTrend, CategoryBars, OccupancyByWeekday, NewVsReturning, ClientsByCategory } from './Charts.jsx';
 import AskYoutyPanel from './AskYoutyPanel.jsx';
 import AnalystDrawer from './AnalystDrawer.jsx';
+import LocationCompare from './LocationCompare.jsx';
 import { insightsApi } from '../../api/insights.js';
+import { locationParams } from '../../app/locationAccess.js';
 
 const GRANULARITY = { month: 'day', quarter: 'week', year: 'month' };
 
 export default function InsightSection() {
-  const { t, lang, hasScope, clientCategories, fireToast, setDrawer } = useDash();
+  const { t, lang, hasScope, clientCategories, fireToast, setDrawer, locations = [] } = useDash();
 
   /* Il permesso «Analisi dati» si assegnava dall'editor dei ruoli ma la sezione
    * restava del solo titolare: la Manager a cui era stato dato trovava
    * «Funzione riservata al titolare». Ora vale come sul server (C11); hasScope
    * include già il titolare. */
   if (!hasScope('insights')) return <OwnerLock t={t} />;
-  return <InsightOwner t={t} lang={lang} clientCategories={clientCategories} fireToast={fireToast} setDrawer={setDrawer} />;
+  return <InsightOwner t={t} lang={lang} clientCategories={clientCategories} fireToast={fireToast} setDrawer={setDrawer} locations={locations} />;
 }
 
 /* ---------------- lock state (senza il permesso «Analisi dati») ---------------- */
@@ -49,8 +53,15 @@ function OwnerLock({ t }) {
 }
 
 /* ---------------- owner view ---------------- */
-function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
+function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locations }) {
   const [period, setPeriod] = useState('month');
+  /* Sede delle analisi: null = tutte (i numeri di sempre). Il filtro e il
+   * confronto si vedono solo con più di una sede (fra quelle che si vedono). */
+  const multiLocation = locations.length > 1;
+  const [locId, setLocId] = useState(null);
+  const activeLocId = multiLocation && locations.some((l) => l.id === locId) ? locId : null;
+  const [compare, setCompare] = useState(null);
+  const [compareLoading, setCompareLoading] = useState(false);
   const [mode, setMode] = useState('period');   // 'period' | 'custom'
   const [rFrom, setRFrom] = useState('');        // data iniziale intervallo (YYYY-MM-DD)
   const [rTo, setRTo] = useState('');            // data finale intervallo
@@ -90,15 +101,16 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
     let alive = true;
     setLoading(true);
     setLoadError(null);
-    const base = isCustom ? { date_from: applied.from, date_to: applied.to } : { period };
+    const loc = locationParams(activeLocId);
+    const base = { ...(isCustom ? { date_from: applied.from, date_to: applied.to } : { period }), ...loc };
     // Confronto solo per i periodi standard (per un intervallo libero non è
     // definito), e alla pari: dall'inizio del periodo a oggi contro lo stesso
     // tratto del periodo precedente, non contro il precedente intero (08-07).
     const cmp = isCustom ? null : comparisonRanges(period);
     Promise.all([
       insightsApi.kpis(base),
-      cmp ? insightsApi.kpis(cmp.current).catch(() => null) : null,
-      cmp ? insightsApi.kpis(cmp.previous).catch(() => null) : null,
+      cmp ? insightsApi.kpis({ ...cmp.current, ...loc }).catch(() => null) : null,
+      cmp ? insightsApi.kpis({ ...cmp.previous, ...loc }).catch(() => null) : null,
       insightsApi.revenueSeries({ ...base, granularity }),
       insightsApi.revenueByCategory(base),
       insightsApi.occupancyByWeekday(base),
@@ -121,7 +133,20 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
       fireToast({ msg, icon: 'alert' });
     }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [period, mode, applied, granularity, isCustom, fireToast, t]);
+  }, [period, mode, applied, granularity, isCustom, activeLocId, fireToast, t]);
+
+  /* Confronto sedi: stesso periodo, tutte le sedi che si vedono, a prescindere
+   * dal filtro (è il confronto). Un errore qui non copre il resto della pagina. */
+  useEffect(() => {
+    if (!multiLocation || (mode === 'custom' && !applied)) { setCompare(null); return undefined; }
+    let alive = true;
+    setCompareLoading(true);
+    insightsApi.byLocation(isCustom ? { date_from: applied.from, date_to: applied.to } : { period })
+      .then((data) => { if (alive) setCompare(data); })
+      .catch(() => { if (alive) setCompare(null); })
+      .finally(() => { if (alive) setCompareLoading(false); });
+    return () => { alive = false; };
+  }, [multiLocation, period, mode, applied, isCustom]);
 
   // fmtEur(0) says "Gratis" (price convention) — for KPI money we want "€0".
   // Niente arrotondamento all'euro prima di formattare: con i centesimi a
@@ -203,7 +228,22 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
           </div>
         )}
         <div style={{ flex: 1 }} />
+        {/* sede: solo con più sedi; «Tutte» = i numeri di tutto il salone, come sempre */}
+        {multiLocation && (
+          <label data-insight-location style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Icon name="mapPin" size={15} color="var(--muted)" />
+            <select value={activeLocId ?? ''} onChange={(e) => setLocId(e.target.value ? Number(e.target.value) : null)}
+              style={{ ...dateCss, fontWeight: 600, cursor: 'pointer' }}>
+              <option value="">{t('Tutte le sedi', 'All locations')}</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
+
+      {multiLocation && (compareLoading || compare) && (
+        <LocationCompare data={compare} loading={compareLoading && !compare} eur={eur} t={t} onPick={setLocId} />
+      )}
 
       {loading ? <InsightSkeleton /> : loadError ? (
         <div className="dk-card" style={{ padding: '36px 24px' }}>

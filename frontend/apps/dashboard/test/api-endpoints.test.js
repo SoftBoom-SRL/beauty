@@ -207,11 +207,13 @@ const CASES = [
   [() => insightsApi.revenueByCategory(P), ['GET', '/api/insights/revenue-by-category', { params: P }]],
   [() => insightsApi.occupancyByWeekday(P), ['GET', '/api/insights/occupancy-by-weekday', { params: P }]],
   [() => insightsApi.ask({ question: 'come va?' }), ['POST', '/api/insights/ask', { body: { question: 'come va?' } }]],
+  [() => insightsApi.byLocation(P), ['GET', '/api/insights/by-location', { params: P }]],
   // team e account
   [() => membersApi.list(), ['GET', '/api/auth/members']],
   [() => membersApi.setRole(161, { role_id: 2 }), ['POST', '/api/auth/members/161/role', { body: { role_id: 2 } }]],
   [() => membersApi.remove(161), ['DELETE', '/api/auth/members/161']],
   [() => membersApi.transferOwnership(161), ['POST', '/api/auth/members/161/transfer-ownership']],
+  [() => membersApi.setLocations(161, { location_ids: [3] }), ['POST', '/api/auth/members/161/locations', { body: { location_ids: [3] } }]],
   [() => rolesApi.list(), ['GET', '/api/auth/roles']],
   [() => rolesApi.create(B), ['POST', '/api/auth/roles', { body: B }]],
   [() => rolesApi.update(171, B), ['PUT', '/api/auth/roles/171', { body: B }]],
@@ -224,6 +226,8 @@ const CASES = [
   [() => invitationsApi.accept(B), ['POST', '/api/auth/invitations/accept', { body: B }]],
   [() => invitationsApi.acceptSession('abc'), ['POST', '/api/auth/invitations/accept-session', { body: { token: 'abc' } }]],
   [() => staffAccountApi.changePassword(B), ['POST', '/api/auth/staff/password', { body: B }]],
+  [() => staffAccountApi.salons(), ['GET', '/api/auth/staff/salons']],
+  [() => staffAccountApi.switchSalon(B), ['POST', '/api/auth/staff/switch-salon', { body: B }]],
   // integrazioni
   [() => yourangApi.status(), ['GET', '/api/integrations/yourang/status']],
   [() => yourangApi.oauthStart(), ['GET', '/api/integrations/yourang/oauth/start']],

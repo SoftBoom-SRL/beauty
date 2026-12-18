@@ -1,8 +1,11 @@
-// Sidebar.jsx — logo, main/manage nav with inline sub-tabs, location switcher.
-import React, { useCallback, useRef, useState } from 'react';
-import { Icon } from '@youty/shared';
+// Sidebar.jsx — logo, main/manage nav with inline sub-tabs, location switcher
+// (e, per chi entra in più saloni, il passaggio da un salone all'altro).
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Icon, staffAuth, toastApiError } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
 import { useClickAway } from '../hooks/useClickAway.js';
+import { staffAccountApi } from '../api/team.js';
+import { hasManySalons, switchSalonBody } from '../app/locationAccess.js';
 
 export default function Sidebar({ collapsed, onToggleCollapse }) {
   const { t, tab, setTab, subTab } = useDash();
@@ -88,12 +91,37 @@ function NavItem({ n, active, onClick, subtabs, subTab, onSub }) {
  * creazione appuntamenti la usano come `location_id`, quindi cambiare sede
  * cambia davvero i dati mostrati, non solo l'etichetta. */
 function LocationSwitcher() {
-  const { t, salon, locations, fireToast, locationId, setLocationId, location: active } = useDash();
+  const { t, salon, session, locations, fireToast, locationId, setLocationId, location: active } = useDash();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
   const close = useCallback(() => setOpen(false), []);
   useClickAway(ref, open, close);
+
+  /* Profilo Master: chi entra in più saloni ne cambia da qui, senza rifare
+   * login. L'elenco si chiede alla prima apertura, e solo a chi ne ha più
+   * d'uno (`salons_count` della sessione): per gli altri il menu resta com'era. */
+  const manySalons = hasManySalons(session);
+  const [salons, setSalons] = useState(null);
+  const [switching, setSwitching] = useState(null);
+  useEffect(() => {
+    if (!open || !manySalons || salons !== null) return;
+    staffAccountApi.salons().then(setSalons).catch((err) => { setSalons([]); toastApiError(err, fireToast, t); });
+  }, [open, manySalons, salons, fireToast, t]);
+  const switchSalon = async (s) => {
+    if (s.current || switching) return;
+    setSwitching(s.id);
+    try {
+      const next = await staffAccountApi.switchSalon(switchSalonBody(session, s.id));
+      staffAuth.applySession(next);
+      // Da capo, come dopo un login: sedi, operatrici, listino e feed live
+      // sono tutti dell'altro salone.
+      window.location.reload();
+    } catch (err) {
+      toastApiError(err, fireToast, t);
+      setSwitching(null);
+    }
+  };
 
   if (!salon) return null;
   const monogram = (salon.name || '?').charAt(0).toUpperCase();
@@ -109,6 +137,26 @@ function LocationSwitcher() {
     <div ref={ref} style={{ position: 'relative', marginTop: 8 }}>
       {open && (
         <div className="dk-card" style={{ position: 'absolute', bottom: 'calc(100% + 8px)', left: 0, right: 0, padding: 8, zIndex: 80, boxShadow: 'var(--sh-pop)', maxHeight: 380, overflowY: 'auto' }}>
+          {manySalons && (
+            <div data-salons style={{ borderBottom: '1px solid var(--hair)', marginBottom: 6, paddingBottom: 6 }}>
+              <div className="t-meta" style={{ padding: '6px 8px 8px' }}>{t('I tuoi saloni', 'Your salons')}</div>
+              {salons === null ? (
+                <div className="skel" style={{ height: 40, borderRadius: 9, margin: '0 4px' }} />
+              ) : salons.map((s) => (
+                <div key={s.id} data-salon={s.id} className="dk-row" onClick={() => switchSalon(s)}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, cursor: s.current ? 'default' : 'pointer', opacity: switching && switching !== s.id ? 0.5 : 1 }}>
+                  <Icon name="home" size={16} color={s.current ? 'var(--clay-ink)' : 'var(--muted)'} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: s.current ? 700 : 600, fontSize: 13.5, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</div>
+                    <div className="t-sm" style={{ color: 'var(--muted)' }}>
+                      {switching === s.id ? t('Cambio salone…', 'Switching salon…') : s.is_owner ? t('Titolare', 'Owner') : (s.role || t('Staff', 'Staff'))}
+                    </div>
+                  </div>
+                  {s.current && <Icon name="check" size={16} color="var(--clay-ink)" stroke={2.4} />}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="t-meta" style={{ padding: '6px 8px 8px' }}>{t('Sede di riferimento', 'Reference location')}</div>
           {locations.map((l) => {
             const on = l.id === active?.id;
