@@ -75,7 +75,9 @@ def requested_flags(items: list[dict], addon_flags) -> list:
     nella voce: False per l'assistente vocale, che prenota con le operatrici
     trovate dalla ricerca; None per l'import da un altro gestionale, che non
     lo sa. Un aggiuntivo senza operatrice va a chi fa il servizio a cui si
-    appoggia: prende il segno di quello, perché è la stessa scelta.
+    appoggia: prende il segno di quello, perché è la stessa scelta. Vale
+    anche per l'aggiuntivo che allunga (`addon_adds_time`): chi chiama lo
+    passa fra gli aggiuntivi in `addon_flags`.
     """
     flags = []
     parent, has_parent = None, False
@@ -317,7 +319,9 @@ def resolve_items(
         exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
         force=force, allow_soak=allow_soak, location=location,
     )
-    flags = requested_flags(items, [step.addon for step in steps])
+    # L'aggiuntivo che allunga va a chi fa il suo servizio
+    # (`addons.extension_candidates`): ne prende il segno, come la nail art.
+    flags = requested_flags(items, [step.addon or step.extends for step in steps])
     return [
         ResolvedItem(service, operator, step.duration_min, step.soak_min, price, flag)
         for service, price, step, operator, flag in zip(services, prices, steps, chosen, flags)
@@ -471,7 +475,7 @@ def resolve_items_edit(
         # l'agenda, non dice che la cliente l'ha chiesta.
         kept_flags.append((True, previous.operator_requested) if previous is not None else (False, None))
     check_chain(step.addon or step.extends for step in steps)
-    new_flags = requested_flags(items, [step.addon for step in steps])
+    new_flags = requested_flags(items, [step.addon or step.extends for step in steps])
 
     # Operatrice indicata a mano: può sovrapporsi alla posa altrui (è un gesto
     # dello staff); in auto-assegnazione mai. Anche in modifica la cliente

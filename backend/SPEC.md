@@ -535,8 +535,10 @@ risposte in `presenters.py`.
   mai stata: `clients.first_visit_days`), `client_note` (la nota della cliente,
   accanto alla nota interna `note`), `items[].operator_requested` (true = scelta
   da chi prenota, false = «prima disponibile» o assistente vocale, null = visite
-  di prima, sync Yourang, Treatwell, import). Spostare, staccare, cambiare
-  operatrice dal pannello e «Indietro» non cambiano `operator_requested`.
+  di prima, sync Yourang, Treatwell, import). Un aggiuntivo senza operatrice,
+  anche quello che allunga (`addon_adds_time`), prende il segno del servizio a
+  cui si appoggia. Spostare, staccare, cambiare operatrice dal pannello e
+  «Indietro» non cambiano `operator_requested`.
 - GET `/appointments/{id}/history` (scope agenda) → `[{id, type, summary,
   actor_name, created_at, source}]` dalla più vecchia: le righe del registro
   attività con `payload.appointment_id` (o `created_id` dello stacco, o

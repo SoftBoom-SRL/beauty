@@ -131,3 +131,84 @@ class OperatorRequestedBookingTests(RealShiftsTestBase):
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual([it["operator_requested"] for it in res.json()["created"]["items"]], [False])
         self.assertEqual([it["operator_requested"] for it in res.json()["original"]["items"]], [True])
+
+
+class ExtendingAddonMarkTests(RealShiftsTestBase):
+    """Un aggiuntivo che allunga («Capelli lunghi +15'», `addon_adds_time`) senza
+    operatrice indicata va a chi fa il servizio a cui si appoggia, come la nail
+    art: ne prende anche il segno. Senza, la piega prenotata con Giulia era
+    «Richiesta» e i suoi quindici minuti in più, fatti da Giulia, «Assegnata»
+    come una «prima disponibile» (l'app manda gli aggiuntivi senza operatrice)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from decimal import Decimal
+
+        from apps.catalog.models import Service
+
+        super().setUpTestData()
+        cls.long_hair = Service.objects.create(
+            salon=cls.salon, category=cls.cat, name_it="Capelli lunghi", duration_min=15,
+            price=Decimal("8.00"), is_addon=True, addon_adds_time=True,
+        )
+        cls.giulia.services.add(cls.long_hair)
+        cls.marta.services.add(cls.long_hair)
+
+    def setUp(self):
+        self.auth = self.staff_auth(("agenda",))
+
+    def create(self, items):
+        res = self.post(
+            "/api/agenda/appointments",
+            {"client_id": self.anna.id, "items": items, "start": aware(self.day, 10).isoformat()},
+            self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def test_the_extension_takes_the_mark_of_its_service(self):
+        data = self.create([
+            {"service_id": self.man60.id, "operator_id": self.giulia.id},
+            {"service_id": self.long_hair.id, "operator_id": None},
+        ])
+        self.assertEqual([it["operator_id"] for it in data["items"]], [self.giulia.id, self.giulia.id])
+        self.assertEqual([it["operator_requested"] for it in data["items"]], [True, True])
+
+    def test_from_the_app_too(self):
+        res = self.post(
+            "/api/agenda/client/appointments",
+            {
+                "items": [
+                    {"service_id": self.man60.id, "operator_id": self.marta.id},
+                    {"service_id": self.long_hair.id, "operator_id": None},
+                ],
+                "start": aware(self.day, 10).isoformat(),
+            },
+            self.client_auth(),
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = list(
+            Appointment.objects.get(id=res.json()["id"]).items.order_by("order").values_list("operator_requested", flat=True)
+        )
+        self.assertEqual(rows, [True, True])
+
+    def test_first_available_stays_assigned(self):
+        data = self.create([
+            {"service_id": self.man60.id, "operator_id": None},
+            {"service_id": self.long_hair.id, "operator_id": None},
+        ])
+        self.assertEqual([it["operator_requested"] for it in data["items"]], [False, False])
+
+    def test_added_from_the_panel_it_takes_the_mark_of_its_service(self):
+        data = self.create([{"service_id": self.man60.id, "operator_id": self.giulia.id}])
+        main = data["items"][0]
+        res = self.put(
+            f"/api/agenda/appointments/{data['id']}",
+            {"items": [
+                {"id": main["id"], "service_id": self.man60.id, "operator_id": self.giulia.id},
+                {"service_id": self.long_hair.id, "operator_id": None, "duration_min": 0, "soak_min": 0},
+            ]},
+            self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual([it["operator_requested"] for it in res.json()["items"]], [True, True])
