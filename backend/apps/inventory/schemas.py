@@ -190,10 +190,12 @@ class ProductUnloadIn(Schema):
 
 
 class StockLevelThresholdIn(Schema):
-    """La scorta minima di una sede; null = quella del prodotto."""
+    """La scorta minima di una sede; null = quella del prodotto (il campo va mandato)."""
 
     # numeric(10,2) come la colonna; una scorta minima negativa non ha senso.
-    min_threshold: Optional[Decimal] = Field(None, ge=0, le=MAX_MONEY)
+    # Obbligatorio anche se può essere null: un corpo vuoto non deve azzerare
+    # la soglia scritta dal titolare.
+    min_threshold: Optional[Decimal] = Field(..., ge=0, le=MAX_MONEY)
 
 
 class LocationStockSettingsIn(Schema):

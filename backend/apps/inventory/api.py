@@ -175,8 +175,9 @@ def list_products(
     qs = _with_levels(_products_qs(ctx))
     by_level = False
     if location_id and locations.stock_by_location(ctx.salon.id):
-        location_scope(ctx, location_id)  # 403 se la sede non è fra quelle di chi chiama
-        qs = _level_filters(qs, location_id)
+        location = salon_get(Location, ctx, location_id)
+        require_location(ctx, location.id)  # 403 se la sede non è fra quelle di chi chiama
+        qs = _level_filters(qs, location.id)
         by_level = True
     stock, minimum = ("level_qty", "level_min") if by_level else ("stock_qty", "min_threshold")
     if not include_inactive:

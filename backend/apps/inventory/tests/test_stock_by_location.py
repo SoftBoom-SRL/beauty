@@ -398,6 +398,20 @@ class ProductListByLocationTests(_TwoLocations):
                     if lvl["location_id"] == self.mare.id)
         self.assertEqual((mare["qty"], mare["min_threshold"], mare["stock_state"]), ("3.00", "4.00", "low"))
 
+    def test_la_soglia_della_sede_si_scrive_e_si_toglie(self):
+        self._enable()
+        url = f"/api/inventory/products/{self.tinta.id}/stock-levels/{self.mare.id}"
+        self.assertEqual(put_json(self.client, url, {}, **self.auth).status_code, 422)  # il campo va mandato
+        self.assertEqual(put_json(self.client, url, {"min_threshold": "-1"}, **self.auth).status_code, 422)
+        res = put_json(self.client, url, {"min_threshold": "3"}, **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        mare = [lvl for lvl in res.json()["stock_levels"] if lvl["location_id"] == self.mare.id][0]
+        self.assertEqual((mare["qty"], mare["min_threshold"], mare["stock_state"]), ("0.00", "3.00", "low"))
+        self.assertEqual(self._total(self.tinta), D("5"))  # la soglia non tocca la giacenza
+        res = put_json(self.client, url, {"min_threshold": None}, **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(StockLevel.objects.get(product=self.tinta, location=self.mare).min_threshold)
+
 
 class DeletedLocationTests(_TwoLocations):
     def test_la_merce_della_sede_eliminata_passa_alla_predefinita(self):
