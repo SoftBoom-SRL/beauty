@@ -93,8 +93,11 @@ def _lock(salon, order_id: int):
     from apps.agenda.services.locking import lock_salon  # lazy
 
     lock_salon(salon)
+    # `of=("self",)`: si blocca solo la riga dell'ordine. Cliente e sede possono
+    # mancare (LEFT OUTER JOIN) e PostgreSQL rifiuta FOR UPDATE sul lato vuoto
+    # di un join esterno: senza, ogni evento Stripe del negozio andava in errore.
     return (
-        ShopOrder.objects.select_for_update()
+        ShopOrder.objects.select_for_update(of=("self",))
         .select_related("client", "location", "salon")
         .filter(pk=order_id, salon=salon)
         .first()

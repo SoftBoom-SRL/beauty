@@ -6,6 +6,7 @@ from unittest.mock import patch
 from apps.core.models import ActivityLog, OutboxEvent
 from apps.inventory.models import StockMovement
 from apps.sales.models import Sale
+from common.testing import postgres_row_locks
 
 from ..models import ShopOrder
 from .base import PATCH_EXPIRE, PATCH_REFUND, ShopTestBase, post_json
@@ -112,6 +113,40 @@ class StaffOrderTests(ShopTestBase):
         with patch(PATCH_REFUND) as again:
             self.assertEqual(self.cancel().status_code, 400)
         again.assert_not_called()
+
+    def test_status_cancel_and_refund_on_postgresql(self):
+        """Lo stesso lock dell'ordine (cliente e sede in LEFT OUTER JOIN) faceva rispondere 500 a
+        «pronto», «ritirato», all'annullo e al rimborso, dopo che Stripe aveva già restituito i soldi."""
+        unpaid = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        order = self.pay()
+        with postgres_row_locks():
+            self.assertEqual(self.status("ready").status_code, 200)
+            with patch(PATCH_EXPIRE, return_value=True):
+                self.assertEqual(self.cancel(order=unpaid).status_code, 200)
+            with patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}):
+                res = self.cancel()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["status"], "refunded")
+        self.assertFalse(Sale.objects.filter(pk=order.sale_id).exists())
+        self.assertEqual(ShopOrder.objects.get(pk=unpaid.pk).status, ShopOrder.Status.CANCELLED)
+
+    def test_refund_is_recorded_even_if_the_sale_void_breaks_on_the_database(self):
+        """Stripe ha già restituito i soldi: un errore del database nell'annullo della vendita non
+        deve lasciare l'ordine «pagato» (ogni nuovo tentativo si fermava sullo stesso 500)."""
+        from django.db import DatabaseError
+
+        order = self.pay()
+        with (
+            patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}),
+            patch("apps.sales.voiding.void_sale", side_effect=DatabaseError("boom")) as void,
+            self.assertLogs("apps.shop.orders", level="ERROR"),
+        ):
+            res = self.cancel()
+        void.assert_called_once()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["status"], "refunded")
+        self.assertTrue(Sale.objects.filter(pk=order.sale_id).exists())  # da sistemare a mano dalla cassa
+        self.assertTrue(ActivityLog.objects.filter(type="shop.order_refund_unvoided").exists())
 
     def test_refund_failure_changes_nothing(self):
         order = self.pay()

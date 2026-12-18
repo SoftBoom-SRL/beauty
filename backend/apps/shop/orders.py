@@ -9,9 +9,10 @@ Lock: sempre prima il salone (`agenda.services.locking.lock_salon`, lo stesso
 di cassa e annullo vendite), poi la riga dell'ordine, poi i prodotti.
 """
 
+import logging
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -22,6 +23,8 @@ from common.money import CENT
 from . import services
 from .models import ShopListing, ShopOrder, ShopOrderLine
 from .notify import emit_order_event
+
+logger = logging.getLogger(__name__)
 
 # Il minimo che Stripe accetta per un pagamento in euro.
 MIN_ONLINE_TOTAL = Decimal("0.50")
@@ -227,8 +230,10 @@ def checkout_open(order: ShopOrder, now=None) -> bool:
 
 
 def _locked_order(salon, order_id: int) -> ShopOrder:
+    # Solo la riga dell'ordine (`of=("self",)`): cliente e sede possono mancare,
+    # e su PostgreSQL FOR UPDATE sul lato vuoto di un LEFT OUTER JOIN è un errore.
     order = (
-        ShopOrder.objects.select_for_update()
+        ShopOrder.objects.select_for_update(of=("self",))
         .select_related("client", "location", "salon")
         .filter(pk=order_id, salon=salon)
         .first()
@@ -374,9 +379,13 @@ def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: st
             try:
                 with transaction.atomic():
                     voided = void_sale(salon, order.sale_id, actor=actor, from_shop=True)
-            except HttpError as exc:
+            except (HttpError, DatabaseError) as exc:
                 # I soldi sono già tornati alla cliente: l'ordine è rimborsato
                 # comunque, la vendita resta e la si sistema a mano dalla cassa.
+                # Anche un errore del database (il savepoint lo annulla da solo)
+                # non deve lasciare «pagato» un ordine già rimborsato su Stripe.
+                if isinstance(exc, DatabaseError):
+                    logger.exception("Annullo della vendita #%s dell'ordine %s non riuscito", order.sale_id, order.id)
                 log_activity(
                     salon, "shop.order_refund_unvoided",
                     f"Ordine online n. {order.code} rimborsato, ma la vendita #{order.sale_id} "

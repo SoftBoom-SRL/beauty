@@ -7,6 +7,7 @@ from apps.core.models import ActivityLog, OutboxEvent
 from apps.inventory.models import StockMovement
 from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
 from apps.sales.models import Payment, Sale, SaleLine
+from common.testing import postgres_row_locks
 
 from ..models import ShopOrder
 from .base import PATCH_REFUND, ShopTestBase
@@ -63,6 +64,28 @@ class ShopPaymentTests(ShopTestBase):
         res = self.client.post(f"/api/sales/{sale.id}/void", **self.owner_auth)
         self.assertEqual(res.status_code, 422)
         self.assertTrue(Sale.objects.filter(pk=sale.pk).exists())
+
+    def test_paid_expired_and_sold_out_on_postgresql(self):
+        """Cliente e sede dell'ordine possono mancare (LEFT OUTER JOIN): con FOR UPDATE su tutta la
+        query PostgreSQL rifiutava ogni evento Stripe del negozio, e l'ordine pagato restava in attesa."""
+        from apps.inventory.services import apply_movement
+
+        with postgres_row_locks():
+            self.assertEqual(self.session_completed(self.order).status_code, 200)
+        self.assertEqual(ShopOrder.objects.get(pk=self.order.pk).status, ShopOrder.Status.PAID)
+
+        expiring = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        obj = {"id": expiring.stripe_session_id, "object": "checkout.session", "metadata": self.metadata(expiring)}
+        with postgres_row_locks():
+            self.assertEqual(self.post_event("checkout.session.expired", obj).status_code, 200)
+        self.assertEqual(ShopOrder.objects.get(pk=expiring.pk).status, ShopOrder.Status.CANCELLED)
+
+        sold_out = self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        apply_movement(self.mask, "adjustment", -1, reason="Venduta al banco")
+        with postgres_row_locks(), patch(PATCH_REFUND, return_value={"id": "re_1", "status": "succeeded"}) as refund:
+            self.assertEqual(self.session_completed(sold_out).status_code, 200)
+        refund.assert_called_once()
+        self.assertEqual(ShopOrder.objects.get(pk=sold_out.pk).status, ShopOrder.Status.REFUNDED)
 
     def test_webhook_is_idempotent(self):
         """Stripe manda la sessione completata e il PaymentIntent riuscito, e a volte li ripete."""
