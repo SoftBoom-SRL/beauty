@@ -1,4 +1,5 @@
-"""Parametri delle rotte dell'agenda: date di query, voci della ricerca, sede."""
+"""Parametri delle rotte dell'agenda: date di query, voci della ricerca, sede,
+visite e operatrici lette con il controllo della sede di chi chiama."""
 
 import datetime as dt
 import json
@@ -7,8 +8,10 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.core.models import Location
+from common.permissions import require_location, visible_or_404
 from common.utils import salon_get
 
+from ..models import Appointment
 from ..schemas import MAX_ITEMS_PER_REQUEST, MAX_YEAR, MIN_YEAR
 
 
@@ -65,4 +68,22 @@ def _parse_items_param(raw: str) -> list[dict]:
 
 
 def _get_location(ctx, location_id) -> Location | None:
-    return salon_get(Location, ctx, location_id) if location_id else None
+    """La sede indicata (404 se non è del salone, 403 se chi chiama non la vede); None senza."""
+    if not location_id:
+        return None
+    location = salon_get(Location, ctx, location_id)
+    require_location(ctx, location.id)
+    return location
+
+
+def _get_appointment(ctx, appointment_id) -> Appointment:
+    """La visita del salone, se chi chiama ne vede la sede; 404 altrimenti, come
+    per una visita di un altro salone."""
+    return visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+
+
+def _get_operator(ctx, operator_id, **extra):
+    """L'operatrice del salone, se è di una sede che chi chiama vede (o senza sede)."""
+    from apps.staff.models import Operator  # lazy: l'agenda dipende dallo staff
+
+    return visible_or_404(ctx, salon_get(Operator, ctx, operator_id, **extra))

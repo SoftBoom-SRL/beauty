@@ -210,6 +210,17 @@ def delete_location(request, location_id: int):
     loc = salon_get(Location, ctx, location_id)
     if ctx.salon.locations.count() <= 1:
         raise HttpError(400, "Impossibile eliminare l'unica sede")
+    from apps.accounts.team import members_only_in  # lazy: core non dipende dagli account
+
+    # Chi ha solo questa sede resterebbe senza sedi, cioè con tutte: si chiede
+    # prima di assegnargliene un'altra, invece di allargarle l'accesso in silenzio.
+    only_here = members_only_in(loc)
+    if only_here:
+        raise HttpError(
+            400,
+            "Questa sede è l'unica di " + ", ".join(only_here)
+            + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarla",
+        )
     loc.delete()
     return OkOut()
 

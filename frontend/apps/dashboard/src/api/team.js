@@ -8,6 +8,8 @@ export const membersApi = {
   setRole: (id, body) => api.post(`/api/auth/members/${id}/role`, body),
   remove: (id) => api.del(`/api/auth/members/${id}`),
   transferOwnership: (id) => api.post(`/api/auth/members/${id}/transfer-ownership`),
+  // { location_ids }: le sedi di cui il membro vede i dati; [] = tutte
+  setLocations: (id, body) => api.post(`/api/auth/members/${id}/locations`, body),
 };
 
 export const rolesApi = {
@@ -35,4 +37,8 @@ export const invitationsApi = {
  * chiama li applica con staffAuth.applySession. */
 export const staffAccountApi = {
   changePassword: (body) => api.post('/api/auth/staff/password', body),
+  // i saloni dell'utente (profilo Master) e il passaggio a un altro: { salon_id, refresh }
+  // → una sessione nuova nell'altro salone, da applicare con staffAuth.applySession
+  salons: () => api.get('/api/auth/staff/salons'),
+  switchSalon: (body) => api.post('/api/auth/staff/switch-salon', body),
 };

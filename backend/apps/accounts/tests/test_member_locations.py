@@ -1,0 +1,96 @@
+"""Profili sede: il titolare assegna a un membro le sedi di cui vede i dati.
+
+Vuoto = tutte le sedi, ed è lo stato di chi c'era prima: finché il titolare
+non sceglie, nessuno vede meno di prima. Le regole di concessione sono quelle
+dei ruoli: nessuno allarga a sé o agli altri quello che non ha.
+"""
+
+from django.test import TestCase
+
+from apps.core.models import Location, Salon
+from common.testing import bearer, post_json
+
+from ..models import Membership, Role, User
+
+
+class MemberLocationsTests(TestCase):
+    def setUp(self):
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.nord = Location.objects.create(salon=self.salon, name="Nord")
+        self.sud = Location.objects.create(salon=self.salon, name="Sud")
+        self.owner = User.objects.create_user(email="sole@parlour.it", password="x")
+        self.owner_m = Membership.objects.create(user=self.owner, salon=self.salon, is_owner=True)
+        self.manager_role = Role.objects.create(salon=self.salon, name="Capo sede di prova", scopes=["team", "agenda"])
+        self.desk_role = Role.objects.create(salon=self.salon, name="Banco di prova", scopes=["agenda"])
+        self.manager = User.objects.create_user(email="capo@parlour.it", password="x")
+        self.manager_m = Membership.objects.create(user=self.manager, salon=self.salon, role=self.manager_role)
+        self.desk = User.objects.create_user(email="banco@parlour.it", password="x")
+        self.desk_m = Membership.objects.create(user=self.desk, salon=self.salon, role=self.desk_role)
+
+    def _set(self, actor, membership, ids):
+        return post_json(
+            self.client, f"/api/auth/members/{membership.id}/locations", {"location_ids": ids},
+            **bearer(actor, self.salon),
+        )
+
+    def test_nobody_has_locations_until_the_owner_chooses(self):
+        members = self.client.get("/api/auth/members", **bearer(self.owner, self.salon)).json()
+        self.assertEqual({m["id"]: m["location_ids"] for m in members}, {
+            self.owner_m.id: [], self.manager_m.id: [], self.desk_m.id: [],
+        })
+        me = self.client.get("/api/auth/me", **bearer(self.desk, self.salon)).json()
+        self.assertIsNone(me["location_ids"])
+
+    def test_the_owner_assigns_and_the_session_says_so(self):
+        res = self._set(self.owner, self.desk_m, [self.nord.id])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_ids"], [self.nord.id])
+        me = self.client.get("/api/auth/me", **bearer(self.desk, self.salon)).json()
+        self.assertEqual(me["location_ids"], [self.nord.id])
+        # e lista vuota = di nuovo tutte
+        self.assertEqual(self._set(self.owner, self.desk_m, []).json()["location_ids"], [])
+        me = self.client.get("/api/auth/me", **bearer(self.desk, self.salon)).json()
+        self.assertIsNone(me["location_ids"])
+
+    def test_the_owner_is_never_limited(self):
+        self.assertEqual(self._set(self.owner, self.owner_m, [self.nord.id]).status_code, 400)
+        self.owner_m.locations.set([self.nord])  # scritto a mano: non conta
+        me = self.client.get("/api/auth/me", **bearer(self.owner, self.salon)).json()
+        self.assertIsNone(me["location_ids"])
+
+    def test_a_location_of_another_salon_is_refused(self):
+        other = Salon.objects.create(name="Altro", slug="altro")
+        elsewhere = Location.objects.create(salon=other, name="Fuori")
+        self.assertEqual(self._set(self.owner, self.desk_m, [elsewhere.id]).status_code, 400)
+
+    def test_without_team_scope_it_is_refused(self):
+        self.assertEqual(self._set(self.desk, self.manager_m, [self.nord.id]).status_code, 403)
+
+    def test_nobody_widens_their_own_locations(self):
+        self.manager_m.locations.set([self.nord])
+        self.assertEqual(self._set(self.manager, self.manager_m, []).status_code, 403)
+
+    def test_a_limited_manager_gives_only_her_locations(self):
+        self.manager_m.locations.set([self.nord])
+        self.assertEqual(self._set(self.manager, self.desk_m, [self.nord.id]).status_code, 403)  # la collega ha tutte
+        self.desk_m.locations.set([self.nord])
+        self.assertEqual(self._set(self.manager, self.desk_m, [self.sud.id]).status_code, 403)
+        self.assertEqual(self._set(self.manager, self.desk_m, []).status_code, 403)  # «tutte» è più di quanto ha
+        res = self._set(self.manager, self.desk_m, [self.nord.id])
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_deleting_the_only_location_of_a_member_is_stopped(self):
+        """Eliminata la sua unica sede, resterebbe senza sedi, cioè con tutte."""
+        self.desk_m.locations.set([self.nord])
+        res = self.client.delete(f"/api/core/locations/{self.nord.id}", **bearer(self.owner, self.salon))
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("banco@parlour.it", res.json()["detail"])
+        self.desk_m.locations.set([self.nord, self.sud])
+        res = self.client.delete(f"/api/core/locations/{self.nord.id}", **bearer(self.owner, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(list(self.desk_m.locations.values_list("id", flat=True)), [self.sud.id])
+
+    def test_deleting_a_location_nobody_is_limited_to_works_as_before(self):
+        res = self.client.delete(f"/api/core/locations/{self.sud.id}", **bearer(self.owner, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)

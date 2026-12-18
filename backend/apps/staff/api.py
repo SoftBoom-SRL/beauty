@@ -10,7 +10,15 @@ from ninja.errors import HttpError
 from apps.core.services import default_location, get_salon_by_slug, log_activity
 from common import ratelimit
 from common.auth import staff_auth
-from common.permissions import has_scope, require_scope
+from common.permissions import (
+    allowed_location_ids,
+    has_scope,
+    location_q,
+    location_scope,
+    require_location,
+    require_scope,
+    visible_or_404,
+)
 from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import require_hex_color
@@ -62,11 +70,18 @@ def _operators_qs(ctx):
     # `today_status` legge turni, assenze e orari di apertura del salone: senza
     # questi precaricamenti la lista operatrici faceva una manciata di query per
     # riga, su una pagina che sta aperta tutto il giorno.
+    # Chi vede solo alcune sedi vede le loro operatrici e quelle senza sede.
     return (
         Operator.objects.filter(salon=ctx.salon)
+        .filter(location_q(allowed_location_ids(ctx)))
         .select_related("salon", "salon__settings")
         .prefetch_related("services", "new_client_services", "shifts", "absences")
     )
+
+
+def _operator(ctx, operator_id) -> Operator:
+    """L'operatrice del salone, se è di una sede che chi chiama vede (o senza sede); 404 altrimenti."""
+    return visible_or_404(ctx, salon_get(Operator, ctx, operator_id))
 
 
 def _sees_cash(ctx) -> bool:
@@ -161,8 +176,9 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
     """I turni delle operatrici attive giorno per giorno, da `start` per `days`
     giorni (al massimo 42): finestre di turno, settimana del ciclo e assenze, con
     gli orari del centro. Con `location_id` le operatrici della sede e quelle
-    senza sede, come in agenda. Si legge come l'elenco operatrici, senza
-    permessi in più; le assenze si scrivono con i loro endpoint (permesso «team»)."""
+    senza sede, come in agenda (403 per una sede che chi chiama non vede). Si
+    legge come l'elenco operatrici, senza permessi in più; le assenze si
+    scrivono con i loro endpoint (permesso «team»)."""
     from apps.agenda.api.params import _parse_day  # lazy: l'agenda dipende dallo staff
 
     ctx = request.auth
@@ -171,7 +187,7 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
         raise HttpError(400, f"Intervallo non valido (da 1 a {ROSTER_MAX_DAYS} giorni)")
     operators = _operators_qs(ctx).filter(active=True).order_by("order", "id")
     if location_id:
-        operators = operators.filter(Q(location__isnull=True) | Q(location_id=location_id))
+        operators = operators.filter(location_q(location_scope(ctx, location_id)))
     operators = list(operators)
     return {"operators": operators, "days": roster(ctx.salon, operators, first, days)}
 
@@ -183,6 +199,7 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
 def create_operator(request, data: OperatorIn):
     ctx = request.auth
     require_scope(ctx, "team")
+    require_location(ctx, data.location_id)
     operator = save_operator(Operator(), ctx, data.dict())
     log_activity(
         ctx.salon,
@@ -196,7 +213,7 @@ def create_operator(request, data: OperatorIn):
 
 @router.get("/{int:operator_id}", auth=staff_auth, response=OperatorDetailOut)
 def get_operator(request, operator_id: int):
-    op = salon_get(Operator, request.auth, operator_id)
+    op = _operator(request.auth, operator_id)
     out = _operator_out(op, request.auth)
     out["shifts"] = list(op.shifts.all())
     out["first_work_day"] = first_work_day(op)
@@ -207,8 +224,11 @@ def get_operator(request, operator_id: int):
 def update_operator(request, operator_id: int, data: OperatorPatchIn):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
-    operator = save_operator(operator, ctx, data.dict(exclude_unset=True))
+    operator = _operator(ctx, operator_id)
+    payload = data.dict(exclude_unset=True)
+    if "location_id" in payload:
+        require_location(ctx, payload["location_id"])
+    operator = save_operator(operator, ctx, payload)
     log_activity(
         ctx.salon,
         "operator.updated",
@@ -229,7 +249,7 @@ def set_operator_color(request, operator_id: int, data: OperatorColorIn):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     color = (data.color or "").strip()
     require_hex_color(color)
     operator.color = color.upper()
@@ -250,7 +270,7 @@ def delete_operator(request, operator_id: int):
     (non attiva, storico intatto) e `deleted` è falso; senza, si cancella."""
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     operator_id, name = operator.id, f"{operator.first_name} {operator.last_name}"
     deleted = delete_or_archive_operator(operator)
     log_activity(
@@ -270,7 +290,7 @@ def delete_operator(request, operator_id: int):
 def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     operator, shifts = replace_operator_shifts(operator, data.shifts)
     log_activity(
         ctx.salon,
@@ -287,7 +307,7 @@ def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
 
 @router.get("/{int:operator_id}/absences", auth=staff_auth, response=list[AbsenceOut])
 def list_absences(request, operator_id: int):
-    operator = salon_get(Operator, request.auth, operator_id)
+    operator = _operator(request.auth, operator_id)
     return operator.absences.all()
 
 
@@ -295,7 +315,7 @@ def list_absences(request, operator_id: int):
 def create_absence(request, operator_id: int, data: AbsenceIn):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     validate_absence(data)
     absence = Absence.objects.create(operator=operator, **data.dict())
     log_activity(
@@ -312,7 +332,7 @@ def create_absence(request, operator_id: int, data: AbsenceIn):
 def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     absence = absence_or_404(operator, absence_id)
     validate_absence(data)
     for name, value in data.dict().items():
@@ -332,7 +352,7 @@ def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
 def delete_absence(request, operator_id: int, absence_id: int):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     absence = absence_or_404(operator, absence_id)
     absence.delete()
     log_activity(
@@ -349,10 +369,12 @@ def delete_absence(request, operator_id: int, absence_id: int):
 
 
 @router.get("/{int:operator_id}/performance", auth=staff_auth, response=list[PerformanceOut])
-def get_performance(request, operator_id: int, months: int = 6):
+def get_performance(request, operator_id: int, months: int = 6, location_id: int = None):
+    """Rendimento mese per mese. `location_id`: solo le vendite di quella sede
+    (e quelle senza sede); senza, chi vede solo alcune sedi conta le sue."""
     ctx = request.auth
-    operator = salon_get(Operator, ctx, operator_id)
-    series = performance_series(operator, months=months)
+    operator = _operator(ctx, operator_id)
+    series = performance_series(operator, months=months, location_ids=location_scope(ctx, location_id))
     if not _sees_cash(ctx):
         # Il fatturato mese per mese dell'operatrice è un dato di cassa (C6).
         for row in series:
@@ -366,7 +388,7 @@ def get_performance(request, operator_id: int, months: int = 6):
 @router.get("/{int:operator_id}/clients", auth=staff_auth, response=list[ServedClientOut])
 def get_served_clients(request, operator_id: int, q: str = ""):
     ctx = request.auth
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     rows = served_clients(operator, q=q)
     if not _sees_cash(ctx):
         # Spesa, visite e ultima visita: gli stessi dati che la scheda cliente

@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.agenda.models import Appointment, AppointmentService
 from apps.sales.models import SaleLine
+from common.permissions import location_q
 
 # Tetto ai mesi della serie di rendimento: il parametro arriva dalla query
 # string di un GET senza scope richiesto, e senza limite superiore
@@ -105,8 +106,12 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
     return counts
 
 
-def performance_series(operator, months: int = 6) -> list[dict]:
+def performance_series(operator, months: int = 6, location_ids=None) -> list[dict]:
     """Serie mensile {month, revenue, sales_count} sugli ultimi `months` mesi (incluso quello corrente).
+
+    `location_ids` (None = tutte) conta solo le vendite di quelle sedi e quelle
+    senza sede, come il resto dei dati per sede (`common.permissions.location_q`):
+    un'operatrice che lavora in due sedi si guarda sede per sede.
 
     `months` è limitato a `MAX_PERFORMANCE_MONTHS`: prima accettava qualunque
     intero e faceva una query di aggregazione PER MESE, quindi bastava un GET
@@ -131,6 +136,7 @@ def performance_series(operator, months: int = 6) -> list[dict]:
             operator=operator,
             sale__created_at__date__gte=date_cls(first_year, first_month, 1),
         )
+        .filter(location_q(location_ids, "sale__location"))
         .annotate(month=TruncMonth("sale__created_at"))
         .values("month")
         .annotate(

@@ -8,6 +8,8 @@
 // (/invito/<codice>): parte per mail se il server ha la posta configurata,
 // altrimenti lo si manda da qui con WhatsApp, la propria mail o copiandolo.
 // Si rimanda, si annulla, e può portare la scheda Staff da collegare.
+// Sedi (profili sede): con più di una sede, ogni membro (non il titolare) ha
+// le sue sedi, POST /members/{id}/locations; nessuna = tutte, com'era.
 // Requires scope 'team' (owner bypasses).
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon, Avatar, salonTzOpts, staffAuth, toastApiError } from '@youty/shared';
@@ -18,6 +20,7 @@ import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
 import { ShareLink, deliveryLine, roleSummary } from './InviteParts.jsx';
 import { linkableOperators, openInvites } from './invites.js';
+import { memberLocationsLabel, toggleMemberLocation } from '../../app/locationAccess.js';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
 
@@ -32,7 +35,7 @@ const initialsOf = (name, email) => {
 };
 
 export default function TeamDrawer({ onClose, onRoles }) {
-  const { t, lang, hasScope, session, fireToast, operators = [], reload } = useDash();
+  const { t, lang, hasScope, session, fireToast, operators = [], reload, locations = [] } = useDash();
   const salonName = session?.salon?.name || '';
   const canTeam = hasScope('team');
   /* Un ruolo si assegna (o si invita) solo se non dà più di quanto si ha: il
@@ -113,6 +116,22 @@ export default function TeamDrawer({ onClose, onRoles }) {
       await staffAuth.refresh();
     } catch (err) { toastApiError(err, fireToast, t); }
     finally { setTransferring(false); }
+  };
+
+  /* Le sedi di un membro: si vedono solo con più di una sede. Vuoto = tutte
+   * (com'è per chi c'era prima). Chi è limitato ad alcune sedi assegna solo
+   * quelle e non dà «tutte»: il server risponde 403, qui la voce è spenta. */
+  const multiLocation = locations.length > 1;
+  const limitedMe = !isOwner && Array.isArray(session?.location_ids);
+  const [savingLoc, setSavingLoc] = useState(null);
+  const setMemberLocations = async (m, ids) => {
+    if (savingLoc) return;
+    setSavingLoc(m.id);
+    try {
+      const upd = await membersApi.setLocations(m.id, { location_ids: ids });
+      setMembers((l) => l.map((x) => (x.id === m.id ? upd : x)));
+      fireToast({ msg: t('Sedi aggiornate: ', 'Locations updated: ') + memberLocationsLabel(upd.location_ids, locations, t), icon: 'mapPin' });
+    } catch (err) { toastApiError(err, fireToast, t); } finally { setSavingLoc(null); }
   };
 
   /* La scheda Staff di un membro: si libera quella di prima e si lega la
@@ -247,6 +266,30 @@ export default function TeamDrawer({ onClose, onRoles }) {
                     {m.operator && !operators.some((o) => o.id === m.operator.id) && <option value={m.operator.id}>{m.operator.name}</option>}
                   </select>
                 </label>
+                {/* le sedi di cui vede agenda, cassa e analisi (solo con più sedi) */}
+                {multiLocation && !m.is_owner && (() => {
+                  const ids = m.location_ids || [];
+                  const editable = canTouch(m) && m.user.id !== session?.user?.id && savingLoc !== m.id;
+                  const pill = (on, disabled) => ({ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 99, fontSize: 12, fontWeight: on ? 700 : 600, cursor: disabled ? 'default' : 'pointer', border: '1px solid ' + (on ? 'var(--ink)' : 'var(--hair)'), background: on ? 'var(--surface-2)' : 'var(--surface)', color: on ? 'var(--ink)' : 'var(--muted)', opacity: disabled && !on ? 0.5 : 1, fontFamily: 'var(--sans)' });
+                  return (
+                    <div data-member-locations style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, paddingTop: 9, borderTop: '1px solid var(--hair-2)', flexWrap: 'wrap' }}>
+                      <Icon name="mapPin" size={14} color="var(--muted)" />
+                      <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, flexShrink: 0 }}>{t('Sedi', 'Locations')}</span>
+                      <button type="button" data-all-locations disabled={!editable || limitedMe || !ids.length} onClick={() => setMemberLocations(m, [])} style={pill(!ids.length, !editable || limitedMe)}
+                        title={limitedMe ? t('Puoi assegnare solo le sedi a cui hai accesso tu', 'You can only assign the locations you have access to') : undefined}>
+                        {!ids.length && <Icon name="check" size={12} stroke={2.4} />}{t('Tutte le sedi', 'All locations')}
+                      </button>
+                      {locations.map((l) => {
+                        const on = ids.includes(l.id);
+                        return (
+                          <button key={l.id} type="button" data-location={l.id} disabled={!editable} onClick={() => { const next = toggleMemberLocation(ids, l.id); if (next !== ids) setMemberLocations(m, next); }} style={pill(on, !editable)}>
+                            {on && <Icon name="check" size={12} stroke={2.4} />}{l.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
                 </div>
               ))}
             </div>

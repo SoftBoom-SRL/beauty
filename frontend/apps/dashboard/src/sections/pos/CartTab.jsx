@@ -29,13 +29,14 @@ import {
 } from './lines.js';
 import useProductCatalog from './useProductCatalog.js';
 import { salesApi } from '../../api/sales.js';
+import { posLocationParams } from '../../app/locationAccess.js';
 import {
   centsToEur, dueFlags, dueLeftCents, emptyPayments, lineCents, money, opName,
   paymentsError, resolvePayments, saleTotals, toCents,
 } from './lib.js';
 
 export default function CartTab({ onGoHistory }) {
-  const { t, lang, operators, services, serviceCategories, opColors, fireToast, hasScope } = useDash();
+  const { t, lang, operators, services, serviceCategories, opColors, fireToast, hasScope, salon, locationId } = useDash();
   const canSell = hasScope('sales');
   const packages = usePackages(canSell);
 
@@ -169,6 +170,8 @@ export default function CartTab({ onGoHistory }) {
         ...(coupon ? { coupon_code: coupon.code } : {}),
         ...dueFlags(pay, leftCents),
         receipt_issued: receipt,
+        // con più sedi la vendita resta nella cassa (e nelle analisi) della sede attiva
+        ...posLocationParams(salon, locationId),
       });
       setDone(sale);
       refreshProducts();  // le giacenze sono cambiate: il banco deve vederlo subito

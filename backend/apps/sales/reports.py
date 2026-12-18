@@ -16,6 +16,7 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from common.money import CENT
+from common.permissions import location_q
 
 from . import serializers
 from .models import DepositRefund, Payment, Sale, SaleLine
@@ -28,7 +29,16 @@ def day_bounds(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
     return start, end
 
 
-def cash_movements(salon, start, end) -> dict:
+def _location_ids(value):
+    """Una sede (id), un insieme di sedi o None (= tutte): sempre un insieme o None."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return frozenset({value})
+    return frozenset(value)
+
+
+def cash_movements(salon, start, end, location_ids=None) -> dict:
     """I movimenti di cassa di [start, end) che non stanno nel venduto del periodo.
 
     Il venduto (`Sale.total`) resta del giorno della vendita; il denaro entra
@@ -49,12 +59,18 @@ def cash_movements(salon, start, end) -> dict:
 
     Le vendite-caparra restano fuori: si pagano per intero quando arrivano, e
     stanno in `deposit_cashed`.
+
+    `location_ids` (None = tutte) limita alle vendite di quelle sedi e a quelle
+    senza sede, come i dati dell'agenda (`common.permissions.location_q`).
     """
     zero = Decimal("0.00")
+    location_ids = _location_ids(location_ids)
     billed = Sale.objects.filter(
         salon=salon, created_at__gte=start, created_at__lt=end, deposit_appointment__isnull=True
-    )
-    payments = Payment.objects.filter(sale__salon=salon, sale__deposit_appointment__isnull=True)
+    ).filter(location_q(location_ids))
+    payments = Payment.objects.filter(
+        sale__salon=salon, sale__deposit_appointment__isnull=True
+    ).filter(location_q(location_ids, "sale__location"))
     still_due = billed.aggregate(t=Sum("amount_due"))["t"] or zero
     written_off = billed.aggregate(t=Sum("written_off"))["t"] or zero
     paid_later = (
@@ -78,12 +94,12 @@ def cash_movements(salon, start, end) -> dict:
     }
 
 
-def today_summary(salon) -> dict:
+def today_summary(salon, location_ids=None) -> dict:
     """Incassi di oggi (box agenda): vedi `day_summary`."""
-    return day_summary(salon, timezone.localdate())
+    return day_summary(salon, timezone.localdate(), location_ids)
 
 
-def day_summary(salon, today: dt.date) -> dict:
+def day_summary(salon, today: dt.date, location_ids=None) -> dict:
     """Incassi del giorno `today` (box agenda, e al passaggio sulla testata di un
     giorno in vista settimana): {total, count, checkout_total, pos_total,
     gift_card_sold, package_sold, gift_card_redeemed, deposit_used, deposit_cashed,
@@ -106,9 +122,13 @@ def day_summary(salon, today: dt.date) -> dict:
     Così né un regalo né un anticipo vengono contati due volte, una caparra
     restituita non resta in cassa, e un conto lasciato da saldare entra il
     giorno in cui la cliente lo paga.
+
+    `location_ids` (None = tutte): solo le vendite di quelle sedi e quelle senza
+    sede, i rimborsi delle visite di quelle sedi o senza sede.
     """
     zero = Decimal("0.00")
-    of_today = Sale.objects.filter(salon=salon, created_at__date=today)
+    location_ids = _location_ids(location_ids)
+    of_today = Sale.objects.filter(salon=salon, created_at__date=today).filter(location_q(location_ids))
     deposits = of_today.filter(deposit_appointment__isnull=False)
     qs = of_today.filter(deposit_appointment__isnull=True)
     agg = qs.aggregate(total=Sum("total"), count=Count("id"))
@@ -121,10 +141,12 @@ def day_summary(salon, today: dt.date) -> dict:
     deposit_used = qs.aggregate(t=Sum("deposit_deducted"))["t"] or zero
     deposit_cashed = deposits.aggregate(t=Sum("total"))["t"] or zero
     deposit_refunded = (
-        DepositRefund.objects.filter(salon=salon, created_at__date=today).aggregate(t=Sum("amount"))["t"]
+        DepositRefund.objects.filter(salon=salon, created_at__date=today)
+        .filter(location_q(location_ids, "appointment__location"))
+        .aggregate(t=Sum("amount"))["t"]
         or zero
     )
-    moves = cash_movements(salon, *day_bounds(today))
+    moves = cash_movements(salon, *day_bounds(today), location_ids)
     return {
         "total": total,
         "count": agg["count"] or 0,
@@ -161,16 +183,18 @@ def _filter_day(raw: str):
 
 
 def sales_history(
-    salon, *, kind, date_from, date_to, q, client_id, operator_id, limit, offset, due=False, receipt=None
+    salon, *, kind, date_from, date_to, q, client_id, operator_id, limit, offset, due=False, receipt=None,
+    location_ids=None,
 ) -> dict:
     """Storico vendite del salone, una pagina, con i KPI {revenue, count, items_count, due_total} sul filtro.
 
     `due` tiene solo i conti con qualcosa ancora da saldare; `receipt` (True/False)
     solo quelli con o senza scontrino; `due_total` è quanto
     resta da saldare sulle vendite del filtro. `limit` e `offset` arrivano già
-    nei limiti che mette lo schema dell'endpoint.
+    nei limiti che mette lo schema dell'endpoint. `location_ids` (None = tutte):
+    le vendite di quelle sedi e quelle senza sede.
     """
-    qs = Sale.objects.filter(salon=salon)
+    qs = Sale.objects.filter(salon=salon).filter(location_q(_location_ids(location_ids)))
     # Le vendite-caparra sono un anticipo, non un conto: il checkout fattura già
     # il servizio per intero e ne detrae la caparra. Contate qui, «Incasso
     # totale» diceva 130 per un servizio da 100 con 30 di caparra, i conteggi
@@ -223,7 +247,7 @@ def sales_history(
     }
 
 
-def day_money(salon, day: dt.date, location_id=None) -> dict:
+def day_money(salon, day: dt.date, location_id=None, *, cash_location_ids=None) -> dict:
     """I soldi di un giorno dell'agenda, per la scheda sulla testata del giorno.
 
     - `expected`: il valore delle visite del giorno a prezzo d'agenda (no-show
@@ -238,10 +262,10 @@ def day_money(salon, day: dt.date, location_id=None) -> dict:
 
     La cifra della testata era una sola, e non si capiva se fosse il venduto,
     l'incassato o il previsto (il titolare, 16/10). Le visite seguono la sede
-    come l'agenda; la cassa è quella di tutto il salone, come in Punto Vendita.
+    come l'agenda (`location_id`: una sede o un insieme di sedi); la cassa è
+    quella di tutto il salone, come in Punto Vendita, o delle sedi
+    `cash_location_ids` per chi vede solo quelle.
     """
-    from django.db.models import Q
-
     from apps.agenda.models import Appointment  # lazy: sales dipende da agenda
 
     from .deposits import deposit_retained
@@ -253,7 +277,7 @@ def day_money(salon, day: dt.date, location_id=None) -> dict:
         .prefetch_related("items")
     )
     if location_id:
-        visits = visits.filter(Q(location_id=location_id) | Q(location__isnull=True))
+        visits = visits.filter(location_q(_location_ids(location_id)))
     visits = list(visits)
     due_by_visit = dict(
         Sale.objects.filter(appointment__in=visits, kind=Sale.Kind.CHECKOUT).values_list("appointment_id", "amount_due")
@@ -273,14 +297,14 @@ def day_money(salon, day: dt.date, location_id=None) -> dict:
         "date": day,
         "expected": expected.quantize(CENT),
         "done": done.quantize(CENT),
-        "cash_in": day_summary(salon, day)["cash_in"],
+        "cash_in": day_summary(salon, day, cash_location_ids)["cash_in"],
         "to_collect": to_collect.quantize(CENT),
         "visits": len(visits),
         "closed": closed,
     }
 
 
-def day_register(salon, day: dt.date) -> dict:
+def day_register(salon, day: dt.date, location_ids=None) -> dict:
     """La cassa di un giorno: ogni pagamento arrivato quel giorno, con i totali.
 
     Conta il denaro quando ARRIVA (`Payment.created_at`), come `cash_movements`:
@@ -293,11 +317,16 @@ def day_register(salon, day: dt.date) -> dict:
       vendita (`Sale.receipt_issued`);
     - `refunded`: le caparre restituite quel giorno (denaro uscito);
     - `payments`: l'elenco, dal più recente.
+
+    `location_ids` (None = tutte): i pagamenti delle vendite di quelle sedi e
+    di quelle senza sede.
     """
     zero = Decimal("0.00")
+    location_ids = _location_ids(location_ids)
     start, end = day_bounds(day)
     payments = list(
         Payment.objects.filter(sale__salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "sale__location"))
         .select_related("sale__client", "gift_card")
         .order_by("-created_at", "-id")
     )
@@ -325,10 +354,11 @@ def day_register(salon, day: dt.date) -> dict:
         })
     refunded = (
         DepositRefund.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "appointment__location"))
         .aggregate(t=Sum("amount"))["t"]
         or zero
     )
-    summary = day_summary(salon, day)
+    summary = day_summary(salon, day, location_ids)
     return {
         "date": day,
         "sold": summary["total"],

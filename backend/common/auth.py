@@ -85,6 +85,11 @@ def create_client_tokens(client) -> dict:
     }
 
 
+# Le sedi consentite di un contesto non ancora lette dalla membership (vedi
+# `common.permissions.allowed_location_ids`).
+LOCATIONS_UNREAD = object()
+
+
 @dataclass
 class StaffContext:
     user: object
@@ -92,6 +97,12 @@ class StaffContext:
     membership: object
     scopes: set = field(default_factory=set)
     is_owner: bool = False
+    # Le sedi di cui chi chiama vede i dati operativi: None = tutte (il
+    # titolare, e chi non ha sedi assegnate, cioè tutti fino a quando il
+    # titolare non ne sceglie). Si leggono alla prima domanda, da
+    # `common.permissions.allowed_location_ids`: la gran parte delle richieste
+    # non le guarda e non deve pagare la query.
+    location_ids: object = field(default=LOCATIONS_UNREAD, repr=False)
 
 
 @dataclass
