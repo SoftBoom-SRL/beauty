@@ -304,7 +304,7 @@ test('nuova prenotazione: la nail art già pagata ha l\'icona del suo tipo e il 
 
 /* ---- dettaglio ------------------------------------------------------------ */
 
-function detail(appt) {
+function detail(appt, extraServices = []) {
   installDom();
   const calls = { get: [], put: [] };
   globalThis.__api = {
@@ -319,7 +319,7 @@ function detail(appt) {
     patch: () => Promise.resolve({}), del: () => Promise.resolve({}),
   };
   globalThis.__dash = {
-    t, lang: 'it', operators: OPS, opColors: {}, services: SERVICES.concat([{ id: 8, name_it: 'Scrub', duration_min: 10, soak_min: 0, price: '8.00', category_id: 1, is_addon: true }]),
+    t, lang: 'it', operators: OPS, opColors: {}, services: SERVICES.concat([{ id: 8, name_it: 'Scrub', duration_min: 10, soak_min: 0, price: '8.00', category_id: 1, is_addon: true }], extraServices),
     serviceCategories: [], settings: { slot_interval_min: 15, cancel_min_hours: 24 }, session: { is_owner: true },
     fireToast: spy(), openModal: spy(), setTab: spy(), setDeepLink: spy(), setSelClient: spy(), hasScope: () => true,
   };
@@ -403,6 +403,32 @@ test('nuova prenotazione: l\'aggiuntivo che allunga dice «+15 min» e la durata
   await settle(g);
   const create = g.calls.post.find((p) => p.url === '/api/agenda/appointments');
   assert.deepEqual(create.body.items, [{ service_id: 3, operator_id: 1 }, { service_id: 11, operator_id: 1 }]);
+});
+
+test('dettaglio: l\'aggiuntivo che allunga dice «+15 min» anche nel suggerimento', async () => {
+  // Il suggerimento diceva «si fa durante il servizio, aggiunge il prezzo e non
+  // il tempo» accanto a «+15 min»: due cose opposte sulla stessa riga.
+  const appt = {
+    id: 41, status: 'confirmed', operator_id: 1, start: at(600), total_duration_min: 30, total_price: '45.00',
+    client: { id: 7, full_name: 'Maria Russo' }, note: '', deposit_status: 'none', deposit_amount: '0.00',
+    items: [
+      { id: 411, service_id: 3, service_name: 'Taglio', operator_id: 1, operator_name: 'Anna', duration_min: 30, soak_min: 0, price: '35.00', order: 0 },
+      { id: 412, service_id: 9, service_name: 'Nail art', operator_id: 1, operator_name: 'Anna', duration_min: 0, soak_min: 0, price: '10.00', order: 1 },
+    ],
+    updated_at: '2026-09-20T08:00:00.000000+00:00',
+  };
+  const g = detail(appt, [LONG]);
+  await flush(); g.m.render();
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  g.button('+ Capelli lunghi').props.onClick();
+  g.m.render();
+  const titles = findAll(g.m.tree, (el) => el.props?.['data-addon-row'] != null)
+    .map((row) => find(row, (el) => el.type === 'span' && el.props?.title)?.props.title);
+  assert.deepEqual(titles, [
+    'Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo',
+    'Aggiuntivo: allunga la visita di 15 min, subito dopo il servizio',
+  ]);
 });
 
 test('nuova prenotazione in una sede col suo listino: il prezzo della sede, e niente servizi che lì non si fanno', async () => {

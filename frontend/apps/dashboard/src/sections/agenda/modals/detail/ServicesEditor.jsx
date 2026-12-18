@@ -196,15 +196,21 @@ export default function ServicesEditor({
               {/* Gli aggiuntivi del servizio, sotto di lui: col prezzo, senza
                   orari (durano 0 minuti, si fanno durante il servizio), e
                   fatti da chi fa il servizio — cambiandola sopra, la seguono. */}
-              {addons.map((x) => (
+              {addons.map((x) => {
+                const extra = addonMinutes(svcOf(x.service_id));
+                return (
                 <div key={x.key} ref={x.key === justAdded ? addedRef : undefined} data-addon-row={x.key}
                   style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 16, ...highlight(x.key) }}>
+                  {/* Il suggerimento dice la stessa cosa del «+N min»: quello che
+                    * allunga non «si fa durante il servizio» (come in ServiceStep). */}
                   <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    title={t('Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during the service, adds the price and not the time')}>
+                    title={extra
+                      ? t(`Aggiuntivo: allunga la visita di ${extra} min, subito dopo il servizio`, `Add-on: makes the visit ${extra} min longer, right after the service`)
+                      : t('Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during the service, adds the price and not the time')}>
                     + {svcDisplayName(x)}
                     {/* un aggiuntivo che allunga: il suo tempo lo scrive il server salvando */}
-                    {addonMinutes(svcOf(x.service_id)) > 0 && (
-                      <span data-addon-time style={{ marginLeft: 6, color: 'var(--muted)', fontWeight: 600 }}>+{addonMinutes(svcOf(x.service_id))} min</span>
+                    {extra > 0 && (
+                      <span data-addon-time style={{ marginLeft: 6, color: 'var(--muted)', fontWeight: 600 }}>+{extra} min</span>
                     )}
                     {creditMark(x.service_id, 11)}
                     {x.operator_id != null && x.operator_id !== it.operator_id && opName(x.operator_id) && (
@@ -219,7 +225,8 @@ export default function ServicesEditor({
                     <Icon name="x" size={13} />
                   </button>
                 </div>
-              ))}
+                );
+              })}
               {/* «+» per un aggiuntivo: solo dopo un servizio, sotto di lui */}
               {addonServices.length > 0 && addAddonItem && (
                 picking ? (
