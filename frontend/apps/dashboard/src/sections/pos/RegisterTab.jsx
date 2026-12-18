@@ -4,7 +4,10 @@
 // quando arriva, con la stessa regola del riepilogo in agenda (`cash_in`).
 // I movimenti di cassa manuali del titolare (± «Rettifiche») stanno a parte,
 // già dentro «Incassato»; solo il titolare li registra («Movimento di cassa»)
-// e legge il registro delle rettifiche («Rettifiche»).
+// e legge il registro delle rettifiche («Rettifiche»). Anche i rimborsi fatti
+// quel giorno su vendite di giorni prima (un ordine online pagato il 28 e
+// rimborsato il 10: la vendita resta il 28, il denaro esce il 10) stanno a
+// parte, già tolti da «Incassato».
 import { useEffect, useState } from 'react';
 import { Icon, fmtTime, todayStr, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -56,6 +59,9 @@ export default function RegisterTab() {
   // Movimenti manuali del titolare: un server di prima non manda il campo (0).
   const adjustments = data ? Number(data.adjustments || 0) : 0;
   const movements = data?.movements || [];
+  // Rimborsi di vendite di altri giorni: un server di prima non manda i campi (0, []).
+  const saleRefunded = data ? Number(data.sale_refunded || 0) : 0;
+  const refunds = data?.refunds || [];
 
   return (
     <div style={{ maxWidth: 900 }}>
@@ -106,7 +112,13 @@ export default function RegisterTab() {
               {t('Rettifiche', 'Adjustments')} <b className="t-num">{adjustments > 0 ? '+' : '−'}{money(Math.abs(adjustments), lang)}</b>
             </span>
           )}
-          {!methods.length && adjustments === 0 && <span className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('Nessun incasso in questo giorno.', 'No payments on this day.')}</span>}
+          {saleRefunded > 0 && (
+            <span data-sale-refunded className="dk-pill" style={{ padding: '6px 12px', fontSize: 13, cursor: 'default', color: 'var(--danger)' }}
+              title={Object.entries(data.sale_refunds_by_method || {}).map(([k, v]) => `${methodLabel(k, t)} ${money(v, lang)}`).join(' · ')}>
+              {t('Rimborsi', 'Refunds')} <b className="t-num">−{money(saleRefunded, lang)}</b>
+            </span>
+          )}
+          {!methods.length && adjustments === 0 && saleRefunded === 0 && <span className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('Nessun incasso in questo giorno.', 'No payments on this day.')}</span>}
         </div>
       )}
 
@@ -133,6 +145,35 @@ export default function RegisterTab() {
               <span className="t-num" style={{ fontSize: 15, fontWeight: 800, width: 80, textAlign: 'right', flexShrink: 0 }}>{money(p.amount, lang)}</span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* rimborsi di vendite di altri giorni: la vendita resta nel suo giorno, il denaro esce oggi */}
+      {refunds.length > 0 && (
+        <div data-register-refunds style={{ marginTop: 18 }}>
+          <div className="t-meta" style={{ marginBottom: 8 }}>{t('Rimborsi', 'Refunds')}</div>
+          <div className="dk-card" style={{ overflow: 'hidden' }}>
+            {refunds.map((r, i) => (
+              <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 18px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                <span className="t-num t-sm" style={{ color: 'var(--muted)', width: 44, flexShrink: 0 }}>{fmtTime(r.created_at)}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {r.client_name || r.reason || t('Rimborso', 'Refund')}
+                  </div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--danger)' }}>{r.reason || t('Rimborso', 'Refund')}</span>
+                    {r.sale_id ? ' · #' + r.sale_id : ''}
+                  </div>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-2)', background: 'var(--surface-2)', padding: '4px 10px', borderRadius: 99, flexShrink: 0 }}>
+                  {methodLabel(r.method, t)}
+                </span>
+                <span className="t-num" style={{ fontSize: 15, fontWeight: 800, width: 80, textAlign: 'right', flexShrink: 0, color: 'var(--danger)' }}>
+                  −{money(Math.abs(Number(r.amount)), lang)}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

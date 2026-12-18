@@ -74,3 +74,10 @@ test('i movimenti di cassa del titolare spiegano la differenza, anche quando son
   assert.deepEqual(cashUpLines(summary({ adjustments: '0.00' })).parts, []);
   assert.deepEqual(cashUpLines(summary()).parts, []);
 });
+
+test('rimborso di un ordine online di un altro giorno: «rimborsi» spiega la differenza (rilievo 28)', () => {
+  const r = cashUpLines(summary({ total: '0.00', checkout_total: '0.00', pos_total: '0.00', count: 0, sale_refunded: '37.00', cash_in: '-37.00' }));
+  assert.equal(r.show, true);
+  assert.equal(r.cashIn, -37);
+  assert.deepEqual(r.parts, [{ key: 'sale_refunded', amount: 37 }]);
+});

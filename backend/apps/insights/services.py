@@ -474,9 +474,14 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime, location_ids
         # giorno li conta nell'incassato, e senza qui Analisi diceva un altro
         # numero per lo stesso giorno (fondo cassa +100 → 1.100 in cassa, 1.000 qui).
         "adjustments": moves["adjustments"],
+        # Rimborsi del periodo su vendite di prima (ordini online rimborsati
+        # dopo il giorno del pagamento): escono qui, come nella Cassa del giorno,
+        # e il venduto del periodo del pagamento resta quello.
+        "sale_refunded": moves["sale_refunded"],
         "cash_in": (
             revenue + deposit_cashed - gift_card_redeemed - deposit_used
             - moves["due_left"] - moves["written_off"] + moves["settled"] + moves["adjustments"]
+            - moves["sale_refunded"]
         ),
         "sales_count": sales_count,
         "avg_ticket": avg_ticket,

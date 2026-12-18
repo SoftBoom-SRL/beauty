@@ -331,9 +331,10 @@ def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) 
     """Annulla un ordine. In attesa di pagamento: si chiude e basta (anche il link su Stripe).
 
     Pagato (o pronto, spedito, completato): rimborso su Stripe, la merce torna a
-    magazzino e la vendita si annulla come dalla cassa (`sales.voiding`), punti
-    fedeltà compresi. Il rimborso lo decide il titolare (`can_refund`), come
-    l'annullo di una vendita in cassa.
+    magazzino e i punti fedeltà si tolgono; la vendita si annulla come dalla
+    cassa (`sales.voiding`) se è dello stesso giorno, altrimenti resta e il
+    rimborso esce dalla cassa di oggi (`_record_refund`). Il rimborso lo decide
+    il titolare (`can_refund`), come l'annullo di una vendita in cassa.
     """
     order = ShopOrder.objects.filter(pk=order_id, salon=salon).first()
     if order is None:
@@ -367,7 +368,8 @@ def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) 
 
 
 def refund_order(salon, order_id: int, *, actor=None) -> ShopOrder:
-    """Rimborso intero su Stripe, poi (sotto lock) ordine rimborsato, vendita annullata e merce a magazzino.
+    """Rimborso intero su Stripe, poi (sotto lock) ordine rimborsato, merce a magazzino e vendita
+    annullata (stesso giorno) o rimborso in cassa oggi (giorno successivo), vedi `_record_refund`.
 
     Prima si controlla che la vendita si possa annullare: se no il rimborso
     non parte (422 con il motivo). Il rimborso sta fuori dalla transazione,
@@ -397,7 +399,17 @@ def refund_order(salon, order_id: int, *, actor=None) -> ShopOrder:
 
 
 def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: str) -> ShopOrder:
-    """Scrive il rimborso riuscito: ordine rimborsato, vendita annullata (merce a magazzino), log ed evento."""
+    """Scrive il rimborso riuscito: ordine rimborsato, merce a magazzino, punti tolti, log ed evento.
+
+    La vendita dell'ordine: nello stesso giorno di cassa del pagamento si
+    annulla come dalla cassa (`sales.voiding.void_sale`). In un giorno
+    successivo resta nel giorno del pagamento, e il rimborso è un'uscita nella
+    cassa di oggi (`sales.refunds.refund_sale`, decisione del titolare): prima
+    la vendita si cancellava anche dieci giorni dopo, e il giorno e il mese del
+    pagamento, già chiusi, perdevano l'incasso a posteriori mentre il giorno del
+    rimborso non mostrava nessuna uscita (rilievo 28).
+    """
+    from apps.sales.refunds import refund_sale, same_cash_day  # lazy
     from apps.sales.voiding import void_sale  # lazy
 
     with transaction.atomic():
@@ -412,11 +424,19 @@ def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: st
         order.cancel_reason = order.cancel_reason or reason
         order.refund_id = refund.get("id") or ""
         order.refund_status = refund.get("status") or ""
-        voided = None
+        voided = sale_refund = None
         if order.sale_id:
+            same_day = same_cash_day(order.sale, now)
             try:
                 with transaction.atomic():
-                    voided = void_sale(salon, order.sale_id, actor=actor, from_shop=True)
+                    if same_day:
+                        voided = void_sale(salon, order.sale_id, actor=actor, from_shop=True)
+                    else:
+                        sale_refund = refund_sale(
+                            salon, order.sale_id, amount=order.total, method="card",
+                            key=f"shop_order:{order.id}", reason=f"Rimborso ordine online n. {order.code}",
+                            actor=actor,
+                        )
             except (HttpError, DatabaseError) as exc:
                 # I soldi sono già tornati alla cliente: l'ordine è rimborsato
                 # comunque, la vendita resta e la si sistema a mano dalla cassa.
@@ -424,16 +444,17 @@ def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: st
                 # non deve lasciare «pagato» un ordine già rimborsato su Stripe.
                 if isinstance(exc, DatabaseError):
                     logger.exception("Annullo della vendita #%s dell'ordine %s non riuscito", order.sale_id, order.id)
+                done = "non si è annullata" if same_day else "non ha registrato il rimborso in cassa"
                 log_activity(
                     salon, "shop.order_refund_unvoided",
-                    f"Ordine online n. {order.code} rimborsato, ma la vendita #{order.sale_id} "
-                    f"non si è annullata: {exc}",
+                    f"Ordine online n. {order.code} rimborsato, ma la vendita #{order.sale_id} {done}: {exc}",
                     actor=actor, location=order.location,
                     payload={"order_id": order.id, "sale_id": order.sale_id},
                 )
             else:
-                # La vendita non c'è più: la riga in memoria non deve riscriverne l'id.
-                order.sale = None
+                if same_day:
+                    # La vendita non c'è più: la riga in memoria non deve riscriverne l'id.
+                    order.sale = None
         order.save()
         who = f" — {order.client.full_name}" if order.client else ""
         log_activity(
@@ -443,6 +464,7 @@ def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: st
                 "order_id": order.id, "client_id": order.client_id, "total": str(order.total),
                 "refund_id": order.refund_id, "refund_status": order.refund_status,
                 "voided_sale_id": voided["sale_id"] if voided else None, "reason": order.cancel_reason,
+                "sale_refund_id": sale_refund.id if sale_refund else None,
             },
         )
         emit_order_event(order, "shop.order_refunded")

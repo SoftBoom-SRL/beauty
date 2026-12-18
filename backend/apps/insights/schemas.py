@@ -28,6 +28,9 @@ class KpisOut(Schema):
     # Movimenti di cassa manuali del titolare (± «Rettifiche»), già dentro
     # `cash_in` come nella Cassa del giorno.
     adjustments: Decimal = Decimal("0.00")
+    # Rimborsi fatti nel periodo su vendite di periodi prima (ordini online
+    # rimborsati dopo il giorno del pagamento): denaro uscito, già tolto da `cash_in`.
+    sale_refunded: Decimal = Decimal("0.00")
     cash_in: Decimal = Decimal("0.00")
     sales_count: int
     avg_ticket: Decimal

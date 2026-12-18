@@ -323,3 +323,48 @@ class CashCorrection(models.Model):
 
     def __str__(self):
         return f"Rettifica {self.kind} #{self.pk}"
+
+
+class SaleRefund(models.Model):
+    """Denaro restituito per una vendita in un giorno successivo: ESCE dalla cassa del giorno del rimborso.
+
+    Il rimborso di un ordine del negozio online annullava la vendita (cancellata
+    con i suoi pagamenti): l'incasso spariva a posteriori dal giorno e dal mese
+    del pagamento, magari già chiusi e passati al commercialista, e il giorno
+    del rimborso non mostrava nessuna uscita. Stripe invece mostra +50 il giorno
+    del pagamento e −50 quello del rimborso, e la cassa non si riconciliava più.
+    Ora la vendita resta nel suo giorno e il rimborso è un movimento a sé, con la
+    SUA data, come una caparra restituita (`DepositRefund`): la cassa del giorno,
+    i totali per metodo e gli insight del periodo lo contano come denaro uscito.
+    Nello stesso giorno di cassa la vendita si annulla come sempre.
+
+    `location` è la sede della vendita, copiata: la cassa di una sede conta il
+    rimborso anche se la vendita non c'è più. La chiave (unica per salone)
+    impedisce che due richieste insieme registrino due volte lo stesso rimborso.
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="+")
+    sale = models.ForeignKey(Sale, on_delete=models.SET_NULL, null=True, blank=True, related_name="refunds")
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    key = models.CharField(max_length=120)
+    # Positivo: quanto è uscito.
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    method = models.CharField(max_length=10, choices=Payment.Method.choices)
+    reason = models.CharField(max_length=300, blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # Quando il denaro è uscito: è il giorno di cassa in cui conta.
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["salon", "created_at"], name="sales_salerefund_salon_idx")]
+        constraints = [
+            models.UniqueConstraint(fields=["salon", "key"], name="uniq_sale_refund_salon_key"),
+        ]
+
+    def __str__(self):
+        return f"Rimborso vendita · € {self.amount}"

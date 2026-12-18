@@ -373,7 +373,8 @@ export function slotReassignment(items, assignment) {
 export function cashUpLines(summary) {
   if (!summary) return null;
   const cents = (v) => Math.round(Number(v || 0) * 100);
-  const parts = ['deposit_cashed', 'gift_card_redeemed', 'deposit_used', 'deposit_refunded', 'due_left', 'written_off', 'settled']
+  // `sale_refunded`: i rimborsi di oggi su vendite di giorni prima (ordini online).
+  const parts = ['deposit_cashed', 'gift_card_redeemed', 'deposit_used', 'deposit_refunded', 'sale_refunded', 'due_left', 'written_off', 'settled']
     .filter((key) => cents(summary[key]) > 0)
     .map((key) => ({ key, amount: Number(summary[key]) }));
   // I movimenti di cassa del titolare (± «Rettifiche»): anche negativi, e un

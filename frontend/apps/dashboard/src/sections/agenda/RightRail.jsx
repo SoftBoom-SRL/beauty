@@ -68,6 +68,7 @@ function DailyCashUp({ t, lang, summary, onOpenLog }) {
     gift_card_redeemed: t('gift card usate', 'gift cards used'),
     deposit_used: t('caparre detratte', 'deposits deducted'),
     deposit_refunded: t('caparre rimborsate', 'deposits refunded'),
+    sale_refunded: t('rimborsi', 'refunds'),
     due_left: t('da saldare', 'left to pay'),
     written_off: t('abbuoni', 'written off'),
     settled: t('saldi incassati', 'balances collected'),
