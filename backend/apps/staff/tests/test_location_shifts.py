@@ -355,6 +355,20 @@ class LocationHoursAndHrTests(LocationShiftsBase):
         summary = hr_summary(_prefetched(self.anna), SUNDAY.year)
         self.assertEqual(summary["vacation"]["used_days"], 1)
 
+    def test_without_shifts_the_sunday_counts_if_her_location_is_open(self):
+        """Senza turni si guarda se il centro era aperto: per un'operatrice di
+        Mare, gli orari di Mare."""
+        from ..hr import hr_summary
+
+        self.settings.opening_hours_week = WEEKDAYS_9_19
+        self.settings.location_opening_hours = {str(self.mare.id): WEEKDAYS_9_19 | {"6": [["10:00", "14:00"]]}}
+        self.settings.save()
+        Absence.objects.create(operator=self.anna, date_from=SUNDAY, date_to=SUNDAY, type=Absence.Type.VACATION)
+        self.assertEqual(hr_summary(_prefetched(self.anna), SUNDAY.year)["vacation"]["used_days"], 0)
+        self.anna.location = self.mare
+        self.anna.save(update_fields=["location"])
+        self.assertEqual(hr_summary(_prefetched(self.anna), SUNDAY.year)["vacation"]["used_days"], 1)
+
 
 class DayOverrideByLocationApiTests(_StaffSetup):
     """L'orario di un giorno cambiato dall'agenda di una sede."""

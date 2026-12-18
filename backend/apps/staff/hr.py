@@ -127,8 +127,9 @@ def _day_of_work(operator: Operator, day: date_cls, has_pattern: bool) -> tuple[
         minutes = sum(end - start for start, end in planned)
         return minutes > 0, minutes
     # Senza turni si sa solo se il centro era aperto (e, se non ha orari, si
-    # conta il giorno): le ore restano sconosciute.
-    opening = opening_windows(operator.salon, day)
+    # conta il giorno): le ore restano sconosciute. Il centro è la sua sede, se
+    # ne ha una: con orari propri (Mare aperta la domenica) valgono quelli.
+    opening = opening_windows(operator.salon, day, operator.location_id)
     return (opening is None or bool(opening)), 0
 
 

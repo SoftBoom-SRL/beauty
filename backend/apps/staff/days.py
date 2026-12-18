@@ -212,7 +212,8 @@ def day_schedule(operator: Operator, day: date_cls, location=None) -> dict:
     """
     windows = _working_windows(operator, day, absences=True, location=location)
     pattern = _working_windows(operator, day, absences=False, use_override=False, location=location)
-    opening = opening_windows(operator.salon, day, location)
+    # gli orari del centro: della sede della vista, o della sua sede se ne ha una
+    opening = opening_windows(operator.salon, day, location if location is not None else operator.location_id)
     visits = visits_of_day(operator, day)
     override = shift_override_on(operator, day)
     return {
