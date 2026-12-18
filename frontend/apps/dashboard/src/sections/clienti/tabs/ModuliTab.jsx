@@ -14,7 +14,7 @@ import { dateTimeLabel } from '../helpers.js';
 import SignModal from '../SignModal.jsx';
 import {
   docStatusMeta, docText, healthAlerts, healthBody, healthFieldLabel, healthForm, kindLabel,
-  pregnancyLabel, pregnancyOptions, signChannelLabel,
+  pregnancyLabel, pregnancyOptions, signChannelLabel, signatureImageSrc,
 } from '../consents.js';
 
 const fieldCss = {
@@ -221,7 +221,7 @@ export default function ModuliTab({ c }) {
           {docText(viewing.document, viewing.lang).warnings && (
             <div style={{ whiteSpace: 'pre-wrap', padding: '10px 12px', background: 'var(--warn-tint)', borderRadius: 10, fontSize: 13.5, marginBottom: 12 }}>{docText(viewing.document, viewing.lang).warnings}</div>
           )}
-          {viewing.image_url && <img src={viewing.image_url} alt={t('Firma', 'Signature')} style={{ display: 'block', maxWidth: '100%', maxHeight: 180, border: '1px solid var(--hair)', borderRadius: 10, background: '#fff', marginBottom: 10 }} />}
+          {viewing.image_url && <img src={signatureImageSrc(viewing)} alt={t('Firma', 'Signature')} style={{ display: 'block', maxWidth: '100%', maxHeight: 180, border: '1px solid var(--hair)', borderRadius: 10, background: '#fff', marginBottom: 10 }} />}
           <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
             <div>{t('Firmato da', 'Signed by')} <b>{viewing.signer_name || '—'}</b>{viewing.actor_name ? ' · ' + t('raccolta da', 'collected by') + ' ' + viewing.actor_name : ''}</div>
             {viewing.ip && <div>IP {viewing.ip}{viewing.user_agent ? ' · ' + viewing.user_agent.slice(0, 80) : ''}</div>}

@@ -7,7 +7,7 @@
 // lì), che mostra la voce solo se il salone l'ha accesa. Dati da
 // /api/consents/client/… (api/consents.js); logica pura in lib/consents.js.
 import React from 'react';
-import { Icon, SignaturePad, Toggle, fmtTime, toastApiError } from '@youty/shared';
+import { Icon, SignaturePad, Toggle, fmtTime, mediaUrl, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
@@ -265,8 +265,8 @@ function DocSign({ id, health, onBack, onSigned }) {
   );
 }
 
-/* Un modulo firmato: testo e data. */
-function SignedDoc({ id, onBack }) {
+/* Un modulo firmato: testo, data e la sua firma (esportato per i test). */
+export function SignedDoc({ id, onBack }) {
   const { t, lang, brand, fireToast } = useApp();
   const { data: sig } = useApiData(() => getConsentSignature(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
   const text = sig ? docText(sig.document, sig.lang || lang) : null;
@@ -282,7 +282,8 @@ function SignedDoc({ id, onBack }) {
             </div>
             <div className="card" style={{ padding: 18, whiteSpace: 'pre-wrap', fontSize: 15, lineHeight: 1.6, marginBottom: 14, boxShadow: 'none', border: '1px solid var(--hair)' }}>{text.body}</div>
             {text.warnings && <div style={{ whiteSpace: 'pre-wrap', padding: '12px 14px', background: 'var(--warn-tint)', borderRadius: 'var(--r-md)', marginBottom: 14, fontSize: 14 }}>{text.warnings}</div>}
-            {sig.image_url && <img src={sig.image_url} alt={t('La tua firma', 'Your signature')} style={{ display: 'block', maxWidth: '100%', maxHeight: 160, background: '#fff', border: '1px solid var(--hair)', borderRadius: 12 }} />}
+            {/* relativa (/media/…?t=…): va chiesta al dominio dell'API, non a quello dell'app */}
+            {sig.image_url && <img src={mediaUrl(sig.image_url)} alt={t('La tua firma', 'Your signature')} style={{ display: 'block', maxWidth: '100%', maxHeight: 160, background: '#fff', border: '1px solid var(--hair)', borderRadius: 12 }} />}
           </React.Fragment>
         )}
       </div>

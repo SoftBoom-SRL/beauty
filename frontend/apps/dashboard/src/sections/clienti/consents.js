@@ -2,6 +2,7 @@
 // agenda (provata in test/consensi.test.js): etichette di moduli, canali e
 // fonti, stato della cliente rispetto a un modulo, la dichiarazione di salute
 // in evidenza, il corpo dei salvataggi, cosa manca per poter firmare.
+import { mediaUrl } from '@youty/shared';
 
 export const CHANNELS = ['whatsapp', 'email', 'sms', 'phone'];
 export const HEALTH_FIELDS = ['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy', 'notes'];
@@ -145,6 +146,13 @@ export function signBody({ document, channel, lang, signerName, png, accepted, a
   if (health) body.health = health;
   return body;
 }
+
+/**
+ * L'immagine della firma raccolta. Il server la dà come percorso relativo
+ * (/media/…?t=…, URL firmato): senza il dominio dell'API il browser la chiedeva
+ * alla dashboard, che risponde con la sua pagina, e l'immagine restava rotta.
+ */
+export const signatureImageSrc = (sig) => (sig?.image_url ? mediaUrl(sig.image_url) : null);
 
 /** Il testo del modulo nella lingua scelta, con l'italiano come ripiego. */
 export function docText(doc, lang) {

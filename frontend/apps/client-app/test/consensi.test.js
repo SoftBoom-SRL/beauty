@@ -103,7 +103,7 @@ const { fakeCtx, loadScreen, pending, reply, tap, text, calls: netCalls } = awai
 const { findAll, mount } = await import('./load.mjs');
 // Nel Profilo la pagina dei consensi è un componente muto: si guarda che si apra.
 const { default: Profilo } = await loadScreen('src/screens/Profilo.jsx', ['Consensi.jsx']);
-const { default: Consensi } = await loadScreen('src/screens/Consensi.jsx');
+const { default: Consensi, SignedDoc } = await loadScreen('src/screens/Consensi.jsx');
 const byName = (s, name) => findAll(s.tree, (el) => el.type?.name === name);
 
 test('senza interruttore il Profilo è quello di prima: nessuna voce «Privacy e consensi»', async () => {
@@ -175,5 +175,21 @@ test('senza la dichiarazione di salute dall\'app la pagina non la chiede', async
     s.render();
     assert.doesNotMatch(text(s), /La tua salute/);
     assert.match(text(s), /Offerte e promozioni/);
+  } finally { s.unmount(); }
+});
+
+test('la sua firma si vede: l’immagine si chiede al dominio dell’API', async () => {
+  fakeCtx({ client: { first_name: 'Giada' } });
+  const s = mount(SignedDoc, { id: 9, onBack: () => {} });
+  try {
+    await reply(pending('get', '/api/consents/client/signatures/9')[0], {
+      id: 9, valid: true, lang: 'it', document_version: 1, signed_at: '2026-12-01T10:00:00+01:00',
+      image_url: '/media/consent_signatures/1/7/a.png?t=abc',
+      document: { title_it: 'Informativa privacy', body_it: 'Testo', warnings_it: '' },
+    });
+    s.render();
+    const [img] = findAll(s.tree, (el) => el.type === 'img');
+    // relativa, la chiedeva al dominio dell'app (che risponde con la sua pagina)
+    assert.equal(img.props.src, 'https://api.test/media/consent_signatures/1/7/a.png?t=abc');
   } finally { s.unmount(); }
 });

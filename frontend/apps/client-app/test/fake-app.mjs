@@ -46,6 +46,8 @@ ProgressBar.stub = true;
 export function SignaturePad() { return null; }
 SignaturePad.stub = true;
 export const SALON_SLUG = 'the-parlour';
+// I file arrivano con un percorso relativo: come api.js, li porta sul dominio dell'API.
+export const mediaUrl = (path) => (path && path.startsWith('/') ? 'https://api.test' + path : path);
 const N = globalThis.__net;
 N.ApiError = E.ApiError;
 const call = (method) => (path, ...args) => N.call(method, path, args);

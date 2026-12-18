@@ -9,7 +9,8 @@ import { afterEach, test } from 'node:test';
 import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, signBlocker, signBody, sourceLabel, visitAlerts,
+  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, signBlocker, signBody, signatureImageSrc,
+  sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
 import {
   appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice,
@@ -107,6 +108,14 @@ test('la firma: cosa manca, e il corpo che parte', () => {
   assert.equal(signBody({ document: { ...doc, content_hash: 'abc' }, channel: 'tablet', png: 'x' }).content_hash, 'abc');
   // su carta il disegno non parte, anche se c'è
   assert.equal('signature_png' in signBody({ document: doc, channel: 'paper', png: 'data:image/png;base64,AA', accepted: true }), false);
+});
+
+test('l’immagine della firma si chiede all’API, non alla dashboard', () => {
+  // il server la dà relativa: in produzione dashboard e API stanno su due domini
+  assert.equal(signatureImageSrc({ image_url: '/media/consent_signatures/1/7/a.png?t=abc' }),
+    'http://localhost:8000/media/consent_signatures/1/7/a.png?t=abc');
+  assert.equal(signatureImageSrc({ image_url: null }), null);
+  assert.equal(signatureImageSrc(null), null);
 });
 
 test('il testo nella lingua della cliente, con l’italiano come ripiego', () => {
