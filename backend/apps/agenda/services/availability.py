@@ -18,7 +18,7 @@ from apps.core.services import default_location
 from common.intervals import merge_intervals
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, extension_candidates, is_timeless
+from .addons import addon_operator, check_addon_targets, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -40,7 +40,8 @@ class PlanStep(NamedTuple):
     tutte a UNA sola collega, None altrimenti. `addon`: un aggiuntivo, senza
     tempo, che non si cerca libero (vedi `addons`). `extends`: un aggiuntivo
     che allunga, col suo tempo, cercato prima di tutto su chi fa il servizio
-    a cui si appoggia (`addons.extension_candidates`).
+    a cui si appoggia (`addons.extension_candidates`). `cabin_id`: la cabina
+    della voce nella sede in cui si cerca (`catalog.services.terms_for`).
     """
 
     service: object
@@ -50,6 +51,7 @@ class PlanStep(NamedTuple):
     group: int | None
     addon: bool = False
     extends: bool = False
+    cabin_id: int | None = None
 
 
 def _slot_plan(
@@ -84,12 +86,12 @@ def _slot_plan(
     anche se il servizio non è fra le sue competenze, come la conferma
     (`resolution._chain_step`) gliel'assegna.
 
-    `location`: la durata di una voce nuova è quella del listino della sede
-    (`catalog.services.terms_for`), come alla conferma; un servizio che lì non
-    si prenota è un 400. Gli aggiuntivi che allungano (`addon_adds_time`) hanno
+    `location`: la durata di una voce nuova e la cabina di ogni voce sono quelle
+    del listino della sede (`catalog.services.terms_for`), come alla conferma;
+    un servizio che lì non si prenota è un 400. Gli aggiuntivi che allungano (`addon_adds_time`) hanno
     il loro tempo e restano in coda al servizio (`extends`).
     """
-    from apps.catalog.services import duration_for  # lazy
+    from apps.catalog.services import cabin_for, duration_for  # lazy
 
     operator_by_id = {op.id: op for op in operators}
     keep = set(keep_service_ids or ())
@@ -138,11 +140,15 @@ def _slot_plan(
             extends = service.is_addon  # un aggiuntivo che allunga: col suo tempo
             soak = raw.get("soak_min")
             soak = int(service.soak_min or 0) if soak is None else int(soak)
-        plan.append(PlanStep(service, candidates, duration, soak, group, addon, extends))
+        plan.append(PlanStep(
+            service, candidates, duration, soak, group, addon, extends, cabin_for(service, location),
+        ))
     if not moving:
         # Prima dell'esito «nessun orario»: chi chiede la sola nail art deve
-        # sapere perché, non vedere una giornata vuota.
+        # sapere perché, non vedere una giornata vuota. Lo stesso per un
+        # aggiuntivo sotto un servizio a cui non si applica.
         check_chain(step.addon or step.extends for step in plan)
+        check_addon_targets([step.service for step in plan])
     return None if unavailable else plan
 
 
@@ -169,7 +175,7 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
         if plan[index].addon:
             return True  # non occupa tempo: non c'è niente da trovare libero
         start, end = positions[index]
-        cabin_id = plan[index].service.cabin_id
+        cabin_id = plan[index].cabin_id
         if cabins is not None and cabin_id and not cabins.free(cabin_id, start, end + plan[index].soak_min):
             return False
         # disponibilità automatica: la posa altrui conta come occupata

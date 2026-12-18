@@ -282,3 +282,55 @@ def make_only_default_location(salon, location) -> None:
     Location.objects.filter(salon=salon, is_default=True).exclude(pk=location.pk).update(
         is_default=False
     )
+
+
+def location_delete_blocker(location, *, deleting=()) -> str | None:
+    """Perché la sede non si può eliminare, o None se si può.
+
+    La regola unica di ogni punto che elimina sedi: l'API (`DELETE
+    /api/core/locations/{id}`, che risponde 400 con questo messaggio) e
+    l'admin di Django. Stava dentro l'endpoint, e da /admin/ la sede si
+    eliminava senza nessuno di questi controlli. Si ferma se:
+    - è l'ultima sede del salone (con `deleting`, gli id delle altre sedi
+      eliminate insieme dall'admin: tutte le sedi di un salone in un colpo
+      lasciavano il salone senza sede, e l'app clienti senza dove prenotare);
+    - è l'unica sede di qualche membro (o di un invito in attesa, vedi
+      `accounts.team.members_only_in`), che resterebbe senza sedi, cioè con
+      tutte: si chiede prima di assegnargliene un'altra, invece di allargarle
+      l'accesso in silenzio;
+    - è collegata a Treatwell, o ha cabine sue: senza sede tornerebbero «per
+      tutte le sedi» (SET_NULL), le visite di ogni altra sede partirebbero
+      verso la venue Treatwell di questa e la sua cabina laser vincolerebbe
+      anche le altre. Lo si decide prima.
+    """
+    others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *deleting})
+    if not others.exists():
+        together = set(deleting) - {location.pk}
+        return "Il salone resterebbe senza sedi" if together else "Impossibile eliminare l'unica sede"
+    from apps.accounts.team import members_only_in  # lazy: core non dipende dagli account
+
+    only_here = members_only_in(location)
+    if only_here:
+        return (
+            "Questa sede è l'unica di " + ", ".join(only_here)
+            + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarla"
+        )
+    from apps.catalog.models import Cabin  # lazy: core non dipende dal catalogo
+    from apps.treatwell.models import TreatwellConnection  # lazy
+
+    if TreatwellConnection.objects.filter(salon_id=location.salon_id, location=location).exists():
+        return (
+            "Questa sede è collegata a Treatwell: scegli prima un'altra sede per Treatwell "
+            "(Impostazioni → Treatwell), poi eliminala"
+        )
+    cabins = list(
+        Cabin.objects.filter(salon_id=location.salon_id, location=location)
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    if cabins:
+        return (
+            "Le cabine " + ", ".join(cabins) + " sono di questa sede: "
+            "spostale in un'altra sede o eliminale (Servizi → Cabine) prima di eliminarla"
+        )
+    return None

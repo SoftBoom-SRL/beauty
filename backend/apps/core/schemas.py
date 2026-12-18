@@ -96,7 +96,10 @@ class SettingsOut(Schema):
     stripe_account_id: str = ""
 
 
-class SettingsIn(Schema):
+# Non `SettingsIn`: django-ninja chiama i componenti OpenAPI con il nome della
+# classe, e Treatwell ha il suo `SettingsIn`; in /api/docs ne restava uno solo
+# e PUT /api/core/settings risultava accettare il solo `writes_enabled`.
+class SalonSettingsIn(Schema):
     default_lang: Optional[str] = None
     brand_color: Optional[str] = None
     opening_hours: Optional[str] = None

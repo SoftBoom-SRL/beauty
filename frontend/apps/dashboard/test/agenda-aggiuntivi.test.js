@@ -10,7 +10,7 @@ import { afterEach, test } from 'node:test';
 
 import { isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
 import {
-  addonGroups, addonMinutes, addsTime, bookingRows, explainSlot, insertAddonRow, isAddonItem, isAddonRow, itemBlocks, nextTimedIndex,
+  addonGroups, addonMinutes, addonsForService, addsTime, bookingRows, explainSlot, insertAddonRow, isAddonItem, isAddonRow, itemBlocks, nextTimedIndex,
   prevTimedIndex, removeRowWithAddons, setRowOperator, visitSpines,
 } from '../src/sections/agenda/lib.js';
 import { dayDragContext, skillVerdict } from '../src/sections/agenda/lib/drag.js';
@@ -446,4 +446,79 @@ test('nuova prenotazione in una sede col suo listino: il prezzo della sede, e ni
   const other = newBooking({ clientId: 7, clientName: 'Maria Russo', serviceIds: [3], date: DAY, start: at(600), operatorId: 1 }, [], { services: local, locationId: 1 });
   await settle(other);
   assert.ok(textOf(other.m.tree).includes('Crea prenotazione · €35,00'));
+});
+
+/* ---- aggiuntivi legati ai loro servizi (`addon_for`) -------------------------------
+ * «Capelli lunghi +15'» si proponeva anche sotto la manicure, e il server dava a
+ * una parrucchiera un quarto d'ora dopo la manicure. Legato ai suoi servizi
+ * (scheda del servizio, «Si aggiunge a») compare solo sotto di loro; senza
+ * servizi legati sotto tutti, come prima. */
+
+const LONG_CUT = { ...LONG, addon_for: [3] };
+
+test('un aggiuntivo legato si propone solo sotto i suoi servizi', () => {
+  const nail = SERVICES.find((s) => s.id === 9);
+  assert.deepEqual(addonsForService([nail, LONG_CUT], 4).map((a) => a.id), [9]);
+  assert.deepEqual(addonsForService([nail, LONG_CUT], 3).map((a) => a.id), [9, 11]);
+  assert.deepEqual(addonsForService([{ ...LONG, addon_for: [] }], 4).map((a) => a.id), [11], 'vuoto = sotto tutti');
+  assert.deepEqual(addonsForService(undefined, 3), []);
+});
+
+test('nuova prenotazione: sotto il colore niente «Capelli lunghi», sotto il taglio sì', async () => {
+  const g = newBooking(
+    { clientId: 7, clientName: 'Maria Russo', serviceIds: [4], date: DAY, start: at(600), operatorId: 1 }, [],
+    { services: [...SERVICES, LONG_CUT], operators: OPS_LONG },
+  );
+  await settle(g);
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  assert.ok(g.button('+ Nail art'));
+  assert.equal(g.button('+ Capelli lunghi'), null);
+});
+
+test('dettaglio: il «+» sotto il colore non propone «Capelli lunghi»', async () => {
+  const appt = {
+    id: 41, status: 'confirmed', operator_id: 1, start: at(600), total_duration_min: 60, total_price: '60.00',
+    client: { id: 7, full_name: 'Maria Russo' }, note: '', deposit_status: 'none', deposit_amount: '0.00',
+    items: [
+      { id: 411, service_id: 4, service_name: 'Colore', operator_id: 1, operator_name: 'Anna', duration_min: 60, soak_min: 30, price: '60.00', order: 0 },
+    ],
+    updated_at: '2026-09-20T08:00:00.000000+00:00',
+  };
+  const g = detail(appt, [LONG_CUT]);
+  await flush(); g.m.render();
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  assert.ok(g.button('+ Scrub'));
+  assert.equal(g.button('+ Capelli lunghi'), null);
+});
+
+test('scheda del servizio: «Si aggiunge a» c\u2019è per un aggiuntivo, e i servizi scelti partono col salvataggio', async () => {
+  installDom();
+  const onSave = spy(() => Promise.resolve());
+  const m = mount(SvcEditModal, {
+    service: { ...LONG, active: true, order: 0, addon_for: [] },
+    services: [...SERVICES, LONG, { id: 12, name_it: 'Piega vecchia', is_addon: false, archived_at: '2026-01-01T00:00:00Z' }],
+    categories: [{ id: 1, name_it: 'Capelli', color: '#FDE2E4', order: 0 }], operators: [], canTeam: false, canPricing: true,
+    onSave, onClose: spy(), onCatColor: spy(), t, lang: 'it',
+  });
+  const box = () => find(m.tree, (el) => el.props?.['data-addon-for']);
+  const pills = () => findAll(box(), (el) => el.type === 'button');
+  // i servizi veri, non gli aggiuntivi né quelli archiviati
+  assert.deepEqual(pills().map((b) => textOf(b)), ['Tutti i servizi', 'Taglio', 'Colore']);
+  assert.equal(pills()[0].props['aria-pressed'], true, 'nessuno scelto = tutti');
+  pills()[1].props.onClick();
+  m.render();
+  assert.deepEqual(pills().map((b) => b.props['aria-pressed']), [false, true, false]);
+  const foot = find(m.tree, (el) => el.props?.foot).props.foot;
+  find(foot, (el) => el.type === 'button' && textOf(el).includes('Salva')).props.onClick();
+  await Promise.resolve();
+  assert.deepEqual(onSave.calls.at(-1)[0].addon_for, [3]);
+  // un servizio vero non ha «Si aggiunge a»
+  const plain = mount(SvcEditModal, {
+    service: { ...SERVICES[0], active: true, order: 0 }, services: SERVICES,
+    categories: [{ id: 1, name_it: 'Capelli', color: '#FDE2E4', order: 0 }], operators: [], canTeam: false, canPricing: true,
+    onSave, onClose: spy(), onCatColor: spy(), t, lang: 'it',
+  });
+  assert.equal(find(plain.tree, (el) => el.props?.['data-addon-for']), null);
 });

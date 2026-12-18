@@ -12,7 +12,7 @@ from typing import NamedTuple
 from ninja.errors import HttpError
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, extension_candidates, is_timeless
+from .addons import addon_operator, check_addon_targets, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -36,7 +36,8 @@ class ChainStep(NamedTuple):
     della voce successiva. `addon`: un aggiuntivo, senza tempo (vedi `addons`).
     `extends`: un aggiuntivo che allunga, col suo tempo, che senza operatrice
     indicata va a chi fa il servizio a cui si appoggia
-    (`addons.extension_candidates`).
+    (`addons.extension_candidates`). `cabin_id`: la cabina che la voce occupa
+    nella sede della visita (`catalog.services.terms_for`).
     """
 
     requested: object
@@ -153,6 +154,7 @@ def _pick_operator(
 def _chain_step(
     service, requested, operators, operator_by_id, duration_min: int, soak_min: int, *,
     previous=None, addon: bool = False, any_operator: bool = False, extends: bool = False,
+    cabin_id: int | None = None,
 ) -> ChainStep:
     """La voce di `service` con l'operatrice indicata (`requested`) o le idonee; 400 se non si può.
 
@@ -177,11 +179,11 @@ def _chain_step(
             operator = operator or previous.operator
         elif operator is None or (operator.id not in eligible_ids and not any_operator):
             raise HttpError(400, "Operatrice non idonea per il servizio selezionato")
-        return ChainStep(operator, [], duration_min, soak_min, addon, service.cabin_id, extends)
+        return ChainStep(operator, [], duration_min, soak_min, addon, cabin_id, extends)
     eligible = [op for op in operators if op.id in eligible_ids]
     if not eligible:
         raise HttpError(400, NO_ELIGIBLE_OPERATOR_MESSAGE)
-    return ChainStep(None, eligible, duration_min, soak_min, addon, service.cabin_id, extends)
+    return ChainStep(None, eligible, duration_min, soak_min, addon, cabin_id, extends)
 
 
 def _assign_chain(
@@ -288,7 +290,8 @@ def resolve_items(
     scelto la stilista finiva nella posa di un'altra. In auto-assegnazione mai.
     Solleva, idoneità PRIMA della libertà (il banco riprova forzando solo i 409):
     - 404 servizio inesistente, 400 operatrice non idonea o nessuna abilitata,
-    - 422 un aggiuntivo da solo o in testa alla catena (vedi `addons`),
+    - 422 un aggiuntivo da solo o in testa alla catena, o sotto un servizio a cui
+      non si applica (`Service.addon_for`, vedi `addons`),
     - 409 "Orario non più disponibile" se lo slot non è libero.
 
     Ritorna le voci (`ResolvedItem`, col listino di oggi) nell'ordine richiesto.
@@ -318,10 +321,12 @@ def resolve_items(
             service, raw.get("operator_id"), operators, operator_by_id,
             0 if addon else terms.duration_min, 0 if addon else service.soak_min or 0,
             addon=addon, any_operator=any_operator, extends=service.is_addon and not addon,
+            cabin_id=terms.cabin_id,
         ))
         services.append(service)
         prices.append(terms.price)
     check_chain(step.addon or step.extends for step in steps)
+    check_addon_targets(services)
     chosen = _assign_chain(
         salon, day, first_min, steps,
         exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
@@ -349,6 +354,7 @@ def resolve_items_edit(
     ignore_client_id: int | None = None,
     any_operator: bool = False,
     infer_requested: bool = True,
+    addon_targets: bool = True,
 ) -> list[tuple]:
     """Come resolve_items ma con durata per-item sovrascrivibile manualmente.
 
@@ -401,11 +407,14 @@ def resolve_items_edit(
     in creazione, un aggiuntivo non può restare da solo né in testa (422).
     Una voce nuova di un aggiuntivo che allunga (`addon_adds_time`) ha invece
     il suo tempo: lo 0 che la dashboard manda per le righe degli aggiuntivi
-    vale «quella del listino».
+    vale «quella del listino». Una voce NUOVA di un aggiuntivo legato ad alcuni
+    servizi (`Service.addon_for`) sotto un altro servizio è un 422; quelle già
+    sulla visita restano. `addon_targets=False` (import da un altro
+    gestionale): le visite arrivano già concordate, il controllo non si fa.
 
     Ritorna le voci (`ResolvedItem`) nell'ordine richiesto.
     """
-    from apps.catalog.services import terms_for  # lazy
+    from apps.catalog.services import cabin_for, terms_for  # lazy
 
     keep = set(keep_service_ids or ())
 
@@ -477,6 +486,8 @@ def resolve_items_edit(
         steps.append(_chain_step(
             service, raw.get("operator_id"), operators, operator_by_id, duration_min, soak,
             previous=previous, addon=addon, any_operator=any_operator, extends=extends,
+            # la cabina di oggi nella sede della visita, anche per le voci già sulla visita
+            cabin_id=cabin_for(service, location),
         ))
         agreed.append((service, duration_min, soak, price))
         # Una riga già sulla visita tiene il suo segno anche se l'operatrice
@@ -484,6 +495,10 @@ def resolve_items_edit(
         # l'agenda, non dice che la cliente l'ha chiesta.
         kept_flags.append((True, previous.operator_requested) if previous is not None else (False, None))
     check_chain(step.addon or step.extends for step in steps)
+    if addon_targets:
+        check_addon_targets(
+            [service for service, *_rest in agreed], checked=[not existed for existed, _kept in kept_flags],
+        )
     # Le righe già sulla visita portano il loro segno: un aggiuntivo aggiunto
     # sotto un servizio che c'era prende quello, non uno ricalcolato.
     flag_items = [
@@ -537,9 +552,9 @@ def _validate_segments(
     abbassata.
 
     `cabin_ids` (uno per segmento, None = nessuna cabina): la cabina del
-    servizio deve essere libera per attivo + posa, come per l'operatrice.
-    `location` è la sede della visita: una cabina di un'altra sede non conta
-    (`occupancy._cabin_load`).
+    servizio nella sede della visita (`occupancy.cabins_at`) deve essere
+    libera per attivo + posa, come per l'operatrice. `location` è la sede della
+    visita: una cabina di un'altra sede non conta (`occupancy._cabin_load`).
     """
     day, first_min = day_and_minute(start)
     cursor = first_min

@@ -29,6 +29,7 @@ from .deposits import (
 from .freed_slots import _appointment_spans, _chain_spans, _spans_union, emit_with_freed_slots
 from .locking import _lock_and_reload, lock_salon
 from .messages import _event_payload, emit_appointment_event
+from .occupancy import cabins_at
 from .resolution import (
     ResolvedItem,
     _reject_soak_overlap,
@@ -406,7 +407,7 @@ def move_appointment(
             ],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
-            cabin_ids=[item.service.cabin_id for item in items],
+            cabin_ids=cabins_at([item.service for item in items], appointment.location),
             location=appointment.location,
         )
         if not allow_past:
@@ -662,7 +663,7 @@ def split_appointment(
             ignore_client_id=ignore_client,
             # staccato in un altro orario, la cabina del servizio deve essere
             # libera come per uno spostamento: senza, lo stacco la doppiava
-            cabin_ids=[row.service.cabin_id for row in leaving],
+            cabin_ids=cabins_at([row.service for row in leaving], created.location),
             location=created.location,
         )
 

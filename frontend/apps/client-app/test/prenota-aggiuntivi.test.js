@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isoAtMin, todayStr } from '@youty/shared';
-import { addonsOf, bookingItems, keepOffered, toggleAddon, toggleMain } from '../src/screens/prenota/addons.js';
+import { addonsFor, addonsOf, bookingItems, keepOffered, toggleAddon, toggleMain } from '../src/screens/prenota/addons.js';
 import { visitMinutes } from '../src/lib/catalog.js';
 import { fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
 import { button, findAll, mount } from './load.mjs';
@@ -168,5 +168,39 @@ test('l\u2019aggiuntivo che allunga la visita conta nella durata e lo dice', asy
     await tap(s, 'Continua · €35,00');
     // 30 minuti di manicure + 15 della nail art lunga
     assert.match(text(s), /Manicure \+ Nail art45m · €35,00/);
+  } finally { s.unmount(); }
+});
+
+/* ---- aggiuntivi legati ai loro servizi (`addon_for`) ----------------------------
+ * «Capelli lunghi +15'» compariva anche sotto la manicure: scelto lì, il server
+ * dava a una parrucchiera un quarto d'ora dopo la manicure. Legato ai suoi
+ * servizi compare solo sotto di loro; senza servizi legati sotto tutti. */
+
+test('un aggiuntivo legato compare solo sotto i suoi servizi, gli altri sotto tutti', () => {
+  const nail = { id: 21, is_addon: true };
+  const long = { id: 31, is_addon: true, addon_for: [22] };
+  assert.deepEqual(addonsFor([nail, long], 20).map((a) => a.id), [21]);
+  assert.deepEqual(addonsFor([nail, long], 22).map((a) => a.id), [21, 31]);
+  assert.deepEqual(addonsFor([{ ...nail, addon_for: [] }], 20).map((a) => a.id), [21], 'vuoto = sotto tutti');
+  assert.deepEqual(addonsFor(undefined, 20), []);
+});
+
+test('nella prenotazione «Capelli lunghi» c\u2019è sotto la pedicure ma non sotto la manicure', async () => {
+  const cats = [{ ...CATS[0], services: [
+    ...CATS[0].services,
+    { id: 31, name_it: 'Capelli lunghi', name_en: 'Long hair', price: '8.00', duration_min: 15, is_addon: true, addon_adds_time: true, addon_for: [22] },
+  ] }];
+  fakeCtx();
+  const s = mount(Prenota);
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], cats);
+    await reply(pending('get', '/api/staff/public/operators')[0], OPS);
+    s.render();
+    await tap(s, /Prenota nell’app/);
+    await tap(s, /^Manicure/);
+    assert.match(text(s), /AggiungiNail art€10,00/);
+    assert.doesNotMatch(text(s), /Capelli lunghi/);
+    await tap(s, /^Pedicure/);
+    assert.match(text(s), /Capelli lunghi\+15 min€8,00/);
   } finally { s.unmount(); }
 });

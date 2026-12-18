@@ -36,6 +36,11 @@ dopo, chi fa il servizio a cui si appoggia, se lo sa fare
 tempo. Una volta sulla visita la voce ha tempo, e da lì in poi è una voce come
 le altre (spostamento, stacco, modifica). Gli aggiuntivi di sempre (falso, di
 serie) non cambiano.
+
+Aggiuntivi legati ai loro servizi (`Service.addon_for`): un aggiuntivo che
+il titolare lega ad alcuni servizi si appoggia solo a loro (422 altrove,
+`check_addon_targets`), in prenotazione, ricerca degli orari e voci nuove di
+una modifica. Senza servizi legati (di serie) si appoggia a tutti, come prima.
 """
 
 from ninja.errors import HttpError
@@ -43,6 +48,7 @@ from ninja.errors import HttpError
 ADDON_ALONE_MESSAGE = "Un aggiuntivo va insieme a un servizio"
 ADDON_FIRST_MESSAGE = "Un aggiuntivo va dopo il servizio a cui si appoggia"
 ADDON_SPLIT_MESSAGE = "Un aggiuntivo non si stacca da solo: stacca il servizio a cui si appoggia"
+ADDON_TARGET_MESSAGE = "«{addon}» non si aggiunge a «{service}»"
 
 
 def is_timeless(duration_min, soak_min) -> bool:
@@ -62,6 +68,30 @@ def check_chain(addon_flags) -> None:
         raise HttpError(422, ADDON_ALONE_MESSAGE)
     if flags and flags[0]:
         raise HttpError(422, ADDON_FIRST_MESSAGE)
+
+
+def check_addon_targets(services, checked=None) -> None:
+    """422 se un aggiuntivo è appoggiato a un servizio a cui non si applica (`Service.addon_for`).
+
+    `services` sono i servizi delle voci in ordine di catena; un aggiuntivo
+    (`is_addon`) si appoggia all'ultimo servizio non aggiuntivo prima di lui.
+    Scenario: «Capelli lunghi +15'» sotto la manicure passava, e dava a una
+    parrucchiera un quarto d'ora dopo la manicure. Un aggiuntivo senza servizi
+    legati va bene sotto tutti, come prima. `checked` (modifica): per ogni
+    voce, se va controllata; quelle già sulla visita restano come sono state
+    concordate. Si chiama dopo `check_chain` e prima di guardare gli orari:
+    forzando (solo i 409) non si supera.
+    """
+    parent = None
+    for index, service in enumerate(services):
+        if not service.is_addon:
+            parent = service
+            continue
+        if parent is None or (checked is not None and not checked[index]):
+            continue
+        allowed = {target.id for target in service.addon_for.all()}
+        if allowed and parent.id not in allowed:
+            raise HttpError(422, ADDON_TARGET_MESSAGE.format(addon=service.name_it, service=parent.name_it))
 
 
 def addon_operator(eligible, parent):

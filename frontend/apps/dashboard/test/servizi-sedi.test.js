@@ -6,7 +6,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { bookableAt, locationPriceRows, locationPricesPayload, serviceAt, servicesAt, servicesForSale } from '../src/app/locationPrices.js';
+import {
+  bookableAt, cabinsForLocation, hasLocationCabins, locationPriceRows, locationPricesPayload, serviceAt, servicesAt, servicesForSale,
+} from '../src/app/locationPrices.js';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const { default: SvcEditModal } = await loadComponent('apps/dashboard/src/sections/servizi/SvcEditModal.jsx');
@@ -37,15 +39,15 @@ test('il servizio visto da una sede: prezzo e durata suoi, o quelli del listino'
 test('la tabella per sede: righe vuote dove vale il listino, e solo le sedi che cambiano nel corpo', () => {
   const rows = locationPriceRows([CENTRO, PERIFERIA], CUT.location_prices);
   assert.deepEqual(rows, [
-    { location_id: 1, name: 'Centro', price: '', duration_min: '', available: true },
-    { location_id: 2, name: 'Periferia', price: 30, duration_min: '', available: true },
+    { location_id: 1, name: 'Centro', price: '', duration_min: '', available: true, cabin_id: null },
+    { location_id: 2, name: 'Periferia', price: 30, duration_min: '', available: true, cabin_id: null },
   ]);
-  assert.deepEqual(locationPricesPayload(rows), [{ location_id: 2, price: '30.00', duration_min: null, available: true }]);
+  assert.deepEqual(locationPricesPayload(rows), [{ location_id: 2, price: '30.00', duration_min: null, available: true, cabin_id: null }]);
   // svuotare tutto = tornare al listino del salone ovunque
   assert.deepEqual(locationPricesPayload(rows.map((r) => ({ ...r, price: '' }))), []);
   // «non prenotabile» da solo basta per avere una riga
   assert.deepEqual(locationPricesPayload([{ location_id: 1, price: '', duration_min: '', available: false }]),
-    [{ location_id: 1, price: null, duration_min: null, available: false }]);
+    [{ location_id: 1, price: null, duration_min: null, available: false, cabin_id: null }]);
 });
 
 test('le righe di sedi che la tabella non mostra si rimandano com\'erano', () => {
@@ -91,8 +93,8 @@ test('con due sedi la tabella c\'è, e il prezzo scritto parte col salvataggio',
   m.render();
   await save(m);
   assert.deepEqual(onSave.calls.at(-1)[0].location_prices, [
-    { location_id: 1, price: '40.00', duration_min: null, available: true },
-    { location_id: 2, price: '30.00', duration_min: null, available: false },
+    { location_id: 1, price: '40.00', duration_min: null, available: true, cabin_id: null },
+    { location_id: 2, price: '30.00', duration_min: null, available: false, cabin_id: null },
   ]);
 });
 
@@ -171,7 +173,7 @@ test('un prezzo di sede a 0 € resta 0 €: non diventa «come il listino»', a
   assert.equal(price.props.zeroIsValue, true);
   await save(m);
   assert.deepEqual(onSave.calls.at(-1)[0].location_prices, [
-    { location_id: 2, price: '0.00', duration_min: null, available: true },
+    { location_id: 2, price: '0.00', duration_min: null, available: true, cabin_id: null },
   ]);
 });
 
@@ -184,4 +186,63 @@ test('in cassa i servizi costano quanto nella sede della vendita', () => {
   assert.equal(servicesForSale(list, 1, 2), list);
   assert.equal(servicesForSale(list, 2, null), list);
   assert.equal(servicesForSale(list, 2, 1)[0].price, CUT.price);  // al Centro nessuna riga: il listino
+});
+
+/* ---- la cabina del servizio per sede ------------------------------------------------
+ * Milano e Monza con una «Cabina laser» ciascuna: il servizio poteva puntare a
+ * una sola, e nell'altra sede due laser alla stessa ora passavano. La cabina
+ * si sceglie anche per sede, nella tabella «Prezzi per sede». */
+
+const LASER_C = { id: 11, name: 'Cabina laser', quantity: 1, active: true, location_id: 1 };
+const LASER_P = { id: 12, name: 'Cabina laser', quantity: 1, active: true, location_id: 2 };
+const SOLARIUM = { id: 13, name: 'Solarium', quantity: 1, active: true, location_id: null };
+
+test('la colonna «Cabina» c\'è solo se qualche cabina sta in una sede', () => {
+  assert.equal(hasLocationCabins([]), false);
+  assert.equal(hasLocationCabins([SOLARIUM]), false, 'le cabine di tutte le sedi: come prima');
+  assert.equal(hasLocationCabins([SOLARIUM, LASER_P]), true);
+  // per la sede: le sue e quelle di tutte le sedi, non quelle delle altre
+  assert.deepEqual(cabinsForLocation([LASER_C, LASER_P, SOLARIUM], 2).map((c) => c.id), [12, 13]);
+  assert.deepEqual(cabinsForLocation([{ ...LASER_P, active: false }], 2).map((c) => c.id), []);
+  assert.deepEqual(cabinsForLocation([{ ...LASER_P, active: false }], 2, 12).map((c) => c.id), [12], 'quella scelta resta');
+});
+
+test('senza cabine di sede la tabella è quella di prima', () => {
+  const { m } = card(CUT, { locations: [CENTRO, PERIFERIA], cabins: [SOLARIUM] });
+  assert.equal(find(m.tree, (el) => el.props?.['data-location-cabin'] != null), null);
+});
+
+test('con le cabine di sede la cabina si sceglie per sede e parte col salvataggio', async () => {
+  const laser = { ...CUT, cabin_id: 11 };
+  const { m, onSave } = card(laser, { locations: [CENTRO, PERIFERIA], cabins: [LASER_C, LASER_P, SOLARIUM] });
+  const select = (id) => find(m.tree, (el) => el.props?.['data-location-cabin'] === id);
+  assert.equal(select(2).props.value, '', 'vuota = la cabina del servizio');
+  assert.deepEqual(findAll(select(2), (el) => el.type === 'option').map((o) => o.props.value), ['', 12, 13]);
+  select(2).props.onChange({ target: { value: '12' } });
+  m.render();
+  await save(m);
+  assert.deepEqual(onSave.calls.at(-1)[0].location_prices, [
+    { location_id: 2, price: '30.00', duration_min: null, available: true, cabin_id: 12 },
+  ]);
+});
+
+test('una sede che torna alla cabina del servizio si manda lo stesso, con cabin_id null', async () => {
+  // il server tiene la cabina di una sede assente dall'elenco (la dashboard di
+  // prima non la conosce): per toglierla la riga deve esserci
+  const saved = [{ location_id: 1, price: null, duration_min: null, available: true, cabin_id: 13 }];
+  const rows = locationPriceRows([CENTRO, PERIFERIA], saved).map((r) => ({ ...r, cabin_id: null }));
+  assert.deepEqual(locationPricesPayload(rows, saved), [
+    { location_id: 1, price: null, duration_min: null, available: true, cabin_id: null },
+  ]);
+  // e una sede che la tabella non mostra la rimanda com'era
+  assert.deepEqual(locationPricesPayload(locationPriceRows([PERIFERIA], saved), saved), [
+    { location_id: 1, price: null, duration_min: null, available: true, cabin_id: 13 },
+  ]);
+});
+
+test('il servizio visto da una sede porta la cabina della sede', () => {
+  const laser = { ...CUT, cabin_id: 11, location_prices: [{ location_id: 2, price: null, duration_min: null, available: true, cabin_id: 12 }] };
+  assert.equal(serviceAt(laser, 2).cabin_id, 12);
+  assert.equal(serviceAt(laser, 1).cabin_id, 11);
+  assert.equal(serviceAt({ ...laser, location_prices: [{ location_id: 2, price: '20.00' }] }, 2).cabin_id, 11);
 });

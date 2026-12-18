@@ -1,6 +1,7 @@
 // Staff e HR: l'orario di un giorno dal pannello dell'agenda (testo ↔
 // finestre, stato del giorno), i tipi di assenza nuovi e il modulo dei
-// contratti. Le funzioni pure di sections/staff/lib.js.
+// contratti. Le funzioni pure di sections/staff/lib.js, e la linguetta HR
+// (HrTab.jsx) montata con test/grid-harness.mjs.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -9,9 +10,10 @@ import {
   hrNum, occupancyStats, residualOf, todayStatus,
 } from '../src/sections/staff/lib.js';
 import { offLabel } from '../src/sections/agenda/lib/week.js';
-import { loadComponent } from './grid-harness.mjs';
+import { find, installDom, loadComponent, mount, textOf } from './grid-harness.mjs';
 
 const { cellLook } = await loadComponent('apps/dashboard/src/sections/staff/TeamRoster.jsx');
+const { default: HrTab } = await loadComponent('apps/dashboard/src/sections/staff/HrTab.jsx');
 
 const t = (it) => it;
 
@@ -62,9 +64,12 @@ test('malattia e formazione hanno colore e parola, in staff e in agenda', () => 
 });
 
 test('«Permesso» è un tipo a sé, in coda; «Festività» resta festività', () => {
-  // I pulsanti di sempre restano al loro posto; il permesso (che scala il monte
-  // ore del riepilogo HR) si aggiunge dopo, con colore e parola sua.
-  assert.deepEqual(ABSENCE_TYPES, ['vacation', 'holiday', 'sick', 'training', 'other', 'permit']);
+  // I tre pulsanti di sempre (Ferie, Festività, Altro) restano al loro posto:
+  // con «Malattia» al terzo posto la reception, abituata a toccare il terzo
+  // per «Altro», registrava come malattia un'assenza qualunque. I nuovi tipi
+  // (malattia, formazione, permesso) si aggiungono dopo.
+  assert.deepEqual(ABSENCE_TYPES.slice(0, 3), ['vacation', 'holiday', 'other']);
+  assert.deepEqual(ABSENCE_TYPES, ['vacation', 'holiday', 'other', 'sick', 'training', 'permit']);
   assert.equal(AVAIL_META.permit.it, 'Permesso');
   assert.equal(AVAIL_META.holiday.it, 'Festività');
   assert.equal(offLabel({ absence: 'permit' }, t), 'Permesso');
@@ -114,4 +119,53 @@ test('«Turni del team»: il giorno con l\'orario cambiato dall\'agenda lo dice'
   assert.match(changed.tip, /solo per questo giorno/);
   const rest = cellLook({ operator_id: 1, windows: [], shift_override: { windows: [] } }, open, t, 'it');
   assert.deepEqual([rest.kind, rest.lines[0], rest.override], ['off', 'Riposo', true]);
+});
+
+/* ---- «Togli» il documento del contratto ----
+ * Toccando il nome del documento sul tablet si prendeva «Togli», a pochi
+ * pixel: il contratto firmato e scansionato spariva dal disco al primo tocco,
+ * senza conferma e senza blocco del doppio clic. */
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+async function hrWithDocument({ confirm }) {
+  installDom();
+  const asked = [];
+  globalThis.window.confirm = (msg) => { asked.push(msg); return confirm; };
+  const deleted = [];
+  let finish = () => {};
+  const contract = { id: 7, kind: 'permanent', start_date: '2026-01-01', end_date: null, document_url: '/media/c.pdf', document_name: 'contratto firmato.pdf' };
+  globalThis.__api = {
+    // il riepilogo resta in caricamento: qui conta solo la sezione dei contratti
+    get: (url) => (url.endsWith('/contracts') ? Promise.resolve([contract]) : new Promise(() => {})),
+    post: () => Promise.resolve({}), put: () => Promise.resolve({}), patch: () => Promise.resolve({}),
+    del: (url) => { deleted.push(url); return new Promise((r) => { finish = r; }); },
+  };
+  const m = mount(HrTab, { operatorId: 3, t: (it) => it, lang: 'it', fireToast: () => {} });
+  await flush(); m.render();
+  const removeBtn = () => find(m.tree, (el) => el.type === 'button' && textOf(el) === 'Togli');
+  return { m, asked, deleted, removeBtn, finish: () => finish() };
+}
+
+test('«Togli» chiede conferma col nome del file prima di cancellare il documento', async () => {
+  const g = await hrWithDocument({ confirm: false });
+  g.removeBtn().props.onClick();
+  await flush(); g.m.render();
+  assert.equal(g.asked.length, 1);
+  assert.ok(g.asked[0].includes('contratto firmato.pdf'), g.asked[0]);
+  assert.deepEqual(g.deleted, [], 'senza conferma il file resta');
+  assert.ok(g.removeBtn(), 'il documento è ancora lì');
+});
+
+test('confermato, il documento si toglie una volta sola: il pulsante è bloccato durante la richiesta', async () => {
+  const g = await hrWithDocument({ confirm: true });
+  g.removeBtn().props.onClick();
+  g.m.render();
+  assert.deepEqual(g.deleted, ['/api/staff/3/contracts/7/document']);
+  assert.equal(g.removeBtn().props.disabled, true);
+  g.removeBtn().props.onClick();  // il doppio tocco mentre la richiesta è in corso
+  g.m.render();
+  assert.equal(g.deleted.length, 1);
+  g.finish();
+  await flush(); g.m.render();
+  assert.equal(g.removeBtn().props.disabled, false);
 });

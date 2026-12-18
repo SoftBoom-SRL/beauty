@@ -132,8 +132,16 @@ def _cabin_load(
     quella sede: con una «Cabina laser» a Milano e una a Monza, la visita di
     Milano rendeva occupato anche il laser di Monza. Una visita (o una ricerca)
     senza sede conta per la sede predefinita, quella su cui prenota l'app.
+
+    Quale cabina occupa la voce di una visita lo dice il listino della sede
+    della visita (`catalog.services.terms_for`): la cabina scelta per quella
+    sede nei «Prezzi per sede», altrimenti quella del servizio (senza sede,
+    quella del servizio, come il prezzo). Con una «Cabina laser» per sede un
+    solo servizio «Laser» le vincola tutte e due; prima puntava a una sola, e
+    nell'altra sede due laser alla stessa ora passavano.
     """
     from apps.catalog.models import Cabin  # lazy
+    from apps.catalog.services import cabin_for  # lazy
 
     cabins = list(
         Cabin.objects.filter(salon=salon, active=True).values_list("id", "quantity", "location_id")
@@ -160,7 +168,8 @@ def _cabin_load(
             salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
         )
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
-        .prefetch_related("items__service")
+        # il listino per sede dei servizi, per la cabina di ogni voce (una query)
+        .prefetch_related("items__service__location_overrides")
     )
     if exclude_appointment_id:
         appointments = appointments.exclude(id=exclude_appointment_id)
@@ -173,12 +182,23 @@ def _cabin_load(
         visit_location = appointment.location_id or home
         for item in appointment.items.all():
             length = item.duration_min + item.soak_min
-            cabin_id = item.service.cabin_id
+            cabin_id = cabin_for(item.service, appointment.location_id)
             counts = cabin_id in quantity and cabin_location_of[cabin_id] in (None, visit_location)
             if counts and length and offset + length > 0:
                 spans[cabin_id].append((offset, offset + length))
             offset += length
     return CabinLoad(quantity, spans)
+
+
+def cabins_at(services, location) -> list:
+    """La cabina di ogni servizio nella sede della visita (`catalog.services.terms_for`).
+
+    Per i controlli su una visita già fatta (spostamento, stacco): la cabina è
+    quella che il servizio occupa oggi in quella sede, come in prenotazione.
+    """
+    from apps.catalog.services import cabin_for  # lazy
+
+    return [cabin_for(service, location) for service in services]
 
 
 def _busy_maps(

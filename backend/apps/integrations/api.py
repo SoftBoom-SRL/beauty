@@ -33,12 +33,12 @@ from .schemas import (
     AuthorizeOut,
     AutomationKeyOut,
     ExchangeIn,
-    StatusOut,
     VoiceAppointmentIn,
     VoiceCancelIn,
     VoiceRescheduleIn,
     VoiceStatusOut,
     VoiceToolsIn,
+    YourangStatusOut,
 )
 
 logger = logging.getLogger("youty.integrations")
@@ -154,7 +154,7 @@ def oauth_exchange(request, data: ExchangeIn):
     return {"mode": "connect", "status": _status_out(conn)}
 
 
-@router.get("/yourang/status", auth=staff_auth, response=StatusOut)
+@router.get("/yourang/status", auth=staff_auth, response=YourangStatusOut)
 def status(request):
     conn = YourangConnection.objects.filter(salon=request.auth.salon).first()
     return _status_out(conn)

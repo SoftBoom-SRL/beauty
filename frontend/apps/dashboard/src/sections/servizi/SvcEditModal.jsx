@@ -10,12 +10,12 @@ import HexInput from '../../ui/HexInput.jsx';
 import ColorWheel from '../../ui/ColorWheel.jsx';
 import { TREATMENT_SWATCHES } from '../../ui/palette.js';
 import { pillVars } from '../../ui/colorTools.js';
-import { locationPriceRows, locationPricesPayload } from '../../app/locationPrices.js';
+import { cabinsForLocation, hasLocationCabins, locationPriceRows, locationPricesPayload } from '../../app/locationPrices.js';
 
 
 const catName = (cat, lang) => (cat ? nameIn(cat, lang) : '');
 
-export default function SvcEditModal({ service, categories, operators, cabins = [], onCabins = null, locations = [], canTeam, canPricing = true, onSave, onArchive = null, onRestore = null, onClose, onCats, onCatColor, t, lang }) {
+export default function SvcEditModal({ service, categories, operators, services = [], cabins = [], onCabins = null, locations = [], canTeam, canPricing = true, onSave, onArchive = null, onRestore = null, onClose, onCats, onCatColor, t, lang }) {
   const isNew = !service?.id;
   // archiviato: fuori dalla lista e in pausa; riattivandolo e salvando esce dall'archivio
   const archived = !isNew && !!service.archived_at;
@@ -38,6 +38,8 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
     is_addon: !!service?.is_addon,
     // aggiuntivo che allunga la visita del suo tempo («Capelli lunghi +15'»)
     addon_adds_time: !!service?.addon_adds_time,
+    // i servizi a cui l'aggiuntivo si applica; [] = a tutti
+    addon_for: service?.addon_for || [],
     // cabina occupata per tutta la durata (posa compresa); null = nessuna
     cabin_id: service?.cabin_id ?? null,
   }));
@@ -53,6 +55,13 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
   const setLocRow = (id, patch) => setLocRows((rows) => rows.map((r) => (r.location_id === id ? { ...r, ...patch } : r)));
   // un aggiuntivo di sempre si fa dentro il tempo di un altro; quello che allunga ha il suo
   const timeless = draft.is_addon && !draft.addon_adds_time;
+  // La cabina per sede: solo se qualche cabina sta in una sede (Milano e Monza
+  // con una «Cabina laser» ciascuna). Vuota = la cabina del servizio.
+  const locCabins = !timeless && hasLocationCabins(cabins);
+  // I servizi a cui legare l'aggiuntivo: quelli veri, non archiviati.
+  // «Capelli lunghi +15'» compariva anche sotto la manicure.
+  const addonTargets = services.filter((s) => !s.is_addon && !s.archived_at && s.id !== service?.id);
+  const toggleTarget = (id) => set({ addon_for: draft.addon_for.includes(id) ? draft.addon_for.filter((x) => x !== id) : [...draft.addon_for, id] });
 
   // #2 — colore della categoria selezionata, configurabile qui (resta legato alla categoria)
   const selCat = categories.find((c) => c.id === draft.category_id) || null;
@@ -97,6 +106,7 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
           color: draft.color,
           is_addon: draft.is_addon,
           addon_adds_time: draft.addon_adds_time,
+          addon_for: draft.addon_for,
           cabin_id: draft.cabin_id,
           // con una sede sola non si manda: resta com'è
           ...(multiSite ? { location_prices: locationPricesPayload(locRows, service?.location_prices) } : {}),
@@ -275,6 +285,30 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
           <Toggle on={draft.addon_adds_time} onChange={(v) => set({ addon_adds_time: v })} />
         </FRow>
       )}
+      {/* A quali servizi si aggiunge: nessuno scelto = a tutti, come prima.
+          App e agenda lo propongono solo sotto i servizi scelti. */}
+      {draft.is_addon && addonTargets.length > 0 && (
+        <div data-addon-for style={{ padding: '10px 0 12px' }}>
+          <div className="t-meta" style={{ marginBottom: 8 }}>
+            {t('Si aggiunge a', 'Goes with')} <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0, color: 'var(--muted-2)' }}>· {t('nessuno scelto = tutti i servizi', 'none chosen = every service')}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button type="button" aria-pressed={!draft.addon_for.length} onClick={() => set({ addon_for: [] })}
+              className={'dk-pill' + (!draft.addon_for.length ? ' dk-pill--on' : '')} style={{ padding: '5px 12px', fontSize: 12.5 }}>
+              {t('Tutti i servizi', 'Every service')}
+            </button>
+            {addonTargets.map((s) => {
+              const on = draft.addon_for.includes(s.id);
+              return (
+                <button key={s.id} type="button" aria-pressed={on} onClick={() => toggleTarget(s.id)}
+                  className={'dk-pill' + (on ? ' dk-pill--on' : '')} style={{ padding: '5px 12px', fontSize: 12.5 }}>
+                  {on && <Icon name="check" size={12} stroke={2.6} />}{nameIn(s, lang)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <FRow
         label={timeless ? t('Durata indicativa', 'Indicative duration') : draft.is_addon ? t('Tempo aggiunto', 'Added time') : t('Tempo attivo', 'Active time')}
         hint={timeless
@@ -332,6 +366,14 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
                     style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 14, fontWeight: 600, width: '100%' }} />
                   <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>min</span>
                 </span>
+              )}
+              {locCabins && (
+                <select data-location-cabin={r.location_id} value={r.cabin_id ?? ''} aria-label={t(`Cabina a ${r.name}`, `Cabin at ${r.name}`)}
+                  onChange={(e) => setLocRow(r.location_id, { cabin_id: e.target.value ? Number(e.target.value) : null })}
+                  style={{ border: '1px solid var(--hair)', borderRadius: 10, height: 38, padding: '0 8px', background: 'var(--surface)', fontSize: 13, maxWidth: 150 }}>
+                  <option value="">{t('Cabina del servizio', 'Service cabin')}</option>
+                  {cabinsForLocation(cabins, r.location_id, r.cabin_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
               )}
               <Toggle on={r.available} label={t('Prenotabile', 'Bookable')} onChange={(v) => setLocRow(r.location_id, { available: v })} />
             </div>

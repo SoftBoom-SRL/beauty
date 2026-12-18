@@ -25,10 +25,16 @@ from .schemas import (
     LocationOut,
     PublicBrandingOut,
     SalonOut,
-    SettingsIn,
+    SalonSettingsIn,
     SettingsOut,
 )
-from .services import default_location, get_salon_by_slug, log_activity, make_only_default_location
+from .services import (
+    default_location,
+    get_salon_by_slug,
+    location_delete_blocker,
+    log_activity,
+    make_only_default_location,
+)
 from .validation import clean_settings_payload, deposit_rule_fields
 from .views import STREAM_TICKET_TTL, issue_stream_ticket
 
@@ -110,7 +116,7 @@ def get_salon(request):
 
 
 @router.put("/settings", auth=staff_auth, response=SettingsOut)
-def update_settings(request, data: SettingsIn):
+def update_settings(request, data: SalonSettingsIn):
     ctx = request.auth
     require_owner(ctx)
     s = _settings(ctx.salon)
@@ -215,41 +221,16 @@ def update_location(request, location_id: int, data: LocationIn):
 
 @router.delete("/locations/{int:location_id}", auth=staff_auth, response=OkOut)
 def delete_location(request, location_id: int):
+    """Elimina una sede (solo il titolare). 400, con il motivo, se è l'ultima del
+    salone, l'unica sede di qualche membro del team (o di un invito in attesa),
+    collegata a Treatwell o con cabine sue (`core.services.location_delete_blocker`):
+    prima si sistema quello."""
     ctx = request.auth
     require_owner(ctx)
     loc = salon_get(Location, ctx, location_id)
-    if ctx.salon.locations.count() <= 1:
-        raise HttpError(400, "Impossibile eliminare l'unica sede")
-    from apps.accounts.team import members_only_in  # lazy: core non dipende dagli account
-
-    # Chi ha solo questa sede resterebbe senza sedi, cioè con tutte: si chiede
-    # prima di assegnargliene un'altra, invece di allargarle l'accesso in silenzio.
-    only_here = members_only_in(loc)
-    if only_here:
-        raise HttpError(
-            400,
-            "Questa sede è l'unica di " + ", ".join(only_here)
-            + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarla",
-        )
-    from apps.catalog.models import Cabin  # lazy: core non dipende dal catalogo
-    from apps.treatwell.models import TreatwellConnection  # lazy
-
-    # Senza sede Treatwell e cabine tornano «per tutte le sedi» (SET_NULL): le
-    # visite di ogni altra sede partirebbero verso la venue Treatwell di questa,
-    # e la sua cabina laser vincolerebbe anche le altre. Lo si decide prima.
-    if TreatwellConnection.objects.filter(salon=ctx.salon, location=loc).exists():
-        raise HttpError(
-            400,
-            "Questa sede è collegata a Treatwell: scegli prima un'altra sede per Treatwell "
-            "(Impostazioni → Treatwell), poi eliminala",
-        )
-    cabins = list(Cabin.objects.filter(salon=ctx.salon, location=loc).order_by("name").values_list("name", flat=True))
-    if cabins:
-        raise HttpError(
-            400,
-            "Le cabine " + ", ".join(cabins) + " sono di questa sede: "
-            "spostale in un'altra sede o eliminale (Servizi → Cabine) prima di eliminarla",
-        )
+    blocker = location_delete_blocker(loc)
+    if blocker:
+        raise HttpError(400, blocker)
     loc.delete()
     return OkOut()
 

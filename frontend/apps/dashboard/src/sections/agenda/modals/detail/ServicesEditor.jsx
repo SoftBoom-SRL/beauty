@@ -7,7 +7,7 @@
 // i comandi sulle righe.
 import React from 'react';
 import { Avatar, Icon, NumInput, fmtEur, nameIn } from '@youty/shared';
-import { addonGroups, addonMinutes, fmtMoney, initialsOf, isAddonRow, nextTimedIndex, timedItems } from '../../lib.js';
+import { addonGroups, addonMinutes, addonsForService, fmtMoney, initialsOf, isAddonRow, nextTimedIndex, timedItems } from '../../lib.js';
 import { MAX_ITEM_MIN } from '../rules.js';
 import { creditIcon, creditTitle } from '../../../fedelta/credits.js';
 import { pillVars } from '../../../../ui/colorTools.js';
@@ -81,6 +81,8 @@ export default function ServicesEditor({
           // il servizio che viene dopo: gli aggiuntivi in mezzo non hanno orario
           const next = editItems[nextTimedIndex(editItems, i)];
           const picking = addonFor === it.key;
+          // solo gli aggiuntivi di questo servizio (`addon_for`), o di tutti
+          const ownAddons = addonsForService(addonServices, it.service_id);
           return (
             <div key={it.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div ref={it.key === justAdded ? addedRef : undefined}
@@ -228,7 +230,7 @@ export default function ServicesEditor({
                 );
               })}
               {/* «+» per un aggiuntivo: solo dopo un servizio, sotto di lui */}
-              {addonServices.length > 0 && addAddonItem && (
+              {ownAddons.length > 0 && addAddonItem && (
                 picking ? (
                   <div style={{ marginLeft: 16, border: '1px dashed var(--line-strong)', borderRadius: 10, padding: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
@@ -236,7 +238,7 @@ export default function ServicesEditor({
                       <button onClick={() => setAddonFor(null)} className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} style={{ width: 22, height: 22, borderRadius: 7, marginLeft: 'auto' }}><Icon name="x" size={12} /></button>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {addonServices.map((a) => (
+                      {ownAddons.map((a) => (
                         <button key={a.id} type="button" onClick={() => { addAddonItem(it.key, a.id); setAddonFor(null); }}
                           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 9px', borderRadius: 99, fontSize: 12, fontWeight: 600, cursor: 'pointer', border: `1.5px solid color-mix(in srgb, ${svcColor(a)} 50%, transparent)`, background: `color-mix(in srgb, ${svcColor(a)} 20%, var(--surface))`, color: 'var(--ink)' }}>
                           + {nameIn(a, lang)}

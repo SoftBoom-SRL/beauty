@@ -57,8 +57,10 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
   };
 
   const removeContract = async (c) => {
+    if (busy) return;
     if (!window.confirm(t('Eliminare questo contratto e il suo documento?', 'Delete this contract and its document?'))) return;
-    try { await hrApi.removeContract(operatorId, c.id); await loadContracts(); } catch (err) { toastErr(err); }
+    setBusy(true);
+    try { await hrApi.removeContract(operatorId, c.id); await loadContracts(); } catch (err) { toastErr(err); } finally { setBusy(false); }
   };
 
   const pickDocument = (c) => { uploadFor.current = c.id; fileRef.current?.click(); };
@@ -73,8 +75,19 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
       await loadContracts();
     } catch (err) { toastErr(err); } finally { setBusy(false); }
   };
+  // Il file si cancella dal disco e non si recupera: si chiede, col suo nome,
+  // e il pulsante resta bloccato finché la richiesta non torna. «Togli» sta a
+  // pochi pixel dal nome del documento, e sul tablet un tocco per aprirlo
+  // cancellava il contratto firmato.
   const removeDocument = async (c) => {
-    try { await hrApi.removeDocument(operatorId, c.id); await loadContracts(); } catch (err) { toastErr(err); }
+    if (busy) return;
+    const name = c.document_name || t('il documento', 'the document');
+    if (!window.confirm(t(
+      `Togliere «${name}» da questo contratto? Il file viene cancellato e non si può recuperare.`,
+      `Remove “${name}” from this contract? The file is deleted and cannot be recovered.`,
+    ))) return;
+    setBusy(true);
+    try { await hrApi.removeDocument(operatorId, c.id); await loadContracts(); } catch (err) { toastErr(err); } finally { setBusy(false); }
   };
 
   const kindLabel = (k) => { const row = CONTRACT_KINDS.find(([v]) => v === k); return row ? t(row[1], row[2]) : k; };
@@ -225,7 +238,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
                     {c.document_url ? (
                       <>
                         <a href={mediaUrl(c.document_url)} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--clay-ink)', fontWeight: 700 }}><Icon name="link" size={13} color="var(--clay-ink)" />{c.document_name || t('Documento', 'Document')}</a>
-                        <button type="button" onClick={() => removeDocument(c)} style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer', fontSize: 12 }}>{t('Togli', 'Remove')}</button>
+                        <button type="button" onClick={() => removeDocument(c)} disabled={busy} style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: busy ? 'default' : 'pointer', fontSize: 12 }}>{t('Togli', 'Remove')}</button>
                       </>
                     ) : (
                       <button type="button" onClick={() => pickDocument(c)} disabled={busy} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'transparent', border: 'none', color: 'var(--clay-ink)', fontWeight: 700, cursor: 'pointer', fontSize: 12.5, padding: 0 }}><Icon name="plus" size={13} color="var(--clay-ink)" />{t('Allega il documento', 'Attach the document')}</button>
@@ -233,7 +246,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
                   </div>
                 </div>
                 <button type="button" className="dk-iconbtn" onClick={() => setEdit(formOf(c))} aria-label={t('Modifica', 'Edit')}><Icon name="edit" size={15} /></button>
-                <button type="button" className="dk-iconbtn" onClick={() => removeContract(c)} aria-label={t('Elimina', 'Delete')}><Icon name="x" size={15} /></button>
+                <button type="button" className="dk-iconbtn" onClick={() => removeContract(c)} disabled={busy} aria-label={t('Elimina', 'Delete')}><Icon name="x" size={15} /></button>
               </div>
             ))}
           </div>

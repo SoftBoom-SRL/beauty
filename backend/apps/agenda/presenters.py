@@ -18,6 +18,26 @@ def _fmt_min(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def _cabin_name(item) -> str:
+    """Il nome della cabina che la voce occupa nella sede della visita, "" se nessuna.
+
+    Quella scelta per la sede nei «Prezzi per sede», altrimenti quella del
+    servizio: la stessa regola delle prenotazioni (`catalog.services.terms_for`).
+    Il listino della sede si guarda solo se è già stato letto con le voci
+    (`service__location_overrides__cabin`: la vista giorno e le risposte su
+    una visita sola, vedi `_appointment_out`); gli elenchi che non lo leggono
+    (storico della cliente, cassa) mostrano la cabina del servizio, come prima,
+    senza una query per voce.
+    """
+    from apps.catalog.services import location_override  # lazy
+
+    if "location_overrides" in getattr(item.service, "_prefetched_objects_cache", {}):
+        override = location_override(item.service, item.appointment.location_id)
+        if override is not None and override.cabin_id:
+            return override.cabin.name
+    return item.service.cabin.name if item.service.cabin_id else ""
+
+
 def _item_out(item) -> dict:
     return {
         "id": item.id,
@@ -29,8 +49,8 @@ def _item_out(item) -> dict:
         "soak_min": item.soak_min,
         "price": item.price,
         "order": item.order,
-        # la cabina che il servizio occupa (vuota se il servizio non ne ha una)
-        "cabin_name": item.service.cabin.name if item.service.cabin_id else "",
+        # la cabina che il servizio occupa nella sede della visita (vuota se non ne ha una)
+        "cabin_name": _cabin_name(item),
         # operatrice scelta da chi prenota (True) o assegnata dal sistema
         # (False); None per le visite di prima: nessun segno
         "operator_requested": item.operator_requested,
@@ -144,6 +164,17 @@ def _gifts_out(appointment, gifts_by_client, hide_codes: bool = False) -> list[d
     ]
 
 
+def _items_with_cabins(appointment):
+    """Le voci della visita. Se chi chiama non le ha già lette (le risposte su una
+    visita sola), si leggono insieme al listino per sede dei loro servizi: la
+    cabina della sede della visita (`_cabin_name`) costa due query per visita,
+    non una per voce. Le voci già lette (gli elenchi) restano come sono."""
+    items = appointment.items.all()
+    if "items" not in getattr(appointment, "_prefetched_objects_cache", {}):
+        items = items.prefetch_related("service__location_overrides__cabin")
+    return items
+
+
 # `first_days` non passato: si legge per questa visita. None vuol dire «segno spento».
 _FIRST_DAYS_UNREAD = object()
 
@@ -193,7 +224,7 @@ def _appointment_out(appointment, gifts_by_client=None, viewer=None, first_days=
         # Conto unico: la vendita di un'altra visita della cliente che ha
         # incassato anche questa (la visita è chiusa e non ha una vendita sua).
         "paid_in_sale_id": appointment.paid_in_sale_id,
-        "items": [_item_out(item) for item in appointment.items.all()],
+        "items": [_item_out(item) for item in _items_with_cabins(appointment)],
         "gifts": _gifts_out(appointment, gifts_by_client, _codes_hidden(viewer)),
         "updated_at": appointment.updated_at,
     }

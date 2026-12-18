@@ -117,6 +117,9 @@ def list_documents(request, archived: bool = False):
 
 @router.post("/documents", auth=staff_auth, response=ConsentDocumentOut)
 def create_document(request, data: ConsentDocumentIn):
+    """Crea un modulo da firmare (privacy, consenso informato, marketing), alla sua
+    prima versione, legato ai servizi indicati in `service_ids`. Permesso «clients»;
+    400 senza titolo o testo, o con un servizio che non è del salone."""
     ctx = request.auth
     require_scope(ctx, "clients")
     payload = data.dict()

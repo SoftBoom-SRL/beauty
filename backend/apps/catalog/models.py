@@ -91,6 +91,15 @@ class Service(models.Model):
     # di lui (mai da solo né in testa), ma la sua voce ha la durata del
     # listino invece di 0. Falso (di serie) = l'aggiuntivo di sempre, senza tempo.
     addon_adds_time = models.BooleanField(default=False, db_default=False)
+    # Solo per un aggiuntivo: i servizi a cui si applica. Vuoto (di serie) = a
+    # tutti, com'era. Scenario: l'aggiuntivo «Capelli lunghi +15'» compariva
+    # anche sotto la manicure, e scelto lì dava a una parrucchiera un quarto
+    # d'ora dopo la manicure. Con dei servizi, app e dashboard lo propongono
+    # solo sotto di loro e la prenotazione lo rifiuta altrove (422).
+    addon_for = models.ManyToManyField(
+        "self", symmetrical=False, blank=True, related_name="addons",
+        verbose_name="aggiuntivo per",
+    )
     # Cabina che il servizio occupa (attivo + posa) per tutta la sua durata.
     # Vuoto = nessuna cabina: il servizio dipende solo dall'operatrice.
     cabin = models.ForeignKey(
@@ -119,14 +128,15 @@ class Service(models.Model):
 
 
 class ServiceLocationOverride(models.Model):
-    """Il listino di un servizio in UNA sede: prezzo, durata, se lì si prenota.
+    """Il listino di un servizio in UNA sede: prezzo, durata, se lì si prenota, cabina.
 
     Nessuna riga = in quella sede vale il listino del salone (`Service`), il
-    caso di sempre. Prezzo o durata vuoti = quelli del listino; `available`
-    falso = in quella sede il servizio non si prenota. Scenario: due sedi con
-    prezzi diversi per lo stesso taglio, e un laser che c'è solo in una; prima
-    l'unico listino valeva ovunque. Lo legge `services.terms_for`, l'aiuto
-    unico usato da prenotazione, ricerca degli orari e listino pubblico.
+    caso di sempre. Prezzo, durata o cabina vuoti = quelli del listino;
+    `available` falso = in quella sede il servizio non si prenota. Scenario: due
+    sedi con prezzi diversi per lo stesso taglio, e un laser che c'è solo in
+    una; prima l'unico listino valeva ovunque. Lo legge `services.terms_for`,
+    l'aiuto unico usato da prenotazione, ricerca degli orari, cabine e listino
+    pubblico.
     """
 
     service = models.ForeignKey(Service, on_delete=models.CASCADE, related_name="location_overrides")
@@ -136,6 +146,14 @@ class ServiceLocationOverride(models.Model):
     price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     duration_min = models.PositiveIntegerField(null=True, blank=True)
     available = models.BooleanField(default=True, db_default=True)
+    # La cabina che il servizio occupa in questa sede. Vuota = quella del
+    # servizio (`Service.cabin`), come prima. Scenario: Milano e Monza hanno
+    # ciascuna la sua «Cabina laser», ma il servizio «Laser» poteva puntare a
+    # una sola; nell'altra sede la sua cabina «non c'era» e due laser alla
+    # stessa ora passavano. Eliminata la cabina, torna quella del servizio.
+    cabin = models.ForeignKey(
+        Cabin, null=True, blank=True, on_delete=models.SET_NULL, related_name="service_overrides"
+    )
 
     class Meta:
         ordering = ["location_id", "id"]

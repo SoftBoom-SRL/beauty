@@ -93,7 +93,8 @@ def agenda_day(request, date: str, location_id: int = None):
     operators = _operators_qs(ctx.salon).filter(location_q(scope))
 
     appointments = _visible_appointments(ctx.salon, scope, start__date=day).prefetch_related(
-        "items__service__cabin", "items__operator"
+        # la cabina di ogni voce nella sede della visita (presenters._cabin_name)
+        "items__service__cabin", "items__service__location_overrides__cabin", "items__operator"
     )
     pauses = (
         Pause.objects.filter(salon=ctx.salon, start__date=day)

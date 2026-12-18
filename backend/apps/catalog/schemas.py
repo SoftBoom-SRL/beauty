@@ -85,6 +85,9 @@ class ServiceLocationPriceOut(Schema):
         None, description="Durata attiva in questa sede; null = quella del listino"
     )
     available: bool = Field(True, description="Falso = in questa sede il servizio non si prenota")
+    cabin_id: Optional[int] = Field(
+        None, description="Cabina che il servizio occupa in questa sede; null = quella del servizio"
+    )
 
 
 class ServiceLocationPriceIn(Schema):
@@ -92,6 +95,15 @@ class ServiceLocationPriceIn(Schema):
     price: Optional[Decimal] = Field(None, ge=0, le=MAX_MONEY)
     duration_min: Optional[int] = Field(None, ge=1, le=24 * 60)
     available: bool = True
+    # Assente = la sede tiene la cabina che aveva: la dashboard di prima non
+    # manda il campo e non deve cancellare la cabina scelta per la sede.
+    cabin_id: Optional[int] = Field(
+        None,
+        description=(
+            "Cabina che il servizio occupa in questa sede, del salone e della sede (o di tutte "
+            "le sedi); null = quella del servizio; assente = invariata"
+        ),
+    )
 
 
 class ServiceOut(Schema):
@@ -150,10 +162,22 @@ class ServiceOut(Schema):
             "diversi; una sede che non c'è usa il listino del salone."
         ),
     )
+    addon_for: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Solo per un aggiuntivo: gli id dei servizi a cui si applica (app e dashboard lo "
+            "propongono solo sotto di loro, e la prenotazione lo rifiuta con 422 sotto un altro "
+            "servizio). Vuoto = a tutti i servizi."
+        ),
+    )
 
     @staticmethod
     def resolve_location_prices(obj):
         return list(obj.location_overrides.all())
+
+    @staticmethod
+    def resolve_addon_for(obj):
+        return sorted(service.id for service in obj.addon_for.all())
 
 
 class ServiceIn(Schema):
@@ -202,13 +226,24 @@ class ServiceIn(Schema):
             "invariato (falso per un servizio nuovo)"
         ),
     )
+    # Assente = invariato, come `is_addon`: la riattivazione dalla lista e la
+    # dashboard di prima non lo mandano, e non devono slegare l'aggiuntivo.
+    addon_for: Optional[list[int]] = Field(
+        None,
+        max_length=500,
+        description=(
+            "Solo per un aggiuntivo: gli id dei servizi del salone a cui si applica; [] = a tutti; "
+            "assente = invariato"
+        ),
+    )
     # Assente = invariato: i moduli che non conoscono i prezzi per sede (la
     # riattivazione dalla lista) non li devono cancellare.
     location_prices: Optional[list[ServiceLocationPriceIn]] = Field(
         None,
         description=(
             "Listino per sede, completo: sostituisce quello di prima (una sede assente torna al "
-            "listino del salone). Assente = invariato."
+            "listino del salone per prezzo, durata e prenotabilità, e tiene la sua cabina). "
+            "Assente = invariato."
         ),
     )
 
@@ -283,6 +318,15 @@ class PublicServiceOut(Schema):
     is_addon: bool = False
     # Aggiuntivo che invece allunga la visita della sua durata («Capelli lunghi +15'»).
     addon_adds_time: bool = False
+    # I servizi sotto cui l'app propone l'aggiuntivo; vuoto = sotto tutti.
+    addon_for: list[int] = Field(
+        default_factory=list,
+        description="Solo per un aggiuntivo: gli id dei servizi a cui si applica; vuoto = a tutti",
+    )
+
+    @staticmethod
+    def resolve_addon_for(obj):
+        return sorted(service.id for service in obj.addon_for.all())
 
 
 class PublicCategoryOut(Schema):
