@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import {
-  canEditOperator, defaultInviteLocations, hasManySalons, inviteLocationBody, isLocationLimited, locationParams,
+  canEditOperator, dashboardKey, defaultInviteLocations, hasManySalons, inviteLocationBody, isLocationLimited, locationParams,
   lostLocations, memberLocationsLabel, posLocationParams, switchSalonBody, toggleMemberLocation, visibleLocations,
   withinMyLocations,
 } from '../src/app/locationAccess.js';
@@ -31,6 +31,16 @@ test('il selettore del salone solo con più saloni, e il cambio chiude la sessio
   assert.equal(hasManySalons({ salons_count: 2 }), true);
   assert.deepEqual(switchSalonBody({ refresh: 'r1' }, 7), { salon_id: 7, refresh: 'r1' });
   assert.deepEqual(switchSalonBody({}, 7), { salon_id: 7 });
+});
+
+test('la dashboard riparte quando la sessione cambia salone, non a ogni rinnovo (rilievo 31)', () => {
+  const centro = { user: { id: 7 }, salon: { id: 1 }, access: 'a1' };
+  const renewed = { ...centro, access: 'a2', refresh: 'r2' };
+  const mare = { user: { id: 7 }, salon: { id: 2 }, access: 'a3' };
+  assert.equal(dashboardKey(centro), dashboardKey(renewed), 'un rinnovo dei token non la rimonta');
+  assert.notEqual(dashboardKey(centro), dashboardKey(mare), 'lo stesso utente in un altro salone sì');
+  assert.notEqual(dashboardKey(centro), dashboardKey({ user: { id: 8 }, salon: { id: 1 } }));
+  assert.equal(dashboardKey({ user: { id: 7 } }), '7:', 'una sessione senza salone non rompe niente');
 });
 
 test('le sedi del membro: vuoto = tutte, l\'ultima non si toglie con un clic', () => {

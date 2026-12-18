@@ -3,6 +3,7 @@ import { LangProvider, staffAuth } from '@youty/shared';
 import LoginPage from './LoginPage.jsx';
 import { DashboardProvider } from './ctx.jsx';
 import Shell from './shell/Shell.jsx';
+import { dashboardKey } from './app/locationAccess.js';
 
 export default function App() {
   const [session, setSession] = useState(staffAuth.getSession());
@@ -11,7 +12,9 @@ export default function App() {
   return (
     <LangProvider>
       {session
-        ? <DashboardProvider key={session.user?.id}><Shell /></DashboardProvider>
+        /* persona e salone: un cambio di salone in un'altra scheda fa ripartire
+         * anche questa sul salone nuovo (vedi dashboardKey) */
+        ? <DashboardProvider key={dashboardKey(session)}><Shell /></DashboardProvider>
         : <LoginPage />}
     </LangProvider>
   );

@@ -22,6 +22,17 @@ export function hasManySalons(session) {
   return Number(session?.salons_count || 1) > 1;
 }
 
+/** La chiave con cui la dashboard si monta: cambia quando cambia la persona
+ *  O il salone. Era il solo id dell'utente: la titolare di due saloni che
+ *  passava a «Mare» in una scheda si ritrovava nelle altre la sessione (e i
+ *  token) di Mare con davanti salone, sedi, operatrici e listino di «Centro»,
+ *  e quello che salvava lì (impostazioni, clienti, coupon) finiva in Mare.
+ *  Con il salone nella chiave ogni scheda riparte da capo sul salone nuovo;
+ *  un rinnovo dei token (stessa persona, stesso salone) non la tocca. */
+export function dashboardKey(session) {
+  return `${session?.user?.id ?? ''}:${session?.salon?.id ?? ''}`;
+}
+
 /** Il corpo del passaggio a un altro salone: col refresh di adesso, che il
  *  server chiude (come in un rinnovo) invece di lasciarlo vivo trenta giorni. */
 export function switchSalonBody(session, salonId) {
