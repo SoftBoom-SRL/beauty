@@ -17,11 +17,13 @@ from apps.accounts.models import Membership
 from apps.catalog.models import Service
 from apps.core.models import Location
 from apps.core.services import log_activity
-from common.permissions import require_location
+from common.intervals import merge_intervals
+from common.permissions import allowed_location_ids, require_location
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color
 
 from .models import Absence, Operator, WeeklyShift
+from .services import _subtract
 
 # Un ciclo di turni più lungo di un anno non esiste in un salone, e il campo a
 # database è PositiveSmallIntegerField: senza tetto (e senza minimo) il valore
@@ -212,6 +214,50 @@ def shift_locations(operator: Operator, rows, ctx) -> list:
     return out
 
 
+OTHER_LOCATION_SHIFTS = (
+    "Alcuni turni valgono in sedi a cui non hai accesso: restano come sono, "
+    "può cambiarli chi vede quelle sedi"
+)
+
+
+def _hours_elsewhere(rows, mine) -> dict:
+    """{(settimana, giorno, sede): finestre} delle righe legate a una sede fuori da `mine`.
+
+    `rows`: coppie (riga, id della sede). Si confrontano le finestre, pause
+    tolte, non le righe: 9–13 e 14–19 sono lo stesso orario di 9–19 con la
+    pausa 13–14, e la scheda li riscrive nella seconda forma.
+    """
+    groups: dict = {}
+    for row, location_id in rows:
+        if location_id is None or location_id in mine:
+            continue
+        windows, breaks = groups.setdefault((row.week_index, row.weekday, location_id), ([], []))
+        windows.append((row.start_min, row.end_min))
+        if row.break_start_min is not None and row.break_end_min is not None:
+            breaks.append((row.break_start_min, row.break_end_min))
+    return {key: _subtract(merge_intervals(windows), breaks) for key, (windows, breaks) in groups.items()}
+
+
+def keep_shifts_elsewhere(operator: Operator, rows, locations, ctx) -> None:
+    """403 se chi vede solo alcune sedi cambia i turni legati a un'altra sede.
+
+    I turni di un'operatrice che gira fra le sedi li riscrive anche chi ne vede
+    una sola (la regola di accessi-sedi), ma le righe legate a una sede che
+    non vede devono tornare com'erano: spostando il giovedì di Mare al
+    Centro, o togliendolo, chi vede solo il Centro faceva sparire Anna
+    dall'agenda e dalle prenotazioni di Mare (come la manager di Nord che
+    spostava Giulia su Nord, rilievo 17). Le righe senza sede restano sue,
+    come prima. `locations`: la sede di ogni riga (`shift_locations`).
+    """
+    mine = allowed_location_ids(ctx)
+    if mine is None:
+        return
+    before = _hours_elsewhere(((shift, shift.location_id) for shift in operator.shifts.all()), mine)
+    after = _hours_elsewhere(zip(rows, [getattr(place, "pk", None) for place in locations]), mine)
+    if before != after:
+        raise HttpError(403, OTHER_LOCATION_SHIFTS)
+
+
 def validate_shift_row(operator: Operator, row) -> None:
     if row.weekday not in range(7):
         raise HttpError(400, "Giorno della settimana non valido")
@@ -246,7 +292,8 @@ def reject_overlapping_shifts(rows) -> None:
 def replace_operator_shifts(operator: Operator, rows, ctx):
     """Sostituisce tutto il pattern di turno. Ritorna (operatrice riletta sotto lock, righe create).
 
-    `ctx` (chi salva) serve alla sede delle righe (`shift_locations`).
+    `ctx` (chi salva) serve alla sede delle righe (`shift_locations`) e ai
+    turni delle sedi che non vede (`keep_shifts_elsewhere`).
     """
     with transaction.atomic():
         # Cancella-e-ricrea sotto lock sulla riga dell'operatrice: su PostgreSQL
@@ -260,6 +307,7 @@ def replace_operator_shifts(operator: Operator, rows, ctx):
             validate_shift_row(operator, row)
         reject_overlapping_shifts(rows)
         locations = shift_locations(operator, rows, ctx)
+        keep_shifts_elsewhere(operator, rows, locations, ctx)
         operator.shifts.all().delete()
         shifts = WeeklyShift.objects.bulk_create(
             [

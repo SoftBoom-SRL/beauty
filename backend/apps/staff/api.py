@@ -532,6 +532,7 @@ def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn, location
     kwargs = {}
     if "location_id" in data.model_fields_set:
         kwargs["location"] = day_rules.override_location(ctx, operator, data.location_id)
+    day_rules.require_day_within(ctx, operator, on)
     override, outside = day_rules.set_day_override(
         operator, on, data.windows, data.note.strip(), force=data.force, **kwargs
     )
@@ -559,6 +560,7 @@ def clear_day(request, operator_id: int, day: str, location_id: int = None):
     on = _parse_date(day)
     view = _view_location(ctx, location_id)
     operator = _operator(ctx, operator_id)
+    day_rules.require_day_within(ctx, operator, on)
     if day_rules.clear_day_override(operator, on):
         log_activity(
             ctx.salon,

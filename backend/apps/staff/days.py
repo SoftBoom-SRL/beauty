@@ -23,7 +23,7 @@ from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
 from apps.core.models import Location
-from common.permissions import require_location
+from common.permissions import can_see_location, require_location
 from common.utils import salon_get
 
 from .models import Absence, Operator, ShiftOverride
@@ -253,6 +253,36 @@ def override_location(ctx, operator: Operator, location_id):
     if operator.location_id is not None and location.id != operator.location_id:
         raise HttpError(400, f"{operator.first_name} lavora solo nella sua sede")
     return location
+
+
+OTHER_LOCATION_DAY = (
+    "Quel giorno lavora anche in una sede a cui non hai accesso: "
+    "il suo orario lo cambia chi vede quella sede"
+)
+
+
+def require_day_within(ctx, operator: Operator, day: date_cls) -> None:
+    """403 se chi vede solo alcune sedi tocca un giorno legato a un'altra sede.
+
+    L'orario del giorno prende il posto dei turni di quel giorno in ogni sede
+    in cui valgono: scritto (o tolto) dall'agenda del Centro sul giovedì che
+    Anna passa a Mare, la toglieva da Mare o le cambiava l'orario lì. Conta la
+    sede dell'orario del giorno che c'è e quella delle righe del pattern di
+    quel giorno; i giorni senza sede restano di chi ha il permesso «team»,
+    come prima. La sede scelta per l'orario nuovo la controlla
+    `override_location`.
+    """
+    week_index = _week_index(day, operator.cycle_weeks or 1)
+    places = {
+        shift.location_id
+        for shift in operator.shifts.all()
+        if shift.week_index == week_index and shift.weekday == day.weekday()
+    }
+    current = ShiftOverride.objects.filter(operator=operator, date=day).first()
+    if current is not None:
+        places.add(current.location_id)
+    if not all(can_see_location(ctx, place) for place in places):
+        raise HttpError(403, OTHER_LOCATION_DAY)
 
 
 def set_day_override(

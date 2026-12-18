@@ -268,7 +268,7 @@ class ShiftsApiTests(StaffApiTestCase):
         ok = put_json(self.client, f"/api/staff/{self.anna.id}", {"location_id": self.mare.id}, **self.auth)
         self.assertEqual(ok.status_code, 200, ok.content)
 
-    def test_a_member_of_centro_cannot_put_a_shift_at_mare(self):
+    def centro_member(self):
         from apps.accounts.models import Membership, Role, User
         from common.testing import bearer
 
@@ -276,19 +276,68 @@ class ShiftsApiTests(StaffApiTestCase):
         role = Role.objects.create(salon=self.salon, name="Team del Centro", scopes=["team"])
         membership = Membership.objects.create(user=user, salon=self.salon, role=role)
         membership.locations.set([self.centro])
-        auth = bearer(user, self.salon)
+        return bearer(user, self.salon)
+
+    def test_a_member_of_centro_cannot_put_a_shift_at_mare(self):
+        auth = self.centro_member()
         WeeklyShift.objects.create(operator=self.anna, weekday=3, start_min=540, end_min=1140, location=self.mare)
         url = f"/api/staff/{self.anna.id}/shifts"
-        # i turni di Mare che c'erano li può riscrivere, uno nuovo a Mare no
+        # i turni di Mare che c'erano tornano com'erano, uno nuovo a Mare no
         keep = put_json(self.client, url, {"shifts": [
-            {"weekday": 3, "start_min": 600, "end_min": 1140, "location_id": self.mare.id},
+            {"weekday": 3, "start_min": 540, "end_min": 1140, "location_id": self.mare.id},
         ]}, **auth)
         self.assertEqual(keep.status_code, 200, keep.content)
         new = put_json(self.client, url, {"shifts": [
-            {"weekday": 3, "start_min": 600, "end_min": 1140, "location_id": self.mare.id},
+            {"weekday": 3, "start_min": 540, "end_min": 1140, "location_id": self.mare.id},
             {"weekday": 4, "start_min": 600, "end_min": 1140, "location_id": self.mare.id},
         ]}, **auth)
         self.assertEqual(new.status_code, 403)
+
+    def test_a_member_of_centro_leaves_the_shifts_at_mare_as_they_are(self):
+        """Profili sede e turni per sede insieme: chi vede solo il Centro
+        riscrive gli orari di Anna, che gira fra le sedi, ma i suoi turni di
+        Mare restano quelli che ha deciso chi vede Mare. Spostando il giovedì
+        di Mare al Centro, o togliendolo, Anna spariva dall'agenda e dalle
+        prenotazioni di Mare del giovedì: è la manager di Nord che spostava
+        Giulia su Nord (rilievo 17), un turno alla volta."""
+        auth = self.centro_member()
+        WeeklyShift.objects.create(operator=self.anna, weekday=0, start_min=540, end_min=1140, location=self.centro)
+        WeeklyShift.objects.create(
+            operator=self.anna, weekday=3, start_min=540, end_min=1140, location=self.mare,
+            break_start_min=780, break_end_min=840,
+        )
+        url = f"/api/staff/{self.anna.id}/shifts"
+        centro = {"weekday": 0, "start_min": 600, "end_min": 1080, "location_id": self.centro.id}
+        mare = {
+            "weekday": 3, "start_min": 540, "end_min": 1140, "location_id": self.mare.id,
+            "break_start_min": 780, "break_end_min": 840,
+        }
+        for changed in (
+            {**mare, "start_min": 600},  # un altro orario
+            {**mare, "location_id": self.centro.id},  # portato al Centro
+            {**mare, "location_id": None},  # in tutte le sedi
+        ):
+            res = put_json(self.client, url, {"shifts": [centro, changed]}, **auth)
+            self.assertEqual(res.status_code, 403, changed)
+            self.assertIn("sedi a cui non hai accesso", res.json()["detail"])
+        res = put_json(self.client, url, {"shifts": [centro]}, **auth)  # tolto
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(
+            sorted(WeeklyShift.objects.filter(operator=self.anna).values_list("weekday", "start_min", "location_id")),
+            [(0, 540, self.centro.id), (3, 540, self.mare.id)],
+        )
+        # il Centro sì, con Mare com'era; anche in due righe al posto della
+        # pausa (la scheda le scrive così), che sono lo stesso orario
+        same_hours = [
+            {"weekday": 3, "start_min": 540, "end_min": 780, "location_id": self.mare.id},
+            {"weekday": 3, "start_min": 840, "end_min": 1140, "location_id": self.mare.id},
+        ]
+        for rows in ([centro, mare], [centro, *same_hours]):
+            res = put_json(self.client, url, {"shifts": rows}, **auth)
+            self.assertEqual(res.status_code, 200, res.content)
+        # chi le vede tutte cambia anche Mare, come prima
+        res = self.put_shifts([centro, {**mare, "start_min": 600}])
+        self.assertEqual(res.status_code, 200, res.content)
 
     def test_deleting_a_location_takes_its_shifts_away(self):
         """Non diventano «di tutte le sedi»: Anna non deve comparire al Centro
@@ -458,3 +507,57 @@ class DayOverrideByLocationApiTests(_StaffSetup):
         res = put_json(self.client, self.url, {"windows": [], "location_id": self.mare.id}, **self.owner)
         self.assertEqual(res.status_code, 400)
         self.assertFalse(ShiftOverride.objects.exists())
+
+
+class DayAtOtherLocationsApiTests(_StaffSetup):
+    """Profili sede e orario del giorno per sede insieme.
+
+    L'orario di un giorno sostituisce i turni di quel giorno in tutte le sedi
+    in cui valgono: scritto dall'agenda del Centro sul giovedì che Anna passa a
+    Mare, la toglieva da Mare (o le cambiava l'orario lì) senza che chi vede
+    Mare lo sapesse. Chi vede solo il Centro cambia l'orario dei giorni senza
+    turni di altre sedi, come prima; quello di un giorno con un turno (o un
+    orario del giorno) a Mare lo cambia chi vede Mare.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from apps.accounts.models import Membership
+
+        self.owner = self._member("titolare@theparlour.it", owner=True)
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.mare = Location.objects.create(salon=self.salon, name="Mare")
+        self.day = timezone.localdate() + dt.timedelta(days=10)
+        self.url = f"/api/staff/{self.anna.id}/days/{self.day.isoformat()}"
+        self.centro_only = self._member("centro@theparlour.it", scopes=["team", "agenda"])
+        Membership.objects.get(user__email="centro@theparlour.it").locations.set([self.centro])
+        self.body = {"windows": [{"start_min": 600, "end_min": 900}]}
+
+    pattern = DayOverrideByLocationApiTests.pattern
+
+    def test_a_day_at_mare_stays_as_it_is(self):
+        self.pattern(self.mare)
+        for extra in ({}, {"location_id": self.centro.id}, {"location_id": None}):
+            res = put_json(self.client, self.url, {**self.body, **extra}, **self.centro_only)
+            self.assertEqual(res.status_code, 403, extra)
+            self.assertIn("sede a cui non hai accesso", res.json()["detail"])
+        self.assertFalse(ShiftOverride.objects.exists())
+        ShiftOverride.objects.create(operator=self.anna, date=self.day, windows=[[540, 1140]], location=self.mare)
+        res = put_json(self.client, self.url, {**self.body, "location_id": self.centro.id}, **self.centro_only)
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.client.delete(self.url, **self.centro_only).status_code, 403)
+        self.assertEqual(ShiftOverride.objects.get().windows, [[540, 1140]])
+        # chi vede anche Mare sì
+        res = put_json(self.client, self.url, self.body, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_a_day_at_centro_or_without_location_is_hers_to_change(self):
+        for location in (self.centro, None):
+            WeeklyShift.objects.all().delete()
+            ShiftOverride.objects.all().delete()
+            self.pattern(location)
+            res = put_json(self.client, self.url, self.body, **self.centro_only)
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertEqual(ShiftOverride.objects.get().location_id, location.id if location else None)
+            self.assertEqual(self.client.delete(self.url, **self.centro_only).status_code, 200)
+            self.assertFalse(ShiftOverride.objects.exists())

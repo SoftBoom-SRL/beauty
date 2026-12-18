@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import {
-  dayOverrideBody, dayViewParams, emptyWeek, shiftLocationOptions, shiftsFromWeeks, showShiftLocations, weeksFromShifts,
+  dayOverrideBody, dayViewParams, emptyWeek, shiftDayLocked, shiftLocationOptions, shiftsFromWeeks, showShiftLocations,
+  weeksFromShifts,
 } from '../src/sections/staff/lib.js';
 import { hoursTexts, locationHoursPayload, showLocationHours, weekFromTexts } from '../src/sections/impostazioni/locationHours.js';
 import { withLocationHours, openingFor } from '../src/sections/agenda/lib/grid.js';
@@ -70,6 +71,23 @@ test('l\'editor dei turni: la colonna «Sede» compare solo quando serve, e scri
   assert.equal(weeks[0].days[0].loc, 2);
   selects[1].props.onChange({ target: { value: '' } });
   assert.equal(weeks[0].days[1].loc, null);
+});
+
+test('chi vede solo il Centro: i giorni di Mare restano come sono, e tornano al server com\'erano', () => {
+  installDom();
+  let weeks = weeksFromShifts(annaRows, 1);
+  const setWeeks = (w) => { weeks = w; };
+  assert.equal(shiftDayLocked(weeks[0].days[3], [CENTRO]), true);
+  assert.equal(shiftDayLocked(weeks[0].days[0], [CENTRO]), false);
+  assert.equal(shiftDayLocked(weeks[0].days[6], [CENTRO]), false, 'riposo, senza sede');
+  assert.equal(shiftDayLocked(weeks[0].days[3], [CENTRO, MARE]), false, 'chi vede tutte le sedi');
+  const view = mount(ShiftPattern, { weeks, setWeeks, onSave: () => {}, saving: false, canEdit: true, t, locations: [CENTRO] });
+  mounted.push(view);
+  const hours = findAll(view.tree, (el) => el.type === 'input' && el.props.placeholder === '9–19 o riposo');
+  assert.deepEqual(hours.map((el) => !!el.props.disabled), [false, false, false, true, true, true, false]);
+  assert.match(JSON.stringify(view.tree), /I giorni in grigio valgono in sedi a cui non hai accesso/);
+  hours[0].props.onChange({ target: { value: '10–18' } });
+  assert.deepEqual(shiftsFromWeeks(weeks, t).filter((r) => r.location_id === 2), annaRows.filter((r) => r.location_id === 2));
 });
 
 test('orario del giorno dall\'agenda: la sede della vista nei parametri, la sede scelta nel corpo solo se si sceglie', () => {

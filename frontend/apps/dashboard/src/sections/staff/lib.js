@@ -204,6 +204,14 @@ export function showShiftLocations(locations, operatorLocationId, weeks) {
   return (weeks || []).some((w) => (w.days || []).some((d) => d.loc != null));
 }
 
+/** Vero per un giorno del pattern legato a una sede che chi guarda non vede
+ *  (`locations` sono le sedi visibili, `useDash().locations`): chi vede solo il
+ *  Centro riscrive i turni di chi gira fra le sedi, ma quelli di Mare li cambia
+ *  chi vede Mare (il server risponderebbe 403). Per chi vede tutte le sedi mai. */
+export function shiftDayLocked(day, locations) {
+  return day?.loc != null && !(locations || []).some((l) => l.id === day.loc);
+}
+
 /** I parametri delle chiamate dell'orario di un giorno dall'agenda: la sede
  *  della vista, se c'è (senza, la chiamata di sempre). */
 export function dayViewParams(locationId) {

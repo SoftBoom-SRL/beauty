@@ -398,6 +398,10 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   salone → 404; una sede nuova non fra quelle di chi salva → 403; per un'operatrice di una
   sede sola, un'altra sede → 400. Assegnare una sede a un'operatrice con turni legati a
   un'altra sede → 400 (PUT `/{id}`). `WeeklyShiftOut` ha `location_id`.
+  Chi vede solo alcune sedi riscrive i turni di un'operatrice che gira fra le sedi, ma
+  le righe legate a una sede che non vede devono restare con lo stesso orario (pause
+  tolte: 9–13 + 14–19 = 9–19 con pausa 13–14) e nella stessa sede: cambiate, spostate
+  in un'altra sede o tolte → 403 (`operators.keep_shifts_elsewhere`).
 - CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
   malattia come `other` e senza nota (anche in `/`, `/roster` e in
   `/api/agenda/week`): è un dato sanitario.
@@ -423,7 +427,10 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   per un orario nuovo `location_id` della risposta GET: nessuna senza turni legati a una
   sede (com'era), altrimenti la sede della vista o quella dei turni di quel giorno. Ogni
   visita da fare si controlla sulle finestre della sua sede. `override.location_id` e
-  `outside_visits[].location_id` nella risposta.
+  `outside_visits[].location_id` nella risposta. PUT e DELETE di un giorno in cui
+  l'orario del giorno o una riga del pattern sono legati a una sede che chi chiama non
+  vede → 403 (`days.require_day_within`): l'orario del giorno vale al posto dei turni di
+  quel giorno in tutte le sedi. I giorni senza sede restano di chi ha «team», come prima.
 - Area HR (scope team, la regola del costo orario): GET
   `/{id}/hr-summary?year=` → {allowance, vacation {used_days, residual_days|null,
   partial_hours}, permits {used_hours, residual_hours|null: solo le assenze `permit`,
