@@ -12,7 +12,7 @@ import { apptServiceNames } from '../src/lib/appointments.js';
 import { catIcon, svcLangName } from '../src/lib/catalog.js';
 import { toastSlotTaken } from '../src/lib/errors.js';
 import { couponLabel, couponOrigin, fmtExpiry } from '../src/lib/wallet.js';
-import { prefLabel, WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT } from '../src/lib/waitlist.js';
+import { prefLabel, waitlistBody, WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT } from '../src/lib/waitlist.js';
 
 const tIt = (it) => it;
 const tEn = (it, en) => en;
@@ -122,4 +122,15 @@ test('orario appena preso (409): lo stesso toast in Prenota e Sposta', () => {
     { msg: 'Questo orario è appena stato preso: scegline un altro.', icon: 'alert' },
     { msg: 'That time was just taken: pick another.', icon: 'alert' },
   ]);
+});
+
+// Rilievo #1: la sede va nella richiesta solo se scelta (più sedi
+// prenotabili); senza, il corpo è quello di prima e vale per qualsiasi sede.
+test('lista d\'attesa: il corpo della richiesta, con la sede solo se scelta', () => {
+  assert.deepEqual(waitlistBody({ serviceId: 10, pref: 'morning', exactDays: [5], exactTime: '10:00' }),
+    { service_id: 10, preference: 'morning' });
+  assert.deepEqual(waitlistBody({ serviceId: 10, pref: 'exact', exactDays: [0, 5], exactTime: '09:30', locationId: null }),
+    { service_id: 10, preference: 'exact', exact_days: [0, 5], exact_time: '09:30' });
+  assert.deepEqual(waitlistBody({ serviceId: 10, pref: 'any', exactDays: [], exactTime: '', locationId: 2 }),
+    { service_id: 10, preference: 'any', location_id: 2 });
 });

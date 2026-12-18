@@ -30,6 +30,7 @@ from .messages import (
     emit_appointment_event,
     location_payload,
     slot_event_key,
+    visit_location,
 )
 
 
@@ -134,10 +135,13 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
     un aggiuntivo (un'iscrizione di prima che lo fosse): la nail art da sola
     non si prenota, e lo slot gliel'avremmo offerto per niente. Mai chi è in
     lista nera (clients.blacklist): il posto le verrebbe offerto e poi l'app
-    non la farebbe prenotare.
+    non la farebbe prenotare. Solo chi aspetta in quella sede o in qualsiasi
+    sede (rilievo #1): il posto liberato a Monza veniva proposto anche a chi
+    aspettava a Milano, senza dirle dove fosse.
     """
     minutes = int((end - start).total_seconds() // 60)
     service_ids = {item.service_id for item in appointment.items.all()} | set(services_before)
+    place = visit_location(appointment)
     matching = (
         WaitlistEntry.objects.filter(
             salon=appointment.salon,
@@ -147,6 +151,7 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
             client__blacklisted_at__isnull=True,
         )
         .filter(Q(operator__isnull=True) | Q(operator_id=operator_id))
+        .filter(Q(location__isnull=True) | Q(location_id=place.id if place else None))
         .annotate(needed=F("service__duration_min") + F("service__soak_min"))
         .filter(needed__lte=minutes)
     )
@@ -167,7 +172,7 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
         "operator_id": operator_id,
         # Dove si è liberato il posto: con più sedi l'annuncio «alle 10» senza
         # sede mandava la cliente nella principale (rilievo #9).
-        "location": location_payload(appointment),
+        "location": location_payload(appointment, place),
         "matching_waitlist": ids,
     }
     return emit_event(

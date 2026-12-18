@@ -2,6 +2,7 @@
 // parole, e i giorni della settimana per sceglierla.
 // Logica pura, senza React: la caricano anche i test con `node --test`.
 import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT } from '@youty/shared';
+import { withLocation } from './locations.js';
 
 /** Waitlist preference label. */
 export function prefLabel(entry, t, lang) {
@@ -25,3 +26,15 @@ export function prefLabel(entry, t, lang) {
  *  WEEKDAYS_SHORT_IT/EN; le iniziali servono solo qui. */
 export const WEEKDAY_LETTERS_IT = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
 export const WEEKDAY_LETTERS_EN = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+/** Il corpo dell'iscrizione: giorni e orario solo con «Orario preciso», la
+ *  sede solo se scelta (più sedi prenotabili). Senza sede la richiesta è
+ *  quella di prima e vale per qualsiasi sede. */
+export function waitlistBody({ serviceId, pref, exactDays, exactTime, locationId = null }) {
+  const body = { service_id: serviceId, preference: pref };
+  if (pref === 'exact') {
+    body.exact_days = exactDays;
+    body.exact_time = exactTime;
+  }
+  return withLocation(body, locationId);
+}

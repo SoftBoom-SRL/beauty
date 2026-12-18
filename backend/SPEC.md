@@ -469,6 +469,7 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   price Decimal (snapshot), order int default 0.
 - `Pause`: salon FK, operator FK, start DateTimeField, duration_min int, note blank.
 - `WaitlistEntry`: salon FK, client FK, service FK, operator FK null/blank (null = qualsiasi),
+  location FK core.Location null/blank SET_NULL (null = qualsiasi sede, le iscrizioni di prima),
   preference TextChoices: morning / afternoon / weekend / any / exact,
   exact_days JSON default list (0=lun…6=dom), exact_time TimeField null/blank,
   status active/contacted/booked/expired default active, created_at.
@@ -615,8 +616,11 @@ risposte in `presenters.py`.
   messaggi non ancora partiti; 409 se nel frattempo qualcuno ha toccato le
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
-- GET `/waitlist` (scope agenda) → entries attive con cliente/servizio.
-  POST `/waitlist/{id}/contacted` → status contacted, log.
+- GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
+  `location_id`, `location_name`: null = qualsiasi sede). Chi vede solo alcune
+  sedi vede le iscrizioni delle sue sedi e quelle per qualsiasi sede.
+  POST `/waitlist/{id}/contacted` → status contacted, log (404 per
+  un'iscrizione di una sede che non è sua).
 - GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
 
 **Endpoint cliente** (client_auth)
@@ -632,7 +636,12 @@ risposte in `presenters.py`.
 - POST `/client/appointments/{id}/cancel` → stessa policy; oltre il limite → 400
   "Annullamento non consentito: contatta il salone" (la reception la registra poi con
   `by_client: true`). Non entra in «torna indietro».
-- GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?}.
+- GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?,
+  location_id?}. `location_id` (facoltativo): la sede in cui la cliente vuole venire,
+  controllata come per la prenotazione (`booking_location`: un'altra sede del salone
+  non prenotabile online → 400, di un altro salone → 404); senza, qualsiasi sede come
+  prima. `slot.freed` la propone solo a chi aspetta in quella sede o in qualsiasi
+  sede (una visita senza sede è della principale).
 - Sede (saloni con più sedi): `location_id` facoltativo su GET `/client/availability`
   e nel corpo di POST `/client/appointments`; senza, la sede predefinita come prima.
   Una sede di un altro salone → 404; una sede che il titolare non ha reso

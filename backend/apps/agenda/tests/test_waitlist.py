@@ -118,3 +118,72 @@ class LateJoinerOfTheWaitlistTests(MessagesTestBase):
         appointment = self._book(10)
         cancel_appointment(appointment, actor=self.user)
         self.assertEqual(self._pending("slot:"), [])
+
+
+class WaitlistByLocationTests(MessagesTestBase):
+    """Rilievo #1: la lista d'attesa conosce la sede.
+
+    L'iscrizione non aveva sede e il posto liberato in una sede veniva proposto
+    a tutte, senza dire dove: la cliente di Milano riceveva «si è liberato un
+    posto alle 10» per una visita annullata a Monza. Ora la cliente sceglie la
+    sede (solo con più sedi prenotabili); senza sede vale per qualsiasi sede,
+    come le iscrizioni di prima.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.core.models import Location
+
+        cls.milano = Location.objects.create(salon=cls.salon, name="Milano", is_default=True)
+        cls.monza = Location.objects.create(salon=cls.salon, name="Monza", bookable_online=True)
+        cls.fiera = Location.objects.create(salon=cls.salon, name="Fiera")
+
+    def _subscribe(self, **body):
+        return post_json(
+            self.client, "/api/agenda/client/waitlist",
+            {"service_id": self.svc60.id, "preference": "any", **body}, **client_bearer(self.client_obj),
+        )
+
+    def _matched_when_freed(self, location=None):
+        appointment = self._book(10, location=location)
+        self._all_sent()
+        cancel_appointment(appointment, actor=self.user)
+        (event,) = self._pending("slot:")
+        return set(event.payload["matching_waitlist"])
+
+    def test_the_client_chooses_the_location_and_hears_only_of_it(self):
+        res = self._subscribe(location_id=self.monza.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual((res.json()["location_id"], res.json()["location_name"]), (self.monza.id, "Monza"))
+        at_monza = res.json()["id"]
+        anywhere = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        at_milano = WaitlistEntry.objects.create(
+            salon=self.salon, client=self.client_obj, service=self.svc60, location=self.milano,
+        )
+        matched = self._matched_when_freed(self.monza)
+        self.assertEqual(matched, {at_monza, anywhere.id})
+        self.assertNotIn(at_milano.id, matched)
+
+    def test_a_visit_without_a_location_is_in_the_main_one(self):
+        at_milano = WaitlistEntry.objects.create(
+            salon=self.salon, client=self.client_obj, service=self.svc60, location=self.milano,
+        )
+        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60, location=self.monza)
+        self.assertEqual(self._matched_when_freed(), {at_milano.id})
+
+    def test_without_a_location_it_is_any_location_as_before(self):
+        res = self._subscribe()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(res.json()["location_id"])
+        self.assertIsNone(res.json()["location_name"])
+        self.assertEqual(self._matched_when_freed(self.monza), {res.json()["id"]})
+
+    def test_a_location_not_open_online_or_of_another_salon_is_refused(self):
+        from apps.core.models import Location, Salon
+
+        self.assertEqual(self._subscribe(location_id=self.fiera.id).status_code, 400)
+        other = Salon.objects.create(name="Altro", slug="altro-attesa")
+        foreign = Location.objects.create(salon=other, name="Fuori", is_default=True)
+        self.assertEqual(self._subscribe(location_id=foreign.id).status_code, 404)
+        self.assertFalse(WaitlistEntry.objects.exists())

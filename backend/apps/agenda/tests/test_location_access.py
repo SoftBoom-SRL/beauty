@@ -145,6 +145,25 @@ class LocationAccessTests(RealShiftsTestBase):
         listed = self.client.get("/api/agenda/pauses", {"date": self.day.isoformat()}, **self.everywhere).json()
         self.assertEqual([p["id"] for p in listed], [pause.id])
 
+    def test_the_waitlist_shows_only_her_locations_and_any_location(self):
+        """Rilievo #1: le iscrizioni ora hanno una sede (null = qualsiasi)."""
+        from ..models import WaitlistEntry
+
+        at_nord = WaitlistEntry.objects.create(salon=self.salon, client=self.anna, service=self.cut30, location=self.nord)
+        anywhere = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.cut30)
+        at_centro = WaitlistEntry.objects.create(
+            salon=self.salon, client=self.bea, service=self.cut30, location=self.centro,
+        )
+        listed = self.client.get("/api/agenda/waitlist", **self.limited).json()
+        self.assertEqual({e["id"] for e in listed}, {anywhere.id, at_centro.id})
+        self.assertEqual(self.post(f"/api/agenda/waitlist/{at_nord.id}/contacted", {}, self.limited).status_code, 404)
+        everyone = self.client.get("/api/agenda/waitlist", **self.everywhere).json()
+        self.assertEqual({e["id"] for e in everyone}, {at_nord.id, anywhere.id, at_centro.id})
+        self.assertEqual(
+            {e["id"]: e["location_name"] for e in everyone},
+            {at_nord.id: "Nord", anywhere.id: None, at_centro.id: "Centro"},
+        )
+
     def test_the_owner_sees_everything_even_with_locations_written_on_her(self):
         from apps.accounts.models import Membership
 

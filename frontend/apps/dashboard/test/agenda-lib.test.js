@@ -87,6 +87,17 @@ test('la lista d\'attesa conta anche chi chiede un\'operatrice secondaria', () =
   assert.deepEqual([...apptOperatorIds(visit)].sort(), [1, 2]);
 });
 
+test('la lista d\'attesa di un\'altra sede non conta per la visita (rilievo #1)', () => {
+  const waitlist = [
+    { id: 1, status: 'active', service_id: 11, operator_id: null, location_id: null },
+    { id: 2, status: 'active', service_id: 11, operator_id: null, location_id: 7 },
+    { id: 3, status: 'active', service_id: 11, operator_id: null, location_id: 8 },
+  ];
+  assert.deepEqual(wlMatches(waitlist, { ...visit, location_id: 7 }).map((w) => w.id), [1, 2]);
+  // senza sede sulla visita (o senza `location_id` nelle iscrizioni di prima): tutti, come prima
+  assert.deepEqual(wlMatches(waitlist, { ...visit, location_id: null }).map((w) => w.id), [1, 2, 3]);
+});
+
 test('rimandare indietro un appuntamento non è un «non-movimento»', () => {
   // Spostato dalle 10:00 alle 11:00 con la stessa operatrice.
   const from = { startMin: 10 * 60, opId: 1 };

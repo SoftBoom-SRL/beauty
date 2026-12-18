@@ -252,10 +252,16 @@ test('Aggiungersi alla lista d\'attesa: il servizio arrivato da Prenota, l\'orar
   const { toasts, views } = fakeCtx({ viewParams: { serviceId: 10 } });
   const s = mount(WaitlistNew);
   try {
-    assert.deepEqual(calls(), [['get', '/api/catalog/public/services', { params: { salon: 'the-parlour' }, auth: false }]]);
+    // le sedi, per sapere se chiedere quale (rilievo #1): con una sola, niente
+    assert.deepEqual(calls(), [
+      ['get', '/api/agenda/public/locations', { params: { salon: 'the-parlour' }, auth: false }],
+      ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour' }, auth: false }],
+    ]);
+    await reply(pending('get', '/api/agenda/public/locations')[0], [{ id: 1, name: 'Centro', address: '', is_default: true }]);
     await reply(pending('get', '/api/catalog/public/services')[0], CATS);
     s.render();
     assert.match(text(s), /Taglio45m · €30,00.*Colore1h 40m · €50,00/);
+    assert.doesNotMatch(text(s), /Sede|Centro/);
     await tap(s, 'Orario preciso');
     const letters = () => findAll(s.tree, (el) => el.type === 'button' && /^[A-Z]$/.test(textOf(el)));
     assert.equal(letters().map(textOf).join(''), 'LMMGVSD');
@@ -287,6 +293,37 @@ test('Aggiungersi alla lista d\'attesa: il servizio arrivato da Prenota, l\'orar
     t.render();
     assert.equal(button(t.tree, /Conferma richiesta/).props.disabled, true);
   } finally { t.unmount(); }
+});
+
+test('Lista d\'attesa con più sedi: si sceglie la sede, e listino e richiesta sono di quella (rilievo #1)', async () => {
+  const LOCS = [{ id: 1, name: 'Centro', address: 'Via Roma 1', is_default: true }, { id: 2, name: 'Mare', address: 'Lungomare 5', is_default: false }];
+  const CATS = [{ id: 1, name_it: 'Capelli', name_en: 'Hair', services: [{ id: 10, name_it: 'Taglio', price: '30.00', duration_min: 45 }] }];
+  const services = (loc) => ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour', location_id: loc }, auth: false }];
+  // arriva da Prenota, dove aveva scelto il Mare
+  fakeCtx({ viewParams: { serviceId: 10, locationId: 2 } });
+  const s = mount(WaitlistNew);
+  try {
+    await reply(pending('get', '/api/agenda/public/locations')[0], LOCS);
+    s.render();
+    s.render();
+    assert.deepEqual(calls().at(-1), services(2));
+    await reply(pending('get', '/api/catalog/public/services').at(-1), CATS);
+    s.render();
+    assert.match(text(s), /SedeCentroVia Roma 1MareLungomare 5Servizio/);
+    const pressed = findAll(s.tree, (el) => el.type === 'button' && el.props['aria-pressed'] === true).map(textOf);
+    assert.deepEqual(pressed, ['MareLungomare 5']);
+    await tap(s, /Conferma richiesta/);
+    assert.deepEqual(pending('post', '/api/agenda/client/waitlist')[0].args, [{ service_id: 10, preference: 'any', location_id: 2 }]);
+    await fail(pending('post', '/api/agenda/client/waitlist')[0], 400, 'Già in lista');
+    // in centro il taglio non c'è: non resta scelto di nascosto
+    await tap(s, /^Centro/);
+    s.render();
+    assert.deepEqual(calls().at(-1), services(1));
+    await reply(pending('get', '/api/catalog/public/services').at(-1), [{ id: 1, name_it: 'Capelli', services: [{ id: 12, name_it: 'Piega', price: '20.00', duration_min: 30 }] }]);
+    s.render();
+    s.render();
+    assert.equal(button(s.tree, /Conferma richiesta/).props.disabled, true);
+  } finally { s.unmount(); }
 });
 
 test('Caparra: il link si chiede a ogni tocco; 503 = si paga in sede, 400 = da ricaricare', async () => {

@@ -81,15 +81,16 @@ def visit_location(appointment: Appointment):
     return appointment.location or default_location(appointment.salon)
 
 
-def location_payload(appointment: Appointment) -> dict | None:
+def location_payload(appointment: Appointment, place=None) -> dict | None:
     """La sede della visita come la leggono Yourang e la web app: dove andare.
 
     Con più sedi la conferma, il promemoria e l'annuncio alla lista d'attesa
     non potevano dire «a Mare, Lungomare 5»: la sede non era in nessun
     messaggio e la cliente andava nella principale (rilievi #2 e #9). Con una
     sede sola è sempre quella: una chiave in più, che nessuno è tenuto a usare.
+    `place`: la sede già letta da chi chiama (`visit_location`).
     """
-    place = visit_location(appointment)
+    place = place or visit_location(appointment)
     if place is None:
         return None
     return {"id": place.id, "name": place.name, "address": place.address, "phone": place.phone}

@@ -235,7 +235,7 @@ def client_list_waitlist(request):
             client=ctx.client,
             status__in=[WaitlistEntry.Status.ACTIVE, WaitlistEntry.Status.CONTACTED],
         )
-        .select_related("client", "service", "operator")
+        .select_related("client", "service", "operator", "location")
         .order_by("created_at")
     )
     return [_waitlist_out(e) for e in entries]
@@ -244,7 +244,12 @@ def client_list_waitlist(request):
 @router.post("/client/waitlist", auth=client_auth, response=WaitlistOut)
 def client_create_waitlist(request, data: WaitlistIn):
     """Iscrizione alla lista d'attesa. Una cliente in lista nera riceve 403
-    «Per prenotare contatta il salone», come per la prenotazione."""
+    «Per prenotare contatta il salone», come per la prenotazione.
+
+    `location_id` (facoltativo): la sede in cui la cliente vuole venire, una di
+    `/public/locations` (come per prenotare: un'altra sede del salone → 400,
+    di un altro salone → 404). Si annunciano solo i posti di quella sede.
+    Senza, qualsiasi sede, come prima."""
     ctx = request.auth
     from apps.clients.blacklist import ensure_can_self_book  # lazy
 
@@ -258,9 +263,13 @@ def client_create_waitlist(request, data: WaitlistIn):
         from apps.staff.models import Operator  # lazy
 
         operator = salon_get(Operator, ctx, data.operator_id, active=True)
+    location = None
+    if data.location_id is not None:
+        location = availability_services.booking_location(ctx.salon, data.location_id)
     entry = waitlist.join_waitlist(
         ctx.salon, ctx.client, service, operator,
         preference=data.preference, exact_days=data.exact_days, exact_time=data.exact_time,
+        location=location,
     )
     return _waitlist_out(entry)
 

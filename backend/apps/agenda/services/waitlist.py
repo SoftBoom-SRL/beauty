@@ -25,12 +25,13 @@ def mark_contacted(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:
 
 
 def join_waitlist(
-    salon, client, service, operator, *, preference: str, exact_days: list, exact_time
+    salon, client, service, operator, *, preference: str, exact_days: list, exact_time, location=None
 ) -> WaitlistEntry:
     """Iscrive la cliente (dall'app) per quel servizio; 400 se preferenza o giorni non vanno.
 
     Non per un aggiuntivo (422): da solo non si prenota, e lo slot che gli
-    annunceremmo non lo potrebbe prendere.
+    annunceremmo non lo potrebbe prendere. `location`: la sede scelta (già
+    controllata con `availability.booking_location`); None = qualsiasi sede.
     """
     if service.is_addon:
         raise HttpError(422, ADDON_ALONE_MESSAGE)
@@ -47,6 +48,7 @@ def join_waitlist(
         preference=preference,
         exact_days=exact_days,
         exact_time=exact_time,
+        location=location,
     )
     log_activity(
         salon,

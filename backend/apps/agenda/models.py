@@ -338,6 +338,17 @@ class WaitlistEntry(models.Model):
         blank=True,
         related_name="waitlist_entries",
     )
+    # La sede in cui la cliente vuole venire; null = qualsiasi sede, come tutte
+    # le iscrizioni di prima. Senza, il posto liberato in una sede veniva
+    # proposto anche a chi aspettava nell'altra (rilievo #1). Sparita la sede,
+    # l'iscrizione torna «qualsiasi sede» invece di sparire.
+    location = models.ForeignKey(
+        "core.Location",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="waitlist_entries",
+    )
     preference = models.CharField(
         max_length=10, choices=Preference.choices, default=Preference.ANY
     )

@@ -221,6 +221,9 @@ class WaitlistIn(Schema):
     preference: str = "any"
     exact_days: list[int] = []
     exact_time: Optional[dt.time] = None
+    # La sede in cui la cliente vuole venire (`/public/locations`). Assente =
+    # qualsiasi sede, come prima: l'app di prima dell'aggiornamento non la manda.
+    location_id: Optional[int] = None
 
 
 # ---- Output ----------------------------------------------------------------
@@ -433,6 +436,9 @@ class WaitlistOut(Schema):
     exact_time: Optional[dt.time] = None
     status: str
     created_at: dt.datetime
+    # null = qualsiasi sede (le iscrizioni di prima, o di un salone con una sede)
+    location_id: Optional[int] = None
+    location_name: Optional[str] = None
 
 
 class MarginOut(Schema):
