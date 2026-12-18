@@ -51,6 +51,9 @@ class VoiceStatusOut(Schema):
     connected: bool
     needs_reconnect: bool
     tools: list[str] = []  # strumenti permessi (voice.TOOL_NAMES)
+    # Il salone ha più sedi ma gli strumenti su Yourang sono di quando ne aveva
+    # una: l'agente prenota solo nella principale finché non si reinstalla.
+    tools_outdated: bool = False
 
 
 class VoiceToolsIn(Schema):
@@ -83,6 +86,8 @@ class VoiceAppointmentIn(Schema):
     customer_name: str = ""
     customer_phone: Union[str, int] = ""
     notes: str = ""
+    # Nome della sede (saloni con più sedi, da `list_locations`); vuoto = la principale.
+    location: Union[str, int] = ""
 
 
 class VoiceRescheduleIn(Schema):

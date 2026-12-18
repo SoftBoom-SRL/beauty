@@ -239,24 +239,40 @@ def webhook(request):
 
 
 @router.get("/voice/services", auth=voice.voice_auth)
-def voice_services(request):
-    """Servizi prenotabili: id, nome, categoria, durata in minuti e prezzo."""
-    return voice.refused(request.auth, "list_services") or voice.services_reply(request.auth)
+def voice_services(request, location: str = ""):
+    """Servizi prenotabili: id, nome, categoria, durata in minuti e prezzo.
+
+    `location` (facoltativo, saloni con più sedi): il nome della sede, da `list_locations`.
+    """
+    return voice.refused(request.auth, "list_services") or voice.services_reply(request.auth, location)
+
+
+@router.get("/voice/locations", auth=voice.voice_auth)
+def voice_locations(request):
+    """Sedi del salone (nome, indirizzo, telefono, `main` per la principale).
+
+    Installato su Yourang solo per i saloni con più sedi: il nome si passa come
+    `location` a servizi, disponibilità e prenotazione.
+    """
+    return voice.locations_reply(request.auth)
 
 
 @router.get("/voice/availability", auth=voice.voice_auth)
 def voice_availability(
-    request, date: str = "", services: str = "", appointment_id: str = "", customer_phone: str = ""
+    request, date: str = "", services: str = "", appointment_id: str = "", customer_phone: str = "",
+    location: str = "",
 ):
     """Orari liberi («HH:MM») in quel giorno per i servizi indicati (id separati da virgola),
     o per spostare l'appuntamento `appointment_id`.
 
     Con `customer_phone`, per una cliente mai venuta in salone i servizi riservati alle
     clienti nuove si cercano solo fra le operatrici scelte dal salone.
+    `location` (facoltativo, saloni con più sedi): il nome della sede; senza, la
+    principale. Per spostare non conta: si resta nella sede della visita.
     `times` vuoto: salone pieno o chiuso. `date_label` è la data da leggere alla cliente.
     """
     return voice.refused(request.auth, "check_availability") or voice.availability_reply(
-        request.auth, date, services, appointment_id, customer_phone
+        request.auth, date, services, appointment_id, customer_phone, location
     )
 
 

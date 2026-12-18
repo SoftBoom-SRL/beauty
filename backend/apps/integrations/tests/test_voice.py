@@ -476,3 +476,199 @@ class VoiceNewClientTests(VoiceTestBase):
         self.assertTrue(self.client.get(url + "%2B393451112233", **self.auth).json()["is_new_client"])
         self.assertTrue(self.client.get(url + "%2B393330000002", **self.auth).json()["is_new_client"])
         self.assertFalse(self.client.get(url + "%2B393330000001", **self.auth).json()["is_new_client"])
+
+
+class VoiceLocationTestBase(VoiceTestBase):
+    """Due sedi: Giulia lavora in centro (la principale), Marta al mare."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.core.models import Location
+
+        cls.centro = Location.objects.create(salon=cls.salon, name="Centro", address="Via Roma 1", is_default=True)
+        cls.mare = Location.objects.create(salon=cls.salon, name="Riviera Mare", address="Lungomare Diaz 5")
+        cls.giulia.location = cls.centro
+        cls.giulia.save(update_fields=["location"])
+        cls.marta.location = cls.mare
+        cls.marta.save(update_fields=["location"])
+
+    def available(self, **params):
+        query = "&".join(f"{k}={v}" for k, v in {"date": self.day.isoformat(), "services": self.cut30.id, **params}.items())
+        res = self.client.get(f"/api/integrations/voice/availability?{query}", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+
+class VoiceLocationTests(VoiceLocationTestBase):
+    """Con più sedi la cliente al telefono sceglie dove venire."""
+
+    def test_the_agent_lists_the_locations_main_first(self):
+        res = self.client.get("/api/integrations/voice/locations", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(
+            [(loc["name"], loc["main"]) for loc in res.json()["locations"]],
+            [("Centro", True), ("Riviera Mare", False)],
+        )
+
+    def test_times_are_those_of_the_chosen_location(self):
+        self.book(self.bea, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        main = self.available()
+        self.assertNotIn("10:00", main["times"])
+        self.assertEqual(main["location"], "Centro")
+        sea = self.available(location="riviera mare")
+        self.assertIn("10:00", sea["times"])
+        self.assertEqual(sea["location"], "Riviera Mare")
+
+    def test_the_booking_lands_in_the_chosen_location_with_its_operator(self):
+        data = self.book_call(location="Mare")  # un pezzo del nome basta, se è di una sede sola
+        self.assertTrue(data["success"], data)
+        self.assertEqual(data["location"], "Riviera Mare")
+        appointment = Appointment.objects.get(id=data["appointment_id"])
+        self.assertEqual((appointment.location, appointment.operator), (self.mare, self.marta))
+
+    def test_without_a_location_it_books_in_the_main_one(self):
+        data = self.book_call()
+        appointment = Appointment.objects.get(id=data["appointment_id"])
+        self.assertEqual((appointment.location, appointment.operator), (self.centro, self.giulia))
+        self.assertEqual(data["location"], "Centro")
+
+    def test_an_unknown_location_is_answered_with_the_right_names(self):
+        data = self.book_call(location="Milano")
+        self.assertEqual(data["error"], "invalid_request")
+        self.assertIn("«Centro», «Riviera Mare»", data["message"])
+        self.assertEqual(self.available(location="Milano")["error"], "invalid_request")
+        res = self.client.get("/api/integrations/voice/services?location=Milano", **self.auth)
+        self.assertEqual(res.json()["error"], "invalid_request")
+        self.assertFalse(Appointment.objects.exists())
+
+    def test_the_address_finds_the_location_too(self):
+        self.assertEqual(self.available(location="lungomare")["location"], "Riviera Mare")
+
+    def test_find_appointments_says_where(self):
+        visit = self.book(self.anna, self.marta, aware(self.day, 11), [(self.cut30, 30, 0)])
+        Appointment.objects.filter(pk=visit.pk).update(location=self.mare)
+        res = self.client.get("/api/integrations/voice/appointments?customer_phone=%2B393330000001", **self.auth)
+        self.assertEqual([a["location"] for a in res.json()["appointments"]], ["Riviera Mare"])
+
+    def test_moving_stays_in_the_location_of_the_visit(self):
+        visit = Appointment.objects.get(id=self.book_call(location="Riviera Mare")["appointment_id"])
+        data = self.available(appointment_id=visit.id, location="Centro")
+        self.assertEqual(data["location"], "Riviera Mare")
+        self.assertTrue(data["times"])
+
+    def test_the_new_client_rule_counts_only_the_operators_of_the_location(self):
+        # La collega scelta per le clienti nuove lavora al mare: in centro la
+        # manicure resta a chi c'è, invece di non trovare nessun orario.
+        self.marta.new_client_services.add(self.man60)
+        self.assertEqual(voice.new_client_operator_ids(self.salon, [self.man60.id], self.centro), {})
+        self.assertEqual(
+            voice.new_client_operator_ids(self.salon, [self.man60.id], self.mare), {self.man60.id: [self.marta.id]}
+        )
+        data = self.book_call(services=f"{self.man60.id}")
+        self.assertTrue(data["success"], data)
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).operator, self.giulia)
+
+
+class VoiceOneLocationTests(VoiceTestBase):
+    """Con una sede sola niente cambia: nessun campo `location`, il nome si ignora."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.core.models import Location
+
+        cls.only = Location.objects.create(salon=cls.salon, name="Unica", is_default=True)
+
+    def test_replies_are_those_of_before(self):
+        data = self.book_call()
+        self.assertTrue(data["success"], data)
+        self.assertNotIn("location", data)
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).location, self.only)
+        self.assertNotIn("location", self.availability(self.cut30.id).json())
+        found = self.client.get("/api/integrations/voice/appointments?customer_phone=%2B393451112233", **self.auth)
+        self.assertNotIn("location", found.json()["appointments"][0])
+        # Un nome qualunque non fa danni: la sede è quella.
+        self.assertTrue(self.book_call(time="15:00", location="Boh")["success"])
+        self.assertIsInstance(self.services().json(), list)
+
+
+@override_settings(**API_SETTINGS, PUBLIC_API_URL="https://beautyapi.test")
+class VoiceLocationInstallTests(VoiceLocationTestBase):
+    """Gli strumenti su Yourang: le sedi ci sono solo per chi ne ha più d'una."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn = _connection(
+            self.salon, "org-sedi", status=YourangConnection.Status.CONNECTED,
+            scope="openid contacts:write agents:read agents:write",
+        )
+        self.owner = self.staff_auth(email="titolare@sedi.it", owner=True)
+
+    def yourang(self):
+        def answer(method, path, **kwargs):
+            resp = Mock()
+            resp.json.return_value = {"ok": True, "data": [] if method == "GET" else {}}
+            return resp
+        return patch("apps.integrations.client.YourangClient._request", side_effect=answer)
+
+    def install(self):
+        with self.yourang() as req:
+            res = self.client.post("/api/integrations/voice/assistant", **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        return req, res.json()
+
+    def test_with_more_locations_the_tools_take_the_location(self):
+        req, status = self.install()
+        puts = {c.args[1].rsplit("/", 1)[1]: c.kwargs["json"] for c in req.call_args_list if c.args[0] == "PUT"}
+        self.assertEqual(list(puts), [*voice.TOOL_NAMES, "list_locations"])
+        for name in voice.LOCATION_TOOLS:
+            self.assertIn("location", puts[name]["parameters_schema"]["properties"], name)
+            self.assertNotIn("location", puts[name]["parameters_schema"]["required"], name)
+        self.assertEqual(puts["check_availability"]["parameter_routing"]["location"], {"location": "query"})
+        self.assertEqual(puts["create_appointment"]["parameter_routing"]["location"], {"location": "body"})
+        self.assertNotIn("location", puts["reschedule_appointment"]["parameters_schema"]["properties"])
+        self.assertEqual(puts["list_locations"]["webhook_url"], "https://beautyapi.test/api/integrations/voice/locations")
+        self.assertFalse(status["tools_outdated"])
+        self.conn.refresh_from_db()
+        self.assertTrue(self.conn.voice_locations)
+
+    def test_tools_installed_before_the_second_location_are_flagged_until_reinstalled(self):
+        # Installati quando la sede era una: il salone li ha ancora così su Yourang.
+        voice.rotate_key(self.salon, None)
+        status = self.client.get("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertTrue(status["tools_outdated"])
+        # Intanto l'agente vecchio, che la sede non la manda, prenota nella principale.
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {voice.rotate_key(self.salon, None)}"}
+        appointment = Appointment.objects.get(id=self.book_call()["appointment_id"])
+        self.assertEqual(appointment.location, self.centro)
+        self.assertFalse(self.install()[1]["tools_outdated"])
+
+    def test_switching_off_removes_the_locations_tool_too(self):
+        self.install()
+        with self.yourang() as req:
+            self.client.delete("/api/integrations/voice/assistant", **self.owner)
+        deleted = [c.args[1].rsplit("/", 1)[1] for c in req.call_args_list if c.args[0] == "DELETE"]
+        self.assertEqual(deleted, [*voice.TOOL_NAMES, "list_locations"])
+        self.conn.refresh_from_db()
+        self.assertFalse(self.conn.voice_locations)
+
+    def test_back_to_one_location_the_tools_are_those_of_before(self):
+        self.install()
+        self.mare.delete()
+        req, status = self.install()
+        puts = [c.args[1].rsplit("/", 1)[1] for c in req.call_args_list if c.args[0] == "PUT"]
+        self.assertEqual(puts, list(voice.TOOL_NAMES))
+        deleted = [c.args[1].rsplit("/", 1)[1] for c in req.call_args_list if c.args[0] == "DELETE"]
+        self.assertEqual(deleted, ["list_locations"])
+        self.assertFalse(status["tools_outdated"])
+
+    def test_one_location_installs_exactly_the_tools_of_before(self):
+        self.mare.delete()
+        req, status = self.install()
+        puts = [c.kwargs["json"] for c in req.call_args_list if c.args[0] == "PUT"]
+        key = puts[0]["auth_config"]["token"]
+        self.assertEqual(puts, voice.tool_specs("https://beautyapi.test", key))
+        self.assertFalse(any("location" in tool["parameters_schema"]["properties"] for tool in puts))
+        self.assertFalse([c for c in req.call_args_list if c.args[0] == "DELETE"])
+        self.assertFalse(status["tools_outdated"])

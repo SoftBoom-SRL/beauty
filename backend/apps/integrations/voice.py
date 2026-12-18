@@ -16,6 +16,17 @@ La prenotazione passa da `create_appointment`, come quella dell'app: servizi
 veri, disponibilità ricontrollata sotto lock, caparra e conferma WhatsApp.
 L'import degli eventi Yourang (sync.import_event) resta per l'agente che usa
 lo strumento di prenotazione interno di Yourang.
+
+Sedi. Un salone con più sedi riceve uno strumento in più (`list_locations`) e
+il parametro facoltativo `location` (il nome della sede) su servizi,
+disponibilità e prenotazione; senza, si prenota nella sede principale come
+prima. Con una sede sola gli strumenti installati restano quelli di sempre.
+Gli strumenti stanno su Yourang come li ha lasciati l'ultima installazione:
+un salone che passa a più sedi DOPO l'installazione continua a prenotare
+nella principale (gli strumenti vecchi non mandano `location`, che è
+facoltativo) finché non li reinstalla; `status()` lo dice con
+`tools_outdated` e il cassetto propone «Reinstalla». Spostare resta sulla
+sede della visita, come nell'app.
 """
 
 import datetime as dt
@@ -116,6 +127,11 @@ _APPOINTMENT = {
     "type": "string",
     "description": "Id dell'appuntamento, preso da find_appointments",
 }
+_LOCATION = {
+    "type": "string",
+    "description": "Nome della sede in cui la cliente vuole venire, preso da list_locations. "
+    "Se non lo passi vale la sede principale",
+}
 
 # Le descrizioni le legge l'agente, non l'utente: per questo solo in italiano.
 # (nome, nome visibile, metodo, dove vanno i parametri, rotta, descrizione, schema)
@@ -212,6 +228,22 @@ _TOOLS = (
     ),
 )
 TOOL_NAMES = tuple(tool[0] for tool in _TOOLS)
+
+# Solo per i saloni con più sedi. Non è un permesso da accendere o spegnere (nomi
+# e indirizzi delle sedi sono pubblici come il listino): si installa quando lo
+# usa almeno uno degli strumenti che ricevono la sede, e per un salone con una
+# sede sola non si installa affatto, così i suoi strumenti su Yourang restano
+# quelli di prima.
+LOCATIONS_TOOL = (
+    "list_locations", "Sedi del salone", "GET", "query", "locations",
+    "Elenca le sedi del salone con nome e indirizzo. Se la cliente non ha detto in quale sede "
+    'vuole venire chiediglielo, poi passa il nome della sede come "location" a list_services, '
+    "check_availability e create_appointment. Per spostare o annullare non serve: l'appuntamento "
+    "resta nella sua sede.",
+    {"type": "object", "properties": {}, "required": []},
+)
+# Gli strumenti che, con più sedi, ricevono il parametro `location`.
+LOCATION_TOOLS = ("list_services", "check_availability", "create_appointment")
 # Chi scrive ha bisogno di leggere: senza gli id dei servizi o dell'appuntamento
 # l'agente non prenota, non sposta e non annulla.
 NEEDS = {
@@ -263,12 +295,25 @@ class VoiceSetupError(Exception):
     """L'installazione non è riuscita; il messaggio è per il titolare."""
 
 
-def tool_specs(base_url: str, key: str, names=TOOL_NAMES) -> list[dict]:
+def tool_specs(base_url: str, key: str, names=TOOL_NAMES, *, locations: bool = False) -> list[dict]:
     """Gli strumenti nel formato dell'external API Yourang (PUT /external-tools/{nome}).
 
     Il routing dei parametri va scritto: Yourang manda nel corpo ciò che non ha
     routing, e una GET il corpo non lo invia.
+
+    `locations` (salone con più sedi): `list_locations` in coda e il parametro
+    facoltativo `location` sugli strumenti di `LOCATION_TOOLS`. Senza, gli
+    strumenti sono identici a quelli di prima.
     """
+    tools = []
+    for name, display, method, where, path, description, schema in _TOOLS:
+        if name not in names:
+            continue
+        if locations and name in LOCATION_TOOLS:
+            schema = {**schema, "properties": {**schema["properties"], "location": _LOCATION}}
+        tools.append((name, display, method, where, path, description, schema))
+    if locations and any(name in names for name in LOCATION_TOOLS):
+        tools.append(LOCATIONS_TOOL)
     return [
         {
             "tool_name": name,
@@ -286,8 +331,7 @@ def tool_specs(base_url: str, key: str, names=TOOL_NAMES) -> list[dict]:
             "parameter_routing": {param: {"location": where} for param in schema["properties"]},
             "is_enabled": True,
         }
-        for name, display, method, where, path, description, schema in _TOOLS
-        if name in names
+        for name, display, method, where, path, description, schema in tools
     ]
 
 
@@ -310,12 +354,18 @@ def status(salon) -> dict:
     conn = YourangConnection.objects.filter(
         salon=salon, status=YourangConnection.Status.CONNECTED
     ).first()
+    active = bool(salon.voice_api_key_hash)
     return {
-        "active": bool(salon.voice_api_key_hash),
+        "active": active,
         "created_at": salon.voice_api_key_created_at,
         "connected": conn is not None,
         "needs_reconnect": needs_reconnect(conn),
         "tools": enabled_tools(salon),
+        # Più sedi, ma gli strumenti su Yourang sono di quando ce n'era una:
+        # l'agente prenota solo nella principale finché non si reinstalla.
+        "tools_outdated": bool(
+            active and conn is not None and not conn.voice_locations and many_locations(salon)
+        ),
     }
 
 
@@ -338,17 +388,27 @@ def install(salon, actor) -> None:
     if not settings.PUBLIC_API_URL:
         raise VoiceSetupError("Manca l'indirizzo pubblico del backend (PUBLIC_API_URL) sul server")
     key = generate_key()
+    multi = many_locations(salon)
     with YourangClient(conn) as client:
         try:
             allowed = enabled_tools(salon)
-            for tool in tool_specs(settings.PUBLIC_API_URL, key, allowed):
+            for tool in tool_specs(settings.PUBLIC_API_URL, key, allowed, locations=multi):
                 client.upsert_external_tool(tool)
             for name in TOOL_NAMES:
                 if name not in allowed:
                     client.delete_external_tool(name)
+            if conn.voice_locations and not (multi and any(name in allowed for name in LOCATION_TOOLS)):
+                # Rimasto da quando le sedi erano più d'una (o servizi e
+                # prenotazione erano permessi): non serve più a niente.
+                client.delete_external_tool(LOCATIONS_TOOL[0])
         except Exception as exc:  # noqa: BLE001 — qualunque guasto è un'installazione da ripetere
             raise _yourang_failure(exc) from exc
         rotate_key(salon, actor, key)
+        # Gli strumenti su Yourang ora sono quelli di `multi`: da qui `status()`
+        # sa se vanno reinstallati quando cambia il numero delle sedi.
+        if conn.voice_locations != multi:
+            conn.voice_locations = multi
+            conn.save(update_fields=["voice_locations", "updated_at"])
         try:
             for agent in client.list_inbound_agents():
                 client.disable_builtin_booking(agent["id"])
@@ -377,8 +437,14 @@ def uninstall(salon, actor) -> None:
         with YourangClient(conn) as client:
             for name in TOOL_NAMES:
                 client.delete_external_tool(name)
+            if conn.voice_locations:
+                client.delete_external_tool(LOCATIONS_TOOL[0])
     except Exception:  # noqa: BLE001
         logger.warning("Yourang: strumenti vocali non rimossi (salone %s)", salon.id, exc_info=True)
+        return
+    if conn.voice_locations:
+        conn.voice_locations = False
+        conn.save(update_fields=["voice_locations", "updated_at"])
 
 
 def auto_install(conn_id: int) -> None:
@@ -405,15 +471,22 @@ def date_label(day: dt.date) -> str:
     return f"{WEEKDAYS[day.weekday()]} {day.day} {MONTHS[day.month - 1]}"
 
 
-def services_reply(salon) -> list[dict]:
+def services_reply(salon, location="") -> list[dict] | dict:
     """Il listino pubblico in una lista piatta, quella che l'agente legge.
 
     `addon` = aggiuntivo (nail art, scrub): si fa durante un altro servizio e
     non si prenota da solo. Senza saperlo l'agente lo proponeva come un
     trattamento a sé, e la prenotazione tornava indietro col motivo.
+
+    `location`: il nome di una sede, solo per dire subito all'agente se non
+    esiste (il listino oggi è lo stesso in ogni sede).
     """
     from apps.catalog.services import public_price_list
 
+    try:
+        _location(salon, location)
+    except HttpError as err:
+        return _invalid(err)
     return [
         {
             "id": service.id,
@@ -428,21 +501,28 @@ def services_reply(salon) -> list[dict]:
     ]
 
 
-def availability_reply(salon, date: str, services, appointment_id="", customer_phone="") -> dict:
+def availability_reply(salon, date: str, services, appointment_id="", customer_phone="", location="") -> dict:
     try:
         day = _parse_day(date)
         if str(appointment_id or "").strip():
-            times = list(_move_slots(salon, _open_appointment(salon, appointment_id), day))
+            # Spostare resta nella sede della visita: `location` non conta.
+            appointment = _open_appointment(salon, appointment_id)
+            place = appointment.location
+            times = list(_move_slots(salon, appointment, day))
         else:
+            place = _location(salon, location)
             # Senza telefono la cliente non si riconosce: orari di tutte le
             # idonee, come prima. Un telefono illeggibile è un errore da
             # correggere, non una cliente abituale.
             phone = _phone(customer_phone) if str(customer_phone or "").strip() else None
             new_client = phone is not None and is_new_client(salon, phone)
-            times = list(_free_slots(salon, day, _parse_services(services), new_client=new_client))
+            times = list(
+                _free_slots(salon, day, _parse_services(services), new_client=new_client, location=place)
+            )
     except HttpError as err:
         return _invalid(err)
-    return {"success": True, "date": day.isoformat(), "date_label": date_label(day), "times": times}
+    reply = {"success": True, "date": day.isoformat(), "date_label": date_label(day), "times": times}
+    return _with_location(salon, reply, place)
 
 
 def booking_reply(salon, data) -> dict:
@@ -454,12 +534,13 @@ def booking_reply(salon, data) -> dict:
         if not name:
             raise HttpError(400, "Manca il nome della cliente")
         phone = _phone(data.customer_phone)
+        place = _location(salon, data.location)
         # Prima di `book`, che crea la scheda: una cliente nuova lo resta
         # finché non viene in salone, anche al ritentativo.
         new_client = is_new_client(salon, phone)
         appointment = book(
             salon, day=day, time=time, service_ids=service_ids, name=name, phone=phone,
-            notes=str(data.notes or "")[:MAX_NOTES], new_client=new_client,
+            notes=str(data.notes or "")[:MAX_NOTES], new_client=new_client, location=place,
         )
     except HttpError as err:
         if err.status_code != 409:
@@ -468,9 +549,9 @@ def booking_reply(salon, data) -> dict:
             "success": False,
             "error": "unavailable",
             "message": str(err),
-            "alternatives": _nearest_times(salon, day, service_ids, time, new_client=new_client),
+            "alternatives": _nearest_times(salon, day, service_ids, time, new_client=new_client, location=place),
         }
-    return {
+    reply = {
         "success": True,
         "appointment_id": appointment.id,
         "date": day.isoformat(),
@@ -479,14 +560,16 @@ def booking_reply(salon, data) -> dict:
         "services": [row.service.name_it for row in appointment.items.select_related("service")],
         "deposit_amount": str(appointment.deposit_amount),
     }
+    return _with_location(salon, reply, appointment.location)
 
 
-def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=False) -> Appointment:
+def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=False, location=None) -> Appointment:
     """Crea l'appuntamento all'orario detto dalla cliente, o ritrova quello appena creato.
 
     Tutto sotto il lock del salone: due ritentativi in parallelo non passano
     entrambi il controllo dei doppioni, e la scheda di una cliente nuova non
-    resta se la prenotazione non va a buon fine.
+    resta se la prenotazione non va a buon fine. `location` None = la sede
+    principale, come prima delle sedi.
     """
     from apps.agenda.services import deposits
     from apps.agenda.services.appointments import create_appointment
@@ -511,7 +594,8 @@ def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=Fal
         for appointment in recent:
             if f"{timezone.localtime(appointment.start):%H:%M}" == time:
                 return appointment
-        slot = _free_slots(salon, day, service_ids, new_client=new_client).get(time)
+        location = location or default_location(salon)
+        slot = _free_slots(salon, day, service_ids, new_client=new_client, location=location).get(time)
         if slot is None:
             raise HttpError(409, "Orario non disponibile")
         appointment = create_appointment(
@@ -521,7 +605,7 @@ def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=Fal
             dt.datetime.fromisoformat(slot["start"]),
             via=Appointment.CreatedVia.YOURANG,
             note=f"{PHONE_NOTE}: {notes}" if notes else PHONE_NOTE,
-            location=default_location(salon),
+            location=location,
             allow_past=False,
             allow_soak=False,
         )
@@ -530,21 +614,23 @@ def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=Fal
     return appointment
 
 
-def _free_slots(salon, day, service_ids, *, new_client=False) -> dict:
-    """{"HH:MM": slot} degli orari che l'app proporrebbe, sulla sede dell'app.
+def _free_slots(salon, day, service_ids, *, new_client=False, location=None) -> dict:
+    """{"HH:MM": slot} degli orari che l'app proporrebbe, sulla sede scelta
+    (None = la principale, come l'app senza sede).
 
     `new_client`: i servizi che il salone riserva alle clienti nuove
     (`Operator.new_client_services`) si cercano solo fra quelle operatrici.
     """
     from apps.agenda.services import availability
 
-    reserved = new_client_operator_ids(salon, service_ids) if new_client else {}
+    location = location or default_location(salon)
+    reserved = new_client_operator_ids(salon, service_ids, location) if new_client else {}
     items = [
         {"service_id": service_id, "operator_id": None, "only_operator_ids": reserved.get(service_id)}
         for service_id in service_ids
     ]
     slots = availability.smart_slots(
-        salon, availability.get_free_slots(salon, day, items, default_location(salon))
+        salon, availability.get_free_slots(salon, day, items, location)
     )
     return {
         f"{timezone.localtime(dt.datetime.fromisoformat(slot['start'])):%H:%M}": slot
@@ -552,8 +638,8 @@ def _free_slots(salon, day, service_ids, *, new_client=False) -> dict:
     }
 
 
-def _nearest_times(salon, day, service_ids, time, *, new_client=False) -> list[str]:
-    return _closest(_free_slots(salon, day, service_ids, new_client=new_client), time)
+def _nearest_times(salon, day, service_ids, time, *, new_client=False, location=None) -> list[str]:
+    return _closest(_free_slots(salon, day, service_ids, new_client=new_client, location=location), time)
 
 
 # ---- Clienti nuove: operatrici scelte dal salone -------------------------------
@@ -576,18 +662,26 @@ def is_new_client(salon, phone: str) -> bool:
     return holder is None or client_stats(holder)["visits"] == 0
 
 
-def new_client_operator_ids(salon, service_ids) -> dict[int, list[int]]:
+def new_client_operator_ids(salon, service_ids, location=None) -> dict[int, list[int]]:
     """{servizio: [operatrici]} per i servizi che il salone riserva alle clienti nuove.
 
     Contano solo le operatrici attive che il servizio lo sanno fare: una
     regola rimasta a una collega che non lo fa più (o disattivata) non deve
     lasciare la cliente senza orari, e il servizio torna a tutte le idonee.
+    Con `location`, solo quelle che lavorano in quella sede (o senza sede):
+    la collega scelta in un'altra sede lasciava la cliente senza orari qui.
+    Con una sede sola il filtro non toglie nessuno.
     """
+    from django.db.models import Q
+
     from apps.staff.models import Operator
 
     operators = Operator.objects.filter(
         salon=salon, active=True, new_client_services__id__in=service_ids
-    ).distinct().prefetch_related("services", "new_client_services")
+    )
+    if location is not None:
+        operators = operators.filter(Q(location__isnull=True) | Q(location=location))
+    operators = operators.distinct().prefetch_related("services", "new_client_services")
     reserved: dict[int, list[int]] = {}
     for operator in operators:
         able = {service.id for service in operator.services.all()}
@@ -625,13 +719,14 @@ def appointments_reply(salon, customer_phone) -> dict:
             salon=salon, client_id__in=client_ids,
             status__in=Appointment.OPEN_STATUSES, start__gte=timezone.now(),
         )
-        .select_related("operator", "client")
+        .select_related("operator", "client", "location")
         .order_by("start")[:MAX_LISTED]
     )
+    multi = many_locations(salon)
     return {
         "success": True,
         "is_new_client": is_new_client(salon, phone),
-        "appointments": [_appointment_out(a) for a in upcoming],
+        "appointments": [_appointment_out(a, with_location=multi) for a in upcoming],
     }
 
 
@@ -647,7 +742,7 @@ def reschedule_reply(salon, data) -> dict:
         current = timezone.localtime(appointment.start)
         if current.date() == day and f"{current:%H:%M}" == time:
             # ritentativo dell'agente (risposta persa): è già lì
-            return {"success": True, **_appointment_out(appointment)}
+            return {"success": True, **_appointment_out(appointment, with_location=many_locations(salon))}
         if not client_notice_ok(appointment):
             return _too_late("spostare")
         slots = _move_slots(salon, appointment, day)
@@ -667,7 +762,7 @@ def reschedule_reply(salon, data) -> dict:
             "message": str(err),
             "alternatives": _closest(_move_slots(salon, appointment, day), time),
         }
-    return {"success": True, **_appointment_out(appointment)}
+    return {"success": True, **_appointment_out(appointment, with_location=many_locations(salon))}
 
 
 def cancel_reply(salon, data) -> dict:
@@ -684,7 +779,7 @@ def cancel_reply(salon, data) -> dict:
         if not client_notice_ok(appointment):
             return _too_late("annullare")
         appointment = cancel_appointment(appointment, reason=AGENT_CANCEL_REASON, by_client=True)
-    return {"success": True, "cancelled": True, **_appointment_out(appointment)}
+    return {"success": True, "cancelled": True, **_appointment_out(appointment, with_location=many_locations(salon))}
 
 
 def _caller_client_ids(salon, phone) -> list[int]:
@@ -738,9 +833,9 @@ def _move_slots(salon, appointment, day) -> dict:
     }
 
 
-def _appointment_out(appointment) -> dict:
+def _appointment_out(appointment, *, with_location=False) -> dict:
     start = timezone.localtime(appointment.start)
-    return {
+    out = {
         "appointment_id": appointment.id,
         "date": start.date().isoformat(),
         "date_label": date_label(start.date()),
@@ -749,6 +844,78 @@ def _appointment_out(appointment) -> dict:
         "operator": appointment.operator.first_name if appointment.operator_id else "",
         "client_name": appointment.client.first_name,
     }
+    if with_location:
+        # Con più sedi la cliente deve sapere dove andare (la visita senza sede
+        # è della principale, come in agenda).
+        place = appointment.location or default_location(appointment.salon)
+        out["location"] = place.name if place else ""
+    return out
+
+
+# ---- Sedi: con più sedi la cliente sceglie dove venire -------------------------
+
+
+def many_locations(salon) -> bool:
+    """Il salone ha più di una sede: solo allora l'agente chiede e passa la sede."""
+    from apps.core.models import Location
+
+    return Location.objects.filter(salon=salon).count() > 1
+
+
+def locations_reply(salon) -> dict:
+    """Le sedi in cui si prenota, la principale per prima (strumento `list_locations`)."""
+    from apps.core.models import Location
+
+    return {
+        "success": True,
+        "locations": [
+            {"name": loc.name, "address": loc.address, "phone": loc.phone, "main": loc.is_default}
+            for loc in Location.objects.filter(salon=salon).order_by("-is_default", "id")
+        ],
+    }
+
+
+def _fold(text) -> str:
+    from apps.clients.search import strip_accents
+
+    return " ".join(strip_accents(str(text or "")).casefold().split())
+
+
+def _location(salon, name=""):
+    """La sede chiamata `name` (il nome detto dalla cliente), o la principale senza nome.
+
+    Con una sede sola il nome non conta: la sede è quella, come prima. Si
+    accetta anche un pezzo del nome o dell'indirizzo («Centro», «via Roma»)
+    purché indichi una sede sola; altrimenti l'agente riceve l'elenco giusto
+    e lo chiede alla cliente, invece di prenotare nella sede sbagliata.
+    """
+    from apps.core.models import Location
+
+    wanted = _fold(name)
+    if not wanted:
+        return default_location(salon)
+    places = list(Location.objects.filter(salon=salon).order_by("-is_default", "id"))
+    if len(places) <= 1:
+        return default_location(salon)
+    exact = [loc for loc in places if _fold(loc.name) == wanted]
+    if len(exact) == 1:
+        return exact[0]
+    partial = [
+        loc for loc in places
+        if wanted in _fold(loc.name) or _fold(loc.name) in wanted or (loc.address and wanted in _fold(loc.address))
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    names = ", ".join(f"«{loc.name}»" for loc in places)
+    raise HttpError(400, f"Sede non riconosciuta: le sedi sono {names}. Chiedi alla cliente quale")
+
+
+def _with_location(salon, reply: dict, place) -> dict:
+    """Con più sedi la risposta dice in quale sede: l'agente la ripete alla cliente."""
+    if many_locations(salon):
+        place = place or default_location(salon)
+        reply["location"] = place.name if place else ""
+    return reply
 
 
 def _too_late(action: str) -> dict:
