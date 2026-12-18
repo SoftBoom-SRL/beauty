@@ -6,14 +6,22 @@ caricati), cosa che la porta di beauty giustamente rifiuta. Alla fine la
 giacenza di ogni prodotto è quella di AreaBeauty; se la somma dei movimenti non
 ci arriva, un movimento di rettifica colma la differenza, così giacenza e
 storia restano coerenti come per i prodotti nati in beauty.
+
+Con le giacenze per sede accese il passo si ferma (e con lui tutto l'import,
+che è una transazione sola): scriveva la giacenza unica senza le righe per
+sede, il totale non tornava più con la somma delle sedi e alla vendita di una
+sede la merce importata non c'era. Si spengono, si importa e si riaccendono:
+all'accensione la giacenza va nella sede predefinita.
 """
 
 import datetime as dt
 from collections import defaultdict
 from decimal import Decimal
 
+from django.core.management.base import CommandError
 from django.db.models import Sum
 
+from apps.inventory.locations import stock_by_location
 from apps.inventory.models import Product, StockMovement
 
 from ..source import ROME, day
@@ -29,6 +37,12 @@ KINDS = {
 
 
 def run(ctx):
+    if stock_by_location(ctx.salon.id):
+        raise CommandError(
+            "Giacenze per sede accese: l'import del magazzino da AreaBeauty scrive la giacenza unica "
+            "del salone. Spegnile dal Magazzino, importa e riaccendile (la giacenza andrà nella sede "
+            "predefinita), oppure importa senza il passo «stock»."
+        )
     products = ctx.refs("prodotto")
     operators = ctx.refs("operatore")
     sales = ctx.refs("vendita")
