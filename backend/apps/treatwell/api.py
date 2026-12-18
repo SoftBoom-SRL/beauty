@@ -16,7 +16,6 @@ from common.schemas import OkOut
 from . import outbound, pairing, services
 from .models import TreatwellOp
 from .schemas import (
-    LocationIn,
     MappingIn,
     MappingOut,
     OpOut,
@@ -26,6 +25,7 @@ from .schemas import (
     RequestIn,
     SettingsIn,
     StatusOut,
+    TreatwellLocationIn,
 )
 
 router = Router(tags=["treatwell"])
@@ -82,7 +82,7 @@ def treatwell_settings(request, payload: SettingsIn):
 
 
 @router.put("/location", auth=staff_auth, response=StatusOut)
-def treatwell_location(request, payload: LocationIn):
+def treatwell_location(request, payload: TreatwellLocationIn):
     """Sceglie la sede del salone collegata a Treatwell (null = come prima).
 
     Le prenotazioni prese su Treatwell arrivano in quella sede; da qui verso

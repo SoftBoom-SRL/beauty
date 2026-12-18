@@ -56,7 +56,11 @@ class SettingsIn(Schema):
     writes_enabled: bool
 
 
-class LocationIn(Schema):
+# Non `LocationIn`: django-ninja chiama i componenti OpenAPI con il nome della
+# classe e le sedi (`core`) hanno il loro `LocationIn`; in /api/docs ne restava
+# uno solo e POST/PUT /api/core/locations risultavano accettare il solo
+# `location_id` (rilievo #43). Il JSON non cambia.
+class TreatwellLocationIn(Schema):
     """La sede che corrisponde al salone su Treatwell; null = nessuna scelta (come prima)."""
 
     location_id: int | None = None
