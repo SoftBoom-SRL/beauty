@@ -5,13 +5,14 @@ import { useDash } from '../ctx.jsx';
 import { useClickAway } from '../hooks/useClickAway.js';
 
 export default function Sidebar({ collapsed, onToggleCollapse }) {
-  const { t, tab, setTab, subTab } = useDash();
+  const { t, tab, setTab, subTab, hasScope } = useDash();
 
   const SECTION_SUBTABS = {
     magazzino: [['prodotti', t('Prodotti', 'Products')], ['ordini', t('Ordini', 'Orders')], ['fornitori', t('Fornitori', 'Suppliers')], ['storico', t('Storico', 'History')]],
     servizi: [['servizi', t('Servizi', 'Services')], ['pacchetti', t('Pacchetti', 'Packages')]],
     pos: [['products', t('Prodotti', 'Products')], ['register', t('Cassa', 'Register')], ['history', t('Storico', 'History')], ['notes', t('Note vendite', 'Sales notes')]],
     fedelta: [['coupon', t('Coupon', 'Coupons')], ['fedelta', t('Fedeltà', 'Loyalty')], ['gift', t('Gift card', 'Gift cards')]],
+    negozio: [['ordini', t('Ordini', 'Orders')], ['vetrina', t('Vetrina', 'Showcase')], ['impostazioni', t('Impostazioni', 'Settings')]],
   };
   const NAV_MAIN = [
     { id: 'agenda', icon: 'calendar', label: t('Agenda', 'Agenda') },
@@ -27,7 +28,9 @@ export default function Sidebar({ collapsed, onToggleCollapse }) {
     { id: 'comunicazioni', icon: 'message', label: t('Comunicazioni', 'Communications') },
     { id: 'staff', icon: 'user', label: t('Staff', 'Staff') },
     { id: 'impostazioni', icon: 'settings', label: t('Impostazioni', 'Settings') },
-  ];
+    // In fondo, così le voci di sempre restano dov'erano; solo per chi ha la cassa.
+    hasScope('sales') && { id: 'negozio', icon: 'tag', label: t('Negozio online', 'Online shop') },
+  ].filter(Boolean);
 
   return (
     <aside className="dk-side">

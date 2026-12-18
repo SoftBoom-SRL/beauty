@@ -13,6 +13,8 @@ import AdjModal from './AdjModal.jsx';
 import RestockModal from './RestockModal.jsx';
 import ScaricoManualeModal from './ScaricoManualeModal.jsx';
 import { productCategoriesApi, productsApi } from '../../api/inventory.js';
+import { shopApi } from '../../api/shop.js';
+import { showcaseBadge } from '../negozio/lib.js';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useResource } from '../../hooks/useResource.js';
 
@@ -53,6 +55,10 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
     fallback: { items: [], count: 0 },
     onError: (err) => toastApiError(err, fireToast, t),
   }); // data: {items, count}
+
+  /* Il segno «in vetrina online» sui prodotti venduti anche dal negozio. È un
+   * di più: se non arriva (negozio mai usato, rete) la tabella resta com'era. */
+  const { data: showcase } = useResource(() => shopApi.showcase(), [tick, liveTick], { fallback: null });
 
   /* ---- header metrics from the shared full snapshot ---- */
   const active = useMemo(() => (allProds || []).filter((p) => p.active), [allProds]);
@@ -157,6 +163,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
                       <div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {p.name}
                         {p.active === false && <span style={{ marginLeft: 7, fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', background: 'var(--surface-2)', padding: '1px 7px', borderRadius: 99 }}>{t('Disattivato', 'Inactive')}</span>}
+                        <ShowcaseBadge badge={showcaseBadge(p.id, showcase, t)} />
                       </div>
                       <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sub}</div>
                     </div>
@@ -195,5 +202,16 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
       {restock && <RestockModal allProds={allProds} suppliers={suppliers} onClose={() => setRestock(false)} onDone={refresh} />}
       {scaricoOpen && <ScaricoManualeModal products={allProds} onClose={() => setScaricoOpen(false)} onDone={refresh} />}
     </React.Fragment>
+  );
+}
+
+/* «In vetrina online»: il prodotto è in vendita anche nel negozio online. */
+function ShowcaseBadge({ badge }) {
+  if (!badge) return null;
+  return (
+    <span title={badge.title} style={{ marginLeft: 7, fontSize: 10.5, fontWeight: 700, padding: '1px 7px', borderRadius: 99,
+      color: badge.muted ? 'var(--muted)' : 'var(--clay-ink)', background: badge.muted ? 'var(--surface-2)' : 'var(--clay-tint)' }}>
+      {badge.label}
+    </span>
   );
 }

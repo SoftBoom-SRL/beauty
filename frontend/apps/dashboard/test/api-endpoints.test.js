@@ -18,6 +18,7 @@ import { automationsApi } from '../src/api/automations.js';
 import { insightsApi } from '../src/api/insights.js';
 import { invitationsApi, membersApi, rolesApi, staffAccountApi } from '../src/api/team.js';
 import { treatwellApi, voiceApi, yourangApi } from '../src/api/integrations.js';
+import { shopApi } from '../src/api/shop.js';
 
 /* Registratore al posto di `api` (test/shared-shim.mjs passa ogni chiamata a
  * globalThis.__api): la chiamata diventa { method, path, params?, body?, form? }
@@ -242,6 +243,20 @@ const CASES = [
   [() => treatwellApi.saveMapping(B), ['PUT', '/api/treatwell/mapping', { body: B }]],
   [() => treatwellApi.ops(), ['GET', '/api/treatwell/ops']],
   [() => treatwellApi.retryOp(9), ['POST', '/api/treatwell/ops/9/retry']],
+  // negozio online
+  [() => shopApi.settings(), ['GET', '/api/shop/settings']],
+  [() => shopApi.saveSettings(B), ['PUT', '/api/shop/settings', { body: B }]],
+  [() => shopApi.showcase(), ['GET', '/api/shop/showcase']],
+  [() => shopApi.listings(), ['GET', '/api/shop/listings']],
+  [() => shopApi.addListing(B), ['POST', '/api/shop/listings', { body: B }]],
+  [() => shopApi.updateListing(4, B), ['PUT', '/api/shop/listings/4', { body: B }]],
+  [() => shopApi.removeListing(4), ['DELETE', '/api/shop/listings/4']],
+  [() => shopApi.uploadImage(4, FILE), ['POST', '/api/shop/listings/4/image', { form: { image: FILE } }]],
+  [() => shopApi.removeImage(4), ['DELETE', '/api/shop/listings/4/image']],
+  [() => shopApi.orders(P), ['GET', '/api/shop/orders', { params: P }]],
+  [() => shopApi.order(7), ['GET', '/api/shop/orders/7']],
+  [() => shopApi.setStatus(7, B), ['POST', '/api/shop/orders/7/status', { body: B }]],
+  [() => shopApi.cancel(7), ['POST', '/api/shop/orders/7/cancel']],
 ];
 
 const expected = ([method, path, rest = {}]) => ({ method, path, ...rest });
@@ -274,6 +289,7 @@ test('la tabella copre ogni funzione esportata dai moduli di api/', () => {
     productsApi, productCategoriesApi, suppliersApi, movementsApi, ordersApi,
     salesApi, stripeConnectApi, couponsApi, giftCardsApi, loyaltyApi, communicationsApi,
     automationsApi, insightsApi, membersApi, rolesApi, invitationsApi, staffAccountApi, yourangApi, voiceApi,
+    shopApi,
   };
   // le funzioni che la tabella non può provare con una chiamata sola
   const apart = new Set(['activityApi.streamUrl', 'productsApi.listAll']);
