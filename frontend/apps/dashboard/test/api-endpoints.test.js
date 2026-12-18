@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { activityApi, depositRulesApi, locationsApi, outboxApi, salonApi, settingsApi } from '../src/api/core.js';
-import { absencesApi, staffApi } from '../src/api/staff.js';
+import { absencesApi, hrApi, staffApi, staffDaysApi } from '../src/api/staff.js';
 import { packagesApi, serviceCategoriesApi, servicesApi } from '../src/api/catalog.js';
 import { clientCategoriesApi, clientNotesApi, clientsApi, techSheetsApi } from '../src/api/clients.js';
 import { movementsApi, ordersApi, productCategoriesApi, productsApi, suppliersApi } from '../src/api/inventory.js';
@@ -88,6 +88,18 @@ const CASES = [
   [() => absencesApi.create(7, B), ['POST', '/api/staff/7/absences', { body: B }]],
   [() => absencesApi.update(7, 9, B), ['PUT', '/api/staff/7/absences/9', { body: B }]],
   [() => absencesApi.remove(7, 9), ['DELETE', '/api/staff/7/absences/9']],
+  [() => staffDaysApi.get(7, '2026-10-12'), ['GET', '/api/staff/7/days/2026-10-12']],
+  [() => staffDaysApi.set(7, '2026-10-12', B), ['PUT', '/api/staff/7/days/2026-10-12', { body: B }]],
+  [() => staffDaysApi.clear(7, '2026-10-12'), ['DELETE', '/api/staff/7/days/2026-10-12']],
+  [() => staffDaysApi.absence(7, '2026-10-12', B), ['POST', '/api/staff/7/days/2026-10-12/absence', { body: B }]],
+  [() => hrApi.summary(7, { year: 2026 }), ['GET', '/api/staff/7/hr-summary', { params: { year: 2026 } }]],
+  [() => hrApi.setAllowance(7, 2026, B), ['PUT', '/api/staff/7/leave-allowance/2026', { body: B }]],
+  [() => hrApi.contracts(7), ['GET', '/api/staff/7/contracts']],
+  [() => hrApi.createContract(7, B), ['POST', '/api/staff/7/contracts', { body: B }]],
+  [() => hrApi.updateContract(7, 4, B), ['PUT', '/api/staff/7/contracts/4', { body: B }]],
+  [() => hrApi.removeContract(7, 4), ['DELETE', '/api/staff/7/contracts/4']],
+  [() => hrApi.uploadDocument(7, 4, FILE), ['POST', '/api/staff/7/contracts/4/document', { form: { file: FILE } }]],
+  [() => hrApi.removeDocument(7, 4), ['DELETE', '/api/staff/7/contracts/4/document']],
   // listino
   [() => servicesApi.list(), ['GET', '/api/catalog/services']],
   [() => servicesApi.create(B), ['POST', '/api/catalog/services', { body: B }]],
@@ -288,7 +300,7 @@ test('il corpo e i parametri arrivano com\'erano, senza copie né campi aggiunti
 test('la tabella copre ogni funzione esportata dai moduli di api/', () => {
   const all = {
     salonApi, settingsApi, locationsApi, depositRulesApi, activityApi, outboxApi,
-    staffApi, absencesApi, servicesApi, packagesApi, serviceCategoriesApi,
+    staffApi, absencesApi, staffDaysApi, hrApi, servicesApi, packagesApi, serviceCategoriesApi,
     clientsApi, clientCategoriesApi, clientNotesApi, techSheetsApi,
     productsApi, productCategoriesApi, suppliersApi, movementsApi, ordersApi,
     salesApi, stripeConnectApi, couponsApi, giftCardsApi, loyaltyApi, communicationsApi,

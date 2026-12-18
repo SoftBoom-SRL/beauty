@@ -1,7 +1,8 @@
 // StaffPage — per-operator page (port of prototype DkStaffPage).
 // Tabs: Anagrafica (basics + colour + assignable services, PUT /api/staff/{id}),
 // Turni e ferie (weekly pattern PUT /{id}/shifts + absences CRUD),
-// Performance (GET /{id}/performance bar chart), Clienti serviti (GET /{id}/clients).
+// Performance (GET /{id}/performance bar chart), Clienti serviti (GET /{id}/clients),
+// HR (solo col permesso «team»: ferie, permessi, malattia, contratti — HrTab).
 import { useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -13,6 +14,7 @@ import ShiftPattern from './ShiftPattern.jsx';
 import AbsenceCalendar from './AbsenceCalendar.jsx';
 import PerformancePanel from './PerformancePanel.jsx';
 import ServedClients from './ServedClients.jsx';
+import HrTab from './HrTab.jsx';
 import SubTabs from '../../ui/SubTabs.jsx';
 
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
@@ -124,6 +126,8 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
           ['turni', t('Turni e ferie', 'Shifts & time off')],
           ['performance', t('Performance', 'Performance')],
           ['clienti', t('Clienti serviti', 'Clients served')],
+          // in coda, e solo a chi vede il costo orario: le linguette di prima restano dov'erano
+          ...(canTeam ? [['hr', t('HR', 'HR')]] : []),
         ]}
         extra={(k) => {
           const pending = (k === 'anagrafica' && basicsDirty) || (k === 'turni' && shiftsDirty);
@@ -175,6 +179,9 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
       {staffTab === 'clienti' && (
         <ServedClients clients={clients} q={clientQ} setQ={setClientQ} onOpen={openClient} rev={rev} t={t} lang={lang} />
       )}
+
+      {/* ── HR: ferie, permessi, malattia, contratti ── */}
+      {staffTab === 'hr' && canTeam && <HrTab operatorId={id} t={t} lang={lang} fireToast={fireToast} />}
     </div>
   );
 }

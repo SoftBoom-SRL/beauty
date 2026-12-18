@@ -44,7 +44,7 @@ export default function DayGrid({
   rows, allRows, date, nowMin, colorOf, itemColor, pending, canWrite, showRevenue,
   picker, setPicker, setOpColor, opPalette, pickMode, ghost, zoom = 1, onZoom, widthZoom = 1, onWidthZoom, widthApi, scrollMemo,
   onHover, onLeave, onOpenAppt, onSlotMenu, onInvalidDrop, onDropOnDate, onDragChange, onSplitItem,
-  onMoveAppt, onResizeItem, onMovePause, onResizePause, onDeletePause,
+  onMoveAppt, onResizeItem, onMovePause, onResizePause, onDeletePause, onOpenShiftDay = null,
 }) {
   const { t, lang, settings, modal, operators: allOperators, services: allServices } = useDash();
   /* Appuntamento aperto nel pannello di dettaglio: il suo blocco resta cerchiato
@@ -445,6 +445,7 @@ export default function DayGrid({
               grip={onWidthZoom ? gripProps((i + 1) * COLW, i * 6, fitWidth) : null}
               opFirsts={opFirsts} showRevenue={showRevenue} t={t} lang={lang}
               picker={picker} setPicker={setPicker} setOpColor={setOpColor} opPalette={opPalette}
+              onOpenDay={onOpenShiftDay && !row.operator.inactive ? (pos) => onOpenShiftDay({ opId: row.operator.id, name: row.operator.name, date, ...pos }) : null}
             />
           ))}
         </div>

@@ -24,6 +24,8 @@ PRIVATE_PREFIXES = (
     # Firme disegnate dei moduli di consenso (apps.consents): sono un dato
     # biometrico-grafico della cliente, mai scaricabili senza token.
     "consent_signatures/",
+    # I contratti delle operatrici (staff.OperatorContract): dati salariali.
+    "staff_contracts/",
 )
 TOKEN_MAX_AGE = 4 * 3600  # secondi: la scheda cliente ricarica gli URL a ogni apertura
 TOKEN_PARAM = "t"

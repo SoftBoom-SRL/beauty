@@ -8,7 +8,7 @@ con tutte le app installate quel ramo non si prendeva mai. Chi può vedere gli
 incassi lo decide api.py (`_sees_cash`), non queste funzioni.
 """
 
-from datetime import date as date_cls
+from datetime import date as date_cls, timedelta
 from decimal import Decimal
 
 from django.db.models import Count, Max, Min, Q, Sum
@@ -229,3 +229,66 @@ def served_clients(operator, q: str = "") -> list[dict]:
             }
         )
     return result
+
+
+def occupancy_series(operator, months: int = 6) -> list[dict]:
+    """Occupazione dell'operatrice mese per mese: minuti prenotati / minuti di turno.
+
+    La stessa regola dell'occupazione del salone in Analisi
+    (`insights.services`): al numeratore i minuti dei servizi che fa LEI (anche
+    dentro la visita di una collega) negli stati che occupano la poltrona,
+    l'intero mese compreso il prenotato dei giorni che vengono; al
+    denominatore le sue finestre di turno da `shift_windows`, con assenze,
+    orari del giorno e del centro. Un mese senza turni (prima dell'arrivo, o
+    senza pattern) ha `occupancy_pct` null, non 0: «nessun dato» non è «vuota».
+
+    `operator` con turni, assenze e orari del giorno già letti: si guardano
+    fino a 36 mesi di giorni.
+    """
+    from apps.insights.services import _OCCUPIED_STATUSES  # lazy: la regola è quella di Analisi
+    from apps.staff.services import shift_windows  # lazy: i test la sostituiscono lì
+
+    months = min(max(1, int(months)), MAX_PERFORMANCE_MONTHS)
+    today = timezone.localdate()
+    month_starts: list[date_cls] = []
+    y, m = today.year, today.month
+    for _ in range(months):
+        month_starts.append(date_cls(y, m, 1))
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+    month_starts.reverse()
+
+    booked = {
+        row["month"].strftime("%Y-%m"): row["total"] or 0
+        for row in (
+            AppointmentService.objects.filter(
+                operator=operator,
+                appointment__status__in=_OCCUPIED_STATUSES,
+                appointment__start__date__gte=month_starts[0],
+            )
+            .annotate(month=TruncMonth("appointment__start"))
+            .values("month")
+            .annotate(total=Sum("duration_min"))
+        )
+        if row["month"] is not None
+    }
+
+    series = []
+    for first in month_starts:
+        key = first.strftime("%Y-%m")
+        next_month = date_cls(first.year + (first.month == 12), first.month % 12 + 1, 1)
+        shift_min = 0
+        day = first
+        while day < next_month:
+            shift_min += sum(end - start for start, end in shift_windows(operator, day))
+            day += timedelta(days=1)
+        booked_min = int(booked.get(key, 0))
+        series.append({
+            "month": key,
+            "booked_min": booked_min,
+            "shift_min": shift_min,
+            # come `_safe_pct` di Analisi: una cifra decimale, al massimo 100
+            "occupancy_pct": round(min(booked_min / shift_min * 100, 100.0), 1) if shift_min else None,
+        })
+    return series

@@ -41,6 +41,8 @@ import ViewPrefs from './parts/ViewPrefs.jsx';
 import PickBanner from './parts/PickBanner.jsx';
 import RailPanel from './parts/RailPanel.jsx';
 import SlotMenu from './parts/SlotMenu.jsx';
+import ShiftDayPanel from './parts/ShiftDayPanel.jsx';
+import { staffShiftsLink } from '../staff/lib.js';
 import WeekView from './WeekView.jsx';
 import MonthView from './MonthView.jsx';
 import RightRail from './RightRail.jsx';
@@ -146,12 +148,18 @@ export default function AgendaSection() {
   const [hover, setHover] = useState(null);       // { a, x, y, side }
   const [slotMenu, setSlotMenu] = useState(null); // { opId, startMin, x, y, mode?, dur? }
   const [picker, setPicker] = useState(null);     // opId whose colour picker is open
+  /* «Orario di questo giorno» (ShiftDayPanel): { opId, name, date, x, y }.
+   * Si apre dalla testata dell'operatrice, solo per chi ha il permesso
+   * «team» (lo stesso dei turni): per gli altri la testata resta com'era. */
+  const [shiftDay, setShiftDay] = useState(null);
+  const openShiftDay = hasScope('team') ? setShiftDay : null;
+  const openStaffShifts = useCallback((opId) => { setDeepLink(staffShiftsLink(opId)); setTab('staff'); }, [setDeepLink, setTab]);
   /* Cambiando giorno o vista (anche da tastiera: ← → T G S M) il menu dello
    * slot e la scheda di anteprima appartengono al giorno di prima: il menu
    * restava aperto con l'esito vecchio e i suoi bottoni scrivevano sul giorno
    * nuovo; la scheda restava incollata perché il blocco spariva senza
    * mouseleave. */
-  useEffect(() => { setSlotMenu(null); setHover(null); }, [date, calView]);
+  useEffect(() => { setSlotMenu(null); setHover(null); setShiftDay(null); }, [date, calView]);
 
   // `avoid`: il riquadro degli appuntamenti collegati, che la scheda non copre (DayGrid)
   const onHover = (a, el, avoid = null) => {
@@ -356,7 +364,7 @@ export default function AgendaSection() {
         {calView === 'week' ? (
           <React.Fragment>
             {pickBanner}
-            <WeekView weekStart={toDateStr(monday)} operators={operators} colorOf={colorOf} itemColor={itemColor} nowMin={isTodayInWeek(weekDays) ? nowMin : null} onOpenDay={openDay} onNewAppt={pickNewAppt} onOpenAppt={openApptDetail} pickMode={pickMode} undoMark={undoMark} undoAfter={undoAfter} ghost={ghostAppt} ghostDate={date} zoom={zoom} onZoom={setZoom} widthZoom={width.week} onWidthZoom={setWeekWidth} widthApi={widthApi} hiddenOps={hiddenOps} dynamicCols={dynamicCols} verticalText={verticalText} hideOffShift={onlyWorking} hideClosed={hideClosedDays} />
+            <WeekView weekStart={toDateStr(monday)} operators={operators} colorOf={colorOf} itemColor={itemColor} nowMin={isTodayInWeek(weekDays) ? nowMin : null} onOpenDay={openDay} onNewAppt={pickNewAppt} onOpenAppt={openApptDetail} pickMode={pickMode} undoMark={undoMark} undoAfter={undoAfter} ghost={ghostAppt} ghostDate={date} zoom={zoom} onZoom={setZoom} widthZoom={width.week} onWidthZoom={setWeekWidth} widthApi={widthApi} hiddenOps={hiddenOps} dynamicCols={dynamicCols} verticalText={verticalText} hideOffShift={onlyWorking} hideClosed={hideClosedDays} onOpenShiftDay={openShiftDay} />
           </React.Fragment>
         ) : calView === 'month' ? (
           <MonthView anchor={date} onOpenDay={openDay} />
@@ -406,6 +414,7 @@ export default function AgendaSection() {
                 onMovePause={movePause}
                 onResizePause={resizePause}
                 onDeletePause={deletePause}
+                onOpenShiftDay={openShiftDay}
               />
             )}
           </React.Fragment>
@@ -436,6 +445,12 @@ export default function AgendaSection() {
           slotMenu={slotMenu} setSlotMenu={setSlotMenu} operators={operators} openAppt={openAppt} date={date} t={t}
           onMoveHere={moveOpenApptHere} onNewAppt={openNewAppt} onAddBreak={addBreak}
         />
+      )}
+
+      {/* orario di questo giorno: dalla testata dell'operatrice (permesso team) */}
+      {shiftDay && (
+        <ShiftDayPanel at={shiftDay} t={t} lang={lang} fireToast={fireToast} onClose={() => setShiftDay(null)}
+          onChanged={refetchAll} onOpenStaff={openStaffShifts} />
       )}
 
       {/* #6 — prenotazione di gruppo: drawer con l'agenda visibile per scaglionare gli slot */}

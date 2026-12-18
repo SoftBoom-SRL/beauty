@@ -124,7 +124,7 @@ def agenda_day(request, date: str, location_id: int = None):
         orphans = list(
             Operator.objects.filter(salon=ctx.salon, id__in=orphan_ids)
             .select_related("salon__settings")
-            .prefetch_related("shifts", "absences")
+            .prefetch_related("shifts", "absences", "shift_overrides")
             .order_by("order", "id")
         )
         operators = operators + orphans
@@ -181,6 +181,7 @@ def agenda_week(request, start: str, location_id: int = None):
     deposit_holds.process_deposit_holds(ctx.salon)
     days = [first_day + dt.timedelta(days=offset) for offset in range(7)]
 
+    from apps.staff.hr import absence_type_seen_by  # lazy
     from apps.staff.models import Operator  # lazy
     from apps.staff.services import today_status  # lazy
 
@@ -206,7 +207,7 @@ def agenda_week(request, start: str, location_id: int = None):
         orphans = list(
             Operator.objects.filter(salon=ctx.salon, id__in=orphan_ids)
             .select_related("salon__settings")
-            .prefetch_related("shifts", "absences")
+            .prefetch_related("shifts", "absences", "shift_overrides")
             .order_by("order", "id")
         )
         operators += orphans
@@ -233,7 +234,8 @@ def agenda_week(request, start: str, location_id: int = None):
                 {
                     "operator_id": operator.id,
                     "windows": [[_fmt_min(s), _fmt_min(e)] for s, e in status["windows"]],
-                    "absence": status["absence_type"],
+                    # la malattia la vede solo chi gestisce il personale
+                    "absence": absence_type_seen_by(ctx, status["absence_type"]),
                     # fuori dal rapporto di lavoro («before»/«after»): la colonna
                     # dice «Non ancora in team» invece di «Riposo»
                     "out_of_team": status["out_of_team"],
@@ -348,7 +350,7 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
     operators = list(
         Operator.objects.filter(salon=ctx.salon, active=True)
         .select_related("salon", "salon__settings")
-        .prefetch_related("shifts", "absences")
+        .prefetch_related("shifts", "absences", "shift_overrides")
         .order_by("order", "id")
     )
     operators = [o for o in operators if _in_scope(o, scope)]

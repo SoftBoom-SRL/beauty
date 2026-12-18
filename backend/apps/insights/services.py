@@ -117,7 +117,7 @@ def _daily_shift_minutes(
         .filter(Q(active=True) | Q(id__in=set(extra_operator_ids or ())))
         .filter(location_q(location_ids))
         .select_related("salon__settings")
-        .prefetch_related("shifts", "absences")
+        .prefetch_related("shifts", "absences", "shift_overrides")
     )
     if not operators:
         return {d: 0 for d in days}

@@ -59,7 +59,11 @@ Le app, con i moduli di dominio principali:
   (etichette), `records.py` (note, allegati, schede tecniche), `history.py`
   (storico unificato), `hook.py` (form pubblico dei contatti).
 - **staff** — operatrici. `services.py` (disponibilità: `shift_windows`,
-  `opening_windows`), `operators.py` (scheda, turni, assenze), `stats.py` (KPI).
+  `opening_windows`, `planned_windows`), `operators.py` (scheda, turni,
+  assenze), `days.py` (l'orario di un giorno cambiato dall'agenda, visite
+  fuori turno), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
+  contratti, malattia mascherata a chi non ha «team»), `stats.py` (KPI,
+  occupazione per operatrice).
 - **catalog** — servizi, categorie, pacchetti; `services.py` (righe dei
   pacchetti, ordine delle categorie, listino pubblico).
 - **agenda** — appuntamenti, disponibilità, pause, lista d'attesa, caparre,

@@ -1,0 +1,102 @@
+"""Contratti dell'operatrice: storico, permessi, documento firmato.
+
+Dati salariali: li vede e li scrive solo chi vede il costo orario (titolare o
+permesso «team»); il documento si scarica solo dall'URL firmato.
+"""
+
+import shutil
+import tempfile
+
+from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+
+from apps.core.models import ActivityLog
+from common.testing import post_json, put_json
+
+from ..models import OperatorContract
+from .base import _StaffSetup
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="youty-test-media-"))
+class ContractApiTests(_StaffSetup):
+    def setUp(self):
+        super().setUp()
+        self.owner = self._member("titolare@theparlour.it", owner=True)
+        self.url = f"/api/staff/{self.anna.id}/contracts"
+        self.body = {
+            "kind": "part_time", "start_date": "2026-01-15", "weekly_hours": "24",
+            "level": "3°", "ccnl": "Acconciatura ed estetica", "gross_monthly_salary": "1250.50",
+        }
+
+    def tearDown(self):
+        shutil.rmtree(settings.MEDIA_ROOT, ignore_errors=True)
+
+    def test_create_list_update_delete(self):
+        res = post_json(self.client, self.url, self.body, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        contract = res.json()
+        self.assertEqual(contract["gross_monthly_salary"], "1250.50")
+        self.assertIsNone(contract["document_url"])
+        res = put_json(self.client, f"{self.url}/{contract['id']}", {"end_date": "2026-12-31", "note": " proroga "}, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual((res.json()["end_date"], res.json()["note"], res.json()["kind"]), ("2026-12-31", "proroga", "part_time"))
+        post_json(self.client, self.url, {**self.body, "kind": "permanent", "start_date": "2027-01-01"}, **self.owner)
+        rows = self.client.get(self.url, **self.owner).json()
+        self.assertEqual([r["kind"] for r in rows], ["permanent", "part_time"], "dal più recente")
+        self.assertEqual(self.client.delete(f"{self.url}/{contract['id']}", **self.owner).status_code, 200)
+        self.assertEqual(OperatorContract.objects.count(), 1)
+
+    def test_the_activity_log_never_carries_the_salary(self):
+        post_json(self.client, self.url, self.body, **self.owner)
+        log = ActivityLog.objects.get(type="hr.contract_created")
+        self.assertNotIn("1250", log.summary + str(log.payload))
+
+    def test_only_who_sees_the_hourly_cost_can_read_or_write(self):
+        manager = self._member("manager@theparlour.it", scopes=["agenda", "clients", "sales", "pricing"])
+        self.assertEqual(self.client.get(self.url, **manager).status_code, 403)
+        self.assertEqual(post_json(self.client, self.url, self.body, **manager).status_code, 403)
+        team = self._member("team@theparlour.it", scopes=["team"])
+        self.assertEqual(post_json(self.client, self.url, self.body, **team).status_code, 200)
+        self.assertEqual(len(self.client.get(self.url, **team).json()), 1)
+
+    def test_validation(self):
+        bad = (
+            {**self.body, "kind": "boh"},
+            {**self.body, "end_date": "2025-12-31"},
+        )
+        for body in bad:
+            self.assertEqual(post_json(self.client, self.url, body, **self.owner).status_code, 400, body)
+        self.assertEqual(post_json(self.client, self.url, {**self.body, "weekly_hours": "200"}, **self.owner).status_code, 422)
+        self.assertEqual(post_json(self.client, self.url, {**self.body, "gross_monthly_salary": "-1"}, **self.owner).status_code, 422)
+        contract = post_json(self.client, self.url, self.body, **self.owner).json()
+        res = put_json(self.client, f"{self.url}/{contract['id']}", {"start_date": None}, **self.owner)
+        self.assertEqual(res.status_code, 400)
+        res = put_json(self.client, f"{self.url}/{contract['id']}", {"end_date": "2025-01-01"}, **self.owner)
+        self.assertEqual(res.status_code, 400)
+
+    def test_another_operator_contract_is_404(self):
+        contract = post_json(self.client, self.url, self.body, **self.owner).json()
+        res = put_json(self.client, f"/api/staff/{self.bea.id}/contracts/{contract['id']}", {"note": "x"}, **self.owner)
+        self.assertEqual(res.status_code, 404)
+
+    def test_document_is_private_and_replaced(self):
+        contract = post_json(self.client, self.url, self.body, **self.owner).json()
+        doc_url = f"{self.url}/{contract['id']}/document"
+        content = b"%PDF-1.4 contratto"
+        res = self.client.post(doc_url, data={"file": SimpleUploadedFile("contratto.pdf", content, content_type="application/pdf")}, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        out = res.json()
+        self.assertEqual(out["document_name"], "contratto.pdf")
+        path, _, query = out["document_url"].partition("?")
+        self.assertTrue(path.startswith("/media/staff_contracts/"))
+        self.assertEqual(self.client.get(path).status_code, 403, "senza firma non si scarica")
+        res = self.client.get(out["document_url"])
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(b"".join(res.streaming_content), content)
+        # un .html travestito da pdf non passa
+        fake = SimpleUploadedFile("x.html", b"<script>", content_type="application/pdf")
+        self.assertEqual(self.client.post(doc_url, data={"file": fake}, **self.owner).status_code, 400)
+        res = self.client.delete(doc_url, **self.owner)
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(res.json()["document_url"])

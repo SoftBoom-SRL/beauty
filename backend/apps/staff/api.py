@@ -1,11 +1,15 @@
-"""Endpoint /api/staff — operatrici, turni, assenze, performance, clienti serviti."""
+"""Endpoint /api/staff — operatrici, turni, assenze, performance, clienti serviti,
+orario di un giorno (dall'agenda), area HR (monte ferie e permessi, riepilogo
+dell'anno, contratti)."""
 
+from datetime import date as date_cls
 from decimal import Decimal
 
 from django.db.models import Q
 from django.utils import timezone
-from ninja import Router
+from ninja import File, Router
 from ninja.errors import HttpError
+from ninja.files import UploadedFile
 
 from apps.core.services import default_location, get_salon_by_slug, log_activity
 from common import ratelimit
@@ -23,7 +27,9 @@ from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import require_hex_color
 
-from .models import Absence, Operator
+from . import days as day_rules
+from . import hr
+from .models import Absence, Operator, OperatorContract
 from .operators import (
     absence_or_404,
     delete_operator as delete_or_archive_operator,
@@ -34,6 +40,14 @@ from .operators import (
 from .schemas import (
     AbsenceIn,
     AbsenceOut,
+    ContractIn,
+    ContractOut,
+    ContractPatchIn,
+    DayAbsenceIn,
+    DayScheduleOut,
+    HrSummaryOut,
+    LeaveAllowanceIn,
+    LeaveAllowanceOut,
     OperatorColorIn,
     OperatorDeleteOut,
     OperatorDetailOut,
@@ -45,6 +59,7 @@ from .schemas import (
     PublicOperatorOut,
     RosterOut,
     ServedClientOut,
+    ShiftOverrideIn,
     ShiftsReplaceIn,
     WeeklyShiftOut,
 )
@@ -52,6 +67,7 @@ from .services import min_to_hm, roster, today_status
 from .stats import (
     first_work_day,
     month_revenue_by_operator,
+    occupancy_series,
     performance_series,
     served_clients,
     today_clients_by_operator,
@@ -75,7 +91,7 @@ def _operators_qs(ctx):
         Operator.objects.filter(salon=ctx.salon)
         .filter(location_q(allowed_location_ids(ctx)))
         .select_related("salon", "salon__settings")
-        .prefetch_related("services", "new_client_services", "shifts", "absences")
+        .prefetch_related("services", "new_client_services", "shifts", "absences", "shift_overrides")
     )
 
 
@@ -98,6 +114,27 @@ def _sees_cash(ctx) -> bool:
 def _sees_hourly_cost(ctx) -> bool:
     """Il costo orario è un dato salariale: lo vede chi gestisce il personale."""
     return has_scope(ctx, "team")
+
+
+def _hr_operator(ctx, operator_id: int) -> Operator:
+    """L'operatrice del salone con turni, assenze, orari del giorno e impostazioni
+    del salone già letti: riepiloghi e occupazione guardano centinaia di giorni,
+    e senza prefetch sarebbero tre query per giorno."""
+    operator = (
+        Operator.objects.filter(salon=ctx.salon, pk=operator_id)
+        .select_related("salon", "salon__settings")
+        .prefetch_related("shifts", "absences", "shift_overrides")
+        .first()
+    )
+    if operator is None:
+        raise HttpError(404, "Operatrice non trovata")
+    return operator
+
+
+def _parse_date(raw: str) -> date_cls:
+    from apps.agenda.api.params import _parse_day  # lazy: l'agenda dipende dallo staff
+
+    return _parse_day(raw)
 
 
 def _operator_out(op: Operator, ctx) -> dict:
@@ -155,7 +192,8 @@ def list_operators(request, include_inactive: bool = False):
             {
                 "on_shift": status["on_shift"],
                 "windows": [(min_to_hm(a), min_to_hm(b)) for a, b in status["windows"]],
-                "absence_type": status["absence_type"],
+                # la malattia la vede solo chi gestisce il personale (hr.py)
+                "absence_type": hr.absence_type_seen_by(ctx, status["absence_type"]),
                 "out_of_team": status["out_of_team"],
                 "month_revenue": revenues.get(op.id, Decimal("0")) if sees_cash else None,
                 "today_clients": clients.get(op.id, 0),
@@ -189,7 +227,14 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
     if location_id:
         operators = operators.filter(location_q(location_scope(ctx, location_id)))
     operators = list(operators)
-    return {"operators": operators, "days": roster(ctx.salon, operators, first, days)}
+    out = roster(ctx.salon, operators, first, days)
+    # la malattia la vede solo chi gestisce il personale (hr.py)
+    for day in out:
+        for cell in day["cells"]:
+            if cell["absence"] is not None:
+                cell["absence"] = hr.absence_seen_by(ctx, cell["absence"])
+            cell["partial_absences"] = [hr.absence_seen_by(ctx, a) for a in cell["partial_absences"]]
+    return {"operators": operators, "days": out}
 
 
 # ---- CRUD operatrici -----------------------------------------------------------
@@ -307,8 +352,12 @@ def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
 
 @router.get("/{int:operator_id}/absences", auth=staff_auth, response=list[AbsenceOut])
 def list_absences(request, operator_id: int):
-    operator = _operator(request.auth, operator_id)
-    return operator.absences.all()
+    """Le assenze dell'operatrice. Una malattia, per chi non ha il permesso
+    «team», esce come «other» e senza nota: il motivo di un'assenza per salute
+    è un dato sanitario, alle colleghe basta sapere che lei non c'è."""
+    ctx = request.auth
+    operator = _operator(ctx, operator_id)
+    return [hr.absence_seen_by(ctx, a) for a in operator.absences.all()]
 
 
 @router.post("/{int:operator_id}/absences", auth=staff_auth, response=AbsenceOut)
@@ -370,11 +419,17 @@ def delete_absence(request, operator_id: int, absence_id: int):
 
 @router.get("/{int:operator_id}/performance", auth=staff_auth, response=list[PerformanceOut])
 def get_performance(request, operator_id: int, months: int = 6, location_id: int = None):
-    """Rendimento mese per mese. `location_id`: solo le vendite di quella sede
-    (e quelle senza sede); senza, chi vede solo alcune sedi conta le sue."""
+    """Serie mensile: incassi (null senza il permesso vendite), vendite e
+    occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
+    `location_id`: incassi e vendite solo di quella sede (e quelle senza sede);
+    senza, chi vede solo alcune sedi conta le sue. L'occupazione è
+    dell'operatrice, i suoi turni non sono divisi per sede."""
     ctx = request.auth
     operator = _operator(ctx, operator_id)
     series = performance_series(operator, months=months, location_ids=location_scope(ctx, location_id))
+    occupancy = {row["month"]: row for row in occupancy_series(_hr_operator(ctx, operator_id), months=months)}
+    for row in series:
+        row.update({k: v for k, v in occupancy.get(row["month"], {}).items() if k != "month"})
     if not _sees_cash(ctx):
         # Il fatturato mese per mese dell'operatrice è un dato di cassa (C6).
         for row in series:
@@ -397,6 +452,220 @@ def get_served_clients(request, operator_id: int, q: str = ""):
         for row in rows:
             row.update(visits=None, last_visit=None, total_spent=None, cash_hidden=True)
     return rows
+
+
+# ---- Orario di un giorno (dall'agenda) ---------------------------------------------
+
+
+def _day_out(ctx, operator_id: int, day: date_cls) -> dict:
+    out = day_rules.day_schedule(_hr_operator(ctx, operator_id), day)
+    if out["absence"] is not None:
+        out["absence"] = hr.absence_seen_by(ctx, out["absence"])
+    out["partial_absences"] = [hr.absence_seen_by(ctx, a) for a in out["partial_absences"]]
+    return out
+
+
+@router.get("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
+def get_day(request, operator_id: int, day: str):
+    """Cosa vale per l'operatrice in quel giorno: il pattern, l'orario del
+    giorno se è stato cambiato, le finestre vere (quelle dell'agenda), le
+    assenze e le visite da fare che restano fuori turno. Permesso «team»,
+    come i turni."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    return _day_out(ctx, operator_id, _parse_date(day))
+
+
+@router.put("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
+def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn):
+    """Cambia l'orario di QUEL giorno soltanto (il pattern resta com'è):
+    `windows` vuoto = riposo. Con visite ancora da fare fuori dal nuovo orario
+    risponde 409 e non salva; con `force: true` salva e le visite restano dove
+    sono, da spostare a mano. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    on = _parse_date(day)
+    operator = salon_get(Operator, ctx, operator_id)
+    override, outside = day_rules.set_day_override(
+        operator, on, data.windows, data.note.strip(), force=data.force
+    )
+    name = f"{operator.first_name} {operator.last_name}"
+    log_activity(
+        ctx.salon,
+        "operator.shift_override_set",
+        f"Orario del {on.strftime('%d/%m/%Y')} cambiato per {name}"
+        + (" (riposo)" if override.is_rest else ""),
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "date": on.isoformat(), "rest": override.is_rest,
+                 "visits_outside": len(outside)},
+    )
+    return _day_out(ctx, operator_id, on)
+
+
+@router.delete("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
+def clear_day(request, operator_id: int, day: str):
+    """Ripristina il turno del pattern per quel giorno (toglie l'orario del
+    giorno). Le visite fuori dal turno ripristinato, se ce ne sono, si leggono
+    in `outside_visits`. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    on = _parse_date(day)
+    operator = salon_get(Operator, ctx, operator_id)
+    if day_rules.clear_day_override(operator, on):
+        log_activity(
+            ctx.salon,
+            "operator.shift_override_deleted",
+            f"Ripristinato il turno del {on.strftime('%d/%m/%Y')} per {operator.first_name} {operator.last_name}",
+            actor=ctx.user,
+            payload={"operator_id": operator.id, "date": on.isoformat()},
+        )
+    return _day_out(ctx, operator_id, on)
+
+
+@router.post("/{int:operator_id}/days/{day}/absence", auth=staff_auth, response=DayScheduleOut)
+def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn):
+    """Assente tutto quel giorno (ferie, permesso, malattia, formazione, altro):
+    un'assenza come quelle della scheda Staff. Con visite ancora da fare quel
+    giorno risponde 409; con `force: true` la segna e le visite restano da
+    spostare. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    on = _parse_date(day)
+    operator = salon_get(Operator, ctx, operator_id)
+    absence, _outside = day_rules.mark_day_absent(
+        operator, on, data.type, data.note.strip(), force=data.force
+    )
+    log_activity(
+        ctx.salon,
+        "operator.absence_created",
+        f"Assenza registrata per {operator.first_name} {operator.last_name}",
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "absence_id": absence.id},
+    )
+    return _day_out(ctx, operator_id, on)
+
+
+# ---- Area HR: riepilogo dell'anno, monte ferie e permessi, contratti -------------
+# Dati del personale: li legge e li scrive solo chi vede il costo orario (il
+# titolare o chi ha il permesso «team», `hr.sees_hr`).
+
+
+@router.get("/{int:operator_id}/hr-summary", auth=staff_auth, response=HrSummaryOut)
+def get_hr_summary(request, operator_id: int, year: int = None):
+    """Ferie godute e residue, ore di permesso, malattia e formazione
+    dell'anno (di default quello in corso), con lo storico delle assenze.
+    Senza monte impostato i residui sono null. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    year = year or timezone.localdate().year
+    return hr.hr_summary(_hr_operator(ctx, operator_id), year)
+
+
+@router.put("/{int:operator_id}/leave-allowance/{int:year}", auth=staff_auth, response=LeaveAllowanceOut)
+def set_leave_allowance(request, operator_id: int, year: int, data: LeaveAllowanceIn):
+    """Il monte di ferie (giorni) e permessi (ore) dall'anno `year`; vale anche
+    per gli anni dopo finché non se ne imposta un altro. null o 0 = non
+    gestito. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    row = hr.save_allowance(operator, year, data.vacation_days, data.permit_hours)
+    log_activity(
+        ctx.salon,
+        "hr.leave_allowance_updated",
+        f"Monte ferie e permessi {row.year} aggiornato per {operator.first_name} {operator.last_name}",
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "year": row.year},
+    )
+    return {"year": row.year, "inherited": False, "vacation_days": row.vacation_days, "permit_hours": row.permit_hours}
+
+
+@router.get("/{int:operator_id}/contracts", auth=staff_auth, response=list[ContractOut])
+def list_contracts(request, operator_id: int):
+    """Lo storico dei contratti, dal più recente. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    return [hr.contract_out(c) for c in operator.contracts.all()]
+
+
+def _log_contract(ctx, operator, contract, what: str, kind: str):
+    # Nel registro va solo che cosa è successo, mai la retribuzione: il
+    # registro lo legge anche chi ha il solo permesso «registro attività».
+    log_activity(
+        ctx.salon,
+        f"hr.contract_{kind}",
+        f"{what} per {operator.first_name} {operator.last_name}",
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "contract_id": contract.id},
+    )
+
+
+@router.post("/{int:operator_id}/contracts", auth=staff_auth, response=ContractOut)
+def create_contract(request, operator_id: int, data: ContractIn):
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    contract = hr.save_contract(OperatorContract(operator=operator), data.dict())
+    _log_contract(ctx, operator, contract, "Contratto registrato", "created")
+    return hr.contract_out(contract)
+
+
+@router.put("/{int:operator_id}/contracts/{int:contract_id}", auth=staff_auth, response=ContractOut)
+def update_contract(request, operator_id: int, contract_id: int, data: ContractPatchIn):
+    """Si applicano solo i campi presenti nel corpo (`end_date` e gli importi
+    accettano null)."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    contract = hr.contract_or_404(operator, contract_id)
+    payload = data.dict(exclude_unset=True)
+    for name in ("kind", "start_date"):
+        if name in payload and payload[name] is None:
+            raise HttpError(400, f"Campo obbligatorio: {name}")
+    contract = hr.save_contract(contract, payload)
+    _log_contract(ctx, operator, contract, "Contratto aggiornato", "updated")
+    return hr.contract_out(contract)
+
+
+@router.delete("/{int:operator_id}/contracts/{int:contract_id}", auth=staff_auth, response=OkOut)
+def delete_contract(request, operator_id: int, contract_id: int):
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    contract = hr.contract_or_404(operator, contract_id)
+    log_id = contract.id
+    hr.delete_contract(contract)
+    log_activity(
+        ctx.salon,
+        "hr.contract_deleted",
+        f"Contratto eliminato per {operator.first_name} {operator.last_name}",
+        actor=ctx.user,
+        payload={"operator_id": operator.id, "contract_id": log_id},
+    )
+    return OkOut()
+
+
+@router.post("/{int:operator_id}/contracts/{int:contract_id}/document", auth=staff_auth, response=ContractOut)
+def upload_contract_document(request, operator_id: int, contract_id: int, file: UploadedFile = File(...)):
+    """Il documento del contratto (PDF, Word o foto), sostituisce quello di
+    prima. Si scarica solo dall'URL firmato della risposta. Permesso «team»."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    contract = hr.attach_contract_document(hr.contract_or_404(operator, contract_id), file)
+    _log_contract(ctx, operator, contract, "Documento del contratto caricato", "document")
+    return hr.contract_out(contract)
+
+
+@router.delete("/{int:operator_id}/contracts/{int:contract_id}/document", auth=staff_auth, response=ContractOut)
+def delete_contract_document(request, operator_id: int, contract_id: int):
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = salon_get(Operator, ctx, operator_id)
+    contract = hr.remove_contract_document(hr.contract_or_404(operator, contract_id))
+    _log_contract(ctx, operator, contract, "Documento del contratto tolto", "document")
+    return hr.contract_out(contract)
 
 
 # ---- Endpoint pubblico (web app cliente, no auth) -------------------------------

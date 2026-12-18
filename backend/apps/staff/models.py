@@ -127,6 +127,11 @@ class Absence(models.Model):
         VACATION = "vacation", "Ferie"
         HOLIDAY = "holiday", "Permesso"
         OTHER = "other", "Altro"
+        # Malattia e formazione si segnavano come «Altro», e a fine anno i giorni
+        # di malattia non si contavano senza rileggere le note una per una.
+        # Valori nuovi in coda: quelli già salvati non cambiano significato.
+        SICK = "sick", "Malattia"
+        TRAINING = "training", "Formazione"
 
     operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="absences")
     date_from = models.DateField()
@@ -146,3 +151,121 @@ class Absence(models.Model):
 
     def __str__(self):
         return f"{self.operator} · {self.type} · {self.date_from}–{self.date_to}"
+
+
+class ShiftOverride(models.Model):
+    """L'orario di UN giorno che sostituisce il pattern settimanale.
+
+    Il turno si cambiava solo riscrivendo il pattern, che vale per tutte le
+    settimane: per «oggi Anna fa 10–16» bisognava cambiarlo e ricordarsi di
+    rimetterlo il giorno dopo, oppure inventare un'assenza a ore. Con una riga
+    qui il pattern resta com'è e quel giorno vale `windows` (minuti da
+    mezzanotte, [[540, 780], [840, 1140]]: il buco è la pausa); `windows` vuoto
+    vuol dire riposo. Le assenze contano comunque sopra (`shift_windows`), e
+    senza righe i turni sono quelli di sempre.
+    """
+
+    operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="shift_overrides")
+    date = models.DateField()
+    windows = models.JSONField(default=list, blank=True)
+    note = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["date"]
+        constraints = [
+            models.UniqueConstraint(fields=["operator", "date"], name="staff_shift_override_one_per_day"),
+        ]
+        verbose_name = "orario del giorno"
+        verbose_name_plural = "orari del giorno"
+
+    def __str__(self):
+        return f"{self.operator} · {self.date}"
+
+    @property
+    def is_rest(self) -> bool:
+        return not self.windows
+
+
+class LeaveAllowance(models.Model):
+    """Il monte annuo di ferie (giorni) e permessi (ore) dell'operatrice.
+
+    Una riga per anno: cambiare il monte del 2027 non riscrive i residui del
+    2026. Un anno senza riga prende quello dell'anno precedente più vicino,
+    così si imposta una volta sola. Vuoto (null) o 0 = non gestito: il
+    riepilogo allora non mostra residui, come prima che esistesse.
+    """
+
+    operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="leave_allowances")
+    year = models.PositiveSmallIntegerField()
+    vacation_days = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    permit_hours = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-year"]
+        constraints = [
+            models.UniqueConstraint(fields=["operator", "year"], name="staff_leave_allowance_one_per_year"),
+        ]
+        verbose_name = "monte ferie e permessi"
+        verbose_name_plural = "monti ferie e permessi"
+
+    def __str__(self):
+        return f"{self.operator} · {self.year}"
+
+
+def contract_document_path(instance, filename: str) -> str:
+    # Sotto un prefisso riservato di /media/ (common.media): si scarica solo
+    # con l'URL firmato che danno le API, come gli allegati delle clienti.
+    return f"staff_contracts/{instance.operator.salon_id}/{instance.operator_id}/{filename}"
+
+
+class OperatorContract(models.Model):
+    """Un contratto dell'operatrice: lo storico dei rapporti di lavoro.
+
+    Dati salariali: li legge e li scrive solo chi vede il costo orario (il
+    titolare o chi ha il permesso «team», vedi api.py). Le date del rapporto
+    che contano per i turni restano `Operator.employed_from/until`: il
+    contratto non le tocca, così chi non usa questa sezione non vede cambiare
+    niente in agenda.
+    """
+
+    class Kind(models.TextChoices):
+        PERMANENT = "permanent", "Tempo indeterminato"
+        FIXED_TERM = "fixed_term", "Tempo determinato"
+        APPRENTICESHIP = "apprenticeship", "Apprendistato"
+        PART_TIME = "part_time", "Part-time"
+        FREELANCE = "freelance", "Collaborazione"
+        OTHER = "other", "Altro"
+
+    DOCUMENT_TYPES = (
+        "application/pdf",
+        "image/jpeg",
+        "image/png",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
+
+    operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="contracts")
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    weekly_hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    level = models.CharField(max_length=120, blank=True, default="")
+    ccnl = models.CharField(max_length=120, blank=True, default="")
+    gross_monthly_salary = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    note = models.TextField(blank=True, default="")
+    document = models.FileField(upload_to=contract_document_path, blank=True, default="")
+    document_name = models.CharField(max_length=200, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-start_date", "-id"]
+        verbose_name = "contratto"
+        verbose_name_plural = "contratti"
+
+    def __str__(self):
+        return f"{self.operator} · {self.get_kind_display()} dal {self.start_date}"

@@ -206,7 +206,7 @@ def _operators_qs(salon, location=None):
     qs = (
         Operator.objects.filter(salon=salon, active=True)
         .select_related("salon__settings")
-        .prefetch_related("shifts", "absences")
+        .prefetch_related("shifts", "absences", "shift_overrides")
     )
     if location is not None:
         # Operatrici della sede richiesta + quelle senza sede assegnata.

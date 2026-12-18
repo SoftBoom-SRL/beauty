@@ -52,7 +52,7 @@ const DAY_MIN_W = 112;
  *  del giorno o tutte uguali, scritte nei blocchi anche per lungo o solo
  *  orizzontali, senza le colonne di chi non è in turno, senza i giorni di
  *  chiusura (trimWeek). */
-export default function WeekView({ weekStart, operators, colorOf, itemColor, nowMin = null, onOpenDay, onNewAppt, onOpenAppt, pickMode = false, undoMark, undoAfter, ghost, ghostDate, zoom = 1, onZoom, widthZoom = 1, onWidthZoom, widthApi, hiddenOps = [], dynamicCols = true, verticalText = true, hideOffShift = false, hideClosed = false }) {
+export default function WeekView({ weekStart, operators, colorOf, itemColor, nowMin = null, onOpenDay, onNewAppt, onOpenAppt, pickMode = false, undoMark, undoAfter, ghost, ghostDate, zoom = 1, onZoom, widthZoom = 1, onWidthZoom, widthApi, hiddenOps = [], dynamicCols = true, verticalText = true, hideOffShift = false, hideClosed = false, onOpenShiftDay = null }) {
   const { t, lang, showRevenue, fireToast, hasScope, settings, live, locationId, modal } = useDash();
   // come in vista giorno: il blocco aperto nel pannello resta cerchiato
   const openApptId = openApptIdOf(modal);
@@ -542,7 +542,7 @@ export default function WeekView({ weekStart, operators, colorOf, itemColor, now
             key={i} day={d} index={i} width={dayWidth(d)} last={i === lastVisible}
             grip={onWidthZoom ? gripProps(dayData.slice(0, i + 1).reduce((s, x) => s + (x.hidden ? 0 : dayBase(x)), 0), 0, fitWidth) : null} isToday={d.date === today} isTargetDay={dragging && dg.dayIdx === i}
             showRevenue={showRevenue} t={t} lang={lang} onOpenDay={onOpenDay} colorOf={colorOf} opFirsts={opFirsts} setOpTip={setOpTip}
-            onMoney={showRevenue ? openMoney : null} onMoneyLeave={closeMoney}
+            onMoney={showRevenue ? openMoney : null} onMoneyLeave={closeMoney} onOpenOpDay={onOpenShiftDay}
           />
         )))}
       </div>

@@ -193,6 +193,14 @@ class PerformanceOut(Schema):
     products_revenue: Optional[Decimal] = None
     sales_count: int
     cash_hidden: bool = False
+    # Occupazione del mese (stessa regola di Analisi): minuti dei suoi servizi
+    # negli stati che occupano / minuti delle sue finestre di turno. Null se
+    # nel mese non ha turni.
+    booked_min: Optional[int] = None
+    shift_min: Optional[int] = None
+    occupancy_pct: Optional[float] = Field(
+        None, description="Minuti prenotati / minuti di turno del mese, 0–100; null senza turni"
+    )
 
 
 class ServedClientOut(Schema):
@@ -238,6 +246,9 @@ class RosterCellOut(Schema):
     out_of_team: Optional[str] = Field(
         None, description="«before»/«after»: quel giorno non è (ancora, più) nel team, niente turni"
     )
+    shift_override: Optional["ShiftOverrideOut"] = Field(
+        None, description="L'orario di quel giorno cambiato dall'agenda al posto del pattern (null = vale il pattern)"
+    )
 
 
 class RosterDayOut(Schema):
@@ -254,3 +265,174 @@ class RosterOut(Schema):
 
     operators: list[RosterOperatorOut]
     days: list[RosterDayOut]
+
+
+# ---- Orario di un giorno (dall'agenda) ------------------------------------------
+
+
+class ShiftWindowIn(Schema):
+    start_min: int
+    end_min: int
+
+
+class ShiftOverrideIn(Schema):
+    """PUT /api/staff/{id}/days/{date}: l'orario di quel giorno al posto del
+    pattern. `windows` vuoto = riposo; una pausa è il buco fra due finestre
+    (9–13 e 14–19). Con visite ancora da fare fuori dal nuovo orario risponde
+    409 (le visite non si toccano); `force: true` salva comunque."""
+
+    windows: list[ShiftWindowIn] = []
+    note: str = Field("", max_length=255)
+    force: bool = False
+
+
+class ShiftOverrideOut(Schema):
+    date: date
+    windows: list[tuple[str, str]] = Field(description="Finestre «HH:MM» del giorno; vuoto = riposo")
+    note: str = ""
+    updated_at: datetime
+
+
+class DayAbsenceIn(Schema):
+    """POST /api/staff/{id}/days/{date}/absence: assente tutto quel giorno
+    (ferie, malattia…). Con visite ancora da fare quel giorno risponde 409;
+    `force: true` la segna comunque e le visite restano da spostare."""
+
+    type: str
+    note: str = Field("", max_length=255)
+    force: bool = False
+
+
+class DayVisitOut(Schema):
+    appointment_id: int
+    start_min: int
+    end_min: int
+    client_name: str = ""
+
+
+class DayScheduleOut(Schema):
+    """Un giorno di un'operatrice: cosa prevede il pattern, l'orario del
+    giorno se è stato cambiato, le finestre che valgono davvero (le stesse
+    dell'agenda), le assenze e le visite da fare che restano fuori turno."""
+
+    operator_id: int
+    date: date
+    pattern_windows: list[tuple[str, str]] = Field(
+        description="Cosa prevede il pattern settimanale (con gli orari del centro, senza assenze)"
+    )
+    override: Optional[ShiftOverrideOut] = None
+    windows: list[tuple[str, str]] = Field(description="Finestre che valgono davvero quel giorno")
+    absence: Optional[AbsenceOut] = None
+    partial_absences: list[AbsenceOut] = []
+    out_of_team: Optional[str] = None
+    opening: Optional[list[tuple[str, str]]] = None
+    outside_visits: list[DayVisitOut] = []
+
+
+RosterCellOut.model_rebuild()
+
+
+# ---- Area HR: monte ferie e permessi, riepilogo dell'anno, contratti -------------
+
+
+class LeaveAllowanceIn(Schema):
+    """Il monte annuo: null o 0 = non gestito (nessun residuo mostrato)."""
+
+    vacation_days: Optional[Decimal] = Field(None, ge=0, le=366, decimal_places=1)
+    permit_hours: Optional[Decimal] = Field(None, ge=0, le=2000, decimal_places=1)
+
+
+class LeaveAllowanceOut(Schema):
+    year: Optional[int] = Field(None, description="L'anno della riga che vale (null = mai impostato)")
+    inherited: bool = Field(False, description="Vero se la riga è di un anno precedente")
+    vacation_days: Optional[Decimal] = None
+    permit_hours: Optional[Decimal] = None
+
+
+class VacationSummaryOut(Schema):
+    used_days: Decimal
+    residual_days: Optional[Decimal] = Field(None, description="Null se il monte ferie non è gestito")
+    partial_hours: Decimal = Decimal("0")
+
+
+class PermitSummaryOut(Schema):
+    used_hours: Decimal
+    residual_hours: Optional[Decimal] = Field(None, description="Null se il monte permessi non è gestito")
+
+
+class SickSummaryOut(Schema):
+    days: int = Field(description="Giorni di calendario")
+    work_days: int = Field(description="Di cui giorni in cui era in turno")
+    episodes: int
+
+
+class AbsenceTypeSummaryOut(Schema):
+    type: str
+    count: int
+    calendar_days: int
+    work_days: int
+    hours: Decimal
+
+
+class HrSummaryOut(Schema):
+    """GET /api/staff/{id}/hr-summary?year=: ferie godute e residue, ore di
+    permesso, malattia e formazione dell'anno, con lo storico delle assenze.
+    Ferie in giorni di turno, permessi in ore di turno, malattia in giorni di
+    calendario. `counted_on_shifts` falso: l'operatrice non ha turni, e i
+    giorni si contano sugli orari del centro."""
+
+    operator_id: int
+    year: int
+    counted_on_shifts: bool
+    allowance: LeaveAllowanceOut
+    vacation: VacationSummaryOut
+    permits: PermitSummaryOut
+    sick: SickSummaryOut
+    by_type: list[AbsenceTypeSummaryOut]
+    history: list[AbsenceOut]
+
+
+class ContractIn(Schema):
+    """Un contratto dell'operatrice. Visibile e modificabile solo dal titolare o
+    da chi ha il permesso «team» (come il costo orario)."""
+
+    kind: str = Field(
+        description="permanent | fixed_term | apprenticeship | part_time | freelance | other"
+    )
+    start_date: date
+    end_date: Optional[date] = None
+    weekly_hours: Optional[Decimal] = Field(None, gt=0, le=168, decimal_places=2)
+    level: str = Field("", max_length=120)
+    ccnl: str = Field("", max_length=120)
+    gross_monthly_salary: Optional[Decimal] = Field(None, ge=0, le=MAX_MONEY, decimal_places=2)
+    note: str = Field("", max_length=4000)
+
+
+class ContractPatchIn(Schema):
+    """PUT /api/staff/{id}/contracts/{cid}: si applicano SOLO i campi presenti."""
+
+    kind: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    weekly_hours: Optional[Decimal] = Field(None, gt=0, le=168, decimal_places=2)
+    level: Optional[str] = Field(None, max_length=120)
+    ccnl: Optional[str] = Field(None, max_length=120)
+    gross_monthly_salary: Optional[Decimal] = Field(None, ge=0, le=MAX_MONEY, decimal_places=2)
+    note: Optional[str] = Field(None, max_length=4000)
+
+
+class ContractOut(Schema):
+    id: int
+    operator_id: int
+    kind: str
+    start_date: date
+    end_date: Optional[date] = None
+    weekly_hours: Optional[Decimal] = None
+    level: str = ""
+    ccnl: str = ""
+    gross_monthly_salary: Optional[Decimal] = None
+    note: str = ""
+    document_url: Optional[str] = Field(None, description="URL firmato e a scadenza del documento")
+    document_name: str = ""
+    created_at: datetime
+    updated_at: datetime

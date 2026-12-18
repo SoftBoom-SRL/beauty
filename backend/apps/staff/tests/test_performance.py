@@ -194,3 +194,74 @@ class SecondaryOperatorTests(_StaffSetup):
         self._visit(noon, [(self.color, self.anna), (self.cut, self.bea)])
         rows = {o["id"]: o for o in self.client.get("/api/staff/", **auth).json()}
         self.assertEqual(rows[self.bea.id]["today_clients"], 1)
+
+
+class OperatorOccupancyTests(_StaffSetup):
+    """Occupazione dell'operatrice nel pannello Performance: minuti dei suoi
+    servizi / minuti delle sue finestre di turno, la regola di Analisi."""
+
+    def setUp(self):
+        from ..models import WeeklyShift
+
+        super().setUp()
+        for weekday in range(5):  # lunedì–venerdì 9–17
+            WeeklyShift.objects.create(operator=self.anna, week_index=0, weekday=weekday, start_min=540, end_min=1020)
+        today = timezone.localdate()
+        # il primo del mese di due mesi fa: tutto il mese è passato e fermo
+        y, m = today.year, today.month - 2
+        if m <= 0:
+            m, y = m + 12, y - 1
+        self.first = dt.date(y, m, 1)
+        nxt = dt.date(y + (m == 12), m % 12 + 1, 1)
+        self.weekdays = sum(1 for n in range((nxt - self.first).days) if (self.first + dt.timedelta(days=n)).weekday() < 5)
+        self.monday = next(self.first + dt.timedelta(days=n) for n in range(7) if (self.first + dt.timedelta(days=n)).weekday() == 0)
+
+    def _row(self, months=3, auth=None):
+        from ..models import Operator
+        from ..stats import occupancy_series
+
+        if auth is not None:
+            rows = self.client.get(f"/api/staff/{self.anna.id}/performance", {"months": months}, **auth).json()
+        else:
+            op = Operator.objects.prefetch_related("shifts", "absences", "shift_overrides").get(pk=self.anna.pk)
+            rows = occupancy_series(op, months=months)
+        return next(r for r in rows if r["month"] == self.first.strftime("%Y-%m"))
+
+    def test_booked_over_shift_minutes(self):
+        self._visit(aware(self.monday, 10), [(self.color, self.anna)])            # 60 minuti
+        self._visit(aware(self.monday, 11), [(self.cut, self.bea), (self.cut, self.anna)])  # 30 suoi dentro la visita di Bea
+        cancelled = self._visit(aware(self.monday, 14), [(self.color, self.anna)])
+        cancelled.status = "cancelled"
+        cancelled.save(update_fields=["status"])
+        row = self._row()
+        self.assertEqual(row["booked_min"], 90)
+        self.assertEqual(row["shift_min"], self.weekdays * 480)
+        self.assertEqual(row["occupancy_pct"], round(90 / (self.weekdays * 480) * 100, 1))
+
+    def test_a_month_without_shifts_has_no_value_not_zero(self):
+        self.anna.employed_from = dt.date(self.first.year + (self.first.month == 12), self.first.month % 12 + 1, 1)
+        self.anna.save(update_fields=["employed_from"])
+        row = self._row()
+        self.assertEqual(row["shift_min"], 0)
+        self.assertIsNone(row["occupancy_pct"])
+
+    def test_the_performance_endpoint_adds_it_for_everyone_and_keeps_the_rest(self):
+        self._visit(aware(self.monday, 10), [(self.color, self.anna)])
+        operatrice = self._member("op@theparlour.it", scopes=["agenda", "clients"])
+        row = self._row(auth=operatrice)
+        self.assertEqual(row["booked_min"], 60)
+        self.assertIsNotNone(row["occupancy_pct"])
+        # il resto della riga è quello di prima: incassi nascosti senza permesso vendite
+        self.assertIsNone(row["revenue"])
+        self.assertTrue(row["cash_hidden"])
+        self.assertEqual(row["sales_count"], 0)
+
+    def test_same_statuses_as_insights(self):
+        from apps.insights.services import _OCCUPIED_STATUSES
+
+        self.assertIn("checked_in", _OCCUPIED_STATUSES)
+        for status in ("confirmed", "checked_in", "in_progress", "closed", "no_show"):
+            appt = self._visit(aware(self.monday, 9), [(self.cut, self.anna)])
+            appt.status = status
+            appt.save(update_fields=["status"])
+        self.assertEqual(self._row()["booked_min"], 4 * 30, "il no-show non occupa")
