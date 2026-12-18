@@ -155,6 +155,8 @@ def upload_listing_image(request, listing_id: int, image: UploadedFile = File(..
 
 @router.delete("/listings/{int:listing_id}/image", auth=staff_auth, response=ListingOut)
 def delete_listing_image(request, listing_id: int):
+    """Toglie la foto del prodotto in vetrina (il file si cancella). Permesso «sales»;
+    404 se l'articolo non è del salone."""
     ctx = request.auth
     require_scope(ctx, "sales")
     listing = salon_get(ShopListing.objects.select_related("product", "salon"), ctx, listing_id)
@@ -206,6 +208,8 @@ def list_orders(
 
 @router.get("/orders/{int:order_id}", auth=staff_auth, response=OrderOut)
 def get_order(request, order_id: int):
+    """Un ordine del negozio con righe, cliente, stato, consegna e rimborso. Permesso
+    «sales»; 404 se non è del salone o, per chi vede solo alcune sedi, di un'altra sede."""
     ctx = request.auth
     require_scope(ctx, "sales")
     order = salon_get(ShopOrder.objects.select_related("client"), ctx, order_id)
@@ -304,6 +308,8 @@ def client_orders(request):
 
 @router.get("/client/orders/{int:order_id}", auth=client_auth, response=ClientOrderOut)
 def client_order(request, order_id: int):
+    """Un ordine della cliente collegata (per tornare all'ordine dopo il pagamento);
+    404 se non è suo."""
     ctx = request.auth
     order = ShopOrder.objects.filter(salon=ctx.salon, client=ctx.client, pk=order_id).first()
     if order is None:

@@ -54,6 +54,12 @@ def get_kpis(
     request, period: str = "month", date: str | None = None, date_from: str | None = None,
     date_to: str | None = None, location_id: int | None = None,
 ):
+    """I KPI del cruscotto nel periodo: venduto, incassato, visite, clienti, occupazione.
+
+    `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
+    403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo
+    alcune sedi: le sue). Periodo: `period` (month, quarter, year) con `date`, o
+    l'intervallo `date_from`–`date_to`; 400 per una data non valida."""
     ctx = request.auth
     require_scope(ctx, "insights")
     return kpis(
@@ -67,6 +73,13 @@ def get_revenue_series(
     request, period: str = "month", granularity: str = "day", date: str | None = None,
     date_from: str | None = None, date_to: str | None = None, location_id: int | None = None,
 ):
+    """Il venduto del periodo punto per punto, per giorno, settimana o mese
+    (`granularity`: day, week, month; 400 altrimenti).
+
+    `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
+    403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo
+    alcune sedi: le sue). Periodo: `period` (month, quarter, year) con `date`, o
+    l'intervallo `date_from`–`date_to`; 400 per una data non valida."""
     ctx = request.auth
     require_scope(ctx, "insights")
     return revenue_series(
@@ -80,6 +93,12 @@ def get_revenue_by_category(
     request, period: str = "month", date: str | None = None, date_from: str | None = None,
     date_to: str | None = None, location_id: int | None = None,
 ):
+    """Il venduto del periodo per categoria di servizio; i prodotti in «Prodotti».
+
+    `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
+    403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo
+    alcune sedi: le sue). Periodo: `period` (month, quarter, year) con `date`, o
+    l'intervallo `date_from`–`date_to`; 400 per una data non valida."""
     ctx = request.auth
     require_scope(ctx, "insights")
     return revenue_by_category(
@@ -93,6 +112,13 @@ def get_occupancy_by_weekday(
     request, period: str = "month", date: str | None = None, date_from: str | None = None,
     date_to: str | None = None, location_id: int | None = None,
 ):
+    """L'occupazione dell'agenda nel periodo per giorno della settimana: minuti
+    prenotati sui minuti di turno.
+
+    `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
+    403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo
+    alcune sedi: le sue). Periodo: `period` (month, quarter, year) con `date`, o
+    l'intervallo `date_from`–`date_to`; 400 per una data non valida."""
     ctx = request.auth
     require_scope(ctx, "insights")
     return occupancy_by_weekday(

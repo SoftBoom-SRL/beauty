@@ -604,6 +604,8 @@ def _log_contract(ctx, operator, contract, what: str, kind: str):
 
 @router.post("/{int:operator_id}/contracts", auth=staff_auth, response=ContractOut)
 def create_contract(request, operator_id: int, data: ContractIn):
+    """Registra un contratto dell'operatrice (tipo, date, ore, livello, CCNL, lordo).
+    Permesso «team»; 404 se l'operatrice non è del salone."""
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
@@ -631,6 +633,8 @@ def update_contract(request, operator_id: int, contract_id: int, data: ContractP
 
 @router.delete("/{int:operator_id}/contracts/{int:contract_id}", auth=staff_auth, response=OkOut)
 def delete_contract(request, operator_id: int, contract_id: int):
+    """Elimina il contratto e cancella il suo documento dal disco (non si recupera).
+    Permesso «team»; 404 se il contratto non è di questa operatrice."""
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
@@ -661,6 +665,8 @@ def upload_contract_document(request, operator_id: int, contract_id: int, file: 
 
 @router.delete("/{int:operator_id}/contracts/{int:contract_id}/document", auth=staff_auth, response=ContractOut)
 def delete_contract_document(request, operator_id: int, contract_id: int):
+    """Toglie il documento del contratto e lo cancella dal disco (non si recupera); il
+    contratto resta. Permesso «team»; 404 se il contratto non è di questa operatrice."""
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
