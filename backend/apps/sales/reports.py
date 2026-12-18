@@ -294,8 +294,10 @@ def day_money(salon, day: dt.date, location_id=None, *, cash_location_ids=None) 
     La cifra della testata era una sola, e non si capiva se fosse il venduto,
     l'incassato o il previsto (il titolare, 16/10). Le visite seguono la sede
     come l'agenda (`location_id`: una sede o un insieme di sedi); la cassa è
-    quella di tutto il salone, come in Punto Vendita, o delle sedi
-    `cash_location_ids` per chi vede solo quelle.
+    quella delle sedi `cash_location_ids` e delle vendite senza sede (None =
+    tutto il salone). L'agenda passa la sede della vista anche per la cassa,
+    come il riepilogo di destra (`today_summary`): i due «Incassato» dello
+    stesso giorno sono lo stesso numero.
     """
     from apps.agenda.models import Appointment  # lazy: sales dipende da agenda
 

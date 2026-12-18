@@ -10,7 +10,6 @@ from ninja.errors import HttpError
 
 from common.auth import staff_auth
 from common.permissions import (
-    allowed_location_ids,
     can_see_location,
     location_q,
     location_scope,
@@ -355,17 +354,20 @@ def agenda_day_money(request, date: str, location_id: int = None):
     """I soldi del giorno, per la scheda sulla testata in vista settimana:
     valore atteso, già fatto, entrato in cassa e ancora da incassare. Totali di
     giornata, come il riepilogo di cassa dell'agenda: basta il permesso
-    «agenda»."""
+    «agenda». `location_id` (facoltativo, 403 se non è fra le sedi di chi
+    chiama): le visite di quella sede e senza sede, e la cassa di quella sede e
+    delle vendite senza sede, come `/api/sales/today-summary`; senza, tutto il
+    salone o le sedi di chi ne vede solo alcune."""
     from apps.sales.reports import day_money  # lazy: sales dipende da agenda
 
     ctx = request.auth
     require_scope(ctx, "agenda")
-    # Le visite seguono la sede della vista; la cassa è di tutto il salone, o
-    # delle sole sedi di chi non le vede tutte.
-    return day_money(
-        ctx.salon, _parse_day(date), location_scope(ctx, location_id),
-        cash_location_ids=allowed_location_ids(ctx),
-    )
+    # Visite e cassa seguono la sede della vista. La cassa restava quella di
+    # tutto il salone: nell'agenda di Sud la testata della settimana diceva
+    # 154 € entrati e il riepilogo di destra, dello stesso giorno, 54 €. Con
+    # una sede sola non cambia niente: le vendite sono di quella o senza sede.
+    scope = location_scope(ctx, location_id)
+    return day_money(ctx.salon, _parse_day(date), scope, cash_location_ids=scope)
 
 
 @router.get("/range", auth=staff_auth)

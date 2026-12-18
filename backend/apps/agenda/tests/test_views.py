@@ -608,6 +608,42 @@ class DayMoneyTests(RealShiftsTestBase):
         money = day_money(self.salon, self.day, centro.id)
         self.assertEqual((money["expected"], money["to_collect"], money["cash_in"]), (Decimal("70.00"), Decimal("20.00"), Decimal("75.00")))
 
+    def test_in_the_agenda_of_a_location_the_cash_is_that_location(self):
+        """Nell'agenda di Sud la testata della settimana contava la cassa di
+        tutto il salone, mentre il riepilogo di destra dello stesso giorno conta
+        solo Sud (e le vendite senza sede): due «Incassato» diversi."""
+        from apps.sales.models import Payment, Sale
+        from apps.sales.reports import day_summary
+
+        self._day()  # 75 entrati, su vendite senza sede
+        nord = Location.objects.create(salon=self.salon, name="Nord", is_default=True)
+        sud = Location.objects.create(salon=self.salon, name="Sud")
+        pos = Sale.objects.create(salon=self.salon, kind=Sale.Kind.POS, total=Decimal("100.00"), location=nord)
+        Payment.objects.create(sale=pos, method=Payment.Method.CARD, amount=Decimal("100.00"), created_at=aware(self.day, 12))
+        Sale.objects.filter(pk=pos.pk).update(created_at=aware(self.day, 12))
+        auth = self.staff_auth()
+
+        def cash_in(**params):
+            res = self.client.get("/api/agenda/day-money", {"date": self.day.isoformat(), **params}, **auth)
+            self.assertEqual(res.status_code, 200, res.content)
+            return res.json()["cash_in"]
+
+        self.assertEqual(cash_in(location_id=sud.id), "75.00")
+        self.assertEqual(cash_in(location_id=sud.id), str(day_summary(self.salon, self.day, frozenset({sud.id}))["cash_in"]))
+        self.assertEqual(cash_in(location_id=nord.id), "175.00")
+        # «Tutte le sedi»: tutto il salone, come prima
+        self.assertEqual(cash_in(), "175.00")
+
+    def test_with_one_location_the_cash_is_the_same_with_or_without_it(self):
+        self._day()
+        only = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        auth = self.staff_auth()
+        figures = [
+            self.client.get("/api/agenda/day-money", {"date": self.day.isoformat(), **params}, **auth).json()["cash_in"]
+            for params in ({}, {"location_id": only.id})
+        ]
+        self.assertEqual(figures, ["75.00", "75.00"])
+
     def test_the_endpoint_needs_the_agenda_and_answers_with_the_four_figures(self):
         self._day()
         res = self.client.get("/api/agenda/day-money", {"date": self.day.isoformat()}, **self.staff_auth())

@@ -651,6 +651,8 @@ risposte in `presenters.py`.
   in una prenotazione di una sede che non vede → 404; nell'import la riga finisce fra gli errori.
   Chi vede tutte le sedi prenota senza sede come prima.
   Ricerca, «da richiamare», pause e lista d'attesa (per sede dell'operatrice) filtrate allo stesso modo.
+  In `/day-money` anche `cash_in` segue la sede della vista (le vendite di quella sede e quelle
+  senza sede), come `/api/sales/today-summary` con lo stesso `location_id`.
   Con una sede sola nella vista (filtro o membro di una sede) i turni (`windows`,
   `shifts`, `capacity_min`) sono quelli di quella sede: righe di turno di un'altra sede
   escluse, orari della sede (vedi §5 «Sedi»). Disponibilità e conferma di una visita usano
