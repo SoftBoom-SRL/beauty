@@ -413,6 +413,28 @@ class ConnectionsApiTests(LocationsTestBase):
         self.client.delete(f"/api/treatwell/connections/{sea_id}", **self.owner)
         self.assertEqual(self.client.delete(f"/api/core/locations/{self.mare.id}", **auth).status_code, 200)
 
+    def test_the_refusal_to_delete_a_linked_location_says_what_to_do(self):
+        """Il motivo del rifiuto porta a una strada che esiste, per il primo collegamento e per gli altri.
+
+        Diceva sempre «scegli prima un'altra sede per Treatwell (Impostazioni →
+        Treatwell)»: con il Centro e il Mare collegati, per eliminare il Mare
+        un'altra sede libera non c'era (409) e la voce in Impostazioni si chiama
+        «Collegamento agenda esterna». Il collegamento del Mare si toglie.
+        """
+        from apps.core.services import location_delete_blocker
+
+        self.link_centre()
+        self.add(self.mare)
+        sea = location_delete_blocker(self.mare)
+        self.assertIn("Treatwell", sea)
+        self.assertIn("toglilo prima", sea)
+        self.assertIn("Collegamento agenda esterna → Sedi collegate", sea)
+        centre = location_delete_blocker(self.centro)
+        self.assertIn("scegli prima un'altra sede per il collegamento", centre)
+        self.assertIn("Impostazioni → Collegamento agenda esterna", centre)
+        # Anche dall'admin, con le sedi eliminate insieme.
+        self.assertIn("toglilo prima", location_delete_blocker(self.mare, deleting=[self.mare.id, self.monte.id]))
+
     def test_the_venue_of_one_location_is_not_linked_to_another(self):
         self.link_centre()
         sea = TreatwellConnection.objects.get(pk=self.add(self.mare).json()["connection_id"])

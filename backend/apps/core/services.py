@@ -335,10 +335,10 @@ def location_delete_blocker(location, *, deleting=()) -> str | None:
       tutte: si chiede prima di assegnargliene un'altra, invece di allargarle
       l'accesso in silenzio. Con `deleting` contano anche le sedi eliminate
       insieme: chi ha Nord e Sud, tolte in un colpo dall'admin, restava senza;
-    - è collegata a Treatwell, o ha cabine sue: senza sede tornerebbero «per
-      tutte le sedi» (SET_NULL), le visite di ogni altra sede partirebbero
-      verso la venue Treatwell di questa e la sua cabina laser vincolerebbe
-      anche le altre. Lo si decide prima.
+    - è collegata a Treatwell (con qualunque collegamento: uno per sede), o ha
+      cabine sue: senza sede tornerebbero «per tutte le sedi» (SET_NULL), le
+      visite di ogni altra sede partirebbero verso la venue Treatwell di questa
+      e la sua cabina laser vincolerebbe anche le altre. Lo si decide prima.
     """
     together = set(deleting) - {location.pk}
     others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *together})
@@ -360,10 +360,19 @@ def location_delete_blocker(location, *, deleting=()) -> str | None:
     from apps.catalog.models import Cabin  # lazy: core non dipende dal catalogo
     from apps.treatwell.models import TreatwellConnection  # lazy
 
-    if TreatwellConnection.objects.filter(salon_id=location.salon_id, location=location).exists():
+    linked = TreatwellConnection.objects.filter(salon_id=location.salon_id, location=location).first()
+    if linked is not None and not linked.is_primary:
+        # Il collegamento di una sede aggiunta dopo la prima (un collegamento per
+        # sede): «scegli un'altra sede» era un vicolo cieco, perché le altre sedi
+        # hanno già il loro collegamento (409). Quello si toglie.
         return (
-            "Questa sede è collegata a Treatwell: scegli prima un'altra sede per Treatwell "
-            "(Impostazioni → Treatwell), poi eliminala"
+            "Questa sede ha un suo collegamento a Treatwell: toglilo prima "
+            "(Impostazioni → Collegamento agenda esterna → Sedi collegate), poi eliminala"
+        )
+    if linked is not None:
+        return (
+            "Questa sede è collegata a Treatwell: scegli prima un'altra sede per il collegamento "
+            "(Impostazioni → Collegamento agenda esterna), poi eliminala"
         )
     cabins = list(
         Cabin.objects.filter(salon_id=location.salon_id, location=location)
