@@ -1058,9 +1058,10 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
 
 ---
 
-## 12. apps/insights — KPI e analisi (solo titolare)
+## 12. apps/insights — KPI e analisi (permesso insights)
 
-Nessun modello. Tutti gli endpoint: `require_owner(ctx)`.
+Nessun modello. Tutti gli endpoint: `require_scope(ctx, "insights")` (il titolare li ha
+sempre); con i profili sede i numeri sono quelli delle sedi del membro (`location_scope`).
 Periodi: `period=month|quarter|year` (+ opzionale `date=` ancora, default oggi) →
 helper `periods.period_range(period, date)` → (start, end).
 
