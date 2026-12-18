@@ -846,6 +846,10 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `by_method`, che resta dei soli pagamenti). Senza movimenti 0, {} e [].
   Sedi: come i pagamenti, la cassa di chi è limitato ad alcune sedi (e quella filtrata
   con `location_id`) conta i movimenti di quelle sedi e quelli senza sede.
+- Note di vendita (scope sales): GET `/notes?month=AAAA-MM`, POST `/notes` {operator_id?, amount,
+  sold_on?, label?}, DELETE `/notes/{id}`. Chi è limitato ad alcune sedi vede, scrive e cancella
+  le note delle operatrici delle sue sedi, di quelle senza sede e quelle senza operatrice
+  (un'operatrice o una nota di un'altra sede → 404); totali calcolati sulle note che vede.
 
 **Tests**: finalize_sale ok e mismatch pagamenti → errore; sconto/omaggio amounts;
 deposito detratto; today-summary; conti da saldare e saldi (`test_dues`); conto
