@@ -347,6 +347,26 @@ Il suo URL — `https://beautyclients.yourang.ai/bellezza-mia` — è già attiv
 Niente DNS, niente domini in Coolify, niente rebuild, niente certificati. Era
 esattamente il passo manuale che questa scelta elimina.
 
+### Un nuovo centro dello stesso titolare: una sede, non un salone
+
+Per avere **un solo numero WhatsApp e un solo assistente vocale** su tutti i
+centri, una nuova apertura si crea come **sede** del salone che c'è già
+(dashboard → *Impostazioni → Sedi*), non come salone a sé. Le sedi di un salone
+condividono clienti, listino (con i prezzi per sede), automazioni e
+l'organizzazione Yourang: numero WhatsApp, assistente vocale e web app sono gli
+stessi. Perché le clienti prenotino nella sede nuova dalla web app e al telefono
+va accesa *Prenotabile dall'app delle clienti*: da lì l'app chiede «Scegli la
+sede», l'assistente chiede in quale venire (cassetto dell'assistente →
+*Aggiorna su Yourang*), e i messaggi dicono la sede (`location` negli eventi,
+«Sede» e «Indirizzo della sede» fra i valori dei modelli WhatsApp). Chi lavora
+solo lì riceve un profilo sede (membro con le sue sedi).
+
+Un salone separato (creato da `/admin/` o con `create_salon`, e raggiunto col
+profilo Master che passa da un salone all'altro) ha invece clienti, listino e
+incassi a sé, e **deve avere una sua organizzazione Yourang**: la stessa
+organizzazione non si collega a due saloni (409 «scollegalo prima»), quindi
+avrà un altro numero WhatsApp e un altro assistente.
+
 ### Sessioni
 
 Tutti i saloni condividono l'origin, quindi il localStorage. La chiave di sessione

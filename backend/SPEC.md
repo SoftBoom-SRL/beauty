@@ -1145,6 +1145,13 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   a un'altra organizzazione (o organizzazione già di un altro salone) → 409
   «scollegalo prima». `connect` → `{mode, status}` (webhook registrato di nuovo,
   prima sync in background); `login` → `{mode, session}`.
+- Un'organizzazione Yourang si collega a UN salone. Per un solo numero WhatsApp e
+  un solo assistente su più centri, i centri sono sedi dello stesso salone
+  (`core.Location`, *Impostazioni → Sedi*; per l'app e l'assistente
+  `bookable_online`), non saloni separati: un salone a sé (profilo Master,
+  `switch-salon`) richiede un'organizzazione Yourang propria (altrimenti 409 sopra),
+  quindi un altro numero e un altro assistente. Vedi DEPLOY.md («Un nuovo centro
+  dello stesso titolare»).
 - «Accedi con Yourang» collega da solo un salone solo se chi entra ne è il
   titolare ed è l'unico suo senza connessione; su un'org già collegata non
   ridefinisce la connessione, salvo rimetterla in piedi se è senza token o in
