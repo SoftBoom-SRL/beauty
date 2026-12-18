@@ -307,6 +307,8 @@ def update_appointment(request, appointment_id: int, data: AppointmentUpdateIn):
         expected_updated_at=data.expected_updated_at,
         client_overlap_ok=True,
         any_operator=True,
+        # Il pannello della reception: le voci nuove senza segno «Richiesta».
+        infer_requested=False,
     )
     return _appointment_out(appointment, viewer=ctx)
 

@@ -119,6 +119,9 @@ def create_appointment(
         "ignore_client_id": client.id if client_overlap_ok else None,
         "allow_soak": allow_soak,
         "any_operator": any_operator,
+        # Dalla dashboard l'operatrice indicata non dice che la cliente l'abbia
+        # chiesta (si clicca la colonna libera): nessun segno, vedi `requested_flags`.
+        "infer_requested": via != Appointment.CreatedVia.DASHBOARD,
     }
     forced = False
     try:
@@ -226,6 +229,7 @@ def edit_appointment(
     expected_updated_at: dt.datetime | None = None,
     client_overlap_ok: bool = True,
     any_operator: bool = False,
+    infer_requested: bool = True,
 ) -> Appointment:
     """Modifica i servizi e/o la nota di una visita aperta.
 
@@ -283,6 +287,7 @@ def edit_appointment(
             "existing_items": existing,
             "ignore_client_id": appointment.client_id if client_overlap_ok else None,
             "any_operator": any_operator,
+            "infer_requested": infer_requested,
         }
         try:
             resolved = resolve_items_edit(appointment.salon, items, appointment.start, **kwargs)

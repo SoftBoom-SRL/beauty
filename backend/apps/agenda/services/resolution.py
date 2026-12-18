@@ -67,7 +67,7 @@ class ResolvedItem(NamedTuple):
     requested: bool | None = None
 
 
-def requested_flags(items: list[dict], addon_flags) -> list:
+def requested_flags(items: list[dict], addon_flags, *, infer: bool = True) -> list:
     """Per ogni voce della richiesta: l'operatrice l'ha scelta chi prenota?
 
     Sì se la voce porta un `operator_id`, no se è «prima disponibile». Chi
@@ -78,6 +78,11 @@ def requested_flags(items: list[dict], addon_flags) -> list:
     appoggia: prende il segno di quello, perché è la stessa scelta. Vale
     anche per l'aggiuntivo che allunga (`addon_adds_time`): chi chiama lo
     passa fra gli aggiuntivi in `addon_flags`.
+
+    `infer=False` (la dashboard): senza `operator_requested` nella voce il segno
+    resta None. La reception clicca la colonna dell'operatrice libera anche per
+    una prenotazione al telefono, quindi `operator_id` non dice che la cliente
+    l'abbia chiesta: dedurlo metteva «Richiesta» su quasi ogni visita nuova.
     """
     flags = []
     parent, has_parent = None, False
@@ -87,6 +92,8 @@ def requested_flags(items: list[dict], addon_flags) -> list:
             flag = None if given is None else bool(given)
         elif addon and not raw.get("operator_id") and has_parent:
             flag = parent
+        elif not infer:
+            flag = None
         else:
             flag = bool(raw.get("operator_id"))
         flags.append(flag)
@@ -264,6 +271,7 @@ def resolve_items(
     ignore_client_id: int | None = None,
     allow_soak: bool = True,
     any_operator: bool = False,
+    infer_requested: bool = True,
 ) -> list[tuple]:
     """Risolve e valida la sequenza richiesta a partire da `start`.
 
@@ -321,7 +329,7 @@ def resolve_items(
     )
     # L'aggiuntivo che allunga va a chi fa il suo servizio
     # (`addons.extension_candidates`): ne prende il segno, come la nail art.
-    flags = requested_flags(items, [step.addon or step.extends for step in steps])
+    flags = requested_flags(items, [step.addon or step.extends for step in steps], infer=infer_requested)
     return [
         ResolvedItem(service, operator, step.duration_min, step.soak_min, price, flag)
         for service, price, step, operator, flag in zip(services, prices, steps, chosen, flags)
@@ -340,6 +348,7 @@ def resolve_items_edit(
     force: bool = False,
     ignore_client_id: int | None = None,
     any_operator: bool = False,
+    infer_requested: bool = True,
 ) -> list[tuple]:
     """Come resolve_items ma con durata per-item sovrascrivibile manualmente.
 
@@ -475,7 +484,15 @@ def resolve_items_edit(
         # l'agenda, non dice che la cliente l'ha chiesta.
         kept_flags.append((True, previous.operator_requested) if previous is not None else (False, None))
     check_chain(step.addon or step.extends for step in steps)
-    new_flags = requested_flags(items, [step.addon or step.extends for step in steps])
+    # Le righe già sulla visita portano il loro segno: un aggiuntivo aggiunto
+    # sotto un servizio che c'era prende quello, non uno ricalcolato.
+    flag_items = [
+        {**raw, "operator_requested": kept} if existed else raw
+        for raw, (existed, kept) in zip(items, kept_flags)
+    ]
+    new_flags = requested_flags(
+        flag_items, [step.addon or step.extends for step in steps], infer=infer_requested,
+    )
 
     # Operatrice indicata a mano: può sovrapporsi alla posa altrui (è un gesto
     # dello staff); in auto-assegnazione mai. Anche in modifica la cliente
