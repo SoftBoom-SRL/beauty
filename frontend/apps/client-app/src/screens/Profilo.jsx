@@ -1,5 +1,7 @@
 // Profilo.jsx — identity + contacts (GET/PUT /api/auth/client/me), language
 // toggle, WhatsApp reminders toggle, waitlist summary, loyalty snapshot, logout.
+// «Privacy e consensi» apre Consensi.jsx qui dentro (moduli da firmare,
+// canali delle promozioni, dichiarazione di salute).
 import React from 'react';
 import { Icon, Toggle, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
@@ -7,6 +9,7 @@ import { getMe, getWaitlist, getWallet, setMarketingConsent, updateMe } from '..
 import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import Consensi from './Consensi.jsx';
 
 export default function Profilo() {
   const { t, lang, setLang, brand, client, setView, fireToast, logout } = useApp();
@@ -21,6 +24,10 @@ export default function Profilo() {
   const [consentBusy, setConsentBusy] = React.useState(false);
   // La lingua toccata mentre un altro salvataggio era in corso (vedi chooseLang).
   const [langQueued, setLangQueued] = React.useState(null);
+  // «Privacy e consensi», aperta dentro il Profilo. Il Profilo non la legge
+  // all'apertura: le chiamate di sempre restano quelle (la pagina carica i
+  // suoi dati quando la cliente la apre).
+  const [consentsOpen, setConsentsOpen] = React.useState(false);
 
   /* `onFail(prev)`: dopo che la scheda è tornata com'era (`prev`). */
   const saveMe = async (patch, localToo, onFail) => {
@@ -92,6 +99,14 @@ export default function Profilo() {
       setConsentBusy(false);
     }
   };
+
+  // Al ritorno si rilegge la scheda: il consenso alle promozioni cambiato là
+  // dentro deve vedersi anche nell'interruttore qui sotto.
+  const closeConsents = () => {
+    setConsentsOpen(false);
+    getMe().then(setMe).catch(() => {});
+  };
+  if (consentsOpen) return <Consensi onBack={closeConsents} />;
 
   const firstName = me?.first_name || client?.first_name || '';
   const lastName = me?.last_name || '';
@@ -182,6 +197,14 @@ export default function Profilo() {
             </div>
           )}
         </div>
+
+        {/* privacy e consensi: moduli firmati e da firmare, canali, salute */}
+        <button className="press card" onClick={() => setConsentsOpen(true)}
+          style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+          <Icon name="lock" size={18} color="var(--brand)" />
+          <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Privacy e consensi', 'Privacy & consents')}</span>
+          <Icon name="chevR" size={16} color="var(--muted)" />
+        </button>
 
         {/* uscita: prima la home, poi il logout (vedi logout in ctx.jsx, 16-09) */}
         <button className="press"
