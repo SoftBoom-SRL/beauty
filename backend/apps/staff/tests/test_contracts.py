@@ -100,3 +100,31 @@ class ContractApiTests(_StaffSetup):
         res = self.client.delete(doc_url, **self.owner)
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.json()["document_url"])
+
+
+class DeleteOperatorWithHrDataTests(_StaffSetup):
+    """Contratti e monte ferie sono storico: l'operatrice si archivia, non si cancella."""
+
+    def _delete(self, operator):
+        return self.client.delete(f"/api/staff/{operator.id}", **self._member("team@x.it", ["team"]))
+
+    def test_an_operator_with_a_contract_is_archived(self):
+        import datetime as dt
+
+        from ..models import Operator
+
+        OperatorContract.objects.create(operator=self.bea, kind="part_time", start_date=dt.date(2026, 1, 15))
+        res = self._delete(self.bea)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(res.json()["deleted"])
+        self.assertTrue(Operator.objects.filter(pk=self.bea.pk, active=False).exists())
+        self.assertTrue(OperatorContract.objects.filter(operator=self.bea).exists())
+
+    def test_an_operator_with_a_leave_allowance_is_archived(self):
+        from decimal import Decimal
+
+        from ..models import LeaveAllowance, Operator
+
+        LeaveAllowance.objects.create(operator=self.bea, year=2026, vacation_days=Decimal("26"))
+        self.assertFalse(self._delete(self.bea).json()["deleted"])
+        self.assertTrue(Operator.objects.filter(pk=self.bea.pk, active=False).exists())

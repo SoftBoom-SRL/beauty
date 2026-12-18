@@ -235,18 +235,23 @@ def absence_or_404(operator: Operator, absence_id: int) -> Absence:
 def delete_operator(operator: Operator) -> bool:
     """Elimina l'operatrice; True se cancellata davvero, False se archiviata.
 
-    Senza storico (nessun appuntamento, nessuna riga di vendita: una scheda
-    creata per sbaglio, una collega mai partita) si cancella, turni e assenze
-    compresi. Con lo storico no: le visite la proteggono (PROTECT) e sulle
+    Senza storico (nessun appuntamento, nessuna riga di vendita, nessun
+    contratto né monte ferie: una scheda creata per sbaglio, una collega mai
+    partita) si cancella, turni e assenze compresi. Con lo storico no: le visite la proteggono (PROTECT) e sulle
     vendite resterebbe «senza operatrice», perdendo incassi e provvigioni. Allora
     si archivia (`active=False`): sparisce da agenda, prenotazioni e team, e
     resta solo fra le non attive con il suo storico (Beauty Boutique, 10/2026).
     """
     with transaction.atomic():
+        # Anche contratti e monte ferie/permessi sono storico: una nuova assunta
+        # con il contratto in PDF e il monte impostato, ma ancora senza visite,
+        # spariva con tutto (CASCADE) e il documento restava orfano su disco.
         has_history = (
             operator.appointments.exists()
             or operator.appointment_items.exists()
             or operator.sale_lines.exists()
+            or operator.contracts.exists()
+            or operator.leave_allowances.exists()
         )
         if has_history:
             operator.active = False
