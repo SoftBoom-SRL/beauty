@@ -136,3 +136,41 @@ class SchemaNamesOnMainTests(SimpleTestCase):
         self.assertIn("connected", fields)
         self.assertNotIn("paired", fields)
         self.assertIn("paired", _fields(self.schema, "/api/treatwell/status", "get"))
+
+
+def _schema_classes():
+    """Tutte le classi pydantic (gli `Schema` di ninja compresi) dei moduli del
+    progetto, una volta caricate le rotte dell'API."""
+    from pydantic import BaseModel
+
+    found, todo = set(), [BaseModel]
+    while todo:
+        for sub in todo.pop().__subclasses__():
+            if sub not in found:
+                found.add(sub)
+                todo.append(sub)
+    return [
+        cls for cls in found
+        if cls.__module__.split(".", 1)[0] in ("apps", "common", "config")
+        and ".tests" not in cls.__module__
+    ]
+
+
+class UniqueSchemaNamesTests(SimpleTestCase):
+    """OpenAPI tiene uno schema per nome di classe, e l'ultimo letto copre gli
+    altri senza dire niente: i doppioni di `OrderOut`, `CheckoutIn`, `SettingsIn`
+    e `StatusOut` documentavano un endpoint con i campi di un altro (vedi i test
+    qui sopra). Si trovavano solo leggendo /api/docs; ora un nome già usato in un
+    altro modulo fa fallire la suite."""
+
+    def test_no_two_schemas_share_a_name(self):
+        self.assertTrue(api.get_openapi_schema()["components"]["schemas"])
+        modules = {}
+        for cls in _schema_classes():
+            modules.setdefault(cls.__name__, set()).add(f"{cls.__module__}.{cls.__qualname__}")
+        doubles = {name: sorted(where) for name, where in modules.items() if len(where) > 1}
+        self.assertEqual(
+            doubles, {},
+            "Due Schema con lo stesso nome: in /api/docs ne resta uno solo. Rinomina la classe "
+            "(il JSON non cambia, cambia solo il nome nella documentazione).",
+        )
