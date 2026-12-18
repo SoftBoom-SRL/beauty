@@ -196,6 +196,8 @@ def _restock(sale: Sale, actor) -> None:
             continue
         apply_movement(
             movement.product,
+            # Nella sede da cui era uscita (giacenze per sede; senza, non conta).
+            location=movement.location,
             kind=StockMovement.Kind.ADJUSTMENT,
             qty=-movement.qty,
             reason=f"Annullamento vendita #{sale.id}",

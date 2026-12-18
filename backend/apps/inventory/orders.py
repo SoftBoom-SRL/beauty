@@ -155,13 +155,14 @@ def supplier_order_payload(order, method: str, lines) -> dict:
     }
 
 
-def receive_order(order, lines_data, author=None):
+def receive_order(order, lines_data, author=None, location=None):
     """Registra la ricezione di un ordine: un movimento `load` per ogni riga.
 
     `lines_data`: iterable di {"id": line_id, "qty_received": Decimal}.
     Le righe non incluse restano a qty_received=0 (discrepanza).
     Stato finale: received se tutte le righe combaciano, altrimenti partial.
-    Ritorna (order, discrepancies).
+    `location`: la sede in cui entra la merce, con le giacenze per sede accese
+    (senza, conta solo il totale). Ritorna (order, discrepancies).
     """
     received_by_id = {int(row["id"]): Decimal(str(row["qty_received"])) for row in lines_data}
     with transaction.atomic():
@@ -176,6 +177,13 @@ def receive_order(order, lines_data, author=None):
         if order.status in (PurchaseOrder.Status.RECEIVED, PurchaseOrder.Status.PARTIAL):
             raise HttpError(400, "Ordine già ricevuto")
         lines = list(order.lines.select_related("product"))
+        # I prodotti sotto lock in ordine di id, come la vendita e l'accensione
+        # delle giacenze per sede (`locations.enable`): in ordini diversi si
+        # aspettavano a vicenda.
+        list(
+            Product.objects.select_for_update().filter(pk__in={line.product_id for line in lines})
+            .order_by("id").values_list("id", flat=True)
+        )
         for line in lines:
             qty = received_by_id.get(line.id)
             if qty is None:
@@ -192,6 +200,7 @@ def receive_order(order, lines_data, author=None):
                     reason=f"Ricezione ordine #{order.pk}",
                     order=order,
                     author=author,
+                    location=location,
                 )
         discrepancies = [
             {
