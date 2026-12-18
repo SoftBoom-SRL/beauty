@@ -161,3 +161,18 @@ test('nell\'elenco l\'aggiuntivo che allunga ha un tempo vero, «+15m», non ind
   assert.equal(duration(9).props.title, undefined);
   assert.match(textOf(duration(9)), /^\+15/);
 });
+
+test('un prezzo di sede a 0 € resta 0 €: non diventa «come il listino»', async () => {
+  // «Taglio bimbi» gratis in Periferia: riaperta la scheda, il campo sembrava
+  // vuoto e un passaggio col Tab lo svuotava davvero; il salvataggio dopo
+  // toglieva la riga e tornava il prezzo del listino.
+  const free = { ...CUT, location_prices: [{ location_id: 2, price: '0.00', duration_min: null, available: true }] };
+  const { m, onSave } = card(free, { locations: [CENTRO, PERIFERIA] });
+  const price = find(find(m.tree, (el) => el.props?.['data-location-row'] === 2), (el) => el.props?.['aria-label'] === 'Prezzo a Periferia');
+  assert.equal(price.props.value, 0);
+  assert.equal(price.props.zeroIsValue, true);
+  await save(m);
+  assert.deepEqual(onSave.calls.at(-1)[0].location_prices, [
+    { location_id: 2, price: '0.00', duration_min: null, available: true },
+  ]);
+});

@@ -321,7 +321,7 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
               <span style={{ flex: 1, minWidth: 110, fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 10px', height: 38, background: 'var(--surface)', width: 104 }}>
                 <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>€</span>
-                <NumInput min={0} value={r.price} emptyValue="" placeholder={String(draft.price || '')} aria-label={t(`Prezzo a ${r.name}`, `Price at ${r.name}`)}
+                <NumInput min={0} value={r.price} emptyValue="" zeroIsValue placeholder={String(draft.price || '')} aria-label={t(`Prezzo a ${r.name}`, `Price at ${r.name}`)}
                   onChange={(v) => setLocRow(r.location_id, { price: v })}
                   style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 14, fontWeight: 600, width: '100%' }} />
               </span>

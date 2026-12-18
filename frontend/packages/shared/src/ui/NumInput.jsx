@@ -19,12 +19,12 @@
 //   min, max   number                        clamp applicato all'uscita (blur)
 //   decimals   number (default 2)            cifre decimali max (se non integer)
 //   placeholder string (default '0')         testo grigio a campo vuoto
+//   zeroIsValue bool (default false)         lo 0 è un valore, non «vuoto»:
+//              per i campi dove vuoto vuol dire altro (il prezzo di una sede
+//              vuoto = «come il listino», 0 = gratis)
 //   ...rest    className, style, disabled, autoFocus, aria-label, onFocus, onBlur…
 import { useState } from 'react';
-
-// "vuoto" a video: null/undefined, stringa vuota, oppure qualunque zero
-// (numerico o stringa tipo "0" / "0.00" che arriva dall'API).
-const isBlank = (v) => v == null || v === '' || Number(v) === 0;
+import { isBlankNum } from './numInputValue.js';
 
 export function NumInput({
   value,
@@ -35,6 +35,7 @@ export function NumInput({
   decimals = 2,
   placeholder = '0',
   emptyValue = 0,
+  zeroIsValue = false,
   onFocus,
   onBlur,
   ...rest
@@ -43,6 +44,7 @@ export function NumInput({
   const [raw, setRaw] = useState('');
 
   // A campo non attivo il display deriva dal modello: vuoto quando 0/blank.
+  const isBlank = (v) => isBlankNum(v, zeroIsValue);
   const display = focused ? raw : (isBlank(value) ? '' : String(value));
 
   const clean = (v) => {
