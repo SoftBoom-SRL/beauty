@@ -103,6 +103,46 @@ class CabinTests(AgendaTestBase):
             split_appointment(visit, item.id, _aware(self.day, 9, 30))
         self.assertEqual(raised.exception.status_code, 409)
 
+    def _released(self, appointment):
+        from ..models import Appointment
+
+        Appointment.objects.filter(pk=appointment.pk).update(
+            status=Appointment.Status.CANCELLED, auto_released=True,
+        )
+        appointment.refresh_from_db()
+        return appointment
+
+    def test_restoring_into_a_taken_cabin_is_refused(self):
+        """«Ripristina» una visita liberata per caparra non guardava la cabina:
+        nel frattempo Marta l'aveva presa alla stessa ora, e si ritrovavano in
+        due nella stessa cabina."""
+        from ..services.deposit_holds import restore_released
+
+        released = self._released(self._book(self.op1, 9))
+        self._book(self.op2, 9, client=self.other)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            restore_released(released)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_undoing_a_move_into_a_taken_cabin_is_refused(self):
+        """«Indietro» dopo uno spostamento rimetteva la visita nella cabina che
+        intanto un'altra visita aveva preso."""
+        from apps.accounts.models import Membership, Role, User
+        from common.testing import bearer, post_json
+
+        user = User.objects.create_user(email="banco@theparlour.it", password="x" * 10)
+        role = Role.objects.create(salon=self.salon, name="Front desk", scopes=["agenda"])
+        Membership.objects.create(user=user, salon=self.salon, role=role)
+        mine = self._book(self.op1, 9, actor=user)
+        with self._windows(self.wide):
+            move_appointment(mine, _aware(self.day, 14), actor=user)
+        self._book(self.op2, 9, client=self.other)
+        with self._windows(self.wide):
+            res = post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 409, res.content)
+        mine.refresh_from_db()
+        self.assertEqual(mine.start, _aware(self.day, 14))
+
     def test_items_tell_the_cabin_name(self):
         from ..presenters import _item_out
 
@@ -223,6 +263,27 @@ class CabinLocationTests(CabinTests):
         with self._windows(self.wide), self.assertRaises(HttpError) as raised:
             move_appointment(mine, _aware(self.day, 9, 30))
         self.assertEqual(raised.exception.status_code, 409)
+
+    def test_restoring_into_the_cabin_of_the_location_is_refused(self):
+        from ..services.deposit_holds import restore_released
+
+        self.one_cabin_per_location()
+        released = self._released(self._book(self.op1, 9, location=self.periferia))
+        self._book(self.op2, 9, client=self.other, location=self.periferia)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            restore_released(released)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_restoring_next_to_the_cabin_of_another_location_is_allowed(self):
+        from ..services.deposit_holds import restore_released
+
+        self.one_cabin_per_location()
+        released = self._released(self._book(self.op1, 9, location=self.periferia))
+        self._book(self.op2, 9, client=self.other, location=self.centro)
+        with self._windows(self.wide):
+            restore_released(released)
+        released.refresh_from_db()
+        self.assertEqual(released.status, "confirmed")
 
     def test_the_visit_tells_the_cabin_of_its_location(self):
         from ..models import Appointment

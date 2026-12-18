@@ -254,3 +254,58 @@ class FreedSlotsWhereSheWorksTests(LocationShiftsTestBase):
         self.assertIsNone(free_slot_event(self._visit(self.thursday, None)))
         self.assertIsNotNone(free_slot_event(self._visit(self.monday, None)))
         self.assertEqual([where for _, where, _ in self._freed()], [self.centro.id])
+
+
+class RestoreAtMareTests(LocationShiftsTestBase):
+    """«Ripristina» (visita liberata per caparra) e «Indietro» controllavano
+    l'orario senza la sede della visita: con gli orari del salone (9–19) invece
+    di quelli di Mare (12–22). Una visita di Ilaria a Mare alle 20 non tornava
+    più in agenda: 409 «il servizio finirebbe dopo la chiusura del centro» al
+    ripristino, «nel frattempo quell'orario è stato occupato» a «Indietro»."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        week = {str(d): [["09:00", "19:00"]] for d in range(7)}
+        cls.settings_row.opening_hours_week = week
+        cls.settings_row.location_opening_hours = {
+            str(cls.mare.id): {str(d): [["12:00", "22:00"]] for d in range(7)},
+        }
+        cls.settings_row.save()
+        cls.ilaria = Operator.objects.create(salon=cls.salon, first_name="Ilaria", last_name="M", order=3)
+        cls.ilaria.services.add(cls.cut30, cls.man60)
+        for weekday in range(7):
+            WeeklyShift.objects.create(
+                operator=cls.ilaria, weekday=weekday, start_min=12 * 60, end_min=22 * 60, location=cls.mare,
+            )
+
+    def visit_at_mare(self, hour):
+        appointment = self.book(self.anna, self.ilaria, aware(self.thursday, hour), [(self.man60, 60, 0)])
+        Appointment.objects.filter(pk=appointment.pk).update(location=self.mare)
+        appointment.refresh_from_db()
+        return appointment
+
+    def test_a_released_visit_at_mare_in_the_evening_comes_back(self):
+        from ..services.deposit_holds import restore_released
+
+        appointment = self.visit_at_mare(20)
+        Appointment.objects.filter(pk=appointment.pk).update(
+            status=Appointment.Status.CANCELLED, auto_released=True,
+        )
+        appointment.refresh_from_db()
+        restore_released(appointment)
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.status, Appointment.Status.CONFIRMED)
+
+    def test_undoing_a_move_at_mare_in_the_evening_goes_back(self):
+        from apps.accounts.models import User
+
+        from ..services.appointments import move_appointment
+
+        auth = self.staff_auth()
+        appointment = self.visit_at_mare(20)
+        move_appointment(appointment, aware(self.thursday, 21), actor=User.objects.get(email="desk@caccia22.it"))
+        res = post_json(self.client, "/api/agenda/undo", {}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.start, aware(self.thursday, 20))
