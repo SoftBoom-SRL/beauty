@@ -10,7 +10,7 @@ import HexInput from '../../ui/HexInput.jsx';
 import ColorWheel from '../../ui/ColorWheel.jsx';
 import { TREATMENT_SWATCHES } from '../../ui/palette.js';
 import { pillVars } from '../../ui/colorTools.js';
-import { locationPriceRows, locationPricesPayload } from '../../app/locationPrices.js';
+import { cabinsForLocation, hasLocationCabins, locationPriceRows, locationPricesPayload } from '../../app/locationPrices.js';
 
 
 const catName = (cat, lang) => (cat ? nameIn(cat, lang) : '');
@@ -53,6 +53,9 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
   const setLocRow = (id, patch) => setLocRows((rows) => rows.map((r) => (r.location_id === id ? { ...r, ...patch } : r)));
   // un aggiuntivo di sempre si fa dentro il tempo di un altro; quello che allunga ha il suo
   const timeless = draft.is_addon && !draft.addon_adds_time;
+  // La cabina per sede: solo se qualche cabina sta in una sede (Milano e Monza
+  // con una «Cabina laser» ciascuna). Vuota = la cabina del servizio.
+  const locCabins = !timeless && hasLocationCabins(cabins);
 
   // #2 — colore della categoria selezionata, configurabile qui (resta legato alla categoria)
   const selCat = categories.find((c) => c.id === draft.category_id) || null;
@@ -332,6 +335,14 @@ export default function SvcEditModal({ service, categories, operators, cabins = 
                     style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 14, fontWeight: 600, width: '100%' }} />
                   <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>min</span>
                 </span>
+              )}
+              {locCabins && (
+                <select data-location-cabin={r.location_id} value={r.cabin_id ?? ''} aria-label={t(`Cabina a ${r.name}`, `Cabin at ${r.name}`)}
+                  onChange={(e) => setLocRow(r.location_id, { cabin_id: e.target.value ? Number(e.target.value) : null })}
+                  style={{ border: '1px solid var(--hair)', borderRadius: 10, height: 38, padding: '0 8px', background: 'var(--surface)', fontSize: 13, maxWidth: 150 }}>
+                  <option value="">{t('Cabina del servizio', 'Service cabin')}</option>
+                  {cabinsForLocation(cabins, r.location_id, r.cabin_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
               )}
               <Toggle on={r.available} label={t('Prenotabile', 'Bookable')} onChange={(v) => setLocRow(r.location_id, { available: v })} />
             </div>

@@ -104,6 +104,19 @@ def update_cabin(request, cabin_id: int, data: CabinIn):
     location_id = payload.pop("location_id")
     if "location_id" in data.model_fields_set:  # assente = resta la sede di prima
         payload["location"] = _cabin_location(ctx, location_id)
+        # Scelta come cabina di un'altra sede nei «Prezzi per sede»: spostata,
+        # là non ci sarebbe più e il servizio resterebbe senza nessun vincolo.
+        if payload["location"] is not None:
+            elsewhere = (
+                cabin.service_overrides.exclude(location=payload["location"])
+                .select_related("location", "service").first()
+            )
+            if elsewhere is not None:
+                raise HttpError(
+                    400,
+                    f"«{cabin.name}» è la cabina di {elsewhere.service.name_it} a {elsewhere.location.name} "
+                    "(Prezzi per sede): cambiala lì prima di spostarla",
+                )
     for field, value in payload.items():
         setattr(cabin, field, value)
     cabin.save()
@@ -116,7 +129,8 @@ def update_cabin(request, cabin_id: int, data: CabinIn):
 
 @router.delete("/cabins/{int:cabin_id}", auth=staff_auth, response=OkOut)
 def delete_cabin(request, cabin_id: int):
-    """Elimina una cabina: i servizi che la usavano restano senza cabina."""
+    """Elimina una cabina: i servizi che la usavano restano senza cabina, e le sedi
+    che la usavano nei prezzi per sede tornano alla cabina del servizio."""
     ctx = request.auth
     require_scope(ctx, "pricing")
     cabin = salon_get(Cabin, ctx, cabin_id)
@@ -240,6 +254,17 @@ def _service_cabin(ctx, cabin_id):
     return salon_get(Cabin, ctx, cabin_id) if cabin_id is not None else None
 
 
+def _location_price_rows(data: ServiceIn):
+    """Le righe del listino per sede con i soli campi arrivati (None = listino assente).
+
+    Serve a distinguere `cabin_id` assente (la sede tiene la sua cabina) da
+    `cabin_id: null` (torna quella del servizio): vedi `clean_location_prices`.
+    """
+    if data.location_prices is None:
+        return None
+    return [row.dict(exclude_unset=True) for row in data.location_prices]
+
+
 @router.get("/services", auth=staff_auth, response=list[ServiceOut])
 def list_services(request, category_id: Optional[int] = None, active: Optional[bool] = None):
     ctx = request.auth
@@ -263,7 +288,8 @@ def create_service(request, data: ServiceIn):
     payload["addon_adds_time"] = bool(payload["addon_adds_time"])
     payload["cabin"] = _service_cabin(ctx, payload.pop("cabin_id"))
     # validato prima di creare: una sede sbagliata non lascia un servizio a metà
-    location_prices = payload.pop("location_prices")
+    payload.pop("location_prices")
+    location_prices = _location_price_rows(data)
     location_rows = clean_location_prices(ctx, location_prices) if location_prices else []
     with transaction.atomic():
         service = Service.objects.create(salon=ctx.salon, category=category, **payload)
@@ -289,7 +315,8 @@ def update_service(request, service_id: int, data: ServiceIn):
     service.category = salon_get(ServiceCategory, ctx, payload.pop("category_id"))
     # Assente = listino per sede invariato. Si valida prima di scrivere: una
     # sede di un altro salone non deve lasciare il servizio salvato a metà.
-    location_prices = payload.pop("location_prices")
+    payload.pop("location_prices")
+    location_prices = _location_price_rows(data)
     location_rows = clean_location_prices(ctx, location_prices) if location_prices is not None else None
     cabin_id = payload.pop("cabin_id")
     if "cabin_id" in data.model_fields_set:  # assente = resta la cabina di prima

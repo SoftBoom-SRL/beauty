@@ -119,14 +119,15 @@ class Service(models.Model):
 
 
 class ServiceLocationOverride(models.Model):
-    """Il listino di un servizio in UNA sede: prezzo, durata, se lì si prenota.
+    """Il listino di un servizio in UNA sede: prezzo, durata, se lì si prenota, cabina.
 
     Nessuna riga = in quella sede vale il listino del salone (`Service`), il
-    caso di sempre. Prezzo o durata vuoti = quelli del listino; `available`
-    falso = in quella sede il servizio non si prenota. Scenario: due sedi con
-    prezzi diversi per lo stesso taglio, e un laser che c'è solo in una; prima
-    l'unico listino valeva ovunque. Lo legge `services.terms_for`, l'aiuto
-    unico usato da prenotazione, ricerca degli orari e listino pubblico.
+    caso di sempre. Prezzo, durata o cabina vuoti = quelli del listino;
+    `available` falso = in quella sede il servizio non si prenota. Scenario: due
+    sedi con prezzi diversi per lo stesso taglio, e un laser che c'è solo in
+    una; prima l'unico listino valeva ovunque. Lo legge `services.terms_for`,
+    l'aiuto unico usato da prenotazione, ricerca degli orari, cabine e listino
+    pubblico.
     """
 
     service = models.ForeignKey(Service, on_delete=models.CASCADE, related_name="location_overrides")
@@ -136,6 +137,14 @@ class ServiceLocationOverride(models.Model):
     price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     duration_min = models.PositiveIntegerField(null=True, blank=True)
     available = models.BooleanField(default=True, db_default=True)
+    # La cabina che il servizio occupa in questa sede. Vuota = quella del
+    # servizio (`Service.cabin`), come prima. Scenario: Milano e Monza hanno
+    # ciascuna la sua «Cabina laser», ma il servizio «Laser» poteva puntare a
+    # una sola; nell'altra sede la sua cabina «non c'era» e due laser alla
+    # stessa ora passavano. Eliminata la cabina, torna quella del servizio.
+    cabin = models.ForeignKey(
+        Cabin, null=True, blank=True, on_delete=models.SET_NULL, related_name="service_overrides"
+    )
 
     class Meta:
         ordering = ["location_id", "id"]

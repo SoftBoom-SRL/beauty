@@ -405,12 +405,14 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   le prenotazioni lì (una visita senza sede conta per la sede predefinita).
 - `ServiceLocationOverride` (listino per sede): service FK related_name="location_overrides",
   location FK "core.Location" (CASCADE), price Decimal null, duration_min int null,
-  available bool default True; unico per (service, location). Nessuna riga = listino del
-  salone; prezzo/durata null = quelli del listino; `available` falso = in quella sede il
-  servizio non si prenota. Lo legge l'aiuto unico `services.terms_for(service, location)`
-  (`price_for`, `duration_for`, `available_at`): prenotazione (snapshot sulla voce),
-  ricerca degli orari (durata), listino pubblico, assistente vocale. La cassa prende il
-  prezzo dalla voce della visita, già fissato alla prenotazione.
+  available bool default True, cabin FK `Cabin` null (SET_NULL); unico per (service,
+  location). Nessuna riga = listino del salone; prezzo/durata/cabina null = quelli del
+  listino; `available` falso = in quella sede il servizio non si prenota. Lo legge l'aiuto
+  unico `services.terms_for(service, location)` (`price_for`, `duration_for`,
+  `available_at`, `cabin_for`): prenotazione (snapshot sulla voce), ricerca degli orari
+  (durata), cabine (quale cabina occupa la voce di una visita in quella sede), listino
+  pubblico, assistente vocale. La cassa prende il prezzo dalla voce della visita, già
+  fissato alla prenotazione.
 - `Package`: salon FK, name, description blank, price Decimal, active bool default True,
   validity_days int null (giorni per usare le sedute dalla vendita; null = senza scadenza).
 - `PackageItem`: package FK related_name="items", service FK, qty int default 1
@@ -422,13 +424,19 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   Su cambio prezzo → log `service.price_changed` con {old, new}. `is_addon` nel PUT:
   assente = invariato (come `color`), nel POST assente = falso. Lo stesso per
   `addon_adds_time`. Ogni servizio porta `location_prices: [{location_id, price|null,
-  duration_min|null, available}]` (solo le sedi con un listino diverso); nel POST/PUT
-  `location_prices` facoltativo: la lista completa sostituisce quella di prima (una sede
-  assente torna al listino del salone, una riga che non cambia niente non si salva),
-  assente = invariato. Sede di un altro salone → 404 prima di salvare il servizio; sede
-  ripetuta → 400. Cambiando le righe → log `service.location_prices_changed`.
+  duration_min|null, available, cabin_id|null}]` (solo le sedi con un listino diverso); nel
+  POST/PUT `location_prices` facoltativo: la lista completa sostituisce quella di prima (una
+  sede assente torna al listino del salone per prezzo, durata e prenotabilità, una riga che
+  non cambia niente non si salva), assente = invariato. `cabin_id` della riga: la cabina
+  del servizio in quella sede (null = quella del servizio); ASSENTE nella riga, o sede
+  assente dall'elenco = la sede tiene la cabina che aveva (la dashboard di prima non manda
+  il campo). La cabina deve essere del salone (404) e della sede o di tutte le sedi (400).
+  Sede di un altro salone → 404 prima di salvare il servizio; sede ripetuta → 400.
+  Cambiando le righe → log `service.location_prices_changed`.
 - GET `/cabins` + POST/PUT/DELETE `/cabins/{id}` (scope pricing): {name, quantity 1–50,
   active, order, location_id}. `location_id` null = tutte le sedi; nel PUT assente = invariato.
+  Spostare in un'altra sede una cabina scelta per una sede nei prezzi per sede → 400.
+  Eliminata una cabina, le sedi che la usavano tornano alla cabina del servizio.
 - GET `/packages` + CRUD (scope pricing) — items nested nel payload
   {items:[{service_id, qty}]}, ricreati a ogni update; `validity_days` 1–3650 o null.
   Nel PUT `items` e `validity_days` assenti = invariati (null = senza scadenza).
@@ -532,7 +540,11 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   visita restano modificabili e spostabili.
 - Ricerca degli orari (`availability.get_free_slots(..., location)`): durata della sede.
 - Cabine: una cabina con sede conta solo le visite di quella sede e vincola solo le
-  prenotazioni, gli spostamenti e gli stacchi lì; senza sede, come sempre, tutte.
+  prenotazioni, gli spostamenti e gli stacchi lì; senza sede, come sempre, tutte. La cabina
+  di una voce è quella del listino della sede della visita (`terms_for`: la cabina scelta
+  per la sede, altrimenti quella del servizio; visita senza sede = quella del servizio, come
+  il prezzo), in ricerca, conferma, spostamento, stacco e nel conteggio delle visite.
+  `cabin_name` delle voci della visita: la cabina della sede della visita.
 
 Gli endpoint stanno in `api/`, un modulo per risorsa (`agenda_views`, `appointments`,
 `undo_routes`, `pauses`, `waitlist`, `availability`, `client_app`); la forma delle

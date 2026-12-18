@@ -41,7 +41,7 @@ class _TwoLocations(_CatalogSetup):
 class TermsTests(_TwoLocations):
     def test_without_rows_every_location_has_the_salon_price_list(self):
         for location in (None, self.centro, self.periferia, self.centro.id):
-            self.assertEqual(terms_for(self.color, location), (Decimal("60"), 60, True))
+            self.assertEqual(terms_for(self.color, location), (Decimal("60"), 60, True, None))
 
     def test_a_row_overrides_only_what_it_says(self):
         self.override(self.periferia, price=Decimal("50.00"))
@@ -209,3 +209,105 @@ class CabinLocationApiTests(_TwoLocations):
         self.periferia.delete()
         self.cabin.refresh_from_db()
         self.assertIsNone(self.cabin.location_id)
+
+
+class CabinByLocationTests(_TwoLocations):
+    """La cabina del servizio per sede (`ServiceLocationOverride.cabin`).
+
+    Milano e Monza hanno ciascuna la sua «Cabina laser», ma il servizio «Laser»
+    poteva puntare a una sola: nell'altra sede la sua cabina «non c'era» e due
+    laser alla stessa ora passavano. Vuota = la cabina del servizio, come prima.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.laser_centro = Cabin.objects.create(salon=self.salon, name="Cabina laser", location=self.centro)
+        self.laser_periferia = Cabin.objects.create(salon=self.salon, name="Cabina laser", location=self.periferia)
+        self.color.cabin = self.laser_centro
+        self.color.save()
+
+    def row(self, location):
+        return ServiceLocationOverride.objects.filter(service=self.color, location=location).first()
+
+    def test_without_a_row_every_location_has_the_cabin_of_the_service(self):
+        for location in (None, self.centro, self.periferia):
+            self.assertEqual(terms_for(self.color, location).cabin_id, self.laser_centro.id)
+
+    def test_the_row_gives_the_cabin_of_its_location(self):
+        self.override(self.periferia, cabin=self.laser_periferia)
+        self.assertEqual(terms_for(self.color, self.periferia).cabin_id, self.laser_periferia.id)
+        self.assertEqual(terms_for(self.color, self.centro).cabin_id, self.laser_centro.id)
+        # prezzo e durata restano quelli del listino
+        self.assertEqual(terms_for(self.color, self.periferia)[:3], (Decimal("60"), 60, True))
+
+    def test_put_writes_the_cabin_and_the_list_shows_it(self):
+        res = self.put_service(location_prices=[{"location_id": self.periferia.id, "cabin_id": self.laser_periferia.id}])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_prices"], [{
+            "location_id": self.periferia.id, "price": None, "duration_min": None, "available": True,
+            "cabin_id": self.laser_periferia.id,
+        }])
+        self.assertEqual(self.row(self.periferia).cabin, self.laser_periferia)
+
+    def test_a_row_without_cabin_id_keeps_the_cabin(self):
+        """La dashboard di prima, aperta durante l'aggiornamento, non manda `cabin_id`."""
+        self.override(self.periferia, cabin=self.laser_periferia)
+        res = self.put_service(location_prices=[{"location_id": self.periferia.id, "price": "50.00"}])
+        self.assertEqual(res.status_code, 200, res.content)
+        row = self.row(self.periferia)
+        self.assertEqual((row.price, row.cabin), (Decimal("50.00"), self.laser_periferia))
+
+    def test_a_location_left_out_keeps_its_cabin(self):
+        """La dashboard di prima manda solo le sedi con prezzo, durata o disponibilità."""
+        self.override(self.periferia, price=Decimal("50.00"), cabin=self.laser_periferia)
+        res = self.put_service(location_prices=[])
+        self.assertEqual(res.status_code, 200, res.content)
+        row = self.row(self.periferia)
+        self.assertEqual((row.price, row.cabin), (None, self.laser_periferia))
+        self.assertEqual(price_for(self.color, self.periferia), Decimal("60"))
+
+    def test_cabin_null_goes_back_to_the_cabin_of_the_service(self):
+        self.override(self.periferia, cabin=self.laser_periferia)
+        res = self.put_service(location_prices=[{"location_id": self.periferia.id, "cabin_id": None}])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(self.row(self.periferia))  # la riga non dice più niente
+        self.assertEqual(terms_for(self.color, self.periferia).cabin_id, self.laser_centro.id)
+
+    def test_a_cabin_of_another_location_is_refused(self):
+        res = self.put_service(location_prices=[{"location_id": self.periferia.id, "cabin_id": self.laser_centro.id}])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("altra sede", res.json()["detail"])
+        self.assertIsNone(self.row(self.periferia))
+
+    def test_a_cabin_of_every_location_is_fine(self):
+        shared = Cabin.objects.create(salon=self.salon, name="Solarium")
+        res = self.put_service(location_prices=[{"location_id": self.periferia.id, "cabin_id": shared.id}])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.row(self.periferia).cabin, shared)
+
+    def test_a_cabin_of_another_salon_is_404(self):
+        other = Salon.objects.create(name="Altro", slug="altro")
+        foreign = Cabin.objects.create(salon=other, name="Fuori")
+        res = self.put_service(location_prices=[{"location_id": self.periferia.id, "cabin_id": foreign.id}])
+        self.assertEqual(res.status_code, 404)
+
+    def test_moving_a_cabin_chosen_for_its_location_is_refused(self):
+        self.override(self.periferia, cabin=self.laser_periferia)
+        res = put_json(
+            self.client, f"/api/catalog/cabins/{self.laser_periferia.id}",
+            {"name": "Cabina laser", "location_id": self.centro.id}, **self.auth,
+        )
+        self.assertEqual(res.status_code, 400)
+        self.laser_periferia.refresh_from_db()
+        self.assertEqual(self.laser_periferia.location, self.periferia)
+        # rinominarla senza spostarla va bene
+        res = put_json(
+            self.client, f"/api/catalog/cabins/{self.laser_periferia.id}",
+            {"name": "Laser 2", "location_id": self.periferia.id}, **self.auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_deleting_the_cabin_goes_back_to_the_cabin_of_the_service(self):
+        self.override(self.periferia, cabin=self.laser_periferia)
+        self.laser_periferia.delete()
+        self.assertEqual(terms_for(self.color, self.periferia).cabin_id, self.laser_centro.id)

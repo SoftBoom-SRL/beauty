@@ -18,6 +18,23 @@ def _fmt_min(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def _cabin_name(item) -> str:
+    """Il nome della cabina che la voce occupa nella sede della visita, "" se nessuna.
+
+    Quella scelta per la sede nei «Prezzi per sede», altrimenti quella del
+    servizio: la stessa regola delle prenotazioni (`catalog.services.terms_for`).
+    Il listino della sede si legge dalla cache se la vista l'ha già letto
+    (`items__service__location_overrides__cabin`), altrimenti con una query;
+    senza sede sulla visita, nessuna query in più.
+    """
+    from apps.catalog.services import location_override  # lazy
+
+    override = location_override(item.service, item.appointment.location_id)
+    if override is not None and override.cabin_id:
+        return override.cabin.name
+    return item.service.cabin.name if item.service.cabin_id else ""
+
+
 def _item_out(item) -> dict:
     return {
         "id": item.id,
@@ -29,8 +46,8 @@ def _item_out(item) -> dict:
         "soak_min": item.soak_min,
         "price": item.price,
         "order": item.order,
-        # la cabina che il servizio occupa (vuota se il servizio non ne ha una)
-        "cabin_name": item.service.cabin.name if item.service.cabin_id else "",
+        # la cabina che il servizio occupa nella sede della visita (vuota se non ne ha una)
+        "cabin_name": _cabin_name(item),
         # operatrice scelta da chi prenota (True) o assegnata dal sistema
         # (False); None per le visite di prima: nessun segno
         "operator_requested": item.operator_requested,
