@@ -96,7 +96,10 @@ Le app, con i moduli di dominio principali:
   `wallet.py` (il portafoglio della cliente).
 - **inventory** — `services.py` (movimenti di magazzino), `orders.py` (ordini
   ai fornitori), `csv_load.py` (carico da CSV), `alerts.py` (avvisi di sotto
-  scorta: registro, evento `stock.low`, email facoltativa del titolare).
+  scorta: registro, evento `stock.low`, email facoltativa del titolare),
+  `locations.py` (giacenze per sede, spente di serie: accensione e
+  spegnimento, riga della sede, giacenza che vende il negozio online),
+  `signals.py` (la sede eliminata lascia la merce alla predefinita).
 - **automations** — regole eseguite da Yourang; `services.py` (definizione e
   invio).
 - **insights** — KPI e grafici; `periods.py` (periodi e intervalli di date).
