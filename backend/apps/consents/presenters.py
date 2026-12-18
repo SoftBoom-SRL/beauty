@@ -86,6 +86,19 @@ def health_out(profile) -> dict:
     return out
 
 
+def health_alert_out(profile) -> dict:
+    """La dichiarazione ridotta all'avviso della visita, per chi non vede la scheda cliente.
+
+    Restano allergie, sensibilità, controindicazioni e gravidanza o allattamento
+    (le condizioni dell'avviso, `health.has_alerts`); farmaci, note e chi l'ha
+    aggiornata restano vuoti: dalla scheda cliente, col solo permesso agenda,
+    non si leggerebbero.
+    """
+    out = health_out(profile)
+    out.update({"medications": "", "notes": "", "updated_by_name": ""})
+    return out
+
+
 def revision_out(rev) -> dict:
     return {
         "id": rev.id,

@@ -27,6 +27,7 @@ from .models import ConsentDocument, ConsentSignature
 from .presenters import (
     document_out,
     event_out,
+    health_alert_out,
     health_out,
     revision_out,
     signature_out,
@@ -277,7 +278,9 @@ def update_client_preferences(request, client_id: int, data: MarketingPrefsIn):
 def appointment_check(request, appointment_id: int):
     """Avvisi per il dettaglio della visita: consensi informati dei suoi servizi
     non firmati (nella versione in uso) e allergie o controindicazioni dichiarate.
-    Solo avvisi: niente si blocca. Permesso «agenda» o «clienti»."""
+    Solo avvisi: niente si blocca. Permesso «agenda» o «clienti»; col solo
+    «agenda» la dichiarazione è ridotta all'avviso (senza farmaci, note e chi
+    l'ha aggiornata)."""
     ctx = request.auth
     if not (has_scope(ctx, "agenda") or has_scope(ctx, "clients")):
         raise HttpError(403, "Permesso mancante: agenda")
@@ -287,10 +290,12 @@ def appointment_check(request, appointment_id: int):
     visible_or_404(ctx, appointment)
     result = checks.appointment_check(appointment)
     profile = result["health"]
+    # Col solo permesso agenda l'avviso, non l'intera dichiarazione di salute.
+    present = health_out if has_scope(ctx, "clients") else health_alert_out
     return {
         "missing": result["missing"],
         "has_alerts": result["has_alerts"],
-        "health": health_out(profile) if result["has_alerts"] else None,
+        "health": present(profile) if result["has_alerts"] else None,
     }
 
 

@@ -1276,7 +1276,9 @@ segue il consenso principale.
 - PUT `/clients/{id}/preferences` {marketing?, channels?: {canale: bool}}.
 - GET `/appointments/{id}/check` (scope `agenda` o `clients`) → {missing:
   [{document_id, title_it/en, version, status missing|outdated, service_ids}],
-  has_alerts, health|null}: solo avvisi, niente si blocca.
+  has_alerts, health|null}: solo avvisi, niente si blocca. Senza lo scope `clients`
+  `health` è ridotta all'avviso (allergie, sensibilità, controindicazioni, gravidanza o
+  allattamento): `medications`, `notes` e `updated_by_name` arrivano vuoti.
 - Profili sede: le clienti e i loro consensi sono condivisi fra le sedi, ma la
   visita no. Per un membro limitato ad alcune sedi il controllo di una visita di
   un'altra sede e l'`appointment_id` di una firma che la indica rispondono 404,

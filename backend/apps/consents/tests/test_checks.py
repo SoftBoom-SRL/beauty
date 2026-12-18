@@ -68,3 +68,17 @@ class AppointmentCheckTests(ConsentsTestCase):
         self.check(appt, auth=self.staff_with(["agenda"]))
         res = self.get(f"/api/consents/appointments/{appt.id}/check", auth=self.staff_with(["sales"], email="cassa@theparlour.it"))
         self.assertEqual(res.status_code, 403)
+
+    def test_with_the_agenda_permission_only_the_alert_is_shown(self):
+        """Col solo permesso agenda arrivavano anche farmaci e note della dichiarazione, che
+        dalla scheda cliente quella persona non può leggere: ora solo le voci dell'avviso."""
+        self.put(f"/api/consents/clients/{self.client_obj.id}/health", {
+            "allergies": "Nichel", "pregnancy": "pregnant", "medications": "Cardioaspirina", "notes": "Ansia dal dentista",
+        })
+        appt = self.appointment([self.manicure])
+        agenda_only = self.check(appt, auth=self.staff_with(["agenda"]))["health"]
+        self.assertEqual((agenda_only["allergies"], agenda_only["pregnancy"]), ("Nichel", "pregnant"))
+        self.assertEqual((agenda_only["medications"], agenda_only["notes"], agenda_only["updated_by_name"]), ("", "", ""))
+        # Chi vede le clienti legge la dichiarazione intera, come dalla scheda.
+        full = self.check(appt, auth=self.staff_with(["agenda", "clients"], email="schede@theparlour.it"))["health"]
+        self.assertEqual((full["medications"], full["notes"]), ("Cardioaspirina", "Ansia dal dentista"))
