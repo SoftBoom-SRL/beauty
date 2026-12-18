@@ -58,6 +58,9 @@ Le app, con i moduli di dominio principali:
   (ricerca senza accenti), `importer.py` (import CSV), `labels.py`
   (etichette), `records.py` (note, allegati, schede tecniche), `history.py`
   (storico unificato), `hook.py` (form pubblico dei contatti).
+  `blacklist.py` (lista nera: metterla, toglierla, il rifiuto neutro per app
+  e assistente vocale); in `services.py` anche `first_visit_days` (il segno
+  «Nuova», con la regola delle visite di `client_stats`).
 - **staff** — operatrici. `services.py` (disponibilità: `shift_windows`,
   `opening_windows`), `operators.py` (scheda, turni, assenze), `stats.py` (KPI).
 - **catalog** — servizi, categorie, pacchetti; `services.py` (righe dei
@@ -71,7 +74,8 @@ Le app, con i moduli di dominio principali:
   (arrivo, inizio, no-show, annullamento), `deposits` / `deposit_holds` /
   `refunds` / `refund_ledger` (caparra, scadenze, rimborsi), `messages` /
   `freed_slots` / `undo_messages` (messaggi a Yourang, annunci alla lista
-  d'attesa), `pauses`, `waitlist`, `margin`. `undo.py` è il registro del
+  d'attesa), `pauses`, `waitlist`, `margin`, `history` (lo storico di una
+  visita dalle righe del registro attività). `undo.py` è il registro del
   «torna indietro», `presenters.py` la forma delle risposte, `api/` un modulo
   per risorsa.
 - **sales** — cassa. `services.py` (l'unico che scrive vendite, righe e
