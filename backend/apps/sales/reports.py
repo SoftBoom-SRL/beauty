@@ -411,6 +411,68 @@ def day_register(salon, day: dt.date, location_ids=None) -> dict:
     }
 
 
+def method_totals(salon, start, end, location_ids=None) -> dict:
+    """Il denaro di [start, end) metodo per metodo, con le regole della Cassa del giorno.
+
+    La Cassa divideva per metodo solo un giorno alla volta, sempre di tutto il
+    salone: il titolare non sapeva quanto era entrato a novembre in contanti,
+    carta e bonifico, né quanto aveva incassato una sede (rilievo 5). Qui lo
+    stesso conto su qualunque periodo, per metodo:
+
+    - `payments`: i pagamenti arrivati nel periodo (`Payment.created_at`: saldi
+      e caparre compresi, come i pagamenti della Cassa del giorno);
+    - `adjustments`: i movimenti di cassa manuali del titolare (± «Rettifiche»);
+    - `refunds`: il denaro restituito nel periodo, caparre (`DepositRefund`) e
+      rimborsi di vendite di prima (`SaleRefund`);
+    - `net` = payments + adjustments − refunds.
+
+    I pagamenti con gift card stanno nel loro metodo ma non sono denaro nuovo
+    (entrato quando la carta fu venduta): `cash_in` è la somma dei `net` degli
+    altri metodi, lo stesso «Incassato» della Cassa del giorno e degli insight.
+    `location_ids` (None = tutte) come la Cassa: le vendite di quelle sedi e
+    quelle senza sede (le caparre restituite per la sede della visita).
+    """
+    zero = Decimal("0.00")
+    location_ids = _location_ids(location_ids)
+
+    def by_method(qs):
+        return {row["method"]: row["t"] or zero for row in qs.values("method").annotate(t=Sum("amount")).order_by()}
+
+    payments = by_method(
+        Payment.objects.filter(sale__salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "sale__location"))
+    )
+    adjustments = by_method(cash_adjustments(salon, start, end, location_ids))
+    deposit_refunds = by_method(
+        DepositRefund.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "appointment__location"))
+    )
+    refunds_of_sales = by_method(sale_refunds(salon, start, end, location_ids))
+    rows = []
+    for method in Payment.Method.values:
+        paid = payments.get(method, zero)
+        adjusted = adjustments.get(method, zero)
+        refunded = deposit_refunds.get(method, zero) + refunds_of_sales.get(method, zero)
+        if not (paid or adjusted or refunded):
+            continue
+        rows.append({
+            "method": method,
+            "payments": paid.quantize(CENT),
+            "adjustments": adjusted.quantize(CENT),
+            "refunds": refunded.quantize(CENT),
+            "net": (paid + adjusted - refunded).quantize(CENT),
+        })
+    gift = Payment.Method.GIFT_CARD.value
+    return {
+        "methods": rows,
+        "payments": sum((r["payments"] for r in rows), zero),
+        "adjustments": sum((r["adjustments"] for r in rows), zero),
+        "refunds": sum((r["refunds"] for r in rows), zero),
+        "gift_card_redeemed": next((r["payments"] for r in rows if r["method"] == gift), zero),
+        "cash_in": sum((r["net"] for r in rows if r["method"] != gift), zero),
+    }
+
+
 def refund_out(refund: SaleRefund) -> dict:
     """Un rimborso di vendita come lo restituiscono le API (cassa del giorno)."""
     sale = refund.sale

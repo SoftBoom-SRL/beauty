@@ -83,3 +83,29 @@ test('C10: tutto chiuso → nessun minimo né giorno più scarico', () => {
   assert.equal(s.quietest, null);
   assert.equal(s.hi, null);
 });
+
+test('rilievo 5: incassi per metodo, prima i metodi dell\'incassato, la gift card in fondo', async () => {
+  const { methodRows, methodDetail, methodsEmpty } = await import('../src/sections/insight/paymentMethods.js');
+  const t = (it) => it;
+  const data = {
+    methods: [
+      { method: 'cash', payments: '60.00', adjustments: '-20.00', refunds: '0.00', net: '40.00' },
+      { method: 'card', payments: '140.00', adjustments: '0.00', refunds: '50.00', net: '90.00' },
+      { method: 'gift_card', payments: '25.00', adjustments: '0.00', refunds: '0.00', net: '25.00' },
+      { method: 'transfer', payments: '30.00', adjustments: '0.00', refunds: '0.00', net: '30.00' },
+    ],
+    cash_in: '160.00',
+  };
+  const rows = methodRows(data, t);
+  assert.deepEqual(rows.map((r) => [r.key, r.label, r.net, r.share]), [
+    ['cash', 'Contanti', 40, 44], ['card', 'Carta', 90, 100], ['transfer', 'Bonifico', 30, 33], ['gift_card', 'Gift card', 25, 0],
+  ]);
+  const eur = (n) => '€' + n;
+  assert.equal(methodDetail(rows[0], eur, t), 'pagamenti €60 · rettifiche −€20');
+  assert.equal(methodDetail(rows[1], eur, t), 'pagamenti €140 · rimborsi −€50');
+  assert.equal(methodDetail(rows[2], eur, t), '');
+  assert.equal(methodsEmpty(data), false);
+  assert.equal(methodsEmpty({ methods: [] }), true);
+  assert.equal(methodsEmpty(null), true);
+  assert.deepEqual(methodRows(null, t), []);
+});

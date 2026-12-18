@@ -585,6 +585,25 @@ def _client_figures(
 
 
 # ---------------------------------------------------------------------------
+# Incassi per metodo di pagamento
+# ---------------------------------------------------------------------------
+
+
+def payment_methods(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> dict:
+    """Il denaro del periodo diviso per metodo (contanti, carta, bonifico, gift card,
+    altro), con rettifiche e rimborsi: la regola della Cassa del giorno
+    (`sales.reports.method_totals`) su un mese, un trimestre, un anno o un
+    intervallo, per sede o per tutto il salone."""
+    from apps.sales.reports import method_totals  # lazy: regola della cassa
+
+    start, end = resolve_range(period, date, date_from, date_to)
+    return method_totals(salon, start, end, location_ids)
+
+
+# ---------------------------------------------------------------------------
 # Confronto fra sedi
 # ---------------------------------------------------------------------------
 

@@ -67,6 +67,36 @@ class WeekdayOccupancyOut(Schema):
     occupancy_pct: float | None
 
 
+class MethodTotalOut(Schema):
+    """Il denaro di un metodo di pagamento nel periodo."""
+
+    method: str  # cash | card | transfer | other | gift_card
+    # Pagamenti arrivati nel periodo (saldi e caparre compresi).
+    payments: Decimal
+    # Movimenti di cassa manuali del titolare (± «Rettifiche»).
+    adjustments: Decimal = Decimal("0.00")
+    # Denaro restituito nel periodo: caparre e rimborsi di vendite di prima.
+    refunds: Decimal = Decimal("0.00")
+    # payments + adjustments − refunds
+    net: Decimal
+
+
+class PaymentMethodsOut(Schema):
+    """Incassi del periodo per metodo di pagamento, con la regola della Cassa del giorno.
+
+    Solo i metodi con qualcosa nel periodo. Le gift card sono pagamenti ma non
+    denaro nuovo: `cash_in` (= «Incassato» della Cassa e dei KPI) è la somma dei
+    `net` degli altri metodi, `gift_card_redeemed` quanto è stato pagato con le carte.
+    """
+
+    methods: list[MethodTotalOut]
+    payments: Decimal
+    adjustments: Decimal
+    refunds: Decimal
+    gift_card_redeemed: Decimal
+    cash_in: Decimal
+
+
 class LocationKpisOut(Schema):
     """I KPI principali di una sede nel periodo (i suoi dati più quelli senza sede)."""
 

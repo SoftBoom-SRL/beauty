@@ -1105,6 +1105,15 @@ helper `periods.period_range(period, date)` → (start, end).
 - GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
   (righe service via service.category; righe product → "Prodotti").
 - GET `/occupancy-by-weekday?period=` → [{weekday 0-6, occupancy_pct}].
+- GET `/payment-methods?period=` (anche `date_from`/`date_to`, `location_id`) → {methods:[{method
+  cash|card|transfer|other|gift_card, payments, adjustments, refunds, net}], payments,
+  adjustments, refunds, gift_card_redeemed, cash_in}: il denaro del periodo metodo per metodo
+  con la regola della Cassa del giorno (`sales.reports.method_totals`): pagamenti arrivati
+  nel periodo (saldi e caparre compresi), rettifiche del titolare, rimborsi (caparre e
+  vendite di prima), `net` = payments + adjustments − refunds; solo i metodi con qualcosa.
+  `cash_in` = somma dei `net` senza le gift card (denaro già incassato alla vendita della
+  carta): lo stesso «Incassato» della Cassa e dei KPI. Per un giorno, i `payments` sono il
+  `by_method` della Cassa di quel giorno.
 - Sedi: ogni endpoint accetta `location_id` (facoltativo): i dati di quella sede più quelli senza
   sede (la regola dell'agenda); l'occupazione è quella della squadra della sede (operatrici della
   sede o senza sede). Senza, i numeri di tutto il salone (identici a prima) o delle sedi del membro
