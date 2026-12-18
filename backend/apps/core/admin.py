@@ -12,7 +12,12 @@ from .models import (
     Salon,
     SalonSettings,
 )
-from .services import make_only_default_location, normalize_opening_hours_week, opening_hours_text
+from .services import (
+    location_delete_blocker,
+    make_only_default_location,
+    normalize_opening_hours_week,
+    opening_hours_text,
+)
 
 
 @admin.register(Salon)
@@ -43,6 +48,25 @@ class LocationAdmin(ModelAdmin):
             super().save_model(request, obj, form, change)
             if obj.is_default:
                 make_only_default_location(obj.salon, obj)
+
+    def get_deleted_objects(self, objs, request):
+        """Le sedi che non si possono eliminare compaiono fra gli oggetti «protetti».
+
+        Le regole sono quelle dell'API (`location_delete_blocker`): da qui la
+        sede si eliminava senza controlli, con le sue cabine che tornavano «per
+        tutte le sedi» e i membri limitati a lei che si ritrovavano con tutte.
+        Con un oggetto protetto Django mostra il motivo e non elimina niente,
+        sia dalla pagina della sede sia dall'azione «elimina» sull'elenco.
+        """
+        deleted, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        objs = list(objs)
+        ids = [loc.pk for loc in objs]
+        blocked = []
+        for loc in objs:
+            reason = location_delete_blocker(loc, deleting=ids)
+            if reason:
+                blocked.append(f"{loc.name}: {reason}")
+        return deleted, model_count, perms_needed, [*protected, *blocked]
 
 
 class SalonSettingsAdminForm(forms.ModelForm):

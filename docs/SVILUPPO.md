@@ -43,7 +43,8 @@ Le app, con i moduli di dominio principali:
 
 - **core** — salone, sedi, impostazioni, regole della caparra, registro attività.
   `services.py` (`log_activity`, `emit_event`, `get_salon_by_slug`,
-  `default_location`), `outbox.py` (consegna degli eventi a Yourang: claim,
+  `default_location`, `location_delete_blocker`: quando una sede non si può
+  eliminare, per API e admin), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle
   impostazioni), `views.py` (lo stream SSE).
