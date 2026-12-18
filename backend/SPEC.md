@@ -259,20 +259,58 @@ visite per giorno (`test_history_stats`), affidabilità e comando
 - `WeeklyShift`: operator FK related_name="shifts", week_index int default 0 (< cycle_weeks),
   weekday int 0=lunedì, start_min, end_min, break_start_min null, break_end_min null.
 - `Absence`: operator FK related_name="absences", date_from, date_to,
-  type vacation/holiday/other, note blank.
+  type vacation/holiday/other/sick/training, note blank, start_time/end_time null
+  (assenza a ore). `sick` e `training` sono in coda: i valori di prima non cambiano.
+- `ShiftOverride`: operator FK related_name="shift_overrides", date, windows JSON
+  `[[start_min, end_min], …]` (vuoto = riposo), note; unico per (operator, date).
+  L'orario di quel giorno al posto del pattern; senza righe vale il pattern.
+- `LeaveAllowance`: operator FK related_name="leave_allowances", year, vacation_days
+  Decimal null, permit_hours Decimal null; unico per (operator, year). Null o 0 =
+  non gestito; un anno senza riga prende la più recente degli anni prima.
+- `OperatorContract`: operator FK related_name="contracts", kind
+  permanent/fixed_term/apprenticeship/part_time/freelance/other, start_date,
+  end_date null, weekly_hours Decimal null, level, ccnl, gross_monthly_salary
+  Decimal null, note, document (FileField sotto `staff_contracts/`, riservato:
+  URL firmato), document_name.
 
 **Service** `shift_windows(operator, date) -> list[tuple[int,int]]`:
 finestre lavorabili in minuti per quella data = turno del weekday
 (week_index = numero settimana ISO % cycle_weeks) meno la pausa; [] se assente
 (Absence che copre la data) o senza turno. È LA funzione usata dall'agenda.
+Un `ShiftOverride` della data prende il posto delle righe del pattern (assenze,
+orari del centro e rapporto di lavoro valgono sopra); chi la chiama su molte
+operatrici precarica `shifts`, `absences` e `shift_overrides`.
+`planned_windows(operator, date)`: le stesse finestre senza togliere le assenze
+(per contare ferie e permessi). Moduli: `days.py` (orario del giorno, visite
+fuori turno), `hr.py` (monte, riepilogo dell'anno, contratti, malattia
+mascherata), `stats.py` (KPI, `occupancy_series`).
 
 **Endpoint** (/api/staff)
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
   absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese),
   today_clients (n. appuntamenti di oggi): i KPI stanno in `staff/stats.py`.
 - CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?}]} → sostituzione integrale del pattern (scope team).
-- CRUD `/{id}/absences` (scope team).
-- GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`).
+- CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
+  malattia come `other` e senza nota (anche in `/`, `/roster` e in
+  `/api/agenda/week`): è un dato sanitario.
+- GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`),
+  più `booked_min`, `shift_min`, `occupancy_pct` (null senza turni): minuti dei
+  suoi servizi negli stati che occupano / minuti di `shift_windows`, la regola di Analisi.
+- Orario di un giorno (scope team): GET `/{id}/days/{date}` → {pattern_windows,
+  override|null, windows, absence|null, partial_absences, out_of_team, opening,
+  outside_visits}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,
+  force} (vuoto = riposo); DELETE `/{id}/days/{date}` (torna il pattern); POST
+  `/{id}/days/{date}/absence` {type, note, force} (assente tutto il giorno). Con
+  visite da fare fuori dal nuovo orario PUT e POST rispondono 409 senza
+  scrivere; con `force` scrivono e le visite restano dove sono.
+- Area HR (scope team, la regola del costo orario): GET
+  `/{id}/hr-summary?year=` → {allowance, vacation {used_days, residual_days|null,
+  partial_hours}, permits {used_hours, residual_hours|null}, sick {days,
+  work_days, episodes}, by_type, history, counted_on_shifts}; PUT
+  `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
+  `/{id}/contracts` (PUT parziale), POST/DELETE `/{id}/contracts/{cid}/document`
+  (multipart `file`: PDF, Word, JPEG/PNG).
+- GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern).
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
 
 **Tests**: shift_windows (turno normale, pausa, assenza, cycle_weeks=2).
