@@ -418,7 +418,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                   setInv((f) => ({ ...f, operator_id: opId, location_ids: defaultInviteLocations(session, operators.find((o) => o.id === opId), locations) }));
                 }} style={{ ...inputCss, width: '100%', cursor: 'pointer', marginBottom: 5 }}>
                   <option value="">{t('No, non lavora in agenda', 'No, not in the calendar')}</option>
-                  {linkableOperators(operators).map((o) => <option key={o.id} value={o.id}>{opName(o)}</option>)}
+                  {linkableOperators(operators).filter((o) => canEditOp(o.id)).map((o) => <option key={o.id} value={o.id}>{opName(o)}</option>)}
                 </select>
                 <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5, lineHeight: 1.4, marginBottom: 12 }}>
                   {t('Entrando si ritrova collegata alla sua scheda e alla sua colonna in agenda.', 'On joining they are linked to their profile and calendar column.')}

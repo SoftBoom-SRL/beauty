@@ -237,8 +237,14 @@ test('invito: il titolare sceglie le sedi, e con l\'operatrice di Nord si propon
 });
 
 test('invito: chi è limitata invita nelle sue sedi, senza «Tutte le sedi»', async () => {
-  const { m, calls } = drawer({ locations: [LOCS[1], LOCS[2]], session: LIMITED, roles: [ROLE] });
+  const operators = [
+    { id: 11, first_name: 'Mara', last_name: 'R', user_id: null, location_id: 2 },
+    { id: 12, first_name: 'Lia', last_name: 'G', user_id: null, location_id: null },
+  ];
+  const { m, calls } = drawer({ locations: [LOCS[1], LOCS[2]], session: LIMITED, roles: [ROLE], operators });
   const form = await inviteWith(m, 'b@x.it');
+  const choices = findAll(findAll(form(), (el) => el.type === 'select')[1], (el) => el.type === 'option').map((o) => o.props.value);
+  assert.deepEqual(choices, ['', 11], 'chi gira su tutte le sedi la collega chi le vede tutte');
   const pills = find(form(), (el) => el.props?.['data-invite-locations'] !== undefined);
   assert.equal(find(pills, (el) => el.props?.['data-invite-all-locations'] !== undefined), null);
   find(pills, (el) => el.props?.['data-invite-location'] === 3).props.onClick();

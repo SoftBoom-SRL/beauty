@@ -11,7 +11,7 @@ from ninja.errors import HttpError
 from apps.core.services import log_activity
 from common import ratelimit
 from common.auth import create_staff_tokens, staff_auth
-from common.permissions import require_scope, visible_or_404
+from common.permissions import location_reach, require_scope, require_within_my_locations, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -360,6 +360,12 @@ def create_invitation(request, data: InvitationIn):
         from apps.staff.models import Operator  # lazy: lo staff dipende dagli account
 
         operator = visible_or_404(ctx, salon_get(Operator, ctx, data.operator_id))
+        # Accettando, l'invito scrive sulla sua scheda: chi è limitato collega
+        # solo le operatrici delle sue sedi, come da PUT /api/staff/{id}.
+        require_within_my_locations(
+            ctx, location_reach(operator.location_id),
+            "Quest'operatrice lavora anche in sedi a cui non hai accesso: può collegarla chi le vede tutte",
+        )
     invitation, sent = inv.create_invitation(ctx, data.email, role, operator, locations)
     # Chi l'ha appena creato ha superato `require_grantable`: il codice è suo.
     return invitation_out(invitation, with_token=True, email_sent=sent)

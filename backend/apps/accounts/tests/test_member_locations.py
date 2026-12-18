@@ -116,6 +116,25 @@ class MemberLocationsTests(TestCase):
         listed = self.client.get("/api/auth/invitations", **bearer(self.manager, self.salon)).json()
         self.assertEqual(listed[0]["status"], "accepted")
 
+    def test_a_limited_manager_links_only_stylists_of_her_locations(self):
+        """Accettando, l'invito scrive sulla scheda: Lia gira su tutte le sedi, Marta è di Nord."""
+        from apps.staff.models import Operator
+
+        lia = Operator.objects.create(salon=self.salon, first_name="Lia", last_name="G")
+        marta = Operator.objects.create(salon=self.salon, first_name="Marta", last_name="N", location=self.nord)
+        self.manager_m.locations.set([self.nord])
+        res = self._invite(self.manager, location_ids=[self.nord.id], operator_id=lia.id)
+        self.assertEqual(res.status_code, 403)
+        res = self._invite(self.manager, location_ids=[self.nord.id], operator_id=marta.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        # chi vede tutte le sedi collega anche chi gira, come prima
+        res = post_json(
+            self.client, "/api/auth/invitations",
+            {"email": "terza@parlour.it", "role_id": self.desk_role.id, "operator_id": lia.id},
+            **bearer(self.owner, self.salon),
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_the_owner_chooses_the_locations_of_the_invitation(self):
         res = self._invite(self.owner, location_ids=[self.sud.id, self.nord.id])
         self.assertEqual(res.status_code, 200, res.content)

@@ -166,7 +166,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   + log. Risponde col link e `email_sent`. `location_ids` (assente o vuota = tutte, com'era): le
   sedi che vedrà chi accetta, scritte sulla sua Membership all'accettazione (sede di un altro
   salone → 400). Chi è limitato ad alcune sedi invita solo dentro le sue e con almeno una sede
-  (403 altrimenti); `operator_id` di una sede che non vede → 404. InvitationOut porta
+  (403 altrimenti); `operator_id` di una sede che non vede → 404, e chi è limitato collega solo
+  operatrici delle sue sedi (una senza sede → 403, come PUT `/api/staff/{id}`). InvitationOut porta
   `location_ids` ([] = tutte).
   GET `/invitations` (scope team): codice e link solo a chi
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
