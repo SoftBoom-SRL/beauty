@@ -53,7 +53,9 @@ function Root() {
     if (!outcome) return;
     if (outcome === 'paid') {
       clearCart();
-      fireToast({ msg: t('Ordine ricevuto, grazie! Ti avvisiamo quando è pronto.', 'Order received, thank you! We will let you know when it is ready.'), icon: 'check' });
+      // Nessun messaggio parte ancora verso la cliente quando l'ordine è pronto
+      // o spedito: si promette solo quello che c'è, «I miei ordini».
+      fireToast({ msg: t('Ordine ricevuto, grazie! Puoi seguirlo in «I miei ordini».', 'Order received, thank you! You can follow it in «My orders».'), icon: 'check' });
       setView('ordini', { from: 'home' });
     } else {
       fireToast({ msg: t('Pagamento non completato: il carrello ti aspetta.', 'Payment not completed: your cart is still here.'), icon: 'info' });
