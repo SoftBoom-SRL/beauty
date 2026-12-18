@@ -10,7 +10,7 @@ import { StepBar } from './parts.jsx';
 import { STEP } from './steps.js';
 
 export function renderReview(p) {
-  const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, confirm, setStep } = p;
+  const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, confirm, setStep, location } = p;
   const covered = coveredSummary(giftedSelected, t);
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -43,6 +43,8 @@ export function renderReview(p) {
             <DetailRow icon="calendar" label={t('Quando', 'When')} value={slot ? fmtDayMed(slot.start, lang) + ' · ' + timeLabel(minutesOfDay(slot.start)) : '—'} />
             <DetailRow icon="clock" label={t('Durata', 'Duration')} value={fmtDur(dur)} />
             <DetailRow icon="user" label={t('Operatrice', 'Stylist')} value={selectedOperator ? `${selectedOperator.first_name} ${selectedOperator.last_name}` : t('Prima disponibile', 'First available')} />
+            {/* con più sedi: dove andare */}
+            {location && <DetailRow icon="mapPin" label={t('Sede', 'Location')} value={location.name} />}
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--hair)' }}>
             <span style={{ fontWeight: 700, fontSize: 15 }}>{t('Totale', 'Total')}</span>

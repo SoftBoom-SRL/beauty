@@ -5,13 +5,20 @@ import { SuccessScreen } from '../../components/SuccessScreen.jsx';
 import { fmtDayMed } from '../../lib/dates.js';
 
 export function renderDone(p) {
-  const { t, lang, brand, setView, fireToast, booked } = p;
+  const { t, lang, brand, setView, fireToast, booked, location } = p;
   const dep = Number(booked.deposit_amount || 0);
   const depRequired = booked.deposit_status === 'required' && dep > 0;
   return (
     <SuccessScreen brand={brand} title={t('Fatto!', 'All set!')}
       text={t(`Appuntamento confermato per ${fmtDayMed(booked.start, lang)} alle ${timeLabel(minutesOfDay(booked.start))}. Ti abbiamo inviato la conferma su WhatsApp 💫`,
         `Appointment confirmed for ${fmtDayMed(booked.start, lang)} at ${timeLabel(minutesOfDay(booked.start))}. We've sent your confirmation on WhatsApp 💫`)}>
+      {/* con più sedi: in quale, con l'indirizzo */}
+      {location && (
+        <div className="t-sm" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12, color: 'var(--ink-2)', fontWeight: 600 }}>
+          <Icon name="mapPin" size={15} color="var(--brand-ink)" />
+          {location.name}{location.address ? ' · ' + location.address : ''}
+        </div>
+      )}
       {depRequired && (
         <div style={{ maxWidth: 340, width: '100%', textAlign: 'left' }}>
           <div style={{ display: 'flex', gap: 12, padding: 15, background: 'var(--brand-tint)', borderRadius: 'var(--r-md)', marginTop: 18 }}>
