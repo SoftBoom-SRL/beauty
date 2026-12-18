@@ -26,6 +26,8 @@ class ServiceAdmin(ModelAdmin):
     search_fields = ("name_it", "name_en")
     ordering = ("salon", "category__order", "order")
     inlines = [ServiceLocationOverrideInline]
+    # gli id e basta: la tendina elencherebbe i servizi di tutti i saloni
+    raw_id_fields = ("addon_for",)
 
 
 class PackageItemInline(TabularInline):

@@ -579,6 +579,17 @@ class ServiceAddonForTests(_CatalogSetup):
         self.long_hair.refresh_from_db()
         self.assertEqual((self.long_hair.name_it, list(self.long_hair.addon_for.all())), ("Capelli lunghi", []))
 
+    def test_the_admin_does_not_list_the_services_of_every_salon(self):
+        from apps.accounts.models import User
+
+        other = Salon.objects.create(name="Altro", slug="altro")
+        cat = ServiceCategory.objects.create(salon=other, name_it="Altro")
+        Service.objects.create(salon=other, category=cat, name_it="Servizio di un altro salone", duration_min=30, price=Decimal("1"))
+        self.client.force_login(User.objects.create_superuser(email="root@x.it", password="pw-lunga-123"))
+        res = self.client.get(f"/admin/catalog/service/{self.long_hair.id}/change/")
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, "Servizio di un altro salone")
+
     def test_the_public_list_says_under_which_services(self):
         self.long_hair.addon_for.set([self.cut])
         res = self.client.get(f"/api/catalog/public/services?salon={self.salon.slug}")
