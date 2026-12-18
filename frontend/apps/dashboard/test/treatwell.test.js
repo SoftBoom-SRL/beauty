@@ -1,11 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TREATWELL_EXTENSION_ID, browserKind, compareVersions, installSteps, linkState, mappingChanges, opLabel,
-  pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
+  TREATWELL_EXTENSION_ID, browserKind, compareVersions, hasLocationChoice, installSteps, linkState, locationHint,
+  locationOptions, mappingChanges, opLabel, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
 } from '../src/sections/impostazioni/treatwell.js';
 
 const t = (it) => it;
+
+test('la sede collegata: la scelta c’è solo con più sedi, e si dice cosa succede', () => {
+  const locs = [{ id: 1, name: 'Centro', is_default: true }, { id: 2, name: 'Mare', is_default: false }];
+  assert.equal(hasLocationChoice([locs[0]]), false);
+  assert.equal(hasLocationChoice(locs), true);
+  assert.deepEqual(locationOptions(locs, t).map((o) => [o.value, o.label]), [
+    [null, 'Non scelta (come finora)'], [1, 'Centro · principale'], [2, 'Mare'],
+  ]);
+  // non scelta: come finora, e cosa cambierebbe
+  assert.match(locationHint({ location_id: null }, locs, t), /arrivano nella sede principale.*tutte le sedi/);
+  assert.match(locationHint({}, locs, t), /tutte le sedi/);
+  assert.match(locationHint({ location_id: 2 }, locs, t), /arrivano in Mare; sul gestionale si scrivono solo le visite di Mare\. .*restano allineate/);
+  assert.match(locationHint({ location_id: 1 }, locs, t), /le visite di Centro e quelle senza sede/);
+  for (const id of [null, 1, 2]) assert.doesNotMatch(locationHint({ location_id: id }, locs, t), /treatwell/i);
+});
 
 test('lo stato del collegamento: non collegato, spento, senza login, a posto', () => {
   assert.equal(linkState(null), 'loading');

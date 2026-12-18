@@ -18,6 +18,12 @@ export const NEEDS = {
   cancel_appointment: ['find_appointments'],
 };
 
+/** Gli strumenti su Yourang sono di quando il salone aveva una sede sola: vanno
+ *  reinstallati perché l'agente chieda la sede (non si aggiornano da soli). */
+export function needsToolsUpdate(status) {
+  return !!(status?.active && status.connected && !status.needs_reconnect && status.tools_outdated);
+}
+
 /** I permessi dopo aver acceso o spento `name`, nell'ordine di VOICE_TOOLS. */
 export function toggleTool(tools, name, on) {
   const next = new Set(tools);
