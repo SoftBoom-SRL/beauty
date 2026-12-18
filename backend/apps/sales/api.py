@@ -33,15 +33,19 @@ from apps.agenda.schemas import AppointmentOut
 from apps.clients.models import Client
 from apps.core.services import log_activity
 
-from . import notes, reports, serializers, stripe_service, stripe_webhooks
+from . import corrections, notes, reports, serializers, stripe_service, stripe_webhooks
 from .checkout import checkout_appointment, other_visits_to_cash
 from .dues import client_amount_due, open_dues
 from .models import Sale
 from .schemas import (
+    CashMovementIn,
+    CashMovementOut,
     ChargeNoShowOut,
     CheckoutIn,
     CheckoutOut,
     ClientDuesOut,
+    CorrectionListOut,
+    CorrectPaymentsIn,
     DayRegisterOut,
     DepositLinkOut,
     PosIn,
@@ -478,3 +482,73 @@ def stripe_webhook(request):
     )
     stripe_webhooks.handle_event(event)
     return {"ok": True}
+
+
+# ---- Rettifiche di cassa (solo il titolare) -----------------------------------
+
+
+@router.post("/{int:sale_id}/correct-payments", auth=staff_auth, response=SaleDetailOut)
+def correct_payments(request, sale_id: int, data: CorrectPaymentsIn):
+    """Rettifica metodo o ripartizione dei pagamenti di una vendita chiusa (solo il titolare).
+
+    A parità di totale incassato e nello stesso giorno di cassa: cambiano solo i
+    totali per metodo. Motivo obbligatorio. Non per caparre e addebiti no-show
+    (Stripe) né per i pagamenti con gift card: 422 con il motivo (lo stesso di
+    `correction_blocker` nel dettaglio). Resta una riga nel registro delle
+    rettifiche (GET `/corrections`) e nel registro attività.
+    """
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    require_owner(ctx)
+    salon_get(Sale, ctx, sale_id)  # 404 fuori dal salone
+    payload = data.dict()
+    sale = corrections.correct_payments(
+        ctx.salon, sale_id, payments=payload["payments"], payment_ids=payload["payment_ids"],
+        reason=payload["reason"], actor=ctx.user,
+    )
+    return serializers.sale_detail(sale)
+
+
+@router.post("/cash-movements", auth=staff_auth, response=CashMovementOut)
+def create_cash_movement(request, data: CashMovementIn):
+    """Movimento di cassa manuale (solo il titolare): denaro entrato (+) o uscito (−)
+    fuori da una vendita, nel giorno `day` (di serie oggi; non nel futuro).
+
+    Entra nella cassa del giorno come «Rettifiche» (`adjustments` di `/register`
+    e `/today-summary`, già dentro `cash_in`), mai nel venduto. Non si modifica
+    né si cancella: uno sbagliato si compensa con uno di segno opposto.
+    """
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    require_owner(ctx)
+    location = None
+    if data.location_id:
+        from apps.core.models import Location  # lazy
+
+        location = salon_get(Location, ctx, data.location_id)
+    movement = corrections.record_cash_movement(
+        ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
+        location=location, actor=ctx.user,
+    )
+    return reports.movement_out(movement)
+
+
+@router.get("/corrections", auth=staff_auth, response=CorrectionListOut)
+def list_corrections(
+    request,
+    date_from: str = "",
+    date_to: str = "",
+    kind: str = "",
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    """Il registro delle rettifiche di cassa, dalla più recente (solo il titolare).
+
+    `date_from` / `date_to` (YYYY-MM-DD): il giorno in cui la rettifica è stata
+    fatta; `kind` payments | movement.
+    """
+    ctx = request.auth
+    require_owner(ctx)
+    return reports.corrections_history(
+        ctx.salon, date_from=date_from, date_to=date_to, kind=kind, limit=limit, offset=offset,
+    )

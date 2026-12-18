@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import DepositRefund, Payment, Sale, SaleLine
+from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine
 
 
 class SaleLineInline(TabularInline):
@@ -45,3 +45,35 @@ class DepositRefundAdmin(ModelAdmin):
     list_filter = ("salon", "method")
     date_hierarchy = "created_at"
     raw_id_fields = ("salon", "appointment", "deposit_sale")
+
+
+class _ReadOnlyAdmin(ModelAdmin):
+    """Registri delle rettifiche di cassa: dall'admin si leggono, non si scrivono.
+
+    Una riga cambiata qui farebbe tornare una cassa che non torna senza lasciare
+    traccia: un errore si corregge con un'altra rettifica dalla dashboard. La
+    cancellazione resta quella di Django, perché eliminare un salone di prova
+    porta via anche i suoi registri.
+    """
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(CashAdjustment)
+class CashAdjustmentAdmin(_ReadOnlyAdmin):
+    list_display = ("day", "salon", "amount", "method", "reason", "created_by", "created_at")
+    list_filter = ("salon", "method")
+    date_hierarchy = "day"
+    raw_id_fields = ("salon", "location", "created_by")
+
+
+@admin.register(CashCorrection)
+class CashCorrectionAdmin(_ReadOnlyAdmin):
+    list_display = ("created_at", "salon", "kind", "sale", "adjustment", "actor_name", "reason")
+    list_filter = ("salon", "kind")
+    date_hierarchy = "created_at"
+    raw_id_fields = ("salon", "sale", "adjustment", "actor")

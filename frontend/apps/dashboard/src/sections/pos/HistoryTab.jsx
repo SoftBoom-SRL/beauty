@@ -2,7 +2,8 @@
 // KPI header, filters (kind, dates, text, operator, «da saldare»), expandable rows loading
 // GET /api/sales/{id}. Un conto con qualcosa da saldare ha il suo segno e, aperto, «Salda»
 // (POST /api/sales/{id}/settle): il denaro entra nella cassa del giorno in cui arriva.
-// Il titolare annulla da qui un conto chiuso per sbaglio (VoidSale).
+// Il titolare annulla da qui un conto chiuso per sbaglio (VoidSale) o ne
+// rettifica i pagamenti a parità di totale (CorrectPayments).
 import { useEffect, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -15,6 +16,7 @@ import { lineGrossCents, paidLater, saleLineLabel } from './history.js';
 import { salesApi } from '../../api/sales.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import VoidSale from './VoidSale.jsx';
+import CorrectPayments from './CorrectPayments.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 
@@ -313,6 +315,10 @@ export default function HistoryTab() {
                               {paidLater(p, det) ? ' · ' + t('saldo', 'balance') + ' ' + saleDateLabel(p.created_at, lang) : ''}
                             </span>
                           ))}
+                          {/* i pagamenti sono stati rettificati dal titolare: il registro dice da cosa a cosa */}
+                          {det.corrected && (
+                            <span className="t-sm" style={{ fontWeight: 700, color: 'var(--warn)' }}>{t('Rettificati', 'Corrected')}</span>
+                          )}
                         </div>
                         {/* l'abbuono resta scritto: la differenza lasciata perdere chiudendo il conto */}
                         {Number(det.written_off) > 0 && (
@@ -348,6 +354,10 @@ export default function HistoryTab() {
                           </div>
                         )}
                       </div>
+                    )}
+                    {isOwner && det && det !== 'loading' && det !== 'error' && (
+                      <CorrectPayments key={'c' + det.id} sale={det} fireToast={fireToast} t={t}
+                        onCorrected={(res) => setDetails((d) => ({ ...d, [s.id]: res }))} />
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (
                       <VoidSale key={det.id} sale={det} onVoided={onVoided} fireToast={fireToast} t={t} lang={lang} />

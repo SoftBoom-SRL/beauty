@@ -291,3 +291,29 @@ class DiscrepancyOut(Schema):
 class OrderReceiveOut(Schema):
     order: OrderOut
     discrepancies: list[DiscrepancyOut]
+
+
+# ---- Avvisi di sotto scorta --------------------------------------------------
+
+
+class StockAlertSettingsIn(Schema):
+    """Email degli avvisi di sotto scorta: accesa o spenta, e a chi.
+
+    `recipients` vuoto = le email dei titolari del salone.
+    """
+
+    email_enabled: bool = False
+    recipients: list[str] = Field(default_factory=list, max_length=5)
+
+
+class StockAlertSettingsOut(Schema):
+    """Le impostazioni degli avvisi di sotto scorta (spente se il titolare non le ha mai toccate).
+
+    `owner_emails`: dove va l'email se `recipients` è vuoto; `email_available`:
+    il server ha un servizio email configurato (senza, le email non partono).
+    """
+
+    email_enabled: bool
+    recipients: list[str]
+    owner_emails: list[str]
+    email_available: bool

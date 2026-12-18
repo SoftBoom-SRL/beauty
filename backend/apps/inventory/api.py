@@ -10,11 +10,12 @@ from ninja.pagination import LimitOffsetPagination, paginate
 from apps.core.services import emit_event, log_activity
 from common.auth import staff_auth
 from common.media import stored_upload_name
-from common.permissions import require_scope
+from common.permissions import require_owner, require_scope
 from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_SMALL_INT, validate_category_in
 
+from . import alerts
 from .csv_load import load_rows
 from .models import STOCK_WARNING_FACTOR, Product, ProductCategory, PurchaseOrder, StockMovement, Supplier
 from .schemas import (
@@ -32,6 +33,8 @@ from .schemas import (
     ProductLoadIn,
     ProductOut,
     ProductUnloadIn,
+    StockAlertSettingsIn,
+    StockAlertSettingsOut,
     SupplierIn,
     SupplierOut,
 )
@@ -560,3 +563,27 @@ def receive_order_view(request, order_id: int, data: OrderReceiveIn):
         },
     )
     return {"order": order, "discrepancies": discrepancies}
+
+
+# ---- Avvisi di sotto scorta (titolare) ------------------------------------------
+
+
+@router.get("/alert-settings", auth=staff_auth, response=StockAlertSettingsOut)
+def get_alert_settings(request):
+    """Le impostazioni degli avvisi di sotto scorta (solo il titolare): l'email è
+    spenta finché lui non la accende. Registro attività ed evento `stock.low`
+    per Yourang partono comunque."""
+    ctx = request.auth
+    require_owner(ctx)
+    return alerts.alert_settings_out(ctx.salon)
+
+
+@router.put("/alert-settings", auth=staff_auth, response=StockAlertSettingsOut)
+def update_alert_settings(request, data: StockAlertSettingsIn):
+    """Accende o spegne l'email degli avvisi di sotto scorta e ne sceglie i destinatari
+    (solo il titolare; al massimo 5, vuoto = i titolari). Indirizzo non valido → 422."""
+    ctx = request.auth
+    require_owner(ctx)
+    return alerts.save_alert_settings(
+        ctx.salon, email_enabled=data.email_enabled, recipients=data.recipients, actor=ctx.user
+    )

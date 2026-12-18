@@ -366,7 +366,8 @@ export function slotReassignment(items, assignment) {
  *  quando è diverso dal venduto, con le voci che fanno la differenza — gift
  *  card usate e caparre detratte (denaro entrato un altro giorno), caparre
  *  incassate oggi, caparre restituite oggi, la parte del venduto di oggi
- *  lasciata da saldare, gli abbuoni e i saldi arrivati oggi per conti di altri giorni.
+ *  lasciata da saldare, gli abbuoni, i saldi arrivati oggi per conti di altri giorni
+ *  e i movimenti di cassa del titolare (`adjustments`, anche negativi).
  *  Prima compariva solo con gift card riscattate (05-16). `cash_in` arriva già
  *  al netto di tutto: qui non si sottrae niente. Confronto in centesimi. */
 export function cashUpLines(summary) {
@@ -375,5 +376,9 @@ export function cashUpLines(summary) {
   const parts = ['deposit_cashed', 'gift_card_redeemed', 'deposit_used', 'deposit_refunded', 'due_left', 'written_off', 'settled']
     .filter((key) => cents(summary[key]) > 0)
     .map((key) => ({ key, amount: Number(summary[key]) }));
+  // I movimenti di cassa del titolare (± «Rettifiche»): anche negativi, e un
+  // server di prima non li manda. Senza, una rettifica lasciava una differenza
+  // fra venduto e incassato che nessuna voce spiegava.
+  if (cents(summary.adjustments) !== 0) parts.push({ key: 'adjustments', amount: Number(summary.adjustments) });
   return { show: cents(summary.cash_in) !== cents(summary.total), cashIn: Number(summary.cash_in || 0), parts };
 }

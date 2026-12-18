@@ -63,3 +63,14 @@ test('un abbuono di oggi (52,50 pagati 50) compare fra le voci dell’incassato'
   assert.equal(r.show, true);
   assert.deepEqual(r.parts, [{ key: 'written_off', amount: 2.5 }]);
 });
+
+test('i movimenti di cassa del titolare spiegano la differenza, anche quando sono uscite', () => {
+  const entrata = cashUpLines(summary({ adjustments: '20.00', cash_in: '170.00' }));
+  assert.equal(entrata.show, true);
+  assert.deepEqual(entrata.parts, [{ key: 'adjustments', amount: 20 }]);
+  const uscita = cashUpLines(summary({ adjustments: '-15.50', cash_in: '134.50' }));
+  assert.deepEqual(uscita.parts, [{ key: 'adjustments', amount: -15.5 }]);
+  // senza movimenti (o con un server di prima, che non manda il campo) niente voce
+  assert.deepEqual(cashUpLines(summary({ adjustments: '0.00' })).parts, []);
+  assert.deepEqual(cashUpLines(summary()).parts, []);
+});
