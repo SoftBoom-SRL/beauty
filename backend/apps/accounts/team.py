@@ -59,6 +59,7 @@ def invitation_out(invitation, *, with_token: bool, email_sent: bool | None = No
         "email": invitation.email,
         "role": role_out(invitation.role),
         "operator": operator_brief(invitation.operator),
+        "location_ids": sorted(invitation_location_ids(invitation) or []),
         "token": invitation.token if with_token else None,
         # il link è il codice: stessa regola
         "link": invite_link(invitation) if with_token else None,
@@ -127,8 +128,28 @@ OTHER_LOCATIONS_INVITATION = "Questo invito apre anche sedi a cui non hai access
 
 
 def invitation_location_ids(invitation) -> frozenset | None:
-    """Le sedi che vedrà chi accetta l'invito; None = tutte."""
-    return None
+    """Le sedi che vedrà chi accetta l'invito; None = tutte.
+
+    Da `locations.all()`: l'elenco degli inviti le legge con `prefetch_related`.
+    """
+    ids = frozenset(location.id for location in invitation.locations.all())
+    return ids or None
+
+
+def invitation_locations(ctx, location_ids) -> list:
+    """Le sedi da scrivere su un invito nuovo (lista vuota = tutte), con le regole di
+    `set_member_locations`: sedi del salone (400), e chi è limitato ad alcune sedi
+    invita solo dentro le sue e con almeno una (403). Così anche una manager di
+    sede invita la sua receptionist, e chi entra non vede le altre sedi.
+    """
+    from apps.core.models import Location  # lazy: core non dipende dagli account
+
+    wanted = set(location_ids or [])
+    found = list(Location.objects.filter(salon=ctx.salon, id__in=wanted).order_by("id"))
+    if len(found) != len(wanted):
+        raise HttpError(400, "Sede non valida")
+    require_within_my_locations(ctx, wanted, "Scegli le sedi dell'invito fra quelle a cui hai accesso tu")
+    return found
 
 
 def require_member_within(ctx, membership) -> None:
@@ -191,20 +212,20 @@ def set_member_locations(ctx, membership, location_ids) -> list:
 
 
 def members_only_in(location) -> list[str]:
-    """Le email dei membri che hanno SOLO questa sede.
+    """Le email dei membri, e degli inviti in attesa, che hanno SOLO questa sede.
 
     Eliminandola resterebbero senza sedi, cioè con tutte: la receptionist
     limitata a una sede si ritroverebbe a vedere le altre senza che nessuno
-    l'abbia deciso.
+    l'abbia deciso. Lo stesso per chi accetta dopo un invito per quella sede.
     """
     from django.db.models import Count
 
-    from .models import Membership
+    from .models import Invitation, Membership
 
     # Sottoquery e non `locations=location`: il filtro sulla stessa relazione
     # restringerebbe anche il conteggio, che verrebbe sempre 1.
     with_location = Membership.locations.through.objects.filter(location_id=location.id)
-    return list(
+    members = list(
         Membership.objects.filter(
             salon_id=location.salon_id,
             is_owner=False,
@@ -215,6 +236,20 @@ def members_only_in(location) -> list[str]:
         .order_by("id")
         .values_list("user__email", flat=True)
     )
+    invited = Invitation.locations.through.objects.filter(location_id=location.id)
+    invitations = (
+        Invitation.objects.filter(
+            salon_id=location.salon_id,
+            # anche gli scaduti: si rimandano, e tornano validi con le sedi di allora
+            status__in=[Invitation.Status.PENDING, Invitation.Status.EXPIRED],
+            id__in=invited.values("invitation_id"),
+        )
+        .annotate(n=Count("locations"))
+        .filter(n=1)
+        .order_by("id")
+        .values_list("email", flat=True)
+    )
+    return members + [f"{email} (invito)" for email in invitations]
 
 
 class NotOwner(Exception):

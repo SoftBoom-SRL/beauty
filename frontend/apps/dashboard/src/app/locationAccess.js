@@ -90,3 +90,21 @@ export function withinMyLocations(session, ids) {
 export function canEditOperator(session, operator) {
   return withinMyLocations(session, operator?.location_id ? [operator.location_id] : []);
 }
+
+/** Le sedi di partenza di un invito (vuoto = tutte, com'era). Con l'operatrice
+ *  collegata e la sua sede fra quelle visibili, quella sede: la receptionist
+ *  invitata dalla scheda di Monza vede Monza. Chi è limitata invita solo
+ *  dentro le sue sedi: di partenza tutte le sue. */
+export function defaultInviteLocations(session, operator, locations) {
+  const visible = new Set((locations || []).map((l) => l.id));
+  const own = operator?.location_id;
+  if (own && visible.has(own) && withinMyLocations(session, [own])) return [own];
+  if (isLocationLimited(session)) return [...session.location_ids].sort((a, b) => a - b);
+  return [];
+}
+
+/** Il pezzo `location_ids` del corpo di un invito: solo con sedi scelte, così
+ *  senza scelta il corpo è quello di prima (tutte le sedi). */
+export function inviteLocationBody(ids) {
+  return ids && ids.length ? { location_ids: ids } : {};
+}

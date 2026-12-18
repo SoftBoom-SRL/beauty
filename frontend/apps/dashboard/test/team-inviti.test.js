@@ -14,7 +14,7 @@ const { default: InvitePage, tokenFromPath } = await loadComponent('apps/dashboa
 const { default: TeamDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/TeamDrawer.jsx', {
   stubs: ['DkDrawer.jsx', 'DrawerHead.jsx', 'DkConfirm.jsx'], expand: ['ShareLink', 'CopyField'],
 });
-const { default: AccessCard } = await loadComponent('apps/dashboard/src/sections/staff/AccessCard.jsx', { expand: ['ShareLink', 'CopyField'] });
+const { default: AccessCard } = await loadComponent('apps/dashboard/src/sections/staff/AccessCard.jsx', { expand: ['ShareLink', 'CopyField', 'InviteLocations'] });
 
 const t = (it) => it;
 const mounted = [];
@@ -193,7 +193,7 @@ test('team: ogni membro ha la sua scheda Staff, e cambiarla libera quella di pri
 
 /* ---- la scheda dell'operatrice ---- */
 
-function card(operator, { members, invitations = [] } = {}) {
+function card(operator, { members, invitations = [], locations } = {}) {
   installDom();
   const calls = [];
   globalThis.__api = {
@@ -202,7 +202,7 @@ function card(operator, { members, invitations = [] } = {}) {
     put: (url, body) => { calls.push(['PUT', url, body]); return Promise.resolve({}); },
     del: spy(), patch: spy(),
   };
-  globalThis.__dash = { t, lang: 'it', fireToast: spy(), session: { salon: { name: 'The Parlour' } } };
+  globalThis.__dash = { t, lang: 'it', fireToast: spy(), session: { salon: { name: 'The Parlour' } }, ...(locations ? { locations } : {}) };
   const m = mount(AccessCard, { operator });
   mounted.push(m);
   return { m, calls };
@@ -232,4 +232,19 @@ test('scheda: senza accesso la si invita, già collegata alla sua scheda e col r
   assert.deepEqual(calls[0], ['POST', '/api/auth/invitations', { email: 'mara@x.it', role_id: 5, operator_id: 11 }]);
   m.render();
   assert.ok(textOf(find(m.tree, (el) => el.props?.['data-pending'] !== undefined)).includes('Invito in attesa: mara@x.it'));
+});
+
+test('scheda: con più sedi l\'invito propone la sede dell\'operatrice (rilievo 4)', async () => {
+  const locations = [{ id: 1, name: 'Centro' }, { id: 2, name: 'Nord' }];
+  const { m, calls } = card({ id: 11, first_name: 'Mara', last_name: 'Rizzo', user_id: null, location_id: 2 }, { members: [], locations });
+  await tick(); m.render();
+  find(m.tree, (el) => el.props?.['data-mode-invite'] !== undefined).props.onClick();
+  m.render();
+  const form = find(m.tree, (el) => el.props?.['data-invite-form'] !== undefined);
+  const nord = find(form, (el) => el.props?.['data-invite-location'] === 2);
+  assert.ok(textOf(nord).includes('Nord'));
+  find(form, (el) => el.type === 'input').props.onChange({ target: { value: 'mara@x.it' } });
+  m.render();
+  await find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Invia invito')).props.onClick();
+  assert.deepEqual(calls[0], ['POST', '/api/auth/invitations', { email: 'mara@x.it', role_id: 5, operator_id: 11, location_ids: [2] }]);
 });

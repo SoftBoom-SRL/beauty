@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import {
-  canEditOperator, hasManySalons, isLocationLimited, locationParams, lostLocations, memberLocationsLabel,
-  posLocationParams, switchSalonBody, toggleMemberLocation, visibleLocations, withinMyLocations,
+  canEditOperator, defaultInviteLocations, hasManySalons, inviteLocationBody, isLocationLimited, locationParams,
+  lostLocations, memberLocationsLabel, posLocationParams, switchSalonBody, toggleMemberLocation, visibleLocations,
+  withinMyLocations,
 } from '../src/app/locationAccess.js';
 import { compareRows, unassignedNote } from '../src/sections/insight/locationCompare.js';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
@@ -63,6 +64,23 @@ test('chi è limitato tocca solo ciò che sta nelle sue sedi, mai «tutte» (ril
   assert.equal(canEditOperator(limited, { location_id: 3 }), false);
 });
 
+test('le sedi di un invito: tutte come prima, quella dell\'operatrice, le sue per chi è limitata (rilievo 4)', () => {
+  // senza scelta: tutte, e il corpo dell'invito è quello di prima
+  assert.deepEqual(defaultInviteLocations({}, null, LOCS), []);
+  assert.deepEqual(inviteLocationBody([]), {});
+  assert.deepEqual(inviteLocationBody(null), {});
+  assert.deepEqual(inviteLocationBody([2]), { location_ids: [2] });
+  // l'operatrice di Nord: si propone Nord
+  assert.deepEqual(defaultInviteLocations({}, { location_id: 2 }, LOCS), [2]);
+  assert.deepEqual(defaultInviteLocations({}, { location_id: null }, LOCS), [], 'chi gira su tutte le sedi');
+  assert.deepEqual(defaultInviteLocations({}, { location_id: 99 }, LOCS), [], 'una sede che non c\'è più');
+  // chi è limitata: le sue, o quella dell'operatrice se è sua
+  const limited = { location_ids: [3, 2] };
+  assert.deepEqual(defaultInviteLocations(limited, null, LOCS), [2, 3]);
+  assert.deepEqual(defaultInviteLocations(limited, { location_id: 3 }, LOCS), [3]);
+  assert.deepEqual(defaultInviteLocations(limited, { location_id: 1 }, LOCS), [2, 3]);
+});
+
 test('i parametri della sede: niente con «tutte», e la vendita al banco solo con più sedi', () => {
   assert.deepEqual(locationParams(null), {});
   assert.deepEqual(locationParams(2), { location_id: 2 });
@@ -89,25 +107,25 @@ test('confronto sedi: quota sul venduto della prima, e la nota sui dati senza se
 /* ---- le sedi nel pannello del team ---- */
 
 const { default: TeamDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/TeamDrawer.jsx', {
-  stubs: ['DkDrawer.jsx', 'DrawerHead.jsx', 'DkConfirm.jsx'], expand: ['ShareLink', 'CopyField'],
+  stubs: ['DkDrawer.jsx', 'DrawerHead.jsx', 'DkConfirm.jsx'], expand: ['ShareLink', 'CopyField', 'InviteLocations'],
 });
 const mounted = [];
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); });
 
-function drawer({ locations, session }) {
+function drawer({ locations, session, linaLocations = [], operators = [], roles = [] }) {
   installDom();
   const calls = [];
   const members = [
     { id: 1, user: { id: 20, name: 'Sole', email: 'sole@x.it' }, role: null, is_owner: true, operator: null, location_ids: [] },
-    { id: 2, user: { id: 21, name: 'Lina', email: 'lina@x.it' }, role: { id: 3, name: 'Front desk', scopes: ['agenda'] }, is_owner: false, operator: null, location_ids: [] },
+    { id: 2, user: { id: 21, name: 'Lina', email: 'lina@x.it' }, role: { id: 3, name: 'Front desk', scopes: ['agenda'] }, is_owner: false, operator: null, location_ids: linaLocations },
   ];
   globalThis.__api = {
-    get: (url) => Promise.resolve(url.endsWith('/members') ? members : url.endsWith('/roles') ? [] : []),
+    get: (url) => Promise.resolve(url.endsWith('/members') ? members : url.endsWith('/roles') ? roles : []),
     post: (url, body) => { calls.push(['POST', url, body]); return Promise.resolve({ ...members[1], location_ids: body.location_ids }); },
     put: spy(), del: spy(), patch: spy(),
   };
   globalThis.__dash = {
-    t, lang: 'it', hasScope: () => true, fireToast: spy(), operators: [], reload: {}, locations,
+    t, lang: 'it', hasScope: () => true, fireToast: spy(), operators, reload: {}, locations,
     session: session || { is_owner: true, user: { id: 20 }, salon: { name: 'The Parlour' }, scopes: [] },
   };
   const m = mount(TeamDrawer, { onClose: spy(), onRoles: spy() });
@@ -152,12 +170,71 @@ test('le sedi che un membro perde cambiando le sue', () => {
   assert.deepEqual(lostLocations(null, [], LOCS), []);
 });
 
-test('team: chi è limitato ad alcune sedi non dà «tutte le sedi»', async () => {
-  const session = { is_owner: false, user: { id: 99 }, salon: { name: 'The Parlour' }, scopes: ['team', 'agenda'], location_ids: [2] };
-  const { m } = drawer({ locations: [LOCS[1], LOCS[2]], session });
+const LIMITED = { is_owner: false, user: { id: 99 }, salon: { name: 'The Parlour' }, scopes: ['team', 'agenda'], location_ids: [2, 3] };
+
+test('team: chi è limitato ad alcune sedi non dà «tutte le sedi» e non tocca chi le vede tutte (rilievo 16)', async () => {
+  const { m } = drawer({ locations: [LOCS[1], LOCS[2]], session: LIMITED });
   await tick(); await tick(); m.render();
-  const row = find(m.tree, (el) => el.props?.['data-member-locations'] !== undefined);
+  const member = find(m.tree, (el) => el.props?.['data-member'] === 2);
+  const row = find(member, (el) => el.props?.['data-member-locations'] !== undefined);
+  // Lina vede tutte le sedi: la voce resta, per dirlo, ma spenta, come le altre
   assert.equal(find(row, (el) => el.props?.['data-all-locations'] !== undefined).props.disabled, true);
+  assert.ok(findAll(row, (el) => el.props?.['data-location'] !== undefined).every((b) => b.props.disabled));
+  assert.equal(find(member, (el) => el.type === 'select').props.disabled, true, 'nemmeno il ruolo');
+});
+
+test('team: chi è limitato gestisce chi sta nelle sue sedi, senza la voce «Tutte le sedi»', async () => {
+  const { m } = drawer({ locations: [LOCS[1], LOCS[2]], session: LIMITED, linaLocations: [2] });
+  await tick(); await tick(); m.render();
+  const member = find(m.tree, (el) => el.props?.['data-member'] === 2);
+  const row = find(member, (el) => el.props?.['data-member-locations'] !== undefined);
+  assert.equal(find(row, (el) => el.props?.['data-all-locations'] !== undefined), null);
+  assert.equal(find(row, (el) => el.props?.['data-location'] === 3).props.disabled, false);
+  assert.equal(find(member, (el) => el.type === 'select').props.disabled, false);
+});
+
+/* ---- le sedi nell'invito (rilievo 4) ---- */
+
+const ROLE = { id: 3, name: 'Front desk', scopes: ['agenda'] };
+
+async function inviteWith(m, email, pickOperator) {
+  await tick(); await tick(); m.render();
+  find(m.tree, (el) => el.props?.['data-invite'] !== undefined).props.onClick();
+  m.render();
+  const form = () => find(m.tree, (el) => el.props?.['data-invite-form'] !== undefined);
+  find(form(), (el) => el.type === 'input').props.onChange({ target: { value: email } });
+  if (pickOperator) findAll(form(), (el) => el.type === 'select')[1].props.onChange({ target: { value: String(pickOperator) } });
+  m.render();
+  return form;
+}
+
+test('invito: con una sede sola niente scelta e il corpo di prima', async () => {
+  const { m, calls } = drawer({ locations: [LOCS[0]], roles: [ROLE] });
+  const form = await inviteWith(m, 'a@x.it');
+  assert.equal(find(form(), (el) => el.props?.['data-invite-locations'] !== undefined), null);
+  await find(form(), (el) => el.type === 'button' && textOf(el).includes('Invia invito')).props.onClick();
+  assert.deepEqual(calls.at(-1), ['POST', '/api/auth/invitations', { email: 'a@x.it', role_id: 3, operator_id: null }]);
+});
+
+test('invito: il titolare sceglie le sedi, e con l\'operatrice di Nord si propone Nord', async () => {
+  const operators = [{ id: 11, first_name: 'Mara', last_name: 'R', user_id: null, location_id: 2 }];
+  const { m, calls } = drawer({ locations: LOCS, roles: [ROLE], operators });
+  const form = await inviteWith(m, 'mara@x.it', 11);
+  const pills = find(form(), (el) => el.props?.['data-invite-locations'] !== undefined);
+  assert.ok(find(pills, (el) => el.props?.['data-invite-all-locations'] !== undefined), 'il titolare può dare tutte le sedi');
+  await find(form(), (el) => el.type === 'button' && textOf(el).includes('Invia invito')).props.onClick();
+  assert.deepEqual(calls.at(-1), ['POST', '/api/auth/invitations', { email: 'mara@x.it', role_id: 3, operator_id: 11, location_ids: [2] }]);
+});
+
+test('invito: chi è limitata invita nelle sue sedi, senza «Tutte le sedi»', async () => {
+  const { m, calls } = drawer({ locations: [LOCS[1], LOCS[2]], session: LIMITED, roles: [ROLE] });
+  const form = await inviteWith(m, 'b@x.it');
+  const pills = find(form(), (el) => el.props?.['data-invite-locations'] !== undefined);
+  assert.equal(find(pills, (el) => el.props?.['data-invite-all-locations'] !== undefined), null);
+  find(pills, (el) => el.props?.['data-invite-location'] === 3).props.onClick();
+  m.render();
+  await find(form(), (el) => el.type === 'button' && textOf(el).includes('Invia invito')).props.onClick();
+  assert.deepEqual(calls.at(-1), ['POST', '/api/auth/invitations', { email: 'b@x.it', role_id: 3, operator_id: null, location_ids: [2] }]);
 });
 
 const { default: LocationCompare } = await loadComponent('apps/dashboard/src/sections/insight/LocationCompare.jsx');

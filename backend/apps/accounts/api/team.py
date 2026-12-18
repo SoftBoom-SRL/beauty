@@ -11,7 +11,7 @@ from ninja.errors import HttpError
 from apps.core.services import log_activity
 from common import ratelimit
 from common.auth import create_staff_tokens, staff_auth
-from common.permissions import allowed_location_ids, require_scope, visible_or_404
+from common.permissions import require_scope, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -34,6 +34,7 @@ from ..sessions import session_payload
 from ..team import (
     NotOwner,
     can_grant,
+    invitation_locations,
     invitation_out,
     make_owner,
     member_out,
@@ -329,7 +330,9 @@ def list_invitations(request):
                 and within_invitation(ctx, invitation)
             ),
         )
-        for invitation in Invitation.objects.filter(salon=ctx.salon).select_related("role", "operator")
+        for invitation in Invitation.objects.filter(salon=ctx.salon)
+        .select_related("role", "operator")
+        .prefetch_related("locations")
     ]
 
 
@@ -337,16 +340,17 @@ def list_invitations(request):
 def create_invitation(request, data: InvitationIn):
     """Invita una persona: le arriva una mail col link (se il server SMTP è
     configurato) e chi invita riceve il link da mandare a mano. Con
-    `operator_id` chi accetta si ritrova collegata a quella scheda Staff. Un
-    invito ancora aperto alla stessa email viene sostituito. Chi è limitato ad
-    alcune sedi riceve 403: chi entra con un invito vede tutte le sedi."""
+    `operator_id` chi accetta si ritrova collegata a quella scheda Staff. Con
+    `location_ids` vede solo quelle sedi (assente o vuota = tutte). Un invito
+    ancora aperto alla stessa email viene sostituito. Chi è limitato ad alcune
+    sedi invita solo dentro le sue e con almeno una sede (403 altrimenti)."""
     ctx = request.auth
     require_scope(ctx, "team")
-    # Chi vede solo alcune sedi non invita: la persona che entra non ha sedi,
-    # cioè le vede tutte, e una manager limitata a Monza (invitando anche un
-    # suo secondo indirizzo) si apriva agenda, cassa e analisi di Milano.
-    if allowed_location_ids(ctx) is not None:
-        raise HttpError(403, "Gli inviti li manda chi vede tutte le sedi: chiedi al titolare")
+    # Chi vede solo alcune sedi invita solo dentro le sue: senza sedi la
+    # persona che entra le vedrebbe tutte, e una manager limitata a Monza
+    # (invitando anche un suo secondo indirizzo) si apriva agenda, cassa e
+    # analisi di Milano.
+    locations = invitation_locations(ctx, data.location_ids)
     role = salon_get(Role, ctx, data.role_id)
     # L'invito è l'altra strada per fabbricarsi permessi: chi invita sceglie
     # l'email, quindi l'account che nasce è suo a tutti gli effetti.
@@ -356,7 +360,7 @@ def create_invitation(request, data: InvitationIn):
         from apps.staff.models import Operator  # lazy: lo staff dipende dagli account
 
         operator = visible_or_404(ctx, salon_get(Operator, ctx, data.operator_id))
-    invitation, sent = inv.create_invitation(ctx, data.email, role, operator)
+    invitation, sent = inv.create_invitation(ctx, data.email, role, operator, locations)
     # Chi l'ha appena creato ha superato `require_grantable`: il codice è suo.
     return invitation_out(invitation, with_token=True, email_sent=sent)
 

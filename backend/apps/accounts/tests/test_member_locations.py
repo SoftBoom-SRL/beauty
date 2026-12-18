@@ -80,21 +80,91 @@ class MemberLocationsTests(TestCase):
         res = self._set(self.manager, self.desk_m, [self.nord.id])
         self.assertEqual(res.status_code, 200, res.content)
 
-    def test_a_limited_manager_cannot_invite(self):
-        """Chi entra con un invito non ha sedi, cioè le vede tutte: dall'invito la manager
+    # ---- rilievo 4: l'invito porta le sedi ------------------------------------
+
+    def _invite(self, actor, **extra):
+        body = {"email": "secondo@parlour.it", "role_id": self.desk_role.id, **extra}
+        return post_json(self.client, "/api/auth/invitations", body, **bearer(actor, self.salon))
+
+    def _accept(self, token):
+        return post_json(self.client, "/api/auth/invitations/accept", {
+            "token": token, "password": "Una-Password-Lunga-1", "first_name": "Seconda",
+        })
+
+    def test_a_limited_manager_invites_only_within_her_locations(self):
+        """Chi entrava con un invito non aveva sedi, cioè le vedeva tutte: dall'invito la manager
         limitata a Nord si apriva (con un suo secondo indirizzo) agenda e cassa di ogni sede."""
         from ..models import Invitation
 
-        body = {"email": "secondo@parlour.it", "role_id": self.desk_role.id}
         self.manager_m.locations.set([self.nord])
-        res = post_json(self.client, "/api/auth/invitations", body, **bearer(self.manager, self.salon))
+        res = self._invite(self.manager)
         self.assertEqual(res.status_code, 403)
-        self.assertIn("tutte le sedi", res.json()["detail"])
+        self.assertIn("fra quelle a cui hai accesso", res.json()["detail"])
+        self.assertEqual(self._invite(self.manager, location_ids=[]).status_code, 403)
+        self.assertEqual(self._invite(self.manager, location_ids=[self.nord.id, self.sud.id]).status_code, 403)
         self.assertFalse(Invitation.objects.exists())
-        # Senza sedi assegnate, come prima di oggi: l'invito parte.
-        self.manager_m.locations.clear()
-        res = post_json(self.client, "/api/auth/invitations", body, **bearer(self.manager, self.salon))
+        res = self._invite(self.manager, location_ids=[self.nord.id])
         self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_ids"], [self.nord.id])
+        # …e chi accetta vede solo Nord, da subito
+        accepted = self._accept(res.json()["token"])
+        self.assertEqual(accepted.status_code, 200, accepted.content)
+        self.assertEqual(accepted.json()["location_ids"], [self.nord.id])
+        joined = Membership.objects.get(user__email="secondo@parlour.it")
+        self.assertEqual(list(joined.locations.values_list("id", flat=True)), [self.nord.id])
+        # e la manager di Nord la gestisce come le altre di Nord
+        listed = self.client.get("/api/auth/invitations", **bearer(self.manager, self.salon)).json()
+        self.assertEqual(listed[0]["status"], "accepted")
+
+    def test_the_owner_chooses_the_locations_of_the_invitation(self):
+        res = self._invite(self.owner, location_ids=[self.sud.id, self.nord.id])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_ids"], sorted([self.nord.id, self.sud.id]))
+        listed = self.client.get("/api/auth/invitations", **bearer(self.owner, self.salon)).json()
+        self.assertEqual(listed[0]["location_ids"], sorted([self.nord.id, self.sud.id]))
+        accepted = self._accept(res.json()["token"]).json()
+        self.assertEqual(accepted["location_ids"], sorted([self.nord.id, self.sud.id]))
+
+    def test_without_locations_the_invitation_works_as_before(self):
+        """Senza `location_ids` (la dashboard di prima) chi accetta vede tutte le sedi, come oggi."""
+        res = self._invite(self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_ids"], [])
+        accepted = self._accept(res.json()["token"]).json()
+        self.assertIsNone(accepted["location_ids"])
+        # e chi vede tutte le sedi senza essere titolare invita come prima
+        res = post_json(
+            self.client, "/api/auth/invitations", {"email": "terza@parlour.it", "role_id": self.desk_role.id},
+            **bearer(self.manager, self.salon),
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_a_location_of_another_salon_is_refused_in_the_invitation(self):
+        other = Salon.objects.create(name="Altro", slug="altro")
+        elsewhere = Location.objects.create(salon=other, name="Fuori")
+        self.assertEqual(self._invite(self.owner, location_ids=[elsewhere.id]).status_code, 400)
+
+    def test_an_invitation_keeps_its_only_location_from_being_deleted(self):
+        """Eliminata la sede, l'invito resterebbe senza sedi: chi accetta le vedrebbe tutte."""
+        self._invite(self.owner, location_ids=[self.nord.id])
+        res = self.client.delete(f"/api/core/locations/{self.nord.id}", **bearer(self.owner, self.salon))
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("secondo@parlour.it (invito)", res.json()["detail"])
+
+    def test_who_joins_through_yourang_gets_role_and_locations_of_the_invitation(self):
+        """Entrata senza ruolo (Accedi con Yourang): l'invito le dà ruolo e sedi."""
+        from ..models import Invitation
+
+        user = User.objects.create_user(email="yr@parlour.it", password=None)
+        Membership.objects.create(user=user, salon=self.salon)
+        invitation = Invitation.objects.create(salon=self.salon, email="yr@parlour.it", role=self.desk_role)
+        invitation.locations.set([self.sud])
+        res = post_json(
+            self.client, "/api/auth/invitations/accept-session", {"token": str(invitation.token)},
+            **bearer(user, self.salon),
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_ids"], [self.sud.id])
 
     # ---- rilievo 16: ruoli, rimozioni e inviti dentro le proprie sedi ---------
 

@@ -9,7 +9,8 @@
 // altrimenti lo si manda da qui con WhatsApp, la propria mail o copiandolo.
 // Si rimanda, si annulla, e può portare la scheda Staff da collegare.
 // Sedi (profili sede): con più di una sede, ogni membro (non il titolare) ha
-// le sue sedi, POST /members/{id}/locations; nessuna = tutte, com'era.
+// le sue sedi, POST /members/{id}/locations; nessuna = tutte, com'era. Anche
+// l'invito porta le sedi (`location_ids`): chi accetta vede da subito solo quelle.
 // Requires scope 'team' (owner bypasses).
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon, Avatar, salonTzOpts, staffAuth, toastApiError } from '@youty/shared';
@@ -18,10 +19,11 @@ import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
-import { ShareLink, deliveryLine, roleSummary } from './InviteParts.jsx';
+import { InviteLocations, ShareLink, deliveryLine, roleSummary } from './InviteParts.jsx';
 import { linkableOperators, openInvites } from './invites.js';
 import {
-  canEditOperator, lostLocations, memberLocationsLabel, toggleMemberLocation, withinMyLocations,
+  canEditOperator, defaultInviteLocations, inviteLocationBody, lostLocations, memberLocationsLabel,
+  toggleMemberLocation, withinMyLocations,
 } from '../../app/locationAccess.js';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
@@ -63,7 +65,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
   const [roles, setRoles] = useState([]);
   const [invitations, setInvitations] = useState(null);
   const [inviting, setInviting] = useState(false);
-  const [inv, setInv] = useState({ email: '', role_id: null, operator_id: null });
+  const [inv, setInv] = useState({ email: '', role_id: null, operator_id: null, location_ids: [] });
   const [sending, setSending] = useState(false);
   const [created, setCreated] = useState(null);   // l'invito appena creato: com'è andata e il link
   const [busyInv, setBusyInv] = useState(null);   // id dell'invito in rimando / annullo
@@ -173,12 +175,14 @@ export default function TeamDrawer({ onClose, onRoles }) {
     if (!email || !inv.role_id || sending) return;
     setSending(true);
     try {
-      const made = await invitationsApi.create({ email, role_id: inv.role_id, operator_id: inv.operator_id || null });
+      const made = await invitationsApi.create({
+        email, role_id: inv.role_id, operator_id: inv.operator_id || null, ...inviteLocationBody(inv.location_ids),
+      });
       // l'invito di prima alla stessa email il server l'ha annullato
       setInvitations((l) => [made, ...(l || []).filter((x) => x.email !== made.email)]);
       setInviting(false);
       setCreated(made);
-      setInv({ email: '', role_id: roles[0]?.id ?? null, operator_id: null });
+      setInv({ email: '', role_id: roles[0]?.id ?? null, operator_id: null, location_ids: defaultInviteLocations(session, null, locations) });
     } catch (err) { toastApiError(err, fireToast, t); }
     finally { setSending(false); }
   };
@@ -352,7 +356,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                             <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i.email}</div>
                             <div className="t-sm" style={{ color: 'var(--muted)' }}>
                               {/* giorno del salone, non del dispositivo (17-15, 15-22) */}
-                              {(i.role?.name || '—')}{i.operator ? ` · ${t('scheda', 'profile')} ${i.operator.name}` : ''} · {i.expired ? t('scaduto', 'expired') : t('scade', 'expires')} {new Date(i.expires_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
+                              {(i.role?.name || '—')}{i.operator ? ` · ${t('scheda', 'profile')} ${i.operator.name}` : ''}{multiLocation ? ` · ${memberLocationsLabel(i.location_ids, locations, t)}` : ''} · {i.expired ? t('scaduto', 'expired') : t('scade', 'expires')} {new Date(i.expires_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
                             </div>
                           </div>
                           <span style={{ fontSize: 10, fontWeight: 700, color: i.expired ? 'var(--muted)' : 'var(--warn)', background: i.expired ? 'var(--paper-2)' : 'var(--warn-tint)', padding: '1px 7px', borderRadius: 99, flexShrink: 0 }}>{i.expired ? t('scaduto', 'expired') : t('in attesa', 'pending')}</span>
@@ -408,20 +412,32 @@ export default function TeamDrawer({ onClose, onRoles }) {
                   {roleSummary(roleOf(inv.role_id), lang) || t('Nessun permesso: vede solo la sua agenda.', 'No permissions.')}
                 </div>
                 <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 5 }}>{t('È un’operatrice dello Staff?', 'Is this a stylist on the Staff?')}</div>
-                <select value={inv.operator_id ?? ''} onChange={(e) => setInv((f) => ({ ...f, operator_id: e.target.value ? Number(e.target.value) : null }))} style={{ ...inputCss, width: '100%', cursor: 'pointer', marginBottom: 5 }}>
+                <select value={inv.operator_id ?? ''} onChange={(e) => {
+                  const opId = e.target.value ? Number(e.target.value) : null;
+                  // la sede dell'operatrice, se ne ha una: la si propone per l'invito
+                  setInv((f) => ({ ...f, operator_id: opId, location_ids: defaultInviteLocations(session, operators.find((o) => o.id === opId), locations) }));
+                }} style={{ ...inputCss, width: '100%', cursor: 'pointer', marginBottom: 5 }}>
                   <option value="">{t('No, non lavora in agenda', 'No, not in the calendar')}</option>
                   {linkableOperators(operators).map((o) => <option key={o.id} value={o.id}>{opName(o)}</option>)}
                 </select>
                 <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5, lineHeight: 1.4, marginBottom: 12 }}>
                   {t('Entrando si ritrova collegata alla sua scheda e alla sua colonna in agenda.', 'On joining they are linked to their profile and calendar column.')}
                 </div>
+                {multiLocation && (
+                  <InviteLocations ids={inv.location_ids} locations={locations} limited={limitedMe} t={t}
+                    onChange={(ids) => setInv((f) => ({ ...f, location_ids: ids }))} />
+                )}
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button className="dk-btn dk-btn--ghost" style={{ flex: 1 }} onClick={() => setInviting(false)}>{t('Annulla', 'Cancel')}</button>
                   <button className="dk-btn dk-btn--clay" style={{ flex: 1 }} disabled={!inv.email.trim() || !inv.role_id || sending} onClick={sendInvite}><Icon name="send" size={15} color="#fff" />{sending ? t('Invio…', 'Sending…') : t('Invia invito', 'Send invitation')}</button>
                 </div>
               </div>
             ) : (
-              <button data-invite className="dk-btn dk-btn--ghost" style={{ width: '100%', borderStyle: 'dashed', marginTop: 12 }} onClick={() => { setCreated(null); setInviting(true); }}><Icon name="plus" size={16} />{t('Invita una persona', 'Invite someone')}</button>
+              <button data-invite className="dk-btn dk-btn--ghost" style={{ width: '100%', borderStyle: 'dashed', marginTop: 12 }} onClick={() => {
+                setCreated(null);
+                setInv((f) => ({ ...f, operator_id: null, location_ids: defaultInviteLocations(session, null, locations) }));
+                setInviting(true);
+              }}><Icon name="plus" size={16} />{t('Invita una persona', 'Invite someone')}</button>
             )}
 
             {/* link to roles */}

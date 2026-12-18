@@ -118,9 +118,10 @@ def send_invitation_email(invitation) -> bool:
 # ---- creare, reinviare, annullare --------------------------------------------------
 
 
-def create_invitation(ctx, email: str, role, operator=None) -> tuple[Invitation, bool]:
+def create_invitation(ctx, email: str, role, operator=None, locations=()) -> tuple[Invitation, bool]:
     """Crea l'invito (sostituisce quello ancora aperto alla stessa email) e
-    prova a mandare la mail. Ritorna (invito, mail partita).
+    prova a mandare la mail. Ritorna (invito, mail partita). `locations`: le
+    sedi che vedrà chi accetta (vuoto = tutte), già controllate da chi chiama.
 
     Chi invitava di nuovo la stessa persona (la prima mail non era arrivata)
     lasciava in giro due codici validi con ruoli magari diversi: ora vale
@@ -138,6 +139,8 @@ def create_invitation(ctx, email: str, role, operator=None) -> tuple[Invitation,
         invitation = Invitation.objects.create(
             salon=ctx.salon, email=email, role=role, operator=operator, invited_by=ctx.user
         )
+        if locations:
+            invitation.locations.set(locations)
     sent = send_invitation_email(invitation)
     emit_event(
         ctx.salon,
@@ -158,7 +161,10 @@ def create_invitation(ctx, email: str, role, operator=None) -> tuple[Invitation,
         "team.invitation_created",
         f"Invito {'inviato per mail' if sent else 'creato'} a {invitation.email} ({role.name})",
         actor=ctx.user,
-        payload={"invitation_id": invitation.id, "role_id": role.id, "email_sent": sent},
+        payload={
+            "invitation_id": invitation.id, "role_id": role.id, "email_sent": sent,
+            "location_ids": [location.id for location in locations],
+        },
     )
     return invitation, sent
 
@@ -246,10 +252,17 @@ def _join(invitation, user) -> Membership:
     membership = Membership.objects.filter(salon=invitation.salon, user=user).first()
     if membership is None:
         membership = Membership.objects.create(user=user, salon=invitation.salon, role=invitation.role)
+        # Le sedi dell'invito (nessuna = tutte, come prima): chi entra per Monza
+        # vede da subito solo Monza, senza aspettare che il titolare la limiti.
+        membership.locations.set(invitation.locations.all())
     elif membership.role_id is None and not membership.is_owner:
-        # Entrata con «Accedi con Yourang» senza ruolo: l'invito gliene dà uno
+        # Entrata con «Accedi con Yourang» senza ruolo: l'invito gliene dà uno,
+        # con le sue sedi se ne ha (senza, restano quelle che aveva già)
         membership.role = invitation.role
         membership.save(update_fields=["role"])
+        chosen = list(invitation.locations.all())
+        if chosen:
+            membership.locations.set(chosen)
     _link_operator(invitation, user)
     invitation.status = Invitation.Status.ACCEPTED
     invitation.save(update_fields=["status"])

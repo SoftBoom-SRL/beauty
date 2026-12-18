@@ -38,7 +38,7 @@ in cui vivono le funzioni principali.
   (un oggetto di una sede non consentita è un 404, come uno di un altro salone). Le clienti
   restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
   DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
-  membro, quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
+  membro (o di un invito in attesa), quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
   «tutte le sedi» in silenzio.
 - **Soldi**: `DecimalField(max_digits=10, decimal_places=2)`. Durate: minuti `int`.
   Orari dei turni: minuti da mezzanotte (`start_min`). Datetime: timezone-aware.
@@ -121,7 +121,8 @@ in cui vivono le funzioni principali.
   is_owner bool default False. unique (user, salon).
   `locations` M2M "core.Location" blank: vuoto = tutte le sedi; ignorato per il titolare.
 - `Invitation`: salon FK, email, role FK, token UUID auto, status pending/accepted/expired,
-  expires_at (default: +7 giorni), created_at.
+  expires_at (default: +7 giorni), created_at. `locations` M2M "core.Location" blank: le sedi
+  che vedrà chi accetta; vuoto = tutte (come ogni invito di prima).
 - `ClientOTP`: client FK ("clients.Client"), code (6 cifre), expires_at (+10 min), used bool.
 
 **Service** `ensure_default_roles(salon)` → crea (se assenti) ruoli is_system:
@@ -159,11 +160,14 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   (membri o inviti in attesa) → 403; e gestisce (codice, link, rimando, annullo) solo gli
   inviti che stanno nelle sue sedi (`common.permissions.within_my_locations`).
 - CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400).
-- POST `/invitations` {email, role_id, operator_id?} (scope team) → crea invito (annulla
+- POST `/invitations` {email, role_id, operator_id?, location_ids?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
   se la posta è configurata (API Mailgun con `MAILGUN_API_KEY`/`MAILGUN_DOMAIN`, o SMTP con `EMAIL_HOST`), `emit_event(salon,"team.invitation",{…, accept_url, email_sent})`
-  + log. Risponde col link e `email_sent`. Chi è limitato ad alcune sedi → 403 (chi entra con
-  l'invito non ha sedi, cioè le vede tutte); `operator_id` di una sede che non vede → 404.
+  + log. Risponde col link e `email_sent`. `location_ids` (assente o vuota = tutte, com'era): le
+  sedi che vedrà chi accetta, scritte sulla sua Membership all'accettazione (sede di un altro
+  salone → 400). Chi è limitato ad alcune sedi invita solo dentro le sue e con almeno una sede
+  (403 altrimenti); `operator_id` di una sede che non vede → 404. InvitationOut porta
+  `location_ids` ([] = tutte).
   GET `/invitations` (scope team): codice e link solo a chi
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
   DELETE `/invitations/{id}` (annulla).
@@ -171,7 +175,7 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   `has_account`/`has_password`.
 - POST `/invitations/accept` {token, password, first_name?, last_name?} (no auth) → account
   nuovo (nome e password) o esistente con quell'email (la sua password) + Membership con
-  il ruolo dell'invito, scheda Staff collegata se l'invito la porta → token di login.
+  il ruolo e le sedi dell'invito, scheda Staff collegata se l'invito la porta → token di login.
 - POST `/invitations/accept-session` {token} (staff auth, email dell'account = email
   dell'invito): per chi entra con Yourang → sessione nel salone dell'invito.
 
