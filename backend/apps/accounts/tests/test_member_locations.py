@@ -80,6 +80,22 @@ class MemberLocationsTests(TestCase):
         res = self._set(self.manager, self.desk_m, [self.nord.id])
         self.assertEqual(res.status_code, 200, res.content)
 
+    def test_a_limited_manager_cannot_invite(self):
+        """Chi entra con un invito non ha sedi, cioè le vede tutte: dall'invito la manager
+        limitata a Nord si apriva (con un suo secondo indirizzo) agenda e cassa di ogni sede."""
+        from ..models import Invitation
+
+        body = {"email": "secondo@parlour.it", "role_id": self.desk_role.id}
+        self.manager_m.locations.set([self.nord])
+        res = post_json(self.client, "/api/auth/invitations", body, **bearer(self.manager, self.salon))
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("tutte le sedi", res.json()["detail"])
+        self.assertFalse(Invitation.objects.exists())
+        # Senza sedi assegnate, come prima di oggi: l'invito parte.
+        self.manager_m.locations.clear()
+        res = post_json(self.client, "/api/auth/invitations", body, **bearer(self.manager, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_deleting_the_only_location_of_a_member_is_stopped(self):
         """Eliminata la sua unica sede, resterebbe senza sedi, cioè con tutte."""
         self.desk_m.locations.set([self.nord])

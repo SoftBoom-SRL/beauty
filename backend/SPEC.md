@@ -152,7 +152,9 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - POST `/invitations` {email, role_id, operator_id?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
   se la posta è configurata (API Mailgun con `MAILGUN_API_KEY`/`MAILGUN_DOMAIN`, o SMTP con `EMAIL_HOST`), `emit_event(salon,"team.invitation",{…, accept_url, email_sent})`
-  + log. Risponde col link e `email_sent`. GET `/invitations` (scope team): codice e link solo a chi
+  + log. Risponde col link e `email_sent`. Chi è limitato ad alcune sedi → 403 (chi entra con
+  l'invito non ha sedi, cioè le vede tutte); `operator_id` di una sede che non vede → 404.
+  GET `/invitations` (scope team): codice e link solo a chi
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
   DELETE `/invitations/{id}` (annulla).
 - GET `/invitations/preview?token=` (no auth, tetto per IP): salone, ruolo, email, stato,
