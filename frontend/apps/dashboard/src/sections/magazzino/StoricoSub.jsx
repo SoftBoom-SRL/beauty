@@ -79,7 +79,7 @@ export default function StoricoSub({ allProds, liveTick }) {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.product_name}</div>
                       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {meta[lang]}{m.reason ? ' · ' + m.reason : ''}{m.operator_name ? ` · ${t('operatrice', 'stylist')} ${m.operator_name}` : ''}{m.order_id ? ` · ${t('ordine', 'order')} #${m.order_id}` : ''} · {fmtWhen(m.created_at, lang)}{m.author_name ? ' · ' + m.author_name : ''}
+                        {meta[lang]}{m.location_name ? ' · ' + m.location_name : ''}{m.reason ? ' · ' + m.reason : ''}{m.operator_name ? ` · ${t('operatrice', 'stylist')} ${m.operator_name}` : ''}{m.order_id ? ` · ${t('ordine', 'order')} #${m.order_id}` : ''} · {fmtWhen(m.created_at, lang)}{m.author_name ? ' · ' + m.author_name : ''}
                       </div>
                     </div>
                     {m.invoice_url && (

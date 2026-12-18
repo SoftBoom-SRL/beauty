@@ -77,9 +77,10 @@ def csv_row_product(ctx, row, default_supplier_id) -> tuple[Product, str]:
     return product, "created"
 
 
-def load_rows(ctx, rows, default_supplier_id) -> dict:
+def load_rows(ctx, rows, default_supplier_id, location=None) -> dict:
     """Carica le righe una per una, ognuna tutto-o-niente (vedi l'endpoint POST /load-csv).
 
+    `location`: la sede in cui entra la merce, con le giacenze per sede accese.
     Ritorna il corpo della risposta: esito per riga e i tre contatori.
     """
     results = []
@@ -95,6 +96,7 @@ def load_rows(ctx, rows, default_supplier_id) -> dict:
                     qty=row.qty,
                     reason="Carico CSV",
                     author=ctx.user,
+                    location=location,
                 )
         except HttpError as exc:
             errors += 1

@@ -21,6 +21,11 @@ export const productsApi = {
   /* avvisi di sotto scorta (solo il titolare): email accesa/spenta e destinatari */
   alertSettings: () => api.get('/api/inventory/alert-settings'),
   saveAlertSettings: (body) => api.put('/api/inventory/alert-settings', body),
+  /* giacenze per sede: lettura per tutti, accensione e spegnimento solo il titolare */
+  locationStock: () => api.get('/api/inventory/location-stock'),
+  saveLocationStock: (body) => api.put('/api/inventory/location-stock', body),
+  /* scorta minima di una sede ({ min_threshold }, null = quella del prodotto) */
+  setLevelThreshold: (id, locationId, body) => api.put(`/api/inventory/products/${id}/stock-levels/${locationId}`, body),
   /* Tutto il catalogo, anche i prodotti disattivati, a pagine da 500.
    * Lo snapshot alimenta valore di magazzino, conteggio sottoscorta, elenco
    * brand, picker dello scarico manuale e i prezzi delle righe d'ordine: una

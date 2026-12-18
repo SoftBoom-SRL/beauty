@@ -1001,24 +1001,52 @@ rettifiche di cassa (`test_corrections`).
   kind TextChoices load/sale/internal_use/adjustment/transfer/return_supplier,
   qty Decimal (+ carico / − scarico), reason char blank, sale FK "sales.Sale" null/blank,
   order FK "inventory.PurchaseOrder" null/blank, invoice FileField null/blank,
-  author FK user null, created_at.
+  author FK user null, operator FK null, location FK "core.Location" null/SET_NULL (la sede,
+  solo con le giacenze per sede accese; vuota per tutti i movimenti di prima), created_at.
 - `PurchaseOrder`: salon FK, supplier FK, status draft/sent/received/partial default draft,
   sent_method blank, sent_at null, created_at. `PurchaseOrderLine`: order FK
   related_name="lines", product FK, qty_ordered Decimal, qty_received Decimal default 0.
 - `StockAlertSettings` (facoltativa, una per salone): salon OneToOne, email_enabled bool
   default False, recipients JSON (email; vuoto = i titolari), updated_at.
+- `InventorySettings` (facoltativa, una per salone): salon OneToOne, stock_by_location bool
+  default False (db_default), updated_at. Spente = magazzino con la giacenza unica di sempre.
+- `StockLevel` (solo con le giacenze per sede accese): salon FK, product FK, location FK
+  (CASCADE: prima che la sede si elimini la sua merce passa alla predefinita), qty Decimal,
+  min_threshold Decimal null (null = quella del prodotto), updated_at; unico (product,
+  location). La somma delle righe di un prodotto è sempre `Product.stock_qty` (il totale);
+  una sede senza riga ha zero.
 
 **Servizi** — INTEGRITÀ: ogni variazione di stock passa da `apply_movement`.
-- `apply_movement(product, kind, qty, *, reason="", sale=None, order=None, author=None, invoice=None)`:
+- `apply_movement(product, kind, qty, *, reason="", sale=None, order=None, author=None, operator=None,
+  invoice=None, location=None)`:
   transazione + `select_for_update` sul prodotto; vieta stock negativo per gli scarichi
   (HttpError 422 "Giacenza insufficiente"); crea movimento e aggiorna stock_qty con F().
-- `deduct_stock_for_sale(sale)`: per ogni riga product → apply_movement(kind=sale, qty=−qty).
+  Con le giacenze per sede (letto DOPO il lock del prodotto) aggiorna anche la riga della
+  sede `location` (None = la predefinita) e vieta che la sede vada sotto zero (422
+  «Giacenza insufficiente a <sede>: …»); spente, `location` non conta.
+- `transfer_stock(product, from_location, to_location, qty, *, reason, author, operator)`: solo con
+  le giacenze per sede (422); due movimenti `transfer` (−qty partenza, +qty arrivo), totale
+  invariato; log `stock.transferred`.
+- `deduct_stock_for_sale(sale)`: per ogni riga product → apply_movement(kind=sale, qty=−qty,
+  location=sale.location); i prodotti si bloccano prima in ordine di id (come l'accensione).
+- Giacenze per sede (`locations.py`): `enable(salon)` (solo con più sedi, 422) sotto lock salone
+  → prodotti: la giacenza di oggi di ogni prodotto va in una riga della sede predefinita (i
+  prodotti non si riscrivono), log `stock.by_location_enabled`; `disable(salon)` cancella le
+  righe (e le soglie per sede), il totale resta, log `stock.by_location_disabled`;
+  `shop_stock_qty(product, location)` è la giacenza che vende il negozio online (il totale, o
+  con le giacenze per sede quella della sede dell'ordine / predefinita). Segnale `pre_delete`
+  su `core.Location`: la merce della sede eliminata passa alla predefinita con un
+  trasferimento (non quando si elimina il salone).
 - Sotto scorta (`alerts.py`): dentro apply_movement, il movimento che porta un prodotto
   ATTIVO con soglia > 0 da sopra la soglia a uguale o sotto → log `stock.low` (feed live,
   scope inventory) + emit `stock.low` {product_id, name, sku, brand, package_unit,
   stock_qty, min_threshold, reorder_qty, movement_id, movement_kind, supplier{id, name,
   email, phone}} + email al commit se `StockAlertSettings.email_enabled`. Un avviso per
-  discesa (si riarma quando la giacenza torna sopra); soglia 0 → mai.
+  discesa (si riarma quando la giacenza torna sopra); soglia 0 → mai. Con le giacenze per
+  sede l'avviso guarda prima la sede del movimento (soglia della sede se scritta, altrimenti
+  quella del prodotto): «Sotto scorta a <sede>: …», log con `location`, evento con
+  `location` e `total_stock_qty`; se la sede non scende, l'avviso sul totale come sempre.
+  Un movimento manda al più un avviso.
 - `orders.generate_draft_orders(salon, author)` (ordini ai fornitori in `orders.py`, carico da
   CSV in `csv_load.py`): prodotti attivi sotto soglia senza riga in ordini
   draft/sent → bozze raggruppate per fornitore, qty = reorder_qty (o soglia−stock se 0).
@@ -1026,22 +1054,39 @@ rettifiche di cassa (`test_corrections`).
 **Endpoint** (/api/inventory) — scritture scope inventory, log su tutto
 - GET `/products` (paginate) filtri categoria/fornitore/brand/usage/stock_state/q;
   default ordering: sotto soglia prima. CRUD prodotti (DELETE → active=False).
-- POST `/products/{id}/load` {qty, reason?, invoice?} e POST `/products/{id}/unload`
-  {qty, kind: internal_use/adjustment/transfer, reason?} → apply_movement.
-- POST `/load-csv` {rows:[{name|sku, qty, supplier_id?}], supplier_id?} → carico multiplo
-  (match per sku poi nome; non sovrascrive: somma).
+  `location_id` facoltativo (solo con le giacenze per sede): stock_state e ordine guardano la
+  giacenza e la scorta minima di quella sede (403 se non è fra le sedi di chi chiama).
+  `ProductOut.stock_levels`: [{location_id, location_name, qty, min_threshold|null,
+  stock_state}] delle sedi che chi chiama vede (vuoto con le giacenze per sede spente);
+  `stock_qty` resta il totale del salone, visibile a tutti.
+- PUT `/products/{id}/stock-levels/{location_id}` {min_threshold|null} → ProductOut: la scorta
+  minima della sede (null = quella del prodotto); 422 se le giacenze per sede sono spente,
+  403 se la sede non è di chi chiama.
+- POST `/products/{id}/load` {qty, reason?, invoice?, location_id?} e POST `/products/{id}/unload`
+  {qty, kind: internal_use/adjustment/transfer, reason?, operator_id?, location_id?,
+  to_location_id?} → apply_movement. Con le giacenze per sede `location_id` è obbligatoria
+  (422 «Scegli la sede…», 403 se non è di chi chiama) e `transfer` vuole `to_location_id`:
+  → transfer_stock (ritorna il movimento in uscita). Spente, le sedi non contano e `transfer`
+  scarica come sempre. Log `stock.loaded`/`stock.unloaded` con la sede nel testo, se c'è.
+- POST `/load-csv` {rows:[{name|sku, qty, supplier_id?}], supplier_id?, location_id?} → carico
+  multiplo (match per sku poi nome; non sovrascrive: somma); `location_id` come sopra.
 - GET `/products/{id}/movements` + GET `/movements` (storico globale, paginate, filtri kind/date;
-  data inesistente → 400).
+  data inesistente → 400). `location_id` facoltativo; chi è limitato ad alcune sedi vede i
+  movimenti delle sue e quelli senza sede. `MovementOut.location_id`/`location_name`.
 - CRUD `/suppliers` (la propagazione ai prodotti è automatica via FK).
 - GET `/orders`; POST `/orders/generate` → generate_draft_orders;
   PUT `/orders/{id}` {lines:[{id, qty_ordered}]} (la stessa riga due volte → 400 «La stessa
   riga d'ordine compare più volte»); POST `/orders/{id}/send` {method} →
   status sent + emit `supplier.order` {supplier, righe} + log;
-  POST `/orders/{id}/receive` {lines:[{id, qty_received}]} → apply_movement load per riga,
+  POST `/orders/{id}/receive` {lines:[{id, qty_received}], location_id?} → apply_movement load
+  per riga (nella sede `location_id`, obbligatoria con le giacenze per sede),
   status received/partial (se discrepanze), response con discrepanze evidenziate.
 - GET/PUT `/alert-settings` (solo il titolare) {email_enabled, recipients (≤5)} →
   {email_enabled, recipients, owner_emails, email_available}; spente di serie;
   indirizzo non valido → 422; log `stock.alerts_updated`.
+- GET `/location-stock` (chiunque) → {enabled, locations_count, default_location_id};
+  PUT `/location-stock` {enabled} (solo il titolare) → accende (`locations.enable`, 422 con una
+  sede sola) o spegne (`locations.disable`).
 
 **Tests**: apply_movement aggiorna stock e vieta negativi; generate_draft_orders raggruppa
 per fornitore; receive con discrepanza → partial.
@@ -1617,7 +1662,10 @@ acceso ma per le clienti è chiuso.
 **Endpoint pubblici** (rate limit per IP; 404 se il negozio è chiuso)
 - GET `/public/shop?salon=` → consegne, spedizione, condizioni, indirizzo del ritiro.
 - GET `/public/products?salon=` → vetrina con `price`, `in_stock`, `max_qty`
-  (disponibilità con il tetto per riga, non la giacenza).
+  (disponibilità con il tetto per riga, non la giacenza). Con le giacenze per sede del
+  magazzino (§9) la giacenza che vende il negozio è quella della sede dell'ordine, la
+  predefinita (`inventory.locations.shop_stock_qty`): nella vetrina, nel carrello e nel
+  controllo al pagamento (merce spostata intanto → esaurito, rimborso).
 
 **Endpoint cliente** (client_auth)
 - POST `/client/checkout` `{lines:[{listing_id, qty}], fulfilment, shipping?, notes?}` →

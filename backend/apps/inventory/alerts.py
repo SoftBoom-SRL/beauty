@@ -17,6 +17,12 @@ Un avviso per discesa: finché la giacenza resta sotto soglia gli scarichi
 successivi non ne mandano altri, e il prossimo arriva solo dopo che un carico
 l'ha riportata sopra (il movimento deve partire da sopra la soglia). Con soglia
 0 nessun avviso, come per i prodotti disattivati, che non si riordinano.
+
+Con le giacenze per sede (`locations.py`) l'avviso guarda anche la sede del
+movimento: scatta quando la sua giacenza scende alla scorta minima della sede
+(la sua, se il titolare l'ha scritta, altrimenti quella del prodotto), e dice
+quale sede. Un movimento manda al più un avviso: quello della sede, se la sede
+è scesa, altrimenti quello sul totale come sempre.
 """
 
 import logging
@@ -50,17 +56,22 @@ def _qty(value) -> str:
     return format(Decimal(value).normalize(), "f")
 
 
-def alert_payload(product, stock_after, movement) -> dict:
-    """Evento `stock.low` per Yourang: il prodotto, la giacenza, la soglia e il fornitore."""
+def alert_payload(product, stock_after, movement, *, location=None, threshold=None, total_after=None) -> dict:
+    """Evento `stock.low` per Yourang: il prodotto, la giacenza, la soglia e il fornitore.
+
+    Per l'avviso di una sede (`location`) giacenza e soglia sono quelle della
+    sede, e in più ci sono la sede e il totale del salone (`total_stock_qty`).
+    Senza sede il payload è quello di sempre.
+    """
     supplier = product.supplier
-    return {
+    payload = {
         "product_id": product.id,
         "name": product.name,
         "sku": product.sku,
         "brand": product.brand,
         "package_unit": product.package_unit,
         "stock_qty": float(stock_after),
-        "min_threshold": float(product.min_threshold),
+        "min_threshold": float(product.min_threshold if threshold is None else threshold),
         "reorder_qty": float(product.reorder_qty),
         "movement_id": movement.id,
         "movement_kind": movement.kind,
@@ -71,28 +82,43 @@ def alert_payload(product, stock_after, movement) -> dict:
             "phone": supplier.phone,
         },
     }
+    if location is not None:
+        payload["location"] = {"id": location.id, "name": location.name}
+        payload["total_stock_qty"] = float(total_after)
+    return payload
 
 
-def notify_low_stock(product, stock_after, movement) -> None:
+def notify_low_stock(product, stock_after, movement, *, location=None, threshold=None, total_after=None) -> None:
     """Avvisa che `product` è sceso alla scorta minima con `movement`.
+
+    Con `location` l'avviso è della sede: `stock_after` e `threshold` sono la
+    giacenza e la scorta minima della sede, `total_after` il totale del salone.
 
     Va chiamata dentro la transazione del movimento (`services.apply_movement`):
     registro ed evento nascono e muoiono con lui, l'email parte solo al commit.
     """
     salon = product.salon
     unit = f" {product.package_unit}" if product.package_unit else ""
+    minimum = product.min_threshold if threshold is None else threshold
+    where = f" a {location.name}" if location is not None else ""
+    log_payload = {
+        "product_id": product.id,
+        "stock_qty": float(stock_after),
+        "min_threshold": float(minimum),
+        "movement_id": movement.id,
+    }
+    if location is not None:
+        log_payload["location_id"] = location.id
     log_activity(
         salon,
         "stock.low",
-        f"Sotto scorta: {product.name} ({_qty(stock_after)}{unit}, minimo {_qty(product.min_threshold)})",
-        payload={
-            "product_id": product.id,
-            "stock_qty": float(stock_after),
-            "min_threshold": float(product.min_threshold),
-            "movement_id": movement.id,
-        },
+        f"Sotto scorta{where}: {product.name} ({_qty(stock_after)}{unit}, minimo {_qty(minimum)})",
+        location=location,
+        payload=log_payload,
     )
-    payload = alert_payload(product, stock_after, movement)
+    payload = alert_payload(
+        product, stock_after, movement, location=location, threshold=threshold, total_after=total_after
+    )
     emit_event(salon, "stock.low", payload)
     alert_settings = StockAlertSettings.objects.filter(salon=salon).first()
     if alert_settings is None or not alert_settings.email_enabled:
@@ -109,8 +135,10 @@ def notify_low_stock(product, stock_after, movement) -> None:
 _TEXTS = {
     "it": {
         "subject": "Sotto scorta: {name}",
+        "subject_at": "Sotto scorta a {location}: {name}",
         "hello": "Ciao,",
         "low": "{name} è sceso a {qty}{unit}: la scorta minima è {threshold}{unit}.",
+        "low_at": "{name} a {location} è sceso a {qty}{unit}: la scorta minima della sede è {threshold}{unit}.",
         "reorder": "Quantità da riordinare: {reorder}{unit}.",
         "supplier": "Fornitore: {supplier}.",
         "open": "Per riordinare apri il Magazzino del gestionale:",
@@ -118,8 +146,10 @@ _TEXTS = {
     },
     "en": {
         "subject": "Low stock: {name}",
+        "subject_at": "Low stock at {location}: {name}",
         "hello": "Hi,",
         "low": "{name} is down to {qty}{unit}: the minimum stock is {threshold}{unit}.",
+        "low_at": "{name} at {location} is down to {qty}{unit}: the location's minimum stock is {threshold}{unit}.",
         "reorder": "Quantity to reorder: {reorder}{unit}.",
         "supplier": "Supplier: {supplier}.",
         "open": "To reorder, open the Inventory in the management app:",
@@ -132,10 +162,11 @@ def _message(salon, payload: dict) -> tuple[str, str, str]:
     """Oggetto, testo e HTML dell'avviso, nella lingua del salone."""
     tx = _TEXTS.get(getattr(salon, "default_lang", "it"), _TEXTS["it"])
     unit = f" {payload['package_unit']}" if payload["package_unit"] else ""
+    location = (payload.get("location") or {}).get("name")
     lines = [
-        tx["low"].format(
+        tx["low_at" if location else "low"].format(
             name=payload["name"], qty=_qty(str(payload["stock_qty"])), unit=unit,
-            threshold=_qty(str(payload["min_threshold"])),
+            threshold=_qty(str(payload["min_threshold"])), location=location,
         )
     ]
     if payload["reorder_qty"] > 0:
@@ -152,7 +183,8 @@ def _message(salon, payload: dict) -> tuple[str, str, str]:
         + f'<p>{escape(tx["open"])}<br><a href="{escape(link)}">{escape(link)}</a></p>'
         f'<p style="font-size:13px;color:#6b7280">{escape(why)}</p></div>'
     )
-    return tx["subject"].format(name=payload["name"]), text, html
+    subject = tx["subject_at" if location else "subject"].format(name=payload["name"], location=location)
+    return subject, text, html
 
 
 def send_low_stock_email(salon_id: int, recipients: list[str], message: tuple[str, str, str]) -> bool:

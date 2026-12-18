@@ -1,20 +1,24 @@
 // RestockModal.jsx — batch "Carico merce": pick existing products and/or paste a CSV,
 // then POST /api/inventory/load-csv (rows with a known product carry its id — C7;
 // the others are created when a supplier is set). Shows the per-row results/errors
-// returned by the API.
+// returned by the API. Con le giacenze per sede accese (`byLocation`) il carico
+// chiede la sede in cui entra la merce (`location_id`).
 import React, { useMemo, useState } from 'react';
 import { EmptyState, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkModal } from '../../ui/index.js';
 import { fmtQty, matchRestockKey, num, parseRestockCsv, restockRowsBody } from './lib.js';
-import { NumBox, inputCss } from './bits.jsx';
+import { LocationChips, NumBox, inputCss } from './bits.jsx';
 import { productsApi } from '../../api/inventory.js';
+import { locationMissing, withLocation } from './locations.js';
 
 let keySeq = 0;
 const nextKey = () => 'k' + (keySeq++) + '_' + Date.now();
 
-export default function RestockModal({ allProds, suppliers, onClose, onDone }) {
-  const { t, lang, fireToast } = useDash();
+export default function RestockModal({ allProds, suppliers, onClose, onDone, byLocation = false, defaultLocationId = null }) {
+  const { t, lang, fireToast, locations } = useDash();
+  const [locId, setLocId] = useState(defaultLocationId); // sede in cui entra la merce (giacenze per sede)
+  const missing = locationMissing({ on: byLocation, locationId: locId }, t);
   const [lines, setLines] = useState([]);       // {key, product?, name, sku, qty, isNew, candidates?}
   const [pickQ, setPickQ] = useState('');
   const [csvOpen, setCsvOpen] = useState(false);
@@ -58,17 +62,17 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone }) {
   const unresolved = lines.filter((l) => !l.product && l.candidates);
   const validLines = lines.filter((l) => (parseInt(l.qty, 10) || 0) > 0 && (l.name || '').trim() && !(l.candidates && !l.product));
   const hasNew = validLines.some((l) => l.isNew);
-  const canApply = validLines.length > 0 && !busy && !(hasNew && !supplierId) && !unresolved.length;
+  const canApply = validLines.length > 0 && !busy && !(hasNew && !supplierId) && !unresolved.length && !missing;
   const prodLabel = (p) => [p.brand, p.sku, p.supplier_name].filter(Boolean).join(' · ');
 
   const apply = async () => {
     if (!canApply) return;
     setBusy(true);
     try {
-      const body = {
+      const body = withLocation({
         rows: restockRowsBody(validLines),
         supplier_id: supplierId ? Number(supplierId) : null,
-      };
+      }, { on: byLocation, locationId: locId });
       const res = await productsApi.loadCsv(body);
       setResults(res);
       const itMsg = `Carico registrato · ${res.loaded} righe` +
@@ -137,6 +141,13 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone }) {
         </React.Fragment>
       ) : (
         <React.Fragment>
+          {byLocation && (
+            <div style={{ marginBottom: 14 }}>
+              <div className="t-meta" style={{ marginBottom: 8 }}>{t('Sede in cui entra la merce', 'Location receiving the goods')}</div>
+              <LocationChips locations={locations} value={locId} onChange={setLocId} disabled={busy} />
+              {missing && <div className="t-sm" style={{ color: 'var(--warn)', fontWeight: 700, marginTop: 6 }}>{missing}</div>}
+            </div>
+          )}
           {/* search an existing product / open the CSV panel */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
             <div className="dk-search" style={{ flex: 1, width: 'auto' }}>
