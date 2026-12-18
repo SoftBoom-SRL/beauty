@@ -132,7 +132,11 @@ Le app, con i moduli di dominio principali:
   operazioni), `schedule.py` (turni su Treatwell, per i conflitti), `signals.py`
   (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`
   (abbinamenti, e la sede del collegamento: `location_for`, `serves`),
-  `pairing.py` (codice → chiave, venue fissata per salone).
+  `pairing.py` (codice → chiave, venue fissata per collegamento), `services.py`
+  (il pannello). Un collegamento per sede (`TreatwellConnection`, FK sul
+  salone): abbinamenti, visite collegate e coda sono del collegamento
+  (`conn.ref_source`, `conn.owned()`); il primo è quello di sempre e le sue
+  righe restano senza `connection`.
 - **shop** — negozio online, spento di serie: `services.py` (impostazioni,
   vetrina, pezzi tenuti dagli ordini in attesa), `orders.py` (carrello →
   ordine → link Stripe, stati, annullo e rimborso), `payments.py` (eventi Stripe

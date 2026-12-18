@@ -16,7 +16,7 @@ from apps.clients.models import Client
 from apps.core.models import Salon, SalonSettings
 from apps.integrations.voice import hash_key
 from apps.staff.models import Operator
-from apps.treatwell import mapping
+from apps.treatwell import mapping, pairing
 from apps.treatwell.models import TreatwellAppointment, TreatwellConnection, TreatwellOp
 from apps.treatwell.routing import websocket_urlpatterns
 from common.testing import aware
@@ -123,6 +123,7 @@ class ConsumerTests(TransactionTestCase):
         welcome = await ws.receive_json_from()
         self.assertEqual(welcome["type"], "welcome")
         self.assertEqual(welcome["config"]["login"]["path"], "/sessions.json")
+        self.assertEqual(welcome["salon"], {"id": self.a.salon.id, "name": "Salone-A"})
 
         # All'avvio il portale legge da Treatwell operatrici e servizi e l'agenda.
         async def started():
@@ -182,3 +183,69 @@ class ConsumerTests(TransactionTestCase):
         self.assertEqual(msg["code"], "wrong_venue")
         self.assertIn("già collegato", msg["message"])
         await ws.disconnect()
+
+
+class TwoLocationsConsumerTests(TransactionTestCase):
+    """Rilievo #3: due sedi, due venue su Treatwell, due plugin (un computer per sede).
+    Ognuno esegue solo le visite della sua sede, con il protocollo di sempre."""
+
+    def setUp(self):
+        from apps.core.models import Location
+        from apps.treatwell import signals
+
+        signals._linked_cache.clear()
+        self.a = SalonFixture("salone-sedi", "ytw_chiave-centro", venue=VENUE)
+        self.centro = Location.objects.create(salon=self.a.salon, name="Centro", is_default=True)
+        self.mare = Location.objects.create(salon=self.a.salon, name="Mare")
+        TreatwellConnection.objects.filter(pk=self.a.conn.pk).update(location=self.centro)
+        self.sea = TreatwellConnection.objects.create(
+            salon=self.a.salon, location=self.mare, ref_source="treatwell:mare",
+            bridge_key_hash=hash_key("ytw_chiave-mare"), writes_enabled=True, venue_id=55555,
+        )
+        # Nel Treatwell finto le operatrici hanno gli stessi id in ogni venue: gli
+        # abbinamenti del Mare sono comunque suoi.
+        for kind, tw_id, obj in ((mapping.STAFF, GIULIA, self.a.op), (mapping.SERVICE, MANICURE, self.a.service),
+                                 (mapping.CUSTOMER, 5001, self.a.client)):
+            mapping.link(self.a.salon, kind, tw_id, obj, source=self.sea.ref_source)
+        self.day = timezone.localdate() + dt.timedelta(days=5)
+
+    async def plug(self, key, venue):
+        ws = WebsocketCommunicator(APP, "/ws/treatwell")
+        connected, _ = await ws.connect()
+        self.assertTrue(connected)
+        await ws.send_json_to({"type": "hello", "key": key, "version": "3.1.0", "treatwell": {"logged_in": True, "venue_id": venue, "user": "cassa@nailys.it"}})
+        plugin = FakePlugin(ws, FakeTreatwell(venue=venue))
+        welcome = await ws.receive_json_from()
+        self.assertEqual(welcome["type"], "welcome")
+        conn_id = (await sync_to_async(pairing.authenticate)(key)).pk
+
+        async def started():
+            return bool((await sync_to_async(TreatwellConnection.objects.get)(pk=conn_id)).cursor)
+        self.assertTrue(await plugin.serve_until(started))
+        return ws, plugin, welcome
+
+    async def test_each_plugin_books_only_the_visits_of_its_location(self):
+        ws_c, centre, welcome_c = await self.plug(self.a.key, VENUE)
+        ws_m, sea, welcome_m = await self.plug("ytw_chiave-mare", 55555)
+        self.assertEqual(welcome_c["salon"]["name"], "Salone-Sedi · Centro")
+        self.assertEqual(welcome_m["salon"]["name"], "Salone-Sedi · Mare")
+
+        def book_at_sea():
+            appt = self.a.book_here(self.day)
+            appt.location = self.mare
+            appt.save()
+            return appt
+        appt = await sync_to_async(book_at_sea)()
+
+        async def linked():
+            return await sync_to_async(TreatwellAppointment.objects.filter(appointment_id=appt.id).exists)()
+        self.assertTrue(await sea.serve_until(linked))
+        # Il plugin del Centro, svegliato anche lui, non ha niente da fare.
+        await centre.serve_until(lambda: sync_to_async(lambda: False)(), timeout=1)
+        self.assertEqual([a["state"] for a in sea.tw.appointments.values()], ["booked"])
+        self.assertFalse(centre.tw.appointments)
+        self.assertFalse(any(m == "POST" for m, _ in centre.tw.calls))
+        link = await sync_to_async(TreatwellAppointment.objects.get)(appointment_id=appt.id)
+        self.assertEqual(link.connection_id, self.sea.pk)
+        await ws_c.disconnect()
+        await ws_m.disconnect()

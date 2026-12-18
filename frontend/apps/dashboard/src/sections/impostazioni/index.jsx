@@ -22,7 +22,7 @@ import ExclusiveDrawer from './ExclusiveDrawer.jsx';
 import VoiceDrawer from './VoiceDrawer.jsx';
 import AutomationKeyDrawer from './AutomationKeyDrawer.jsx';
 import TreatwellDrawer from './TreatwellDrawer.jsx';
-import { linkState } from './treatwell.js';
+import { overallLinkState } from './treatwell.js';
 import { CopyField } from './lib.jsx';
 import { outboxApi } from '../../api/core.js';
 import { automationKeyApi, treatwellApi, voiceApi, yourangApi } from '../../api/integrations.js';
@@ -318,7 +318,7 @@ export default function ImpostazioniSection() {
             onClick={() => setAutoKeyOpen(true)} />
           <Row icon="calendar" label={t('Collegamento agenda esterna', 'External calendar link')} tag="Plugin"
             sub={t('L’agenda allineata con il gestionale della reception, tramite il plugin per Chrome: istruzioni e download', 'The calendar kept in sync with the front-desk software through the Chrome plugin: instructions and download')}
-            value={{ unpaired: t('Non collegato', 'Not connected'), offline: t('Plugin spento', 'Plugin off'), no_login: t('Serve login', 'Login needed'), ok: t('Collegato', 'Connected') }[linkState(treatwell)] || ''}
+            value={{ unpaired: t('Non collegato', 'Not connected'), offline: t('Plugin spento', 'Plugin off'), no_login: t('Serve login', 'Login needed'), ok: t('Collegato', 'Connected') }[overallLinkState(treatwell)] || ''}
             onClick={() => setTreatwellOpen(true)} />
         </Group>
       )}

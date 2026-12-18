@@ -15,12 +15,60 @@ export const EXTENSIONS_PAGE = 'chrome://extensions';
 /** Con più sedi il titolare sceglie quale corrisponde al salone sul gestionale. */
 export const hasLocationChoice = (locations) => Array.isArray(locations) && locations.length > 1;
 
-/** Le voci della scelta della sede: «non scelta» (null, come finora) e le sedi. */
-export function locationOptions(locations, t) {
+/** Le voci della scelta della sede: «non scelta» (null, come finora) e le sedi.
+ *  Con più sedi collegate (`status.connections`) ogni collegamento ha la sua sede:
+ *  niente «non scelta», e le sedi degli altri collegamenti non si propongono. */
+export function locationOptions(locations, t, status = null) {
+  const others = (status?.connections || []).filter((c) => c.id !== status?.connection_id);
+  const taken = new Set(others.map((c) => c.location_id));
   return [
-    { value: null, label: t('Non scelta (come finora)', 'Not chosen (as so far)') },
-    ...(locations || []).map((l) => ({ value: l.id, label: l.is_default ? `${l.name} · ${t('principale', 'main')}` : l.name })),
+    ...(others.length ? [] : [{ value: null, label: t('Non scelta (come finora)', 'Not chosen (as so far)') }]),
+    ...(locations || []).filter((l) => !taken.has(l.id))
+      .map((l) => ({ value: l.id, label: l.is_default ? `${l.name} · ${t('principale', 'main')}` : l.name })),
   ];
+}
+
+/** Il nome di un collegamento nell'elenco: la sua sede, o «tutte le sedi». */
+export function connectionLabel(conn, locations, t) {
+  const loc = (locations || []).find((l) => l.id === conn?.location_id);
+  return loc ? loc.name : t('Tutte le sedi', 'All locations');
+}
+
+/** I collegamenti del salone, uno per sede collegata: etichetta e stato di ognuno. */
+export function connectionRows(status, locations, t) {
+  return (status?.connections || []).map((c) => ({
+    id: c.id,
+    primary: !!c.primary,
+    label: connectionLabel(c, locations, t),
+    state: linkState(c),
+    tone: stateText(c, t).tone,
+    problems: (c.ops?.blocked || 0) + (c.ops?.failed || 0),
+    selected: c.id === status?.connection_id,
+  }));
+}
+
+/** «Collega un'altra sede»: si mostra solo con più sedi e un collegamento già fatto.
+ *  { show, free: [sedi non collegate], blocked: motivo | '' } — con un collegamento
+ *  che vale per tutte le sedi si chiede prima di sceglierne la sede. */
+export function addConnectionState(status, locations, t) {
+  const conns = status?.connections || [];
+  const used = new Set(conns.map((c) => c.location_id));
+  const free = (locations || []).filter((l) => !used.has(l.id));
+  const show = hasLocationChoice(locations) && conns.some((c) => c.paired) && free.length > 0;
+  const blocked = conns.some((c) => c.location_id == null)
+    ? t('Prima scegli la sede del collegamento che c’è già («Sede collegata» qui sotto): con più sedi collegate ognuna ha la sua.',
+      'First choose the location of the existing link («Linked location» below): with more linked locations each one has its own.')
+    : '';
+  return { show, free, blocked };
+}
+
+/** Lo stato da mostrare nella riga di Impostazioni: con più sedi collegate quello
+ *  che chiede più attenzione (spento, poi senza login, poi da collegare). */
+export function overallLinkState(status) {
+  const conns = status?.connections || [];
+  if (conns.length < 2) return linkState(status);
+  const states = conns.map(linkState);
+  return ['offline', 'no_login', 'unpaired'].find((s) => states.includes(s)) || 'ok';
 }
 
 /** Cosa succede con la sede scelta (o senza), detto al titolare. Le visite già
