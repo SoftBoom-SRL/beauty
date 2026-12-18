@@ -546,8 +546,6 @@ def booking_reply(salon, data) -> dict:
         if not name:
             raise HttpError(400, "Manca il nome della cliente")
         phone = _phone(data.customer_phone)
-        if _blacklisted(salon, phone):
-            return dict(CONTACT_SALON)
         place = _location(salon, data.location)
         # Prima di `book`, che crea la scheda: una cliente nuova lo resta
         # finché non viene in salone, anche al ritentativo.
@@ -557,6 +555,8 @@ def booking_reply(salon, data) -> dict:
             notes=str(data.notes or "")[:MAX_NOTES], new_client=new_client, location=place,
             client_note=str(getattr(data, "client_note", "") or "")[:MAX_NOTES],
         )
+    except ClientBlocked:
+        return dict(CONTACT_SALON)
     except HttpError as err:
         if err.status_code != 409:
             return _invalid(err)
@@ -578,11 +578,8 @@ def booking_reply(salon, data) -> dict:
     return _with_location(salon, reply, appointment.location)
 
 
-def _blacklisted(salon, phone: str) -> bool:
-    """La scheda di quel numero è in lista nera: l'agente non prenota per lei."""
-    from apps.clients.blacklist import is_blacklisted
-
-    return is_blacklisted(find_client_by_phone(salon, phone))
+class ClientBlocked(Exception):
+    """La cliente della prenotazione è in lista nera: l'agente la rimanda al salone."""
 
 
 def book(
@@ -594,10 +591,17 @@ def book(
     entrambi il controllo dei doppioni, e la scheda di una cliente nuova non
     resta se la prenotazione non va a buon fine. `location` None = la sede
     principale, come prima delle sedi.
+
+    `ClientBlocked` se la cliente per cui si prenota è in lista nera. Si
+    guarda la scheda risolta qui, non quella di chi ha il numero (rilievo
+    #29): la mamma chiama per la figlia, e il nome dice per chi è la visita.
+    Col controllo sul numero la figlia in lista nera prenotava col telefono
+    della mamma, e la mamma in lista nera non poteva prenotare per la figlia.
     """
     from apps.agenda.services import deposits
     from apps.agenda.services.appointments import create_appointment
     from apps.agenda.services.locking import lock_salon
+    from apps.clients.blacklist import is_blacklisted
 
     from .sync import _client_for_event
 
@@ -618,6 +622,8 @@ def book(
         for appointment in recent:
             if f"{timezone.localtime(appointment.start):%H:%M}" == time:
                 return appointment
+        if is_blacklisted(client):
+            raise ClientBlocked()
         location = location or default_location(salon)
         slot = _free_slots(salon, day, service_ids, new_client=new_client, location=location).get(time)
         if slot is None:

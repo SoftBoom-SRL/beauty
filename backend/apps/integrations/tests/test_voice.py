@@ -509,6 +509,32 @@ class VoiceBlacklistAndNoteTests(VoiceTestBase):
         data = self.book_call(customer_phone="333 000 0001", customer_name="Anna Rossi")
         self.assertTrue(data["success"], data)
 
+    def test_the_mark_is_checked_on_who_the_booking_is_for(self):
+        """Rilievo #29: la lista nera si guarda sulla cliente della prenotazione,
+        non sul titolare del numero. La figlia in lista nera prenotava col
+        numero della mamma, e la mamma in lista nera non poteva prenotare per
+        la figlia."""
+        daughter = Client.objects.create(
+            salon=self.salon, first_name="Lia", last_name="R", contact_client=self.anna,
+            blacklisted_at=timezone.now(),
+        )
+        data = self.book_call(customer_phone="333 000 0001", customer_name="Lia R")
+        self.assertEqual(data["error"], "not_allowed")
+        self.assertIn("contattare direttamente il salone", data["message"])
+        self.assertFalse(Appointment.objects.filter(client=daughter).exists())
+        # La mamma, che non è segnata, prenota per sé come prima.
+        self.assertTrue(self.book_call(customer_phone="333 000 0001", customer_name="Anna R")["success"])
+
+        Client.objects.filter(pk=daughter.pk).update(blacklisted_at=None)
+        Client.objects.filter(pk=self.anna.pk).update(blacklisted_at=timezone.now())
+        data = self.book_call(time="15:00", customer_phone="333 000 0001", customer_name="Lia R")
+        self.assertTrue(data["success"], data)
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).client, daughter)
+        self.assertEqual(
+            self.book_call(time="16:00", customer_phone="333 000 0001", customer_name="Anna R")["error"],
+            "not_allowed",
+        )
+
     def test_client_note_goes_to_its_field_and_notes_stay_where_they_were(self):
         data = self.book_call(notes="Richiesta", client_note="Arrivo con il passeggino")
         appointment = Appointment.objects.get(id=data["appointment_id"])

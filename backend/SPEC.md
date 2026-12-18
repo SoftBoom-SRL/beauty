@@ -1148,8 +1148,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   minuti restituisce l'appuntamento già creato. Chiave: GET `/voice/key` →
   `{active, created_at}`, POST → `{key, created_at}` (in chiaro una volta sola,
   la precedente smette di valere), DELETE la revoca; solo titolare.
-  Prenotazione: un numero di una cliente in lista nera → `success: false, error:
-  "not_allowed"` con un messaggio cortese (contattare il salone). `notes` resta
+  Prenotazione per una cliente in lista nera → `success: false, error:
+  "not_allowed"` con un messaggio cortese (contattare il salone). Conta la
+  cliente per cui si prenota: con il numero della mamma e il nome della figlia
+  che si contatta tramite lei, la scheda della figlia. `notes` resta
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).
