@@ -141,6 +141,20 @@ class StaffLocationAccessTests(TestCase):
         # chi vede solo il Centro conta il Centro e quello che non ha sede
         self.assertEqual(total(self._get(self.centro_user, url, months=1).json()), Decimal("45.00"))
 
+    def test_the_month_revenue_in_the_list_follows_her_locations(self):
+        """Rilievo 20: Lia gira; nell'elenco chi vede solo il Centro contava anche i 60 € di Nord."""
+        for amount, location in (("40.00", self.centro), ("60.00", self.nord), ("5.00", None)):
+            sale = Sale.objects.create(salon=self.salon, kind=Sale.Kind.POS, location=location, total=Decimal(amount))
+            SaleLine.objects.create(
+                sale=sale, operator=self.lia, line_type=SaleLine.LineType.SERVICE, qty=1,
+                unit_price=Decimal(amount), amount=Decimal(amount),
+            )
+        revenue = lambda user: next(  # noqa: E731
+            Decimal(o["month_revenue"]) for o in self._get(user, "/api/staff/").json() if o["id"] == self.lia.id
+        )
+        self.assertEqual(revenue(self.all_user), Decimal("105.00"))
+        self.assertEqual(revenue(self.centro_user), Decimal("45.00"))
+
     # ---- orario del giorno e area HR ----------------------------------------
 
     def _hr_calls(self, user, operator):

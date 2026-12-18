@@ -48,12 +48,19 @@ def month_revenue(operator, on_date: date_cls | None = None) -> Decimal:
     return total or Decimal("0")
 
 
-def month_revenue_by_operator(operators, on_date: date_cls | None = None) -> dict[int, Decimal]:
+def month_revenue_by_operator(
+    operators, on_date: date_cls | None = None, location_ids=None
+) -> dict[int, Decimal]:
     """Incasso del mese per OGNI operatrice, in una sola query.
 
     La lista operatrici resta aperta tutto il giorno sul banco: chiamare
     `month_revenue` una volta per riga significava una query per operatrice a
     ogni ricarica (e altrettante per contarne le clienti di oggi).
+
+    `location_ids` (None = tutte): solo le vendite di quelle sedi e quelle
+    senza sede, come `performance_series`. La cassiera limitata a Nord vedeva
+    nell'incasso del mese di Giulia, che gira su tutte le sedi, anche le
+    vendite di Sud, e il numero non tornava con la sua performance.
     """
     ids = [op.pk for op in operators]
     if not ids:
@@ -65,6 +72,7 @@ def month_revenue_by_operator(operators, on_date: date_cls | None = None) -> dic
             sale__created_at__year=on_date.year,
             sale__created_at__month=on_date.month,
         )
+        .filter(location_q(location_ids, "sale__location"))
         .values("operator_id")
         .annotate(total=Sum("amount"))
     )

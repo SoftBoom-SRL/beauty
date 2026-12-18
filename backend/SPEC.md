@@ -357,7 +357,8 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 
 **Endpoint** (/api/staff)
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
-  absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese),
+  absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese; per chi è limitato
+  ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
   today_clients (n. appuntamenti di oggi): i KPI stanno in `staff/stats.py`.
 - CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?}]} → sostituzione integrale del pattern (scope team).
 - CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
