@@ -37,6 +37,10 @@ PARAMETER_FIELDS = {
     "services": ("Servizi", "Services"),
     "operator": ("Operatrice", "Operator"),
     "salon": ("Nome del salone", "Salon name"),
+    # La sede della visita (la principale per una visita senza sede): con più
+    # sedi «Ti aspettiamo da {{salon}}» non diceva dove andare (rilievo #9).
+    "location_name": ("Sede", "Location"),
+    "location_address": ("Indirizzo della sede", "Location address"),
 }
 
 # Gli eventi per cui l'invio esiste. Gli altri restano regole senza modello:
@@ -184,7 +188,7 @@ def _candidates(automation: Automation, now: dt.datetime):
     lo, hi = now - lookback - delta - slack, now - delta
     qs = Appointment.objects.filter(
         salon_id=automation.salon_id, removed_from_agenda_at__isnull=True
-    ).select_related("client", "operator", "salon")
+    ).select_related("client", "operator", "salon", "location")
     if automation.event == Automation.Event.APPOINTMENT_CREATED:
         qs = qs.filter(created_at__range=(lo, hi)).exclude(status__in=Appointment.INACTIVE_STATUSES)
     elif automation.event == Automation.Event.APPOINTMENT_UPCOMING:
@@ -239,6 +243,8 @@ def skip_reason(automation: Automation, client) -> str:
 
 
 def parameter_values(automation: Automation, appointment) -> list[str]:
+    from apps.agenda.services.messages import visit_location  # lazy, come i modelli dell'agenda
+
     client = appointment.client
     english = client.lang == "en"
     start = timezone.localtime(appointment.start)
@@ -258,6 +264,10 @@ def parameter_values(automation: Automation, appointment) -> list[str]:
         "operator": appointment.operator.first_name,
         "salon": appointment.salon.name,
     }
+    if {"location_name", "location_address"} & set(automation.template_parameters):
+        place = visit_location(appointment)
+        values["location_name"] = place.name if place else ""
+        values["location_address"] = place.address if place else ""
     # WhatsApp rifiuta un valore vuoto: un trattino è meglio di nessun messaggio.
     return [values.get(field) or "-" for field in automation.template_parameters]
 
