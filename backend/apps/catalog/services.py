@@ -1,5 +1,5 @@
 """Logica del catalogo: righe dei pacchetti, ordine delle categorie, archivio
-dei servizi, listino pubblico.
+dei servizi, listino per sede, listino pubblico.
 
 api.py controlla permessi e tetti per IP e legge con `salon_get` la riga che
 l'endpoint modifica (i test sostituiscono quella lettura per simulare la
@@ -7,13 +7,19 @@ sincronizzazione con Yourang che scrive nel frattempo); qui si scrivono le
 righe dei pacchetti e l'ordine delle categorie, e si compone l'uscita pubblica.
 """
 
+from decimal import Decimal
+from typing import NamedTuple
+
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
+from ninja.errors import HttpError
 
+from apps.core.models import Location
+from apps.core.services import default_location
 from common.utils import salon_get
 
-from .models import Package, PackageItem, Service, ServiceCategory
+from .models import Package, PackageItem, Service, ServiceCategory, ServiceLocationOverride
 
 
 def package_out(package: Package) -> dict:
@@ -85,24 +91,188 @@ def set_service_archived(service: Service, archived: bool) -> None:
     service.save(update_fields=["active", "archived_at"])
 
 
-def public_price_list(salon) -> list[dict]:
-    """Listino pubblico: categorie in ordine, ciascuna con i suoi servizi attivi."""
-    categories = ServiceCategory.objects.filter(salon=salon).order_by("order", "id").prefetch_related(
-        Prefetch(
-            "services",
-            queryset=Service.objects.filter(active=True).order_by("order", "id"),
-        )
+# ---- Listino per sede -----------------------------------------------------------
+
+
+class LocationTerms(NamedTuple):
+    """Le condizioni di un servizio in una sede: prezzo, durata attiva, se si prenota."""
+
+    price: Decimal
+    duration_min: int
+    available: bool
+
+
+def _location_id(location):
+    """L'id della sede: accetta la sede, il suo id o None."""
+    return getattr(location, "pk", location)
+
+
+def location_override(service: Service, location) -> ServiceLocationOverride | None:
+    """La riga del listino di quella sede per il servizio; None senza sede o senza riga.
+
+    Usa le righe già lette con `prefetch_related("location_overrides")` (listini e
+    ricerca degli orari: una query per elenco, non una per servizio), altrimenti
+    le legge.
+    """
+    location_id = _location_id(location)
+    if location_id is None:
+        return None
+    cached = getattr(service, "_prefetched_objects_cache", {}).get("location_overrides")
+    if cached is not None:
+        return next((row for row in cached if row.location_id == location_id), None)
+    return ServiceLocationOverride.objects.filter(service=service, location_id=location_id).first()
+
+
+def terms_for(service: Service, location) -> LocationTerms:
+    """Prezzo, durata e prenotabilità del servizio nella sede: l'aiuto unico.
+
+    Senza sede, o senza una riga per quella sede, il listino del salone: è il
+    comportamento di sempre, e quello di ogni salone che non configura niente.
+    Prezzo o durata vuoti nella riga = quelli del listino. Lo usano la
+    prenotazione (lo snapshot sulla voce della visita), la ricerca degli orari
+    (la durata), il listino pubblico e l'assistente vocale: un solo posto che
+    decide, perché l'orario proposto e il prezzo mostrato siano quelli che la
+    conferma applica.
+    """
+    override = location_override(service, location)
+    if override is None:
+        return LocationTerms(service.price, service.duration_min, True)
+    return LocationTerms(
+        service.price if override.price is None else override.price,
+        service.duration_min if override.duration_min is None else override.duration_min,
+        override.available,
     )
-    return [
-        {
+
+
+def price_for(service: Service, location) -> Decimal:
+    """Il prezzo del servizio nella sede (vedi `terms_for`)."""
+    return terms_for(service, location).price
+
+
+def duration_for(service: Service, location) -> int:
+    """La durata attiva del servizio nella sede (vedi `terms_for`); la posa resta quella del listino."""
+    return terms_for(service, location).duration_min
+
+
+def available_at(service: Service, location) -> bool:
+    """Falso se in quella sede il servizio non si prenota (vedi `terms_for`)."""
+    return terms_for(service, location).available
+
+
+def overrides_for_location(location) -> Prefetch:
+    """Il prefetch delle sole righe di quella sede, per `location_override` su un elenco."""
+    return Prefetch(
+        "location_overrides",
+        queryset=ServiceLocationOverride.objects.filter(location_id=_location_id(location)),
+    )
+
+
+def clean_location_prices(ctx, rows: list[dict]) -> list[dict]:
+    """Le righe del listino per sede da scrivere, validate PRIMA di toccare il servizio.
+
+    Ogni sede deve essere del salone (404 altrimenti, con `salon_get`) e
+    comparire una volta sola (400): un id sbagliato non deve lasciare il
+    servizio salvato a metà. Una riga che non cambia niente (prezzo e durata
+    vuoti, prenotabile) si scarta: «nessuna riga» vuol dire già «listino del
+    salone».
+    """
+    cleaned, seen = [], set()
+    for row in rows:
+        location = salon_get(Location, ctx, row["location_id"])
+        if location.id in seen:
+            raise HttpError(400, "Una sede compare due volte nei prezzi per sede")
+        seen.add(location.id)
+        if row.get("price") is None and row.get("duration_min") is None and row.get("available", True):
+            continue
+        cleaned.append({
+            "location": location,
+            "price": row.get("price"),
+            "duration_min": row.get("duration_min"),
+            "available": row.get("available", True),
+        })
+    return cleaned
+
+
+def set_location_prices(service: Service, rows: list[dict]) -> bool:
+    """Sostituisce il listino per sede del servizio con `rows` (da `clean_location_prices`).
+
+    Le sedi assenti tornano al listino del salone. Tutto in una transazione:
+    a metà, una sede avrebbe il prezzo nuovo e un'altra quello vecchio. Ritorna
+    vero se qualcosa è cambiato (per il registro attività). Le visite già
+    prenotate non cambiano: la loro voce tiene il prezzo concordato.
+    """
+    with transaction.atomic():
+        current = {
+            row.location_id: row
+            for row in ServiceLocationOverride.objects.select_for_update().filter(service=service)
+        }
+        wanted = {row["location"].id: row for row in rows}
+        changed = False
+        stale = [loc_id for loc_id in current if loc_id not in wanted]
+        if stale:
+            ServiceLocationOverride.objects.filter(service=service, location_id__in=stale).delete()
+            changed = True
+        for loc_id, row in wanted.items():
+            values = {key: row[key] for key in ("price", "duration_min", "available")}
+            existing = current.get(loc_id)
+            if existing is None:
+                ServiceLocationOverride.objects.create(service=service, location=row["location"], **values)
+                changed = True
+            elif any(getattr(existing, key) != value for key, value in values.items()):
+                for key, value in values.items():
+                    setattr(existing, key, value)
+                existing.save(update_fields=list(values))
+                changed = True
+    return changed
+
+
+def public_location(salon, location_id):
+    """La sede chiesta da un endpoint pubblico: None se non indicata, 404 se non è del salone."""
+    if location_id is None:
+        return None
+    location = Location.objects.filter(salon=salon, id=location_id).first()
+    if location is None:
+        raise HttpError(404, "Sede non trovata")
+    return location
+
+
+def public_price_list(salon, location=None) -> list[dict]:
+    """Listino pubblico: categorie in ordine, ciascuna con i suoi servizi attivi.
+
+    Con i prezzi e le durate della sede (`terms_for`) e senza i servizi che lì
+    non si prenotano. Senza sede, quella su cui prenotano l'app cliente e
+    l'assistente vocale (`core.services.default_location`): il listino che la
+    cliente legge è quello che la prenotazione le applica. Un salone senza
+    listino per sede vede il listino di sempre.
+
+    I servizi restano gli oggetti del modello (l'assistente vocale ne legge gli
+    attributi); prezzo e durata della sede si scrivono sull'oggetto appena
+    letto, che serve solo per la risposta e non si salva mai.
+    """
+    location = location if location is not None else default_location(salon)
+    services = Service.objects.filter(active=True).order_by("order", "id")
+    if location is not None:
+        services = services.prefetch_related(overrides_for_location(location))
+    categories = ServiceCategory.objects.filter(salon=salon).order_by("order", "id").prefetch_related(
+        Prefetch("services", queryset=services)
+    )
+    out = []
+    for c in categories:
+        listed = []
+        for service in c.services.all():
+            terms = terms_for(service, location)
+            if not terms.available:
+                continue
+            service.price, service.duration_min = terms.price, terms.duration_min
+            listed.append(service)
+        out.append({
             "id": c.id,
             "name_it": c.name_it,
             "name_en": c.name_en,
             "color": c.color,
-            "services": list(c.services.all()),
-        }
-        for c in categories
-    ]
+            "services": listed,
+        })
+    return out
 
 
 def public_package_list(salon) -> list[dict]:

@@ -405,12 +405,16 @@ def date_label(day: dt.date) -> str:
     return f"{WEEKDAYS[day.weekday()]} {day.day} {MONTHS[day.month - 1]}"
 
 
-def services_reply(salon) -> list[dict]:
+def services_reply(salon, location=None) -> list[dict]:
     """Il listino pubblico in una lista piatta, quella che l'agente legge.
 
     `addon` = aggiuntivo (nail art, scrub): si fa durante un altro servizio e
     non si prenota da solo. Senza saperlo l'agente lo proponeva come un
     trattamento a sé, e la prenotazione tornava indietro col motivo.
+
+    Prezzi, durate e servizi sono quelli della sede `location` (listino per
+    sede, `catalog.services.terms_for`); senza, quelli della sede su cui
+    l'assistente prenota, la predefinita.
     """
     from apps.catalog.services import public_price_list
 
@@ -423,7 +427,7 @@ def services_reply(salon) -> list[dict]:
             "price": str(service.price),
             "addon": service.is_addon,
         }
-        for category in public_price_list(salon)
+        for category in public_price_list(salon, location)
         for service in category["services"]
     ]
 
