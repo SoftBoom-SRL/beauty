@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  cancelReasonLabel, linesSummary, listingCandidates, onlinePriceBody, orderActions,
+  cancelReasonLabel, linesSummary, listingCandidates, onlinePriceBody, orderActions, orderBadge,
   orderFilters, orderStatusMeta, settingsBody, showcaseBadge,
 } from '../src/sections/negozio/lib.js';
 
@@ -46,6 +46,12 @@ test('stati, motivi e filtri hanno sempre un testo', () => {
   assert.equal(cancelReasonLabel('out_of_stock', t), 'Prodotto esaurito al momento del pagamento: rimborsato');
   assert.equal(cancelReasonLabel('', t), '');
   assert.deepEqual(orderFilters(t).map(([k]) => k), ['open', 'pending', 'done', 'closed', '']);
+});
+
+test('in attesa col link già scaduto: si legge «non pagato»', () => {
+  assert.equal(orderBadge({ status: 'pending_payment', checkout_url: 'https://x' }, t).label, 'In attesa di pagamento');
+  assert.equal(orderBadge({ status: 'pending_payment', checkout_url: '' }, t).label, 'Non pagato · link scaduto');
+  assert.equal(orderBadge({ status: 'paid' }, t).label, 'Pagato · da preparare');
 });
 
 test('riepilogo delle righe', () => {

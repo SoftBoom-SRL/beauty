@@ -7,7 +7,7 @@ import SearchToolbar from '../../ui/SearchToolbar.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useResource } from '../../hooks/useResource.js';
 import { shopApi } from '../../api/shop.js';
-import { linesSummary, orderFilters, orderStatusMeta } from './lib.js';
+import { linesSummary, orderBadge, orderFilters } from './lib.js';
 import OrderModal from './OrderModal.jsx';
 
 const PAGE = 30;
@@ -57,7 +57,7 @@ export default function OrdiniSub({ isOwner, liveTick }) {
         ) : (
           <div style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 120ms' }}>
             {items.map((o) => {
-              const meta = orderStatusMeta(o.status, t);
+              const meta = orderBadge(o, t);
               return (
                 <div key={o.id} className="dk-row" onClick={() => setSel(o)}
                   style={{ display: 'grid', gridTemplateColumns: '90px 1.4fr 2fr 110px 170px', gap: 12, padding: '12px 20px', alignItems: 'center', borderTop: '1px solid var(--hair)', cursor: 'pointer' }}>

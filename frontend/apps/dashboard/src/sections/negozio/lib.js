@@ -21,6 +21,17 @@ export function orderStatusMeta(status, t) {
   }
 }
 
+/** Lo stato da mostrare per un ordine: come `orderStatusMeta`, ma un ordine in
+ *  attesa col link di pagamento già scaduto (`checkout_url` vuoto) dice che
+ *  non è stato pagato, invece di sembrare ancora in corso (succede se Stripe
+ *  non manda l'evento della scadenza). */
+export function orderBadge(order, t) {
+  if (order?.status === 'pending_payment' && !order.checkout_url) {
+    return { label: t('Non pagato · link scaduto', 'Unpaid · link expired'), color: 'var(--muted)', tint: 'var(--surface-2)' };
+  }
+  return orderStatusMeta(order?.status, t);
+}
+
 /** Perché un ordine è stato chiuso senza essere evaso ("" se non c'è niente da dire). */
 export function cancelReasonLabel(reason, t) {
   switch (reason) {

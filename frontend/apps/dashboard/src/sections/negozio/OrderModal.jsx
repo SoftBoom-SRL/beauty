@@ -6,14 +6,14 @@ import { fmtDateIt, fmtEur, fmtTime, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkConfirm, DkModal } from '../../ui/index.js';
 import { shopApi } from '../../api/shop.js';
-import { cancelReasonLabel, orderActions, orderStatusMeta } from './lib.js';
+import { cancelReasonLabel, orderActions, orderBadge, orderStatusMeta } from './lib.js';
 
 export default function OrderModal({ order, isOwner, onClose, onChanged }) {
   const { t, lang, fireToast } = useDash();
   const [busy, setBusy] = useState(false);
   const [tracking, setTracking] = useState(order.tracking || '');
   const [confirm, setConfirm] = useState(null); // azione da confermare: cancel | refund
-  const meta = orderStatusMeta(order.status, t);
+  const meta = orderBadge(order, t);
   const actions = orderActions(order, t);
   const shipping = order.fulfilment === 'shipping';
   const reason = cancelReasonLabel(order.cancel_reason, t);
