@@ -10,6 +10,7 @@ import { ApiError, apiErrorText, toastApiError, Avatar, Icon, addDays, fmtDur, t
 import { useDash } from '../../../ctx.jsx';
 import { useEscLayer } from '../../../ui/layers.js';
 import { serviceColor } from '../../../ui/palette.js';
+import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import { initialsOf, firstName, fmtMoney } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
@@ -28,7 +29,9 @@ const rowPrice = (row, services) => row.items.reduce((sum, it) => sum + Number((
 const noop = () => {};
 
 export default function GroupBookingDrawer({ date, onClose, onCreated }) {
-  const { t, lang, services, fireToast, hasScope, locationId } = useDash();
+  const { t, lang, services: catalog, fireToast, hasScope, locationId } = useDash();
+  // il listino della sede in cui si prenota: i totali sono quelli che le visite avranno
+  const services = servicesAt(catalog, locationId);
   const canWrite = hasScope('agenda');
   const baseDate = date || todayStr();
 
@@ -235,14 +238,15 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
  *  A single client row: client picker + services + time picker  *
  * ============================================================= */
 function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCloseDrawer }) {
-  const { t, lang, services, serviceCategories, operators, fireToast, locationId, setTab } = useDash();
+  const { t, lang, services: catalog, serviceCategories, operators, fireToast, locationId, setTab } = useDash();
+  const services = servicesAt(catalog, locationId); // il listino della sede (app/locationPrices.js)
   const itemSeq = useRef(1);
   const locked = busy || row.status === 'creating' || row.status === 'done';
 
   // Gli aggiuntivi (nail art) no: in fila con gli altri finirebbero da soli o
   // in testa, e il server li rifiuta. Si aggiungono poi dal dettaglio della
   // visita, sotto il loro servizio.
-  const activeServices = (services || []).filter((s) => s.active !== false && !s.is_addon);
+  const activeServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && !s.is_addon);
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
