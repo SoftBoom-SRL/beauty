@@ -24,6 +24,9 @@ class StatusOut(Schema):
     last_change_at: dt.datetime | None = None
     imported_at: dt.datetime | None = None
     writes_enabled: bool = False
+    # Sede del salone collegata a Treatwell; null = non scelta (come prima:
+    # arrivi nella principale, verso Treatwell le visite di tutte le sedi).
+    location_id: int | None = None
     last_error: str = ""
     ops: OpsCountOut | None = None
     catalog_received: bool = False
@@ -51,6 +54,12 @@ class PairOut(Schema):
 
 class SettingsIn(Schema):
     writes_enabled: bool
+
+
+class LocationIn(Schema):
+    """La sede che corrisponde al salone su Treatwell; null = nessuna scelta (come prima)."""
+
+    location_id: int | None = None
 
 
 class RequestIn(Schema):

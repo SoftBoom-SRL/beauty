@@ -11,7 +11,7 @@ from ninja import File, Router
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
-from apps.core.services import default_location, get_salon_by_slug, log_activity
+from apps.core.services import get_salon_by_slug, log_activity
 from common import ratelimit
 from common.auth import staff_auth
 from common.permissions import (
@@ -673,10 +673,11 @@ def delete_contract_document(request, operator_id: int, contract_id: int):
 
 
 @router.get("/public/operators", response=list[PublicOperatorOut])
-def public_operators(request, salon: str):
+def public_operators(request, salon: str, location_id: int = None):
     """Operatrici prenotabili dall'app, per la scelta dello stilista.
 
-    Solo quelle della sede su cui l'app cerca e prenota (la predefinita) e
+    Solo quelle della sede su cui l'app cerca e prenota (`location_id`, la sede
+    scelta dalla cliente; senza, la predefinita) e
     quelle senza sede, lo stesso filtro di `agenda.services.occupancy._operators_qs`.
     Elencandole tutte, la cliente sceglieva una stilista di un'altra sede, la
     ricerca le mostrava orari di una collega e la conferma rispondeva 400
@@ -694,7 +695,10 @@ def public_operators(request, salon: str):
     operators = Operator.objects.filter(salon=s, active=True).exclude(
         employed_until__lt=timezone.localdate()
     )
-    location = default_location(s)
+    from apps.agenda.services.availability import booking_location  # lazy
+
+    # La stessa sede che userà la ricerca degli orari (`booking_location`).
+    location = booking_location(s, location_id)
     if location is not None:
         operators = operators.filter(Q(location__isnull=True) | Q(location=location))
     operators = operators.order_by("order", "id").prefetch_related("services")

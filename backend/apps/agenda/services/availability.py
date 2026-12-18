@@ -13,6 +13,7 @@ from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.core.models import Location
 from apps.core.services import default_location
 from common.intervals import merge_intervals
 
@@ -471,6 +472,24 @@ def _visit_plan(appointment) -> tuple[list[dict], list[int]]:
 def _client_move_location(salon, appointment):
     """Sede su cui si cerca e si conferma lo spostamento dall'app: quella della visita."""
     return appointment.location or default_location(salon)
+
+
+def booking_location(salon, location_id=None):
+    """La sede su cui un canale delle clienti (web app, assistente) cerca e prenota.
+
+    Senza `location_id` è la predefinita (`default_location`), come prima che
+    si potesse scegliere: un salone con una sede sola, o la web app rimasta
+    aperta durante l'aggiornamento, non vedono differenze. Ricerca e conferma
+    devono ricevere la stessa sede, altrimenti l'app propone orari che poi
+    rifiuta con un 409 (09-03). La sede di un altro salone, o una che non
+    esiste più, è un 404: prenotare altrove in silenzio sarebbe peggio.
+    """
+    if location_id is None:
+        return default_location(salon)
+    location = Location.objects.filter(salon=salon, pk=location_id).first()
+    if location is None:
+        raise HttpError(404, "Sede non trovata")
+    return location
 
 
 def _unbookable_operator_ids(salon, parsed: list[dict], location) -> list[int]:

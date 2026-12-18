@@ -92,6 +92,9 @@ def import_catalog(conn: TreatwellConnection, catalog: dict, actor=None) -> dict
         first = (staff.get("first_name") or staff.get("name") or "Operatrice").strip()
         op = Operator.objects.create(
             salon=salon,
+            # Lavora nel salone di Treatwell: la sede collegata, se è scelta
+            # (senza, nessuna sede, come prima: lavora ovunque).
+            location=conn.location,
             first_name=first[:80],
             last_name=(staff.get("last_name") or "").strip()[:80],
             color=_COLORS[i % len(_COLORS)],

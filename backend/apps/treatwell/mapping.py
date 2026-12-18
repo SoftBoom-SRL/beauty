@@ -1,8 +1,9 @@
-"""Cosa corrisponde a cosa fra Treatwell e il portale: operatrici, servizi, clienti.
+"""Cosa corrisponde a cosa fra Treatwell e il portale: operatrici, servizi, clienti, sede.
 
 Si appoggia a `ExternalRef` (sorgente «treatwell»), la stessa tabella degli
 import da altri gestionali. In più serve il verso opposto: dato un servizio
-del portale, il suo id su Treatwell, per scriverlo là.
+del portale, il suo id su Treatwell, per scriverlo là. Il salone di Treatwell
+corrisponde a una sede del portale (`TreatwellConnection.location`).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -11,6 +12,7 @@ from apps.catalog.models import Service
 from apps.clients.models import Client
 from apps.core import external_refs
 from apps.core.models import ExternalRef
+from apps.core.services import default_location
 from apps.staff.models import Operator
 
 from .models import SOURCE
@@ -66,6 +68,30 @@ def current(salon, kind: str) -> dict[int, int]:
     return {
         int(k): v for k, v in external_refs.ids_for(salon, SOURCE, kind).items() if str(k).isdigit()
     }
+
+
+def location_for(conn):
+    """La sede in cui arrivano le prenotazioni prese su Treatwell.
+
+    Quella del collegamento; senza, la principale, come prima che si potesse
+    scegliere.
+    """
+    return conn.location or default_location(conn.salon)
+
+
+def serves(conn, appointment) -> bool:
+    """La visita è della sede collegata a Treatwell, e quindi si prenota anche là.
+
+    Senza sede scelta vale per tutte, come prima: il salone già collegato non
+    deve accorgersi di niente finché non sceglie. Con la sede principale
+    valgono anche le visite senza sede (in agenda sono della principale).
+    """
+    if conn.location_id is None:
+        return True
+    if appointment.location_id is not None:
+        return appointment.location_id == conn.location_id
+    main = default_location(conn.salon)
+    return main is not None and main.id == conn.location_id
 
 
 def _fold(text: str) -> str:

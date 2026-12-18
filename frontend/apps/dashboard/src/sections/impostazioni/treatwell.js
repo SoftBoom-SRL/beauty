@@ -12,6 +12,32 @@ export const PLUGIN_NAME = 'YouRang Collegamento Agenda';
 export const PLUGIN_INFO_URL = '/plugin/version.json';
 export const EXTENSIONS_PAGE = 'chrome://extensions';
 
+/** Con più sedi il titolare sceglie quale corrisponde al salone sul gestionale. */
+export const hasLocationChoice = (locations) => Array.isArray(locations) && locations.length > 1;
+
+/** Le voci della scelta della sede: «non scelta» (null, come finora) e le sedi. */
+export function locationOptions(locations, t) {
+  return [
+    { value: null, label: t('Non scelta (come finora)', 'Not chosen (as so far)') },
+    ...(locations || []).map((l) => ({ value: l.id, label: l.is_default ? `${l.name} · ${t('principale', 'main')}` : l.name })),
+  ];
+}
+
+/** Cosa succede con la sede scelta (o senza), detto al titolare. Le visite già
+ *  sul gestionale restano allineate: lo si dice, così il cambio non spaventa. */
+export function locationHint(status, locations, t) {
+  const chosen = (locations || []).find((l) => l.id === status?.location_id);
+  if (!chosen) {
+    return t('Le prenotazioni prese sul gestionale arrivano nella sede principale, e sul gestionale si scrivono le visite di tutte le sedi. Scegli la sede collegata perché si scrivano solo le sue.',
+      'Bookings made in the front-desk software land in the main location, and visits of every location are written to the software. Choose the linked location so that only its visits are written.');
+  }
+  const written = chosen.is_default
+    ? t(`le visite di ${chosen.name} e quelle senza sede`, `visits of ${chosen.name} and those without a location`)
+    : t(`solo le visite di ${chosen.name}`, `only visits of ${chosen.name}`);
+  return t(`Le prenotazioni prese sul gestionale arrivano in ${chosen.name}; sul gestionale si scrivono ${written}. Le visite che ci sono già restano allineate.`,
+    `Bookings made in the front-desk software land in ${chosen.name}; ${written} are written to the software. Visits already there stay in sync.`);
+}
+
 /** 'loading' | 'unpaired' | 'offline' | 'no_login' | 'ok' */
 export function linkState(status) {
   if (!status) return 'loading';

@@ -3,6 +3,10 @@
 Le rotte dell'app rispondono con la scheda della CLIENTE (`_client_appointment_out`):
 con quella dello staff le arrivavano la nota interna scritta su di lei
 («cliente morosa…»), `forced`, `created_via` e il motivo di annullamento.
+
+Sede: ricerca e prenotazione prendono `location_id` facoltativo (la sede
+scelta dalla cliente, `/public/locations`); senza, la predefinita come prima.
+Lo spostamento resta sulla sede della visita.
 """
 
 from django.conf import settings
@@ -10,7 +14,8 @@ from django.utils import timezone
 from ninja import Router
 from ninja.errors import HttpError
 
-from apps.core.services import default_location, get_salon_by_slug
+from apps.core.models import Location
+from apps.core.services import get_salon_by_slug
 from common import ratelimit
 from common.auth import client_auth
 from common.schemas import OkOut
@@ -22,6 +27,7 @@ from ..schemas import (
     ClientAppointmentCreateIn,
     ClientAppointmentOut,
     ClientMoveIn,
+    PublicLocationOut,
     SlotOut,
     WaitlistIn,
     WaitlistOut,
@@ -63,15 +69,19 @@ def client_appointments(request):
 
 
 @router.get("/client/availability", auth=client_auth, response=list[SlotOut])
-def client_availability(request, date: str, items: str = "", exclude_appointment_id: int = None):
+def client_availability(
+    request, date: str, items: str = "", exclude_appointment_id: int = None, location_id: int = None
+):
     """Disponibilità per il cliente. `exclude_appointment_id` (solo un proprio
     appuntamento) serve allo spostamento: l'appuntamento che si sta spostando
     non deve contare come occupato, e il piano viene dalla visita stessa
-    (`items` si ignora)."""
+    (`items` si ignora).
+
+    `location_id`: la sede scelta (vedi `/public/locations`); senza, la
+    predefinita. Nello spostamento si ignora: si cerca sulla sede della visita."""
     ctx = request.auth
     exclude = None
     keep_service_ids = ()
-    location = default_location(ctx.salon)
     if exclude_appointment_id:
         moving = salon_get(Appointment, ctx, exclude_appointment_id, client=ctx.client)
         exclude = moving.id
@@ -82,6 +92,7 @@ def client_availability(request, date: str, items: str = "", exclude_appointment
             raise HttpError(400, availability_services.CLIENT_MOVE_NEEDS_SALON_MESSAGE)
     else:
         parsed = _parse_items_param(items)
+        location = availability_services.booking_location(ctx.salon, location_id)
     slots = availability_services.get_free_slots(
         ctx.salon,
         _parse_day(date),
@@ -100,8 +111,10 @@ PUBLIC_AVAILABILITY_WINDOW_SECONDS = 3600
 
 
 @router.get("/public/availability", response=list[SlotOut])
-def public_availability(request, salon: str, date: str, items: str):
-    """Disponibilità pubblica (no auth): solo orari liberi, salone per slug."""
+def public_availability(request, salon: str, date: str, items: str, location_id: int = None):
+    """Disponibilità pubblica (no auth): solo orari liberi, salone per slug.
+
+    `location_id`: la sede scelta (vedi `/public/locations`); senza, la predefinita."""
     parsed = _parse_items_param(items)
     s = get_salon_by_slug(salon)
     ratelimit.enforce_public(
@@ -109,17 +122,30 @@ def public_availability(request, salon: str, date: str, items: str):
     )
     # Stessa sede della prenotazione: cercando su tutte e prenotando sulla
     # predefinita, l'app mostrava orari che poi rifiutava con un 409.
+    location = availability_services.booking_location(s, location_id)
     return availability_services.smart_slots(
         s,
-        availability_services.get_free_slots(s, _parse_day(date), parsed, default_location(s)),
+        availability_services.get_free_slots(s, _parse_day(date), parsed, location),
     )
+
+
+@router.get("/public/locations", response=list[PublicLocationOut])
+def public_locations(request, salon: str):
+    """Sedi del salone in cui si prenota dall'app (no auth): la predefinita per prima.
+
+    Con più di una sede la web app chiede «Scegli la sede» e passa `location_id`
+    a operatrici, disponibilità e prenotazione; con una sola il passo non c'è.
+    Nome, indirizzo e telefono sono quelli che il salone mostra già al pubblico.
+    """
+    s = get_salon_by_slug(salon)
+    return list(Location.objects.filter(salon=s).order_by("-is_default", "id"))
 
 
 @router.post("/client/appointments", auth=client_auth, response=ClientAppointmentOut)
 def client_create_appointment(request, data: ClientAppointmentCreateIn):
     """Prenotazione dall'app: mai nel passato, solo servizi attivi, sulla sede
-    predefinita del salone (l'app non sceglie la sede), mai nella posa di
-    un'altra cliente nemmeno con la stilista scelta.
+    scelta dalla cliente (`location_id`; senza, la predefinita del salone),
+    mai nella posa di un'altra cliente nemmeno con la stilista scelta.
 
     `client_note` (facoltativa, al massimo 500 caratteri) è la nota della
     cliente per il salone: lo staff la vede accanto alla sua nota interna.
@@ -128,7 +154,7 @@ def client_create_appointment(request, data: ClientAppointmentCreateIn):
     from apps.clients.blacklist import ensure_can_self_book  # lazy
 
     ensure_can_self_book(ctx.client)
-    location = default_location(ctx.salon)
+    location = availability_services.booking_location(ctx.salon, data.location_id)
     appointment = appointment_services.create_appointment(
         ctx.salon,
         ctx.client,

@@ -17,6 +17,14 @@ class TreatwellConnection(TimeStampedModel):
     """Il collegamento di un salone con il suo account Treatwell Pro (uno per salone)."""
 
     salon = models.OneToOneField("core.Salon", on_delete=models.CASCADE, related_name="treatwell")
+    # La sede del salone che corrisponde al salone su Treatwell: le prenotazioni
+    # prese là arrivano in questa sede, e là si prenotano solo le visite di
+    # questa sede (vedi `mapping.location_for` e `mapping.serves`). Vuota =
+    # come prima delle sedi: arrivi nella sede principale, verso Treatwell le
+    # visite di tutte le sedi. Una sede cancellata torna a vuota (SET_NULL).
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     # Chiave del plugin: si salva solo l'impronta (come le chiavi dell'assistente
     # vocale e delle automazioni). Il plugin la riceve una volta, in cambio del
     # codice di collegamento mostrato in dashboard.

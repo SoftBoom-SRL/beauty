@@ -15,7 +15,8 @@ export const yourangApi = {
 
 /* Assistente vocale (prenotazioni al telefono): il backend installa da sé gli
  * strumenti sull'org Yourang. Tutte e tre rispondono
- * { active, created_at, connected, needs_reconnect }. */
+ * { active, created_at, connected, needs_reconnect, tools, tools_outdated }
+ * (`tools_outdated`: più sedi, strumenti di quando ce n'era una: reinstallare). */
 export const voiceApi = {
   status: () => api.get('/api/integrations/voice/assistant'),
   install: () => api.post('/api/integrations/voice/assistant'),
@@ -41,6 +42,8 @@ export const treatwellApi = {
   pairing: () => api.post('/api/treatwell/pairing'),
   disconnect: () => api.del('/api/treatwell/connection'),
   setWrites: (enabled) => api.put('/api/treatwell/settings', { writes_enabled: enabled }),
+  /* la sede collegata al gestionale (null = non scelta, come finora): risponde lo stato */
+  setLocation: (locationId) => api.put('/api/treatwell/location', { location_id: locationId }),
   /* what: 'import' (operatrici, servizi, rubrica) | 'catalog' | 'resync' */
   request: (what) => api.post('/api/treatwell/request', { what }),
   mapping: () => api.get('/api/treatwell/mapping'),

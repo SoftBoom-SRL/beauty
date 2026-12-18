@@ -365,6 +365,9 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   riepilogo HR, monte ferie e contratti; creare o spostare un'operatrice in una sede non sua
   è un 403).
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
+- Pubblico (no auth, tetto per IP): GET `/public/operators?salon=slug&location_id=` →
+  operatrici prenotabili dall'app nella sede (`location_id` facoltativo: senza, la
+  predefinita) e quelle senza sede.
 
 **Tests**: shift_windows (turno normale, pausa, assenza, cycle_weeks=2).
 
@@ -611,6 +614,16 @@ risposte in `presenters.py`.
   "Annullamento non consentito: contatta il salone" (la reception la registra poi con
   `by_client: true`). Non entra in «torna indietro».
 - GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?}.
+- Sede (saloni con più sedi): `location_id` facoltativo su GET `/client/availability`
+  e nel corpo di POST `/client/appointments`; senza, la sede predefinita come prima.
+  Una sede di un altro salone → 404. Nello spostamento (`exclude_appointment_id`,
+  `/move`) non conta: si resta sulla sede della visita.
+
+**Endpoint pubblici della web app** (no auth, salone per slug)
+- GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default}]`, la
+  predefinita per prima: con più di una sede l'app chiede «Scegli la sede».
+- GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come
+  `/client/availability` (tetto per IP); `location_id` facoltativo come sopra.
 
 **Tests**: get_free_slots (turni+overlap+idoneità), compute_deposit (regola pct),
 create_appointment collision → 409, cancel late → deposito forfeited.
@@ -1112,6 +1125,20 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).
+- Assistente e sedi: con più sedi si installa anche `list_locations` (GET
+  `/voice/locations` → `{success, locations: [{name, address, phone, main}]}`) e
+  `list_services`, `check_availability`, `create_appointment` ricevono `location`
+  facoltativo (il nome della sede; basta un pezzo del nome o dell'indirizzo se
+  indica una sede sola, altrimenti `invalid_request` con l'elenco). `list_services`
+  risponde con prezzi, durate e servizi del listino di quella sede («Listino e
+  cabine per sede», `terms_for`). Senza, la sede principale come prima; le risposte di disponibilità, prenotazione e appuntamenti
+  dicono anche `location` (solo con più sedi). Spostare resta nella sede della
+  visita. Con una sede sola strumenti e risposte sono quelli di prima. Gli
+  strumenti già installati su Yourang non si aggiornano da soli: GET
+  `/voice/assistant` risponde `tools_outdated: true` se il salone ha più sedi e
+  gli strumenti sono di quando ne aveva una (`YourangConnection.voice_locations`);
+  POST `/voice/assistant` (Reinstalla) li aggiorna, e intanto l'agente prenota
+  nella principale.
 
 ## 13b. apps/treatwell — collegamento con Treatwell Pro (plugin Chrome)
 
@@ -1134,6 +1161,14 @@ Staff (scope `integrations`):
 - POST `/pairing` → `{code, expires_at}`: codice di 6 cifre per il plugin, 10 minuti, una volta sola.
 - DELETE `/connection`: scollega il plugin (chiave revocata, scritture spente).
 - PUT `/settings` `{writes_enabled}`.
+- PUT `/location` `{location_id}` → `StatusOut` (con `location_id`): la sede del
+  salone che corrisponde al salone su Treatwell. Le prenotazioni prese là arrivano
+  in quella sede; da qui là si prenotano solo le visite di quella sede (con la
+  principale, anche quelle senza sede); le visite già su Treatwell restano allineate
+  (spostamenti e disdette), nessuna si disdice per il cambio di sede. `null` (il
+  valore di chi era già collegato) = come prima: arrivi nella principale, verso
+  Treatwell le visite di tutte le sedi. Le operatrici importate da Treatwell
+  prendono la sede scelta. 404 per una sede di un altro salone.
 - POST `/request` `{what: "import" | "catalog" | "resync"}`: la consegna il WebSocket appena il plugin è collegato.
 - GET/PUT `/mapping`: operatrici e servizi di Treatwell e a cosa corrispondono (`null` = non abbinato).
 - GET `/ops`, POST `/ops/{id}/retry`.

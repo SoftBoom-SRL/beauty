@@ -5,22 +5,31 @@
 // I parametri di query si passano come oggetto: l'ordine delle chiavi è
 // l'ordine nella query string.
 import { api } from '@youty/shared';
+import { withLocation } from '../lib/locations.js';
 
 /* ---- pubblici ---- */
 
 /** Branding del salone: nome, colore, logo, fuso, lingua, soglia di preavviso. */
 export const getBranding = (salon) => api.get('/api/core/public/branding', { params: { salon }, auth: false });
 
-/** Listino pubblico: le categorie con i loro servizi. */
-export const getPublicServices = (salon) => api.get('/api/catalog/public/services', { params: { salon }, auth: false });
+/** Listino pubblico: le categorie con i loro servizi. Con la sede scelta
+ *  (`locationId`) il listino di quella sede; senza, la chiamata di sempre. */
+export const getPublicServices = (salon, locationId = null) =>
+  api.get('/api/catalog/public/services', { params: withLocation({ salon }, locationId), auth: false });
 
 /** Pacchetti pubblici. */
 export const getPublicPackages = (salon) => api.get('/api/catalog/public/packages', { params: { salon }, auth: false });
 
-/** Operatrici attive, per la scelta dell'operatrice nella prenotazione. */
-export const getPublicOperators = (salon) => api.get('/api/staff/public/operators', { params: { salon }, auth: false });
+/** Operatrici attive, per la scelta dell'operatrice nella prenotazione: con la
+ *  sede scelta (`locationId`) quelle di quella sede; senza, la chiamata di sempre. */
+export const getPublicOperators = (salon, locationId = null) =>
+  api.get('/api/staff/public/operators', { params: withLocation({ salon }, locationId), auth: false });
 
-/** Orari liberi per chi prenota senza sessione: { salon, date, items }. */
+/** Le sedi del salone, la principale per prima: con più di una la prenotazione
+ *  chiede «Scegli la sede». */
+export const getPublicLocations = (salon) => api.get('/api/agenda/public/locations', { params: { salon }, auth: false });
+
+/** Orari liberi per chi prenota senza sessione: { salon, date, items, location_id? }. */
 export const getPublicAvailability = (params) => api.get('/api/agenda/public/availability', { params, auth: false });
 
 /** Modulo contatti pubblico di /<slug>/hook. */
@@ -34,13 +43,13 @@ export const getShopProducts = (salon) => api.get('/api/shop/public/products', {
 
 /* ---- della cliente, con la sessione ---- */
 
-/** Orari liberi: { date, items } (+ exclude_appointment_id per lo spostamento). */
+/** Orari liberi: { date, items, location_id? } (+ exclude_appointment_id per lo spostamento). */
 export const getAvailability = (params) => api.get('/api/agenda/client/availability', { params });
 
 /** I suoi appuntamenti: { upcoming, past }. */
 export const getAppointments = () => api.get('/api/agenda/client/appointments');
 
-/** Nuovo appuntamento: { items, start }. */
+/** Nuovo appuntamento: { items, start, location_id? }. */
 export const createAppointment = (body) => api.post('/api/agenda/client/appointments', body);
 
 export const moveAppointment = (id, start) => api.post(`/api/agenda/client/appointments/${id}/move`, { start });

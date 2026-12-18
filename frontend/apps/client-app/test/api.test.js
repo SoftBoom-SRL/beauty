@@ -24,6 +24,10 @@ const CASES = [
   [() => C.getPublicServices('the-parlour'), ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour' }, auth: false }]],
   [() => C.getPublicPackages('the-parlour'), ['get', '/api/catalog/public/packages', { params: { salon: 'the-parlour' }, auth: false }]],
   [() => C.getPublicOperators('the-parlour'), ['get', '/api/staff/public/operators', { params: { salon: 'the-parlour' }, auth: false }]],
+  // con la sede scelta (saloni con più sedi): la sede in coda alla query
+  [() => C.getPublicServices('the-parlour', 4), ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour', location_id: 4 }, auth: false }]],
+  [() => C.getPublicOperators('the-parlour', 4), ['get', '/api/staff/public/operators', { params: { salon: 'the-parlour', location_id: 4 }, auth: false }]],
+  [() => C.getPublicLocations('the-parlour'), ['get', '/api/agenda/public/locations', { params: { salon: 'the-parlour' }, auth: false }]],
   [() => C.getPublicAvailability({ salon: 'the-parlour', date: '2026-09-24', items }),
     ['get', '/api/agenda/public/availability', { params: { salon: 'the-parlour', date: '2026-09-24', items }, auth: false }]],
   [() => C.sendHook({ salon_slug: 'the-parlour', first_name: 'Sofia' }),

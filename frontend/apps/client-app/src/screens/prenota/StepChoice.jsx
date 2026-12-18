@@ -1,9 +1,8 @@
 // StepChoice.jsx — passo -1 della prenotazione: prenotare nell'app o i pacchetti.
 import { Icon } from '@youty/shared';
-import { STEP } from './steps.js';
 
 export function renderChoice(p) {
-  const { t, brand, setView, setStep, head } = p;
+  const { t, brand, setView, startBooking, head } = p;
   return (
     <div style={{ paddingBottom: 30 }}>
       {head(t('Prenota', 'Book'))}
@@ -13,7 +12,7 @@ export function renderChoice(p) {
         </div>
 
         {/* hero — recommended */}
-        <button className="press" onClick={() => setStep(STEP.SERVICE)}
+        <button className="press" onClick={startBooking}
           style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 15, padding: '20px 18px', borderRadius: 'var(--r-lg, 20px)', background: 'var(--brand)', color: 'var(--brand-on)', marginBottom: 22, boxShadow: 'var(--sh-card)' }}>
           <div style={{ width: 50, height: 50, borderRadius: 15, background: 'rgba(255,255,255,0.16)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
             <Icon name="calendar" size={26} color="var(--brand-on)" />

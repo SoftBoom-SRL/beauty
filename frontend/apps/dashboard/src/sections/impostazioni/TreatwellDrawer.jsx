@@ -18,8 +18,8 @@ import { useDash } from '../../ctx.jsx';
 import { treatwellApi } from '../../api/integrations.js';
 import { CopyField } from './lib.jsx';
 import {
-  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, browserKind, compareVersions, installSteps,
-  linkState, mappingChanges, opLabel, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
+  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, browserKind, compareVersions, hasLocationChoice, installSteps,
+  linkState, locationHint, locationOptions, mappingChanges, opLabel, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
 } from './treatwell.js';
 
 const when = (x) => fmtDateIt(x, { weekday: false }) + ' ' + fmtTime(x);
@@ -51,7 +51,7 @@ function Step({ n, done, title, children }) {
 }
 
 export default function TreatwellDrawer({ onClose, onChange }) {
-  const { t, fireToast } = useDash();
+  const { t, fireToast, locations } = useDash();
   const [status, setStatus] = useState(null);
   const [plugin, setPlugin] = useState(null);     // il plugin di questo Chrome, se c'è: { version, paired, … }
   const [latest, setLatest] = useState(null);     // { version, file, folder } dello zip pubblicato
@@ -254,6 +254,17 @@ export default function TreatwellDrawer({ onClose, onChange }) {
                 </div>
               )}
             </Section>
+
+            {/* con più sedi: quale sede corrisponde al salone sul gestionale */}
+            {hasLocationChoice(locations) && (
+              <Section title={t('Sede collegata', 'Linked location')}>
+                <div style={{ opacity: busy ? 0.55 : 1, pointerEvents: busy ? 'none' : 'auto' }}>
+                  <DkDrop value={status.location_id ?? null} options={locationOptions(locations, t)}
+                    onChange={(v) => act(async () => setStatus(await treatwellApi.setLocation(v)), t('Sede collegata salvata', 'Linked location saved'))} />
+                </div>
+                <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginTop: 8 }}>{locationHint(status, locations, t)}</div>
+              </Section>
+            )}
 
             {ops.some((op) => opLabel(op, t).bad) && (
               <Section title={t('Da controllare', 'To check')}>

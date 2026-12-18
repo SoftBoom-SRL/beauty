@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isoAtMin, todayStr, toDateStr, addDays, parseISO } from '@youty/shared';
-import { STEP } from '../src/screens/prenota/steps.js';
+import { STEP, prevStep } from '../src/screens/prenota/steps.js';
 import { calls, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text } from './fake-app.mjs';
 import { button, findAll, mount, settle, textOf } from './load.mjs';
 
@@ -64,10 +64,12 @@ const AVAIL_CLIENT = '/api/agenda/client/availability';
 test('senza sessione: servizio, orario, dati, codice via SMS, prenotazione', async () => {
   const { s, toasts, views } = setup(null);
   try {
-    // all'apertura listino e operatrici, pubblici; il portafoglio no (non c'è sessione)
+    // all'apertura listino, operatrici e sedi, pubblici; il portafoglio no (non
+    // c'è sessione). Finché le sedi non dicono altro, si prenota come sempre.
     assert.deepEqual(calls(), [
       ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour' }, auth: false }],
       ['get', '/api/staff/public/operators', { params: { salon: 'the-parlour' }, auth: false }],
+      ['get', '/api/agenda/public/locations', { params: { salon: 'the-parlour' }, auth: false }],
     ]);
     assert.match(text(s), /Come preferisci prenotare da The Parlour\?/);
     await toTime(s, [/^Taglio/]);
@@ -140,7 +142,7 @@ test('senza sessione: servizio, orario, dati, codice via SMS, prenotazione', asy
 test('con la sessione: regalo, orari personali, 409 e nuovo orario', async () => {
   const { s, toasts } = setup({ access: 'jwt', client: { id: 1, first_name: 'Giada' } });
   try {
-    assert.deepEqual(calls().map((c) => c[1]), ['/api/catalog/public/services', '/api/staff/public/operators', '/api/marketing/client/wallet']);
+    assert.deepEqual(calls().map((c) => c[1]), ['/api/catalog/public/services', '/api/staff/public/operators', '/api/agenda/public/locations', '/api/marketing/client/wallet']);
     await reply(pending('get', '/api/marketing/client/wallet')[0], {
       gift_cards: [
         { id: 1, gift_service_id: 20, gift_service_name: 'Manicure', spendable: true, received: true, buyer_name: 'Carla' },
@@ -322,9 +324,14 @@ test('indietro: un passo alla volta fino alla scelta, poi la home', async () => 
 });
 
 test('i passi hanno i numeri di sempre: «indietro» fa step - 1', () => {
-  assert.deepEqual({ ...STEP }, { CHOICE: -1, SERVICE: 0, TIME: 1, REVIEW: 2, DETAILS: 3, OTP: 4, DONE: 9 });
+  assert.deepEqual({ ...STEP }, { CHOICE: -1, LOCATION: -0.5, SERVICE: 0, TIME: 1, REVIEW: 2, DETAILS: 3, OTP: 4, DONE: 9 });
   assert.ok(Object.isFrozen(STEP));
   // la sequenza di «indietro», dal codice alla scelta
   const chain = [STEP.OTP, STEP.DETAILS, STEP.REVIEW, STEP.TIME, STEP.SERVICE, STEP.CHOICE];
   chain.slice(1).forEach((prev, i) => assert.equal(chain[i] - 1, prev));
+  chain.slice(1).forEach((prev, i) => assert.equal(prevStep(chain[i], false), prev));
+  // con più sedi la sede sta fra i servizi e la scelta
+  assert.equal(prevStep(STEP.SERVICE, true), STEP.LOCATION);
+  assert.equal(prevStep(STEP.LOCATION, true), STEP.CHOICE);
+  assert.equal(prevStep(STEP.TIME, true), STEP.SERVICE);
 });

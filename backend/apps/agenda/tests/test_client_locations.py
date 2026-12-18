@@ -1,0 +1,145 @@
+"""Web app cliente con più sedi: la cliente sceglie la sede, e operatrici,
+orari e prenotazione sono quelli di quella sede.
+
+Prima l'app prenotava sempre nella sede principale: con due sedi la cliente
+della seconda non trovava le sue operatrici né i suoi orari. Senza `location_id`
+(un salone con una sede sola, o l'app aperta prima dell'aggiornamento) tutto
+resta com'era: la sede principale.
+"""
+
+import json
+
+from apps.agenda.models import Appointment
+from apps.core.models import Location, Salon
+from common.testing import aware, post_json
+
+from .base import RealShiftsTestBase
+
+
+class ClientLocationsTestBase(RealShiftsTestBase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        # Giulia lavora in centro (la principale), Marta al mare.
+        cls.centro = Location.objects.create(salon=cls.salon, name="Centro", address="Via Roma 1", is_default=True)
+        cls.mare = Location.objects.create(salon=cls.salon, name="Mare", address="Lungomare 5", phone="+390541000")
+        cls.giulia.location = cls.centro
+        cls.giulia.save(update_fields=["location"])
+        cls.marta.location = cls.mare
+        cls.marta.save(update_fields=["location"])
+
+    def public_slots(self, **extra):
+        params = {
+            "salon": self.salon.slug,
+            "date": self.day.isoformat(),
+            "items": json.dumps([{"service_id": self.cut30.id}]),
+            **extra,
+        }
+        res = self.client.get("/api/agenda/public/availability", params)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def client_slots(self, **extra):
+        params = {"date": self.day.isoformat(), "items": json.dumps([{"service_id": self.cut30.id}]), **extra}
+        return self.client.get("/api/agenda/client/availability", params, **self.client_auth())
+
+    def book_from_app(self, hour=10, **extra):
+        body = {"items": [{"service_id": self.cut30.id}], "start": aware(self.day, hour).isoformat(), **extra}
+        return post_json(self.client, "/api/agenda/client/appointments", body, **self.client_auth())
+
+    @staticmethod
+    def operators_of(slots, start):
+        return {a["operator_id"] for s in slots if s["start"] == start.isoformat() for a in s["assignment"]}
+
+
+class PublicLocationsTests(ClientLocationsTestBase):
+    def test_the_locations_are_listed_with_the_main_one_first(self):
+        res = self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(
+            res.json(),
+            [
+                {"id": self.centro.id, "name": "Centro", "address": "Via Roma 1", "phone": "", "is_default": True},
+                {"id": self.mare.id, "name": "Mare", "address": "Lungomare 5", "phone": "+390541000", "is_default": False},
+            ],
+        )
+
+    def test_an_unknown_salon_is_404(self):
+        self.assertEqual(self.client.get("/api/agenda/public/locations", {"salon": "nessuno"}).status_code, 404)
+
+
+class ChosenLocationTests(ClientLocationsTestBase):
+    def test_times_and_operators_are_those_of_the_chosen_location(self):
+        ten = aware(self.day, 10)
+        # Senza sede: la principale, con Giulia sola (come prima).
+        self.assertEqual(self.operators_of(self.public_slots(), ten), {self.giulia.id})
+        # Al mare: Marta.
+        self.assertEqual(self.operators_of(self.public_slots(location_id=self.mare.id), ten), {self.marta.id})
+        res = self.client_slots(location_id=self.mare.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.operators_of(res.json(), ten), {self.marta.id})
+
+    def test_a_busy_operator_in_one_location_does_not_empty_the_other(self):
+        self.book(self.bea, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        ten = aware(self.day, 10).isoformat()
+        self.assertNotIn(ten, [s["start"] for s in self.public_slots()])
+        self.assertIn(ten, [s["start"] for s in self.public_slots(location_id=self.mare.id)])
+
+    def test_the_booking_lands_in_the_chosen_location(self):
+        res = self.book_from_app(location_id=self.mare.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        appointment = Appointment.objects.get(pk=res.json()["id"])
+        self.assertEqual((appointment.location, appointment.operator), (self.mare, self.marta))
+
+    def test_the_public_operators_are_those_of_the_chosen_location(self):
+        sara = self.operator("Sara")  # senza sede: lavora ovunque
+        url = "/api/staff/public/operators"
+        main = {o["id"] for o in self.client.get(url, {"salon": self.salon.slug}).json()}
+        sea = {o["id"] for o in self.client.get(url, {"salon": self.salon.slug, "location_id": self.mare.id}).json()}
+        self.assertEqual(main, {self.giulia.id, sara.id})
+        self.assertEqual(sea, {self.marta.id, sara.id})
+
+    def test_a_location_of_another_salon_is_404_everywhere(self):
+        other = Salon.objects.create(name="Altro", slug="altro-salone")
+        foreign = Location.objects.create(salon=other, name="Fuori", is_default=True)
+        params = {"salon": self.salon.slug, "date": self.day.isoformat(),
+                  "items": json.dumps([{"service_id": self.cut30.id}]), "location_id": foreign.id}
+        self.assertEqual(self.client.get("/api/agenda/public/availability", params).status_code, 404)
+        self.assertEqual(self.client_slots(location_id=foreign.id).status_code, 404)
+        self.assertEqual(
+            self.client.get("/api/staff/public/operators", {"salon": self.salon.slug, "location_id": foreign.id}).status_code,
+            404,
+        )
+        self.assertEqual(self.book_from_app(location_id=foreign.id).status_code, 404)
+        self.assertFalse(Appointment.objects.exists())
+
+    def test_moving_stays_in_the_location_of_the_visit(self):
+        res = self.book_from_app(location_id=self.mare.id)
+        visit = res.json()["id"]
+        # La sede chiesta non conta: lo spostamento cerca dove la visita è fissata.
+        res = self.client_slots(exclude_appointment_id=visit, location_id=self.centro.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        operators = {a["operator_id"] for s in res.json() for a in s["assignment"]}
+        self.assertEqual(operators, {self.marta.id})
+
+
+class WithoutChoiceTests(ClientLocationsTestBase):
+    """Senza `location_id` l'app lavora sulla sede principale, esattamente come prima."""
+
+    def test_without_location_the_main_one_is_used_as_before(self):
+        from apps.agenda.services.availability import get_free_slots, smart_slots
+
+        before = smart_slots(self.salon, get_free_slots(
+            self.salon, self.day, [{"service_id": self.cut30.id}], self.centro,
+        ))
+        self.assertEqual(self.public_slots(), json.loads(json.dumps(before, default=str)))
+        self.assertEqual(self.public_slots(location_id=self.centro.id), self.public_slots())
+        res = self.book_from_app()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(Appointment.objects.get(pk=res.json()["id"]).location, self.centro)
+
+    def test_a_salon_with_one_location_sees_no_difference(self):
+        self.mare.delete()
+        res = self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug})
+        self.assertEqual([loc["id"] for loc in res.json()], [self.centro.id])
+        self.assertEqual(self.public_slots(location_id=self.centro.id), self.public_slots())
