@@ -210,8 +210,10 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - Visite = GIORNI (fuso del salone) con almeno una visita chiusa o un passaggio
   al banco (`visit_days`): due appuntamenti in contemporanea con due operatrici
   sono una visita. Le vendite fatte solo di gift card o pacchetti
-  (`line_type` gift_card/package) non sono visite; spesa senza caparre né
-  penali no-show. `client_stats(client)` → {visits, total_spent, last_visit}.
+  (`line_type` gift_card/package) non sono visite, e nemmeno gli ordini del
+  negozio online (vendita con `shop_order`, §13d), che però contano nella
+  spesa; spesa senza caparre né penali no-show. `client_stats(client)` →
+  {visits, total_spent, last_visit}.
   Contano allo stesso modo lo storico (`counts.visits`) e le statistiche
   dell'operatrice (clienti di oggi, visite delle clienti servite).
 - Affidabilità calcolata: 100 − 25 per ogni giorno con un no-show − 10 per ogni

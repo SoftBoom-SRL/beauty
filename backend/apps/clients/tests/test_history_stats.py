@@ -314,6 +314,25 @@ class ClientStatsOnRealSalesTests(TestCase):
         self._sale("70", ["service", "gift_card"])
         self.assertEqual(client_stats(self.client_obj)["visits"], 1)
 
+    def test_an_online_order_is_not_a_visit(self):
+        """L'ordine del negozio online è una vendita senza appuntamento, ma la
+        cliente l'ha pagato da casa: contarlo come visita le toglieva il segno
+        «Nuova» e la caparra «Prima visita» prima ancora che venisse. La spesa
+        resta: quei soldi il salone li ha presi."""
+        from apps.shop.models import ShopOrder
+
+        sale = self._sale("25", ["product"])
+        ShopOrder.objects.create(
+            salon=self.salon, client=self.client_obj, number=1, status="paid",
+            subtotal=Decimal("25"), total=Decimal("25"), sale=sale,
+        )
+        stats = client_stats(self.client_obj)
+        self.assertEqual((stats["visits"], stats["total_spent"]), (0, Decimal("25")))
+        self.assertIsNone(stats["last_visit"])
+        # lo stesso prodotto comprato al banco resta una visita, come prima
+        self._sale("25", ["product"])
+        self.assertEqual(client_stats(self.client_obj)["visits"], 1)
+
 
 class ClientHistoryQueryCountTests(TestCase):
     """Lo storico non deve costare di più man mano che la cliente torna."""

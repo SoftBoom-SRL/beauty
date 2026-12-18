@@ -57,6 +57,27 @@ class NewClientTests(RealShiftsTestBase):
         rows = [a for d in week for a in d["appointments"]]
         self.assertEqual([(a["client_is_new"], a["client_blacklisted"]) for a in rows], [(True, False)])
 
+    def test_an_online_order_does_not_make_her_a_regular(self):
+        # Ha comprato uno shampoo dal negozio online ma in salone non c'è mai
+        # stata: alla prima visita resta «Nuova» (e nel filtro «Nuove»).
+        from decimal import Decimal
+
+        from apps.sales.models import Sale, SaleLine
+        from apps.shop.models import ShopOrder
+
+        sale = Sale.objects.create(salon=self.salon, client=self.bea, kind="pos", total=Decimal("18"))
+        SaleLine.objects.create(sale=sale, line_type="product", qty=1, unit_price=Decimal("18"), amount=Decimal("18"))
+        ShopOrder.objects.create(
+            salon=self.salon, client=self.bea, number=1, status="paid",
+            subtotal=Decimal("18"), total=Decimal("18"), sale=sale,
+        )
+        self.assertEqual(first_visit_days(self.salon, [self.bea.id]), {})
+        visit = self.book(self.bea, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        auth = self.staff_auth(("agenda", "clients"))
+        self.assertTrue(self.client.get(f"/api/agenda/appointments/{visit.id}", **auth).json()["client_is_new"])
+        only_new = self.client.get("/api/clients/?is_new=true", **auth).json()
+        self.assertIn(self.bea.id, [c["id"] for c in only_new["items"]])
+
     def test_without_new_params_the_list_is_unchanged(self):
         res = self.client.get("/api/clients/", **self.staff_auth(("clients",))).json()
         self.assertEqual(res["count"], 2)

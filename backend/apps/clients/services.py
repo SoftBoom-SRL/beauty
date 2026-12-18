@@ -82,8 +82,14 @@ def _counter_visits(billed):
     abituale chi in salone non c'era mai stata. Lo stesso vale per un pacchetto
     di sedute pagato in anticipo: le visite saranno le sedute, non l'acquisto.
     L'incasso invece resta nella spesa totale: quei soldi il salone li ha presi.
+
+    Nemmeno l'ordine del negozio online (`apps.shop`, vendita senza
+    appuntamento) è una visita: la cliente l'ha pagato da casa, e la data della
+    vendita è quella del pagamento, non di un passaggio in salone. Contarlo
+    toglieva il segno «Nuova» e la caparra «Prima visita» a chi in salone non
+    era mai venuta.
     """
-    counter = billed.filter(appointment__isnull=True)
+    counter = billed.filter(appointment__isnull=True, shop_order__isnull=True)
     not_visits = (
         counter.annotate(
             lines_total=Count("lines"),
