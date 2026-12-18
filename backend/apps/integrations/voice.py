@@ -882,22 +882,32 @@ def _appointment_out(appointment, *, with_location=False) -> dict:
 # ---- Sedi: con più sedi la cliente sceglie dove venire -------------------------
 
 
-def many_locations(salon) -> bool:
-    """Il salone ha più di una sede: solo allora l'agente chiede e passa la sede."""
-    from apps.core.models import Location
+# Le sedi dell'assistente sono quelle della web app (`core.services.online_locations`):
+# la principale e quelle che il titolare ha aperto alle prenotazioni delle
+# clienti. Contava tutte le sedi: il giorno del deploy il cassetto chiedeva
+# «Aggiorna» a ogni salone con una seconda sede (spesso creata solo per la
+# cassa), e dopo la reinstallazione l'agente prenotava anche lì, in una sede
+# che la reception non guarda (rilievi #8 e #44).
 
-    return Location.objects.filter(salon=salon).count() > 1
+
+def _online_locations(salon) -> list:
+    from apps.core.services import online_locations
+
+    return online_locations(salon)
+
+
+def many_locations(salon) -> bool:
+    """Più di una sede in cui le clienti prenotano: solo allora l'agente chiede e passa la sede."""
+    return len(_online_locations(salon)) > 1
 
 
 def locations_reply(salon) -> dict:
     """Le sedi in cui si prenota, la principale per prima (strumento `list_locations`)."""
-    from apps.core.models import Location
-
     return {
         "success": True,
         "locations": [
-            {"name": loc.name, "address": loc.address, "phone": loc.phone, "main": loc.is_default}
-            for loc in Location.objects.filter(salon=salon).order_by("-is_default", "id")
+            {"name": loc.name, "address": loc.address, "phone": loc.phone, "main": index == 0}
+            for index, loc in enumerate(_online_locations(salon))
         ],
     }
 
@@ -908,22 +918,9 @@ def _fold(text) -> str:
     return " ".join(strip_accents(str(text or "")).casefold().split())
 
 
-def _location(salon, name=""):
-    """La sede chiamata `name` (il nome detto dalla cliente), o la principale senza nome.
-
-    Con una sede sola il nome non conta: la sede è quella, come prima. Si
-    accetta anche un pezzo del nome o dell'indirizzo («Centro», «via Roma»)
-    purché indichi una sede sola; altrimenti l'agente riceve l'elenco giusto
-    e lo chiede alla cliente, invece di prenotare nella sede sbagliata.
-    """
-    from apps.core.models import Location
-
-    wanted = _fold(name)
-    if not wanted:
-        return default_location(salon)
-    places = list(Location.objects.filter(salon=salon).order_by("-is_default", "id"))
-    if len(places) <= 1:
-        return default_location(salon)
+def _named(places, wanted):
+    """La sede di `places` che il nome indica (intero, o un pezzo di nome o
+    indirizzo che indica una sede sola), o None."""
     exact = [loc for loc in places if _fold(loc.name) == wanted]
     if len(exact) == 1:
         return exact[0]
@@ -931,9 +928,39 @@ def _location(salon, name=""):
         loc for loc in places
         if wanted in _fold(loc.name) or _fold(loc.name) in wanted or (loc.address and wanted in _fold(loc.address))
     ]
-    if len(partial) == 1:
-        return partial[0]
+    return partial[0] if len(partial) == 1 else None
+
+
+def _location(salon, name=""):
+    """La sede chiamata `name` (il nome detto dalla cliente), o la principale senza nome.
+
+    Si cerca fra le sedi in cui le clienti prenotano (`online_locations`). Con
+    una sola il nome non conta: la sede è quella, come prima. Si accetta anche
+    un pezzo del nome o dell'indirizzo («Centro», «via Roma») purché indichi
+    una sede sola; altrimenti l'agente riceve l'elenco giusto e lo chiede alla
+    cliente, invece di prenotare nella sede sbagliata. Lo stesso per una sede
+    che il titolare non ha aperto alle prenotazioni: non si prenota lì, e
+    nemmeno altrove in silenzio quando è quella che la cliente ha chiesto.
+    """
+    from apps.core.models import Location
+
+    wanted = _fold(name)
+    places = _online_locations(salon)
+    if not wanted or not places:
+        return default_location(salon)
+    found = _named(places, wanted)
+    if found is not None:
+        return found
     names = ", ".join(f"«{loc.name}»" for loc in places)
+    closed = Location.objects.filter(salon=salon).exclude(pk__in=[loc.pk for loc in places]).order_by("id")
+    if _named(list(closed), wanted) is not None:
+        raise HttpError(
+            400,
+            f"In questa sede non si prenota con l'assistente: le sedi sono {names}. "
+            "Chiedi alla cliente se le va bene una di queste, altrimenti deve contattare il salone",
+        )
+    if len(places) == 1:
+        return places[0]
     raise HttpError(400, f"Sede non riconosciuta: le sedi sono {names}. Chiedi alla cliente quale")
 
 

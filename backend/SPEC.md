@@ -1153,7 +1153,12 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).
-- Assistente e sedi: con più sedi si installa anche `list_locations` (GET
+- Assistente e sedi: le sedi dell'assistente sono quelle della web app
+  (`online_locations`: la principale e le sedi `bookable_online`); una sede che
+  il titolare non ha aperto alle prenotazioni non si conta, non si elenca e non
+  si prenota (nominata dalla cliente → `invalid_request` con l'elenco giusto,
+  anche quando la sede aperta è una sola). Con più sedi prenotabili si installa
+  anche `list_locations` (GET
   `/voice/locations` → `{success, locations: [{name, address, phone, main}]}`) e
   `list_services`, `check_availability`, `create_appointment` ricevono `location`
   facoltativo (il nome della sede; basta un pezzo del nome o dell'indirizzo se
@@ -1161,10 +1166,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   risponde con prezzi, durate e servizi del listino di quella sede («Listino e
   cabine per sede», `terms_for`). Senza, la sede principale come prima; le risposte di disponibilità, prenotazione e appuntamenti
   dicono anche `location` (solo con più sedi). Spostare resta nella sede della
-  visita. Con una sede sola strumenti e risposte sono quelli di prima. Gli
+  visita. Con una sede prenotabile sola strumenti e risposte sono quelli di prima. Gli
   strumenti già installati su Yourang non si aggiornano da soli: GET
-  `/voice/assistant` risponde `tools_outdated: true` se il salone ha più sedi e
-  gli strumenti sono di quando ne aveva una (`YourangConnection.voice_locations`);
+  `/voice/assistant` risponde `tools_outdated: true` se il salone ha più sedi
+  prenotabili e gli strumenti sono di quando ne aveva una (`YourangConnection.voice_locations`);
   POST `/voice/assistant` (Reinstalla) li aggiorna, e intanto l'agente prenota
   nella principale.
 
