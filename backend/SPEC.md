@@ -39,7 +39,8 @@ in cui vivono le funzioni principali.
   restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
   DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
   membro, quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
-  «tutte le sedi» in silenzio.
+  «tutte le sedi» in silenzio. La regola è `core.services.location_delete_blocker`, che
+  vale anche per l'admin di Django (la sede bloccata compare fra gli oggetti protetti).
 - **Soldi**: `DecimalField(max_digits=10, decimal_places=2)`. Durate: minuti `int`.
   Orari dei turni: minuti da mezzanotte (`start_min`). Datetime: timezone-aware.
 - **i18n**: campi testo bilingui come `name_it` + `name_en` (blank). Lingua cliente: `lang` it/en.
