@@ -278,7 +278,16 @@ sessione, `nav` per la barra in basso), le chiamate in `api/client.js` lette con
 (il riferimento del reperto nel docstring della classe, se ce n'è uno). Le basi
 e gli aiuti comuni ai test di un'app stanno nel suo `tests/base.py`; quelli
 comuni a tutte le app in `common/testing` (`aware`, `post_json`, `put_json`,
-`bearer`, `client_bearer`, `staff_context`). `tests/__init__.py` resta vuoto.
+`bearer`, `client_bearer`, `staff_context`, `postgres_row_locks`).
+`tests/__init__.py` resta vuoto.
+
+- SQLite ignora `select_for_update`, PostgreSQL no: un lock con
+  `select_related` su una FK che può essere vuota (LEFT OUTER JOIN) in
+  produzione è un errore («FOR UPDATE cannot be applied to the nullable side
+  of an outer join»). Si blocca solo la riga principale con
+  `select_for_update(of=("self",))`, e il test del percorso gira dentro
+  `with postgres_row_locks():`, che applica la regola di PostgreSQL anche su
+  SQLite. La CI fa girare la suite anche su PostgreSQL 16.
 
 - `mock.patch` va sul modulo in cui il codice sotto test cerca il nome (quello
   che lo chiama), non su quello che lo definisce. Una patch su un percorso che
