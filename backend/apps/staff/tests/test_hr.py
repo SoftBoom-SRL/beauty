@@ -73,18 +73,30 @@ class HrSummaryCountTests(TestCase):
 
     def test_permits_count_the_hours_taken_from_the_shift(self):
         LeaveAllowance.objects.create(operator=self.anna, year=2026, permit_hours=Decimal("72"))
-        self.absence(dt.date(2026, 3, 4), dt.date(2026, 3, 4), Absence.Type.HOLIDAY, ((15, 0), (17, 0)))
+        self.absence(dt.date(2026, 3, 4), dt.date(2026, 3, 4), Absence.Type.PERMIT, ((15, 0), (17, 0)))
         # 17–19 su un turno che finisce alle 18: un'ora sola
-        self.absence(dt.date(2026, 3, 5), dt.date(2026, 3, 5), Absence.Type.HOLIDAY, ((17, 0), (19, 0)))
+        self.absence(dt.date(2026, 3, 5), dt.date(2026, 3, 5), Absence.Type.PERMIT, ((17, 0), (19, 0)))
         # una giornata intera di permesso: le otto ore di turno
-        self.absence(dt.date(2026, 3, 11), dt.date(2026, 3, 11), Absence.Type.HOLIDAY)
+        self.absence(dt.date(2026, 3, 11), dt.date(2026, 3, 11), Absence.Type.PERMIT)
         out = hr_summary(_op(self.anna), 2026)
         self.assertEqual(out["permits"]["used_hours"], Decimal("11.00"))
         self.assertEqual(out["permits"]["residual_hours"], Decimal("61.00"))
 
+    def test_holidays_do_not_eat_the_permit_hours(self):
+        """La dashboard chiama «Festività» il tipo `holiday`, e i saloni l'hanno usato per il
+        24 dicembre e Ferragosto: scalarlo dal monte ore dava permessi «già usati» mai presi."""
+        LeaveAllowance.objects.create(operator=self.anna, year=2026, permit_hours=Decimal("32"))
+        self.absence(dt.date(2026, 8, 14), dt.date(2026, 8, 14), Absence.Type.HOLIDAY, note="chiusura")
+        self.absence(dt.date(2026, 12, 24), dt.date(2026, 12, 24), Absence.Type.HOLIDAY)
+        out = hr_summary(_op(self.anna), 2026)
+        self.assertEqual(out["permits"]["used_hours"], Decimal("0.00"))
+        self.assertEqual(out["permits"]["residual_hours"], Decimal("32.00"))
+        holiday = next(r for r in out["by_type"] if r["type"] == "holiday")
+        self.assertEqual((holiday["count"], holiday["work_days"]), (2, 2))  # restano nel riepilogo per tipo
+
     def test_hours_on_a_day_already_absent_do_not_count_twice(self):
         self.absence(dt.date(2026, 3, 4), dt.date(2026, 3, 4), Absence.Type.VACATION)
-        self.absence(dt.date(2026, 3, 4), dt.date(2026, 3, 4), Absence.Type.HOLIDAY, ((15, 0), (17, 0)))
+        self.absence(dt.date(2026, 3, 4), dt.date(2026, 3, 4), Absence.Type.PERMIT, ((15, 0), (17, 0)))
         out = hr_summary(_op(self.anna), 2026)
         self.assertEqual(out["permits"]["used_hours"], Decimal("0.00"))
         self.assertEqual(out["vacation"]["used_days"], Decimal("1"))
@@ -137,7 +149,7 @@ class HrApiTests(_StaffSetup):
         self.reception = self._member("reception@theparlour.it", scopes=["agenda", "clients"])
 
     def test_new_absence_types_are_accepted(self):
-        for type_ in ("sick", "training"):
+        for type_ in ("sick", "training", "permit"):
             res = post_json(
                 self.client, f"/api/staff/{self.anna.id}/absences",
                 {"date_from": "2026-03-02", "date_to": "2026-03-03", "type": type_}, **self.owner,
@@ -146,10 +158,11 @@ class HrApiTests(_StaffSetup):
             self.assertEqual(res.json()["type"], type_)
 
     def test_existing_types_unchanged(self):
-        """Ferie, permesso e altro restano quelli: valori, etichette, risposte."""
+        """Ferie, festività e altro restano quelli: valori e risposte. L'etichetta di
+        `holiday` è «Festività», come la dashboard l'ha sempre mostrata."""
         self.assertEqual(
             [(c.value, c.label) for c in Absence.Type][:3],
-            [("vacation", "Ferie"), ("holiday", "Permesso"), ("other", "Altro")],
+            [("vacation", "Ferie"), ("holiday", "Festività"), ("other", "Altro")],
         )
         res = post_json(
             self.client, f"/api/staff/{self.anna.id}/absences",

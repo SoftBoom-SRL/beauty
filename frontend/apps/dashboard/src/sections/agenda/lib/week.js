@@ -300,6 +300,7 @@ export function offLabel(shift, t) {
   // chi non ha il permesso «team» la malattia la riceve già come «other»
   if (shift?.absence === 'sick') return t('Malattia', 'Sick leave');
   if (shift?.absence === 'training') return t('Formazione', 'Training');
+  if (shift?.absence === 'permit') return t('Permesso', 'Leave');
   if (shift?.absence) return t('Assente', 'Away');
   return t('Riposo', 'Day off');
 }

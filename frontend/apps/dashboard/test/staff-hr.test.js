@@ -61,6 +61,16 @@ test('malattia e formazione hanno colore e parola, in staff e in agenda', () => 
   assert.equal(offLabel({ absence: 'other' }, t), 'Assente');
 });
 
+test('«Permesso» è un tipo a sé, in coda; «Festività» resta festività', () => {
+  // I pulsanti di sempre restano al loro posto; il permesso (che scala il monte
+  // ore del riepilogo HR) si aggiunge dopo, con colore e parola sua.
+  assert.deepEqual(ABSENCE_TYPES, ['vacation', 'holiday', 'sick', 'training', 'other', 'permit']);
+  assert.equal(AVAIL_META.permit.it, 'Permesso');
+  assert.equal(AVAIL_META.holiday.it, 'Festività');
+  assert.equal(offLabel({ absence: 'permit' }, t), 'Permesso');
+  assert.equal(offLabel({ absence: 'holiday' }, t), 'Festività');
+});
+
 test('i numeri del riepilogo e il residuo', () => {
   assert.equal(hrNum('6.0', 'it'), '6');
   assert.equal(hrNum('61.25', 'it'), '61,25');

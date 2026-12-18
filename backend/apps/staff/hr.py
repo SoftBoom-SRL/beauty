@@ -206,7 +206,9 @@ def hr_summary(operator: Operator, year: int) -> dict:
     vacation_allowed = allowance.vacation_days if allowance and _managed(allowance.vacation_days) else None
     permit_allowed = allowance.permit_hours if allowance and _managed(allowance.permit_hours) else None
     vacation = totals[Absence.Type.VACATION]
-    permits = totals[Absence.Type.HOLIDAY]
+    # Solo il tipo «Permesso»: le festività (24 dicembre, Ferragosto) non sono
+    # ore di permesso dell'operatrice e non scalano il suo monte.
+    permits = totals[Absence.Type.PERMIT]
     sick = totals[Absence.Type.SICK]
     vacation_used = Decimal(vacation["work_days"])
     permit_used = _hours(permits["minutes"])

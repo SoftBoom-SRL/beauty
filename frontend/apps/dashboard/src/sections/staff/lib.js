@@ -3,7 +3,7 @@
 import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, todayStr } from '@youty/shared';
 
 /* ---- availability / absence meta — ported from prototype AVAIL_STATUS ----
- * Keys follow the API: absence type ∈ vacation | holiday | sick | training | other, plus the
+ * Keys follow the API: absence type ∈ vacation | holiday | sick | training | other | permit, plus the
  * synthetic work / off states used by the today-status pill. */
 export const AVAIL_META = {
   work:     { it: 'Lavorativa',    en: 'Working',  c: '#3F9D6B', bg: 'rgba(63,157,107,0.14)' },
@@ -15,6 +15,9 @@ export const AVAIL_META = {
   // «team» riceve la malattia già come «other» dal server (dato sanitario).
   sick:     { it: 'Malattia',      en: 'Sick leave', c: '#C2410C', bg: 'rgba(194,65,12,0.12)' },
   training: { it: 'Formazione',    en: 'Training', c: '#4F6BB2', bg: 'rgba(79,107,178,0.14)' },
+  // il permesso (a ore o a giornata): l'unico che scala il monte ore di
+  // permesso del riepilogo HR. «Festività» resta per festività e chiusure.
+  permit:   { it: 'Permesso',      en: 'Leave',    c: '#A5802B', bg: 'rgba(165,128,43,0.15)' },
   // fuori dal rapporto di lavoro (prima di «nel team dal», dopo «fino al»)
   out:      { it: 'Non in team',   en: 'Not on the team', c: '#9A98A0', bg: 'repeating-linear-gradient(135deg, var(--paper-2) 0 4px, transparent 4px 8px)' },
 };
@@ -48,7 +51,8 @@ export function dayLong(dateStr, lang) {
   const s = new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
-export const ABSENCE_TYPES = ['vacation', 'holiday', 'sick', 'training', 'other'];
+// «Permesso» in coda: i pulsanti di sempre restano al loro posto.
+export const ABSENCE_TYPES = ['vacation', 'holiday', 'sick', 'training', 'other', 'permit'];
 
 /* ---- weekday / month labels (weekday 0 = Monday, as the API) ----
  * Le tabelle sono quelle di @youty/shared: qui le coppie [it, en] dei giorni

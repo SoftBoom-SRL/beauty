@@ -16,7 +16,7 @@ import { staffDaysApi } from '../../../api/staff.js';
 import { AVAIL_META, dayLong, dayStatus, dayTextFromWindows, dayWindowsFromText, inputCss } from '../../staff/lib.js';
 import { isConflict } from '../lib/retry.js';
 
-const ABSENT_TYPES = ['vacation', 'sick', 'holiday', 'training', 'other'];
+const ABSENT_TYPES = ['vacation', 'sick', 'holiday', 'training', 'other', 'permit'];
 const W = 312;
 
 export default function ShiftDayPanel({ at, t, lang, fireToast, onClose, onChanged, onOpenStaff }) {

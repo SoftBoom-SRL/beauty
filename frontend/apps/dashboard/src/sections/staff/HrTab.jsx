@@ -88,8 +88,11 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
     return [
       { key: 'vacation', label: t('Ferie godute', 'Vacation taken'), value: hrNum(summary.vacation.used_days, lang) + ' ' + t('gg', 'd'),
         sub: vRes ? `${t('Residue', 'Left')}: ${hrNum(vRes.value, lang)} ${t('gg', 'd')}` : t('Monte non impostato', 'No allowance set'), over: vRes?.over },
-      { key: 'holiday', label: t('Permessi usati', 'Leave hours used'), value: hrNum(summary.permits.used_hours, lang) + ' h',
-        sub: pRes ? `${t('Residui', 'Left')}: ${hrNum(pRes.value, lang)} h` : t('Monte non impostato', 'No allowance set'), over: pRes?.over },
+      // Contano solo le assenze «Permesso»: le «Festività» (24 dicembre,
+      // Ferragosto) non sono ore di permesso dell'operatrice.
+      { key: 'permit', label: t('Permessi usati', 'Leave hours used'), value: hrNum(summary.permits.used_hours, lang) + ' h',
+        sub: pRes ? `${t('Residui', 'Left')}: ${hrNum(pRes.value, lang)} h` : t('Monte non impostato', 'No allowance set'), over: pRes?.over,
+        title: t('Contano le assenze di tipo «Permesso», a ore o a giornata. Le festività non scalano il monte.', 'Counts absences of type «Leave», by the hour or whole day. Holidays do not reduce the allowance.') },
       { key: 'sick', label: t('Malattia', 'Sick leave'), value: `${summary.sick.days} ${t('gg', 'd')}`,
         sub: `${summary.sick.episodes} ${summary.sick.episodes === 1 ? t('episodio', 'episode') : t('episodi', 'episodes')} · ${summary.sick.work_days} ${t('gg di turno', 'shift days')}` },
       { key: 'training', label: t('Formazione', 'Training'), value: `${training?.calendar_days || 0} ${t('gg', 'd')}`,
@@ -113,7 +116,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
             {tiles.map((x) => (
-              <div key={x.key} className="dk-card" data-hr-tile={x.key} style={card}>
+              <div key={x.key} className="dk-card" data-hr-tile={x.key} style={card} title={x.title}>
                 <div className="t-meta" style={{ fontSize: 9.5, marginBottom: 5, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 7, height: 7, borderRadius: 99, background: (AVAIL_META[x.key] || AVAIL_META.other).c }} />{x.label}
                 </div>

@@ -313,8 +313,10 @@ visite per giorno (`test_history_stats`), affidabilità e comando
 - `WeeklyShift`: operator FK related_name="shifts", week_index int default 0 (< cycle_weeks),
   weekday int 0=lunedì, start_min, end_min, break_start_min null, break_end_min null.
 - `Absence`: operator FK related_name="absences", date_from, date_to,
-  type vacation/holiday/other/sick/training, note blank, start_time/end_time null
-  (assenza a ore). `sick` e `training` sono in coda: i valori di prima non cambiano.
+  type vacation/holiday/other/sick/training/permit, note blank, start_time/end_time null
+  (assenza a ore). `sick`, `training` e `permit` sono in coda: i valori di prima non
+  cambiano. `holiday` è «Festività» (come l'ha sempre mostrata la dashboard: festività
+  e chiusure), `permit` è «Permesso».
 - `ShiftOverride`: operator FK related_name="shift_overrides", date, windows JSON
   `[[start_min, end_min], …]` (vuoto = riposo), note; unico per (operator, date).
   L'orario di quel giorno al posto del pattern; senza righe vale il pattern.
@@ -361,7 +363,8 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   scrivere; con `force` scrivono e le visite restano dove sono.
 - Area HR (scope team, la regola del costo orario): GET
   `/{id}/hr-summary?year=` → {allowance, vacation {used_days, residual_days|null,
-  partial_hours}, permits {used_hours, residual_hours|null}, sick {days,
+  partial_hours}, permits {used_hours, residual_hours|null: solo le assenze `permit`,
+  a ore o a giornata; le festività non scalano il monte}, sick {days,
   work_days, episodes}, by_type, history, counted_on_shifts}; PUT
   `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
   `/{id}/contracts` (PUT parziale), POST/DELETE `/{id}/contracts/{cid}/document`

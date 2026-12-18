@@ -125,13 +125,20 @@ class Absence(models.Model):
 
     class Type(models.TextChoices):
         VACATION = "vacation", "Ferie"
-        HOLIDAY = "holiday", "Permesso"
+        # «Festività» come la chiama da sempre la dashboard: i saloni l'hanno
+        # usata per festività e chiusure (24 dicembre, Ferragosto), non per i
+        # permessi. Qui l'etichetta diceva «Permesso» e il riepilogo HR la
+        # scalava dal monte ore di permesso.
+        HOLIDAY = "holiday", "Festività"
         OTHER = "other", "Altro"
         # Malattia e formazione si segnavano come «Altro», e a fine anno i giorni
         # di malattia non si contavano senza rileggere le note una per una.
         # Valori nuovi in coda: quelli già salvati non cambiano significato.
         SICK = "sick", "Malattia"
         TRAINING = "training", "Formazione"
+        # Il permesso (a ore o a giornata): l'unico che scala il monte ore di
+        # permesso del riepilogo HR.
+        PERMIT = "permit", "Permesso"
 
     operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="absences")
     date_from = models.DateField()
