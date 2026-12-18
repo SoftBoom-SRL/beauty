@@ -1,11 +1,12 @@
 // Staff e HR: l'orario di un giorno dal pannello dell'agenda (testo ↔
-// finestre, stato del giorno), i tipi di assenza nuovi, il giorno cambiato in
-// «Turni del team». Le funzioni pure di sections/staff/lib.js.
+// finestre, stato del giorno), i tipi di assenza nuovi e il modulo dei
+// contratti. Le funzioni pure di sections/staff/lib.js.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ABSENCE_TYPES, AVAIL_META, dayLong, dayStatus, dayTextFromWindows, dayWindowsFromText, todayStatus,
+  ABSENCE_TYPES, AVAIL_META, CONTRACT_KINDS, contractBody, dayLong, dayStatus, dayTextFromWindows, dayWindowsFromText,
+  hrNum, occupancyStats, residualOf, todayStatus,
 } from '../src/sections/staff/lib.js';
 import { offLabel } from '../src/sections/agenda/lib/week.js';
 import { loadComponent } from './grid-harness.mjs';
@@ -58,6 +59,34 @@ test('malattia e formazione hanno colore e parola, in staff e in agenda', () => 
   // quelli di prima come prima
   assert.equal(offLabel({ absence: 'vacation' }, t), 'Ferie');
   assert.equal(offLabel({ absence: 'other' }, t), 'Assente');
+});
+
+test('i numeri del riepilogo e il residuo', () => {
+  assert.equal(hrNum('6.0', 'it'), '6');
+  assert.equal(hrNum('61.25', 'it'), '61,25');
+  assert.equal(hrNum(null, 'it'), '—');
+  assert.equal(residualOf(null), null);
+  assert.deepEqual(residualOf('-2.0'), { value: -2, over: true });
+  assert.deepEqual(residualOf('20'), { value: 20, over: false });
+});
+
+test('il modulo del contratto diventa il corpo della richiesta', () => {
+  assert.equal(CONTRACT_KINDS.length, 6);
+  const body = contractBody({ kind: 'part_time', start_date: '2026-01-15', end_date: '', weekly_hours: '24,5', gross_monthly_salary: ' 1250,50 ', level: ' 3° ', ccnl: '', note: '' }, t);
+  assert.deepEqual(body, {
+    kind: 'part_time', start_date: '2026-01-15', end_date: null, weekly_hours: '24.5', level: '3°', ccnl: '',
+    gross_monthly_salary: '1250.50', note: '',
+  });
+  assert.throws(() => contractBody({ start_date: '' }, t), /inizio/);
+  assert.throws(() => contractBody({ start_date: '2026-02-01', end_date: '2026-01-01' }, t), /prima/);
+  assert.throws(() => contractBody({ start_date: '2026-02-01', weekly_hours: 'tante' }, t), /Numero/);
+});
+
+test('occupazione: il riquadro c\'è solo se il server la manda, null = mese senza turni', () => {
+  assert.deepEqual(occupancyStats([{ month: '2026-11', revenue: '10' }]), { known: false, last: null }, 'server di prima');
+  assert.deepEqual(occupancyStats([{ month: '2026-11', occupancy_pct: 40.5 }, { month: '2026-12', occupancy_pct: null }]), { known: true, last: null });
+  assert.deepEqual(occupancyStats([{ month: '2026-12', occupancy_pct: 62 }]), { known: true, last: 62 });
+  assert.deepEqual(occupancyStats(null), { known: false, last: null });
 });
 
 test('la data del pannello nella lingua di chi guarda', () => {

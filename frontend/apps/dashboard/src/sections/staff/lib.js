@@ -374,6 +374,17 @@ export function perfStats(perf) {
   return { hidden, values, max, last, prev, delta, avg };
 }
 
+/** L'occupazione della serie di rendimento: `known` = il server la manda
+ *  (una dashboard aperta durante il deploy parla ancora col server di prima,
+ *  che non ha `occupancy_pct`: allora il riquadro non compare); `last` = il
+ *  mese in corso (null se senza turni). */
+export function occupancyStats(perf) {
+  const rows = perf || [];
+  const known = rows.some((p) => 'occupancy_pct' in p);
+  const last = rows.length ? rows[rows.length - 1].occupancy_pct ?? null : null;
+  return { known, last };
+}
+
 /** € per ricavi e costi: lo 0 dev'essere «€0», non il «Gratis» di fmtEur
  *  (convenzione dei listini servizi), e un valore che manca conta zero.
  *  I centesimi si scrivono sempre: senza minimumFractionDigits un costo orario
@@ -445,6 +456,58 @@ export function dayStatus(day, t, lang) {
   }
   if (day.windows.length) return { kind: 'pattern', label: t('Turno del pattern', 'Pattern shift') + ': ' + fmtWindows(day.windows) };
   return { kind: 'off', label: t('Non in turno', 'Not on shift') };
+}
+
+/* ---- area HR: riepilogo dell'anno ---- */
+
+/** Un numero del riepilogo («6», «7,5», «61,25»): senza zeri inutili. */
+export function hrNum(value, lang) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { maximumFractionDigits: 2 });
+}
+
+/** Il residuo: null se il monte non è gestito (allora non si mostra), e
+ *  `over` quando è sotto zero (godute più del monte). */
+export function residualOf(value) {
+  if (value == null) return null;
+  const n = Number(value);
+  return { value: n, over: n < 0 };
+}
+
+/** Le tipologie di contratto, con le parole della scheda. */
+export const CONTRACT_KINDS = [
+  ['permanent', 'Tempo indeterminato', 'Permanent'],
+  ['fixed_term', 'Tempo determinato', 'Fixed-term'],
+  ['apprenticeship', 'Apprendistato', 'Apprenticeship'],
+  ['part_time', 'Part-time', 'Part-time'],
+  ['freelance', 'Collaborazione', 'Freelance'],
+  ['other', 'Altro', 'Other'],
+];
+
+/** Il modulo di un contratto → il corpo per POST/PUT: vuoti a null, numeri
+ *  con il punto («24,5» → «24.5»). Lancia Error con il messaggio per chi
+ *  compila se manca l'inizio o la fine viene prima. */
+export function contractBody(form, t) {
+  const num = (v) => {
+    const s = String(v ?? '').trim().replace(',', '.');
+    if (!s) return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) throw new Error(t('Numero non valido: ' + v, 'Invalid number: ' + v));
+    return s;
+  };
+  if (!form.start_date) throw new Error(t('Serve la data di inizio', 'The start date is required'));
+  if (form.end_date && form.end_date < form.start_date) throw new Error(t('La fine viene prima dell’inizio', 'The end comes before the start'));
+  return {
+    kind: form.kind || 'permanent',
+    start_date: form.start_date,
+    end_date: form.end_date || null,
+    weekly_hours: num(form.weekly_hours),
+    level: String(form.level || '').trim(),
+    ccnl: String(form.ccnl || '').trim(),
+    gross_monthly_salary: num(form.gross_monthly_salary),
+    note: String(form.note || '').trim(),
+  };
 }
 
 /* ---- dall'agenda alla scheda: «Turni settimanali e assenze in Staff» ----

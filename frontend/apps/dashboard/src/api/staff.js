@@ -35,3 +35,16 @@ export const staffDaysApi = {
   clear: (operatorId, date) => api.del(`/api/staff/${operatorId}/days/${date}`),
   absence: (operatorId, date, body) => api.post(`/api/staff/${operatorId}/days/${date}/absence`, body),
 };
+
+/* Area HR della scheda (permesso team, come il costo orario): riepilogo
+ * dell'anno, monte ferie e permessi, contratti col loro documento. */
+export const hrApi = {
+  summary: (operatorId, params) => api.get(`/api/staff/${operatorId}/hr-summary`, { params }),
+  setAllowance: (operatorId, year, body) => api.put(`/api/staff/${operatorId}/leave-allowance/${year}`, body),
+  contracts: (operatorId) => api.get(`/api/staff/${operatorId}/contracts`),
+  createContract: (operatorId, body) => api.post(`/api/staff/${operatorId}/contracts`, body),
+  updateContract: (operatorId, id, body) => api.put(`/api/staff/${operatorId}/contracts/${id}`, body),
+  removeContract: (operatorId, id) => api.del(`/api/staff/${operatorId}/contracts/${id}`),
+  uploadDocument: (operatorId, id, file) => api.postForm(`/api/staff/${operatorId}/contracts/${id}/document`, { file }),
+  removeDocument: (operatorId, id) => api.del(`/api/staff/${operatorId}/contracts/${id}/document`),
+};

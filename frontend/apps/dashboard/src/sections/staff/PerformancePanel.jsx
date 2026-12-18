@@ -1,7 +1,8 @@
 // PerformancePanel.jsx — linguetta «Performance» della scheda operatrice
-// (StaffPage): incasso, vendite e clienti del mese, andamento su 6 mesi.
+// (StaffPage): incasso, vendite e clienti del mese, andamento su 6 mesi,
+// occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
 import { Icon } from '@youty/shared';
-import { HIDDEN, eur, monthShort, perfStats } from './lib.js';
+import { HIDDEN, eur, monthShort, occupancyStats, perfStats } from './lib.js';
 
 /* ================= Performance (hand-rolled bar chart, port of prototype) ================= */
 export default function PerformancePanel({ perf, clients, color, hourlyCost, rev, t, lang }) {
@@ -10,6 +11,7 @@ export default function PerformancePanel({ perf, clients, color, hourlyCost, rev
   const cur = perf[perf.length - 1] || {};
   const salesThisMonth = perf[perf.length - 1] ? perf[perf.length - 1].sales_count : 0;
 
+  const occ = occupancyStats(perf);
   const metrics = [
     { label: t('Incasso mese', 'Month revenue'), value: rev(hidden ? null : last) },
     // L'incasso diviso: trattamenti e vendita di prodotti (gift card e pacchetti restano solo nel totale).
@@ -18,6 +20,8 @@ export default function PerformancePanel({ perf, clients, color, hourlyCost, rev
     { label: t('Vendite (mese)', 'Sales (month)'), value: salesThisMonth },
     { label: t('Clienti serviti', 'Clients served'), value: clients ? clients.length : '—' },
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
+    // con un server che non la manda ancora (o un mese senza turni) resta «—»
+    ...(occ.known ? [{ label: t('Occupazione mese', 'Month occupancy'), value: occ.last == null ? '—' : `${occ.last}%` }] : []),
   ];
 
   return (
@@ -35,6 +39,27 @@ export default function PerformancePanel({ perf, clients, color, hourlyCost, rev
           ))}
         </div>
       </div>
+
+      {/* occupazione mese per mese: non è un dato di cassa, la vede chi vede la scheda */}
+      {occ.known && (
+        <div className="dk-card" data-occupancy="" style={{ padding: '16px 20px' }}>
+          <div className="t-meta" style={{ marginBottom: 12 }}>{t('Occupazione dell’agenda · 6 mesi', 'Calendar occupancy · 6 months')}</div>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, height: 84 }}>
+            {perf.map((p, i) => {
+              const pct = p.occupancy_pct;
+              const isLast = i === perf.length - 1;
+              return (
+                <div key={p.month} title={pct == null ? t('Nessun turno nel mese', 'No shifts in the month') : `${pct}% · ${Math.round((p.booked_min || 0) / 60)}h / ${Math.round((p.shift_min || 0) / 60)}h`}
+                  style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}>
+                  <span className="t-sm tabnum" style={{ fontSize: 10.5, fontWeight: 700, color: isLast ? color : 'var(--muted-2)' }}>{pct == null ? '—' : `${pct}%`}</span>
+                  <div style={{ width: '100%', maxWidth: 38, height: Math.max(2, ((pct || 0) / 100) * 48) + 'px', borderRadius: '6px 6px 0 0', background: isLast ? color : 'color-mix(in srgb, ' + color + ' 30%, var(--paper-2))' }} />
+                  <span className="t-sm" style={{ fontSize: 10.5, color: isLast ? 'var(--ink)' : 'var(--muted-2)' }}>{monthShort(p.month, lang)}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {hidden ? (
         /* Il fatturato mese per mese di un'operatrice è un dato di cassa: senza
