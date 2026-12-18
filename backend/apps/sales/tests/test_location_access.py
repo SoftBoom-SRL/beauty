@@ -84,6 +84,16 @@ class SalesLocationAccessTests(_TwoLocationsSetup, TestCase):
         history = self._get(self.all_user, "/api/sales/", location_id=self.nord.id).json()
         self.assertEqual({s["id"] for s in history["items"]}, {self.sale_nord.id, self.sale_counter.id})
 
+    def test_the_agenda_summary_follows_the_location(self):
+        """Rilievo 33: con più sedi il riquadro incassi dell'agenda è quello della sede che si guarda."""
+        summary = self._get(self.all_user, "/api/sales/today-summary", location_id=self.nord.id).json()
+        self.assertEqual(Decimal(summary["total"]), Decimal("80.00"))   # Nord + al banco senza sede
+        self.assertEqual(Decimal(summary["cash_in"]), Decimal("80.00"))
+        res = self._get(self.centro_user, "/api/sales/today-summary", location_id=self.nord.id)
+        self.assertEqual(res.status_code, 403)
+        summary = self._get(self.centro_user, "/api/sales/today-summary", location_id=self.centro.id).json()
+        self.assertEqual(Decimal(summary["total"]), Decimal("60.00"))
+
     def test_a_sale_of_the_other_location_does_not_exist_for_her(self):
         self.assertEqual(self._get(self.centro_user, f"/api/sales/{self.sale_nord.id}").status_code, 404)
         self.assertEqual(self._get(self.centro_user, f"/api/sales/{self.sale_centro.id}").status_code, 200)

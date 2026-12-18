@@ -17,8 +17,9 @@ export const salesApi = {
   settle: (id, body) => api.post(`/api/sales/${id}/settle`, body),
   // annulla un conto chiuso per sbaglio (solo il titolare): la vendita sparisce, la visita torna da incassare
   void: (id) => api.post(`/api/sales/${id}/void`),
-  // la cassa di un giorno (YYYY-MM-DD): pagamenti arrivati, totali per metodo e scontrino
-  register: (date) => api.get('/api/sales/register', { params: { date } }),
+  // la cassa di un giorno (YYYY-MM-DD): pagamenti arrivati, totali per metodo e scontrino;
+  // `params` facoltativi ({ location_id }: la cassa di una sede)
+  register: (date, params) => api.get('/api/sales/register', { params: { date, ...params } }),
   // note di vendita annotate a mano: un mese (AAAA-MM) con totale e totali per operatrice
   notes: (month) => api.get('/api/sales/notes', { params: { month } }),
   addNote: (body) => api.post('/api/sales/notes', body),

@@ -796,8 +796,10 @@ create_appointment collision → 409, cancel late → deposito forfeited.
 - GET `/dues?client_id=` (scope sales) → {client_id, amount_due, sales:[SaleOut]}: i
   conti da saldare della cliente, dal più vecchio.
 - Sedi: storico, `/register` e `/today-summary` contano le vendite delle sedi del membro e quelle
-  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico e
-  `/register` accettano `location_id` (facoltativo, 403 se non è sua).
+  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico,
+  `/register` e `/today-summary` accettano `location_id` (facoltativo, 403 se non è sua). La
+  dashboard lo manda solo con più sedi: Cassa del giorno e Storico hanno il selettore «Tutte le
+  sedi / sede» («Tutte» di serie), il riepilogo di cassa dell'agenda segue la sede dell'agenda.
 - GET `/` (paginate, scope sales) filtri: kind, date_from/to (data inesistente → 400), q (nome cliente), operator_id,
   due (solo i conti da saldare);
   response include KPI header {revenue, count, items_count, due_total} sul filtro corrente.

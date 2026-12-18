@@ -17,11 +17,18 @@ import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import CashMovementModal from './CashMovementModal.jsx';
 import CorrectionsModal from './CorrectionsModal.jsx';
+import LocationSelect from '../../ui/LocationSelect.jsx';
+import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 
 export default function RegisterTab() {
   const { t, lang, fireToast, hasScope, session, locations, locationId } = useDash();
   const isOwner = !!session?.is_owner;
   const [day, setDay] = useState(todayStr());
+  /* Con più sedi la cassa si legge sede per sede (rilievo 33): la receptionist
+   * di Nord confronta il cassetto con la cassa di Nord, non con la somma delle
+   * sedi. «Tutte le sedi» di serie, come in Analisi; con una sede nulla cambia. */
+  const [locId, setLocId] = useState(null);
+  const filterLoc = chosenLocation(locations, locId);
   const [data, setData] = useState(null);
   const [movementOpen, setMovementOpen] = useState(false);
   const [correctionsOpen, setCorrectionsOpen] = useState(false);
@@ -33,10 +40,10 @@ export default function RegisterTab() {
     if (!hasScope('sales') || !day) return;
     const seq = req.begin();
     setData(null);
-    salesApi.register(day)
+    salesApi.register(day, locationFilterParams(locations, filterLoc))
       .then((r) => { if (req.isLatest(seq)) setData(r); })
       .catch((err) => { if (req.isLatest(seq)) toastApiError(err, fireToast, t); });
-  }, [day, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [day, reloadKey, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!hasScope('sales')) {
     return (
@@ -69,6 +76,7 @@ export default function RegisterTab() {
         <div className="t-sm" style={{ color: 'var(--muted)', flex: 1, minWidth: 220 }}>
           {t('Tutti i pagamenti arrivati nel giorno: conti, vendite da banco, saldi e caparre.', 'Every payment received that day: bills, counter sales, balances and deposits.')}
         </div>
+        <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} />
         <input type="date" value={day} max={todayStr()} onChange={(e) => setDay(e.target.value)} style={inputCss} aria-label={t('Giorno', 'Day')} />
         {isOwner && (
           <button className="dk-btn dk-btn--ghost" style={{ height: 36, fontSize: 12.5 }} onClick={() => setMovementOpen(true)} disabled={!day}>
@@ -205,7 +213,7 @@ export default function RegisterTab() {
       )}
 
       {movementOpen && (
-        <CashMovementModal day={day} locations={locations} defaultLocationId={locationId} fireToast={fireToast} t={t}
+        <CashMovementModal day={day} locations={locations} defaultLocationId={filterLoc || locationId} fireToast={fireToast} t={t}
           onClose={() => setMovementOpen(false)} onDone={() => setReloadKey((k) => k + 1)} />
       )}
       {correctionsOpen && <CorrectionsModal onClose={() => setCorrectionsOpen(false)} fireToast={fireToast} t={t} lang={lang} />}
