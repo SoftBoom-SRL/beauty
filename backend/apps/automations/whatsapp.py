@@ -225,6 +225,14 @@ def skip_reason(automation: Automation, client) -> str:
         return "messaggi WhatsApp disattivati dalla cliente"
     if automation.template_category == "MARKETING" and not (client.consents or {}).get("marketing"):
         return "nessun consenso marketing"
+    if automation.template_category == "MARKETING":
+        from apps.consents.preferences import channel_allowed  # lazy
+
+        # Il consenso principale c'è, ma la cliente può aver spento WhatsApp
+        # per il marketing (apps.consents): senza preferenze registrate il
+        # canale segue il consenso principale, come sempre.
+        if not channel_allowed(client, "whatsapp"):
+            return "marketing su WhatsApp revocato dalla cliente"
     if not evaluate(automation.conditions, client_facts(client)):
         return "condizioni non soddisfatte"
     return ""

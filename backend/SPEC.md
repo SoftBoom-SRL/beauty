@@ -93,6 +93,7 @@ in cui vivono le funzioni principali.
 | insights | /api/insights |
 | integrations | /api/integrations |
 | treatwell | /api/treatwell (+ WebSocket `/ws/treatwell`, processo ASGI) |
+| consents | /api/consents |
 
 ---
 
@@ -756,7 +757,14 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   che annulla, e tiene valido l'annullamento fino a lì).
 - Consenso marketing cambiato (scheda cliente o app): `client.marketing_consent`
   {client_id, phone, lang, marketing}; con marketing=false Yourang toglie la
-  cliente anche dagli invii che ha già in mano.
+  cliente anche dagli invii che ha già in mano. Per la cliente che ha scelto
+  almeno un canale (apps.consents) il payload ha in più `channels`
+  {whatsapp, email, sms, phone: bool} — un canale vale se `marketing` è vero e
+  il canale non è spento — e lo stesso evento parte quando cambia solo un
+  canale. Senza preferenze l'evento è identico a prima. Ogni cambio del
+  consenso principale finisce anche nel registro dei consensi
+  (`consents.ConsentEvent`, `source` vuota per scheda cliente e modulo
+  contatti, `app` dall'app).
 
 **Endpoint cliente**
 - GET `/client/wallet` → {gift_cards (recipient o buyer, attive, non scadute; con
@@ -906,4 +914,84 @@ Staff (scope `integrations`):
 
 Pubblico (con tetto per IP): POST `/pair` `{code}` → `{key, salon_id, salon_name, ws_url}`.
 Eventi nel registro attività: `treatwell.conflict`, `treatwell.failed` (feed live: scope `agenda`), `integration.treatwell`.
+
+## 13c. apps/consents — moduli firmati, consenso informato, salute, preferenze marketing
+
+Si affianca a `Client.consents` senza cambiarne il significato: il flag
+`marketing` resta il consenso principale (il cancello di audience, automazioni e
+Yourang), `privacy` il flag della scheda. Nessun modulo configurato e nessuna
+preferenza = nessun cambiamento: niente avvisi, niente da firmare, ogni canale
+segue il consenso principale.
+
+**Models**
+- `ConsentDocument`: salon, `series` (UUID comune a tutte le versioni), `version`,
+  `is_current` (una sola per serie), kind privacy|informed|marketing|other,
+  title/body/warnings it/en, requires_signature, is_active (falso = archiviato),
+  services M2M catalog.Service (per quali trattamenti serve il consenso
+  informato), content_hash (sha256 del testo), created_by, published_at.
+  Una versione firmata è IMMUTABILE: cambiarne il testo crea la versione
+  successiva (`documents.update_document`); servizi e archivio non sono testo e
+  si cambiano sul posto.
+- `ConsentSignature`: salon, client, document (la versione esatta, RESTRICT: il modulo firmato non si elimina),
+  signed_at, channel tablet|app|paper|staff, lang, signature_image (PNG sotto
+  `consent_signatures/`, prefisso riservato: solo URL firmato), signer_name, ip,
+  user_agent, content_hash (copia di quello del modulo), actor, appointment,
+  health_snapshot, revoked_at/revoked_reason/revoked_by. Non si cancella: si
+  revoca. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
+  digitale qualificata richiede un fornitore certificato e non c'è.
+- `HealthProfile` (OneToOne cliente): allergies, sensitivities,
+  contraindications, medications, pregnancy ""|no|pregnant|breastfeeding,
+  notes, updated_at/by/via; `HealthProfileRevision` append-only con i valori
+  dopo ogni modifica, i campi cambiati, chi e da dove.
+- `MarketingPreference` (client, channel whatsapp|email|sms|phone, allowed):
+  nessuna riga = canale ammesso. `ConsentEvent` append-only: kind
+  marketing|channel|document, channel, document, granted, at, source
+  ""|dashboard|app|signature|import, actor, ip, note.
+
+**Regole** (moduli `documents`, `signatures`, `health`, `preferences`, `checks`)
+- Firmare un modulo privacy accende `consents.privacy` (con `privacy_at`); uno
+  marketing dà il consenso principale passando da `marketing.consent`
+  (registro, evento a Yourang). Revocare un modulo marketing revoca il consenso
+  principale (la cliente esce dagli invii in coda); revocare l'ultimo modulo
+  privacy valido spegne il flag.
+- Canali: ammesso = consenso principale E canale non spento. Revocare il
+  principale li spegne tutti; ridato, i canali spenti prima restano spenti. Le
+  automazioni WhatsApp di categoria MARKETING saltano chi ha spento WhatsApp
+  (`automations.whatsapp.skip_reason`); le comunicazioni non hanno un canale
+  proprio: il canale lo sceglie Yourang, che riceve `channels`.
+- Il registro attività dice quali campi della dichiarazione di salute sono
+  cambiati, mai il contenuto (`client.health_updated`). Altri tipi:
+  `client.consent_signed`, `client.consent_revoked`, `client.consent_updated`
+  (canali), `consent_document.created|updated|versioned|archived|deleted` (feed
+  live: scope `clients`).
+
+**Endpoint staff** (/api/consents; scope `clients`)
+- GET `/documents?archived=` (versioni in uso, con `signatures_count`), POST
+  `/documents`, GET `/documents/{id}` (anche versioni vecchie), GET
+  `/documents/{id}/versions`, PUT `/documents/{id}` → {document, new_version}
+  (409 su una versione non più in uso), DELETE `/documents/{id}` → {ok,
+  archived} (mai firmato: eliminato; firmato: archiviato).
+- GET `/clients/{id}` → {documents: [{document_id, kind, title_it/en, version,
+  status signed|outdated|missing, …}], signatures, health, preferences, events}.
+- GET `/clients/{id}/signatures/{sid}` (testo della versione firmata, immagine con
+  URL firmato, health_snapshot, ip, user_agent); POST `/clients/{id}/signatures`
+  {document_id, channel tablet|paper|staff, lang, signer_name, signature_png
+  (data URL PNG), accepted, appointment_id?, health?} (firma obbligatoria se il
+  modulo la chiede, tranne su carta; senza disegno serve `accepted`; 409 se la
+  versione non è più in uso); POST `/clients/{id}/signatures/{sid}/revoke`
+  {reason}.
+- PUT `/clients/{id}/health` {campi…, expected_updated_at?} (412 se la copia è
+  vecchia); GET `/clients/{id}/health/revisions`.
+- PUT `/clients/{id}/preferences` {marketing?, channels?: {canale: bool}}.
+- GET `/appointments/{id}/check` (scope `agenda` o `clients`) → {missing:
+  [{document_id, title_it/en, version, status missing|outdated, service_ids}],
+  has_alerts, health|null}: solo avvisi, niente si blocca.
+
+**Endpoint cliente** (web app, `client_auth`; scritture con tetto orario)
+- GET `/client/overview` → {documents, signatures, health, preferences}: i
+  consensi informati solo se generali o legati a una sua visita in arrivo.
+- GET `/client/documents/{id}` (in uso e attivo, o una versione che ha firmato),
+  GET `/client/signatures/{id}`, POST `/client/signatures` {document_id, lang,
+  signer_name, signature_png | accepted, health?}, PUT `/client/preferences`
+  {marketing?, channels?}, PUT `/client/health`.
 

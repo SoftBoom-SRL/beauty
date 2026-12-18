@@ -17,7 +17,14 @@ from django.http import HttpResponseForbidden
 from django.views.static import serve
 from ninja.errors import HttpError
 
-PRIVATE_PREFIXES = ("client_notes/", "technical_sheets/", "inventory/invoices/")
+PRIVATE_PREFIXES = (
+    "client_notes/",
+    "technical_sheets/",
+    "inventory/invoices/",
+    # Firme disegnate dei moduli di consenso (apps.consents): sono un dato
+    # biometrico-grafico della cliente, mai scaricabili senza token.
+    "consent_signatures/",
+)
 TOKEN_MAX_AGE = 4 * 3600  # secondi: la scheda cliente ricarica gli URL a ogni apertura
 TOKEN_PARAM = "t"
 _SALT = "youty.media"
