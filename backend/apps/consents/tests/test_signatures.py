@@ -60,6 +60,26 @@ class SignatureTests(ConsentsTestCase):
         self.assertEqual(self.sign(doc, signature_png=jpeg).status_code, 400)
         self.assertFalse(ConsentSignature.objects.exists())
 
+    def test_a_tiny_png_declaring_huge_sides_is_a_400_not_a_500(self):
+        """Rilievo 19: 66 byte con un'intestazione 50000×50000 (bomba di decompressione)."""
+        import struct
+        import zlib
+
+        def chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+        bomb = (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 50000, 50000, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00"))
+            + chunk(b"IEND", b"")
+        )
+        data_url = "data:image/png;base64," + base64.b64encode(bomb).decode()
+        res = self.sign(self.make_doc(), signature_png=data_url)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Dimensioni", res.json()["detail"])
+        self.assertFalse(ConsentSignature.objects.exists())
+
     def test_an_old_version_cannot_be_signed(self):
         doc = self.make_doc()
         self.sign(doc)

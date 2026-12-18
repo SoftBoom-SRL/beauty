@@ -56,13 +56,22 @@ def decode_signature_png(value: str) -> bytes:
         raise HttpError(400, "Immagine della firma non leggibile")
     if not data.startswith(PNG_MAGIC) or len(data) > MAX_SIGNATURE_BYTES:
         raise HttpError(400, "La firma deve essere un'immagine PNG")
+    # Le dimensioni dichiarate si leggono dall'intestazione (IHDR) prima di
+    # aprire l'immagine: un PNG di poche decine di byte che si dichiara
+    # 50000×50000 faceva sollevare a Pillow DecompressionBombError, che non
+    # era fra le eccezioni attese, e la risposta era un 500 (rilievo 19).
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        raise HttpError(400, "Immagine della firma non leggibile")
+    declared = (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big"))
+    if not all(0 < side <= MAX_SIGNATURE_SIDE for side in declared):
+        raise HttpError(400, "Dimensioni della firma non valide")
     from PIL import Image, UnidentifiedImageError
 
     try:
         with Image.open(io.BytesIO(data)) as img:
             img.verify()
             width, height = img.size
-    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError):
         raise HttpError(400, "Immagine della firma non leggibile")
     if not (0 < width <= MAX_SIGNATURE_SIDE and 0 < height <= MAX_SIGNATURE_SIDE):
         raise HttpError(400, "Dimensioni della firma non valide")
