@@ -83,6 +83,10 @@ class VoiceAppointmentIn(Schema):
     customer_name: str = ""
     customer_phone: Union[str, int] = ""
     notes: str = ""
+    # Facoltativa: la nota della cliente per il salone, che lo staff vede come
+    # «Nota della cliente» (Appointment.client_note). `notes` resta com'era,
+    # nella nota interna della visita.
+    client_note: str = ""
 
 
 class VoiceRescheduleIn(Schema):

@@ -13,7 +13,7 @@ import ExclusiveBadge from './ExclusiveBadge.jsx';
 const btnA = { textDecoration: 'none' }; // anchor-as-button
 const pill = { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap' };
 
-export default function ProfileHeader({ c, onWaitlist, canWrite, archived, openEdit, onArchive, onOpenClient, t, lang, fireToast }) {
+export default function ProfileHeader({ c, onWaitlist, canWrite, archived, openEdit, onArchive, onOpenClient, onBlacklist, t, lang, fireToast }) {
   const number = reachPhone(c);
   const viaContact = !c.phone && !!number;
   const wa = waHref(number);
@@ -85,6 +85,13 @@ export default function ProfileHeader({ c, onWaitlist, canWrite, archived, openE
         <button className="dk-btn dk-btn--clay" title={t('La conversazione si gestisce su Yourang', 'The conversation is managed on Yourang')} onClick={() => fireToast({ msg: t('Apertura di Yourang…', 'Opening Yourang…'), icon: 'ext' })}><Icon name="ext" size={16} color="#fff" />Yourang</button>
         {canWrite && (
           <button className="dk-btn dk-btn--ghost" onClick={openEdit} title={t('Modifica dati anagrafici', 'Edit personal details')}><Icon name="edit" size={16} />{t('Modifica', 'Edit')}</button>
+        )}
+        {/* lista nera: un tasto in più accanto ad «Archivia», solo per chi può
+            scrivere e solo finché non c'è già (il riquadro rosso la toglie) */}
+        {canWrite && !archived && !c.blacklisted && onBlacklist && (
+          <button className="dk-iconbtn" data-blacklist-add="" title={t('Metti in lista nera', 'Blacklist client')} aria-label={t('Metti in lista nera', 'Blacklist client')} onClick={onBlacklist}>
+            <Icon name="lock" size={16} color="var(--muted)" />
+          </button>
         )}
         {canWrite && !archived && (
           <button className="dk-iconbtn" title={t('Archivia cliente', 'Archive client')} onClick={onArchive} style={{ borderColor: 'color-mix(in srgb, var(--danger) 35%, var(--hair))' }}>

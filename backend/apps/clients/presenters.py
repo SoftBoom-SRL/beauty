@@ -11,7 +11,7 @@ from decimal import Decimal
 from common.permissions import has_scope
 
 from .models import Client
-from .services import client_stats, reliability_basis
+from .services import client_stats, first_visit_days, reliability_basis
 
 
 def contact_out(client: Client) -> dict:
@@ -68,4 +68,19 @@ def attach_amounts_due(ctx, clients: list) -> list:
     dues = amounts_due_by_client(ctx.salon, [c.id for c in clients])
     for client in clients:
         client.amount_due = dues.get(client.id, Decimal("0.00"))
+    return clients
+
+
+def attach_new_flags(salon, clients: list) -> list:
+    """Il segno «Nuova» (`is_new`) di ogni cliente della pagina, in due query.
+
+    Nuova = in salone non è ancora venuta (`services.first_visit_days`, la
+    regola delle visite di `client_stats`). Non serve il permesso «vendite»:
+    è un sì/no, non un importo né un conteggio.
+    """
+    if not clients:
+        return clients
+    seen = first_visit_days(salon, [c.id for c in clients])
+    for client in clients:
+        client.is_new = client.id not in seen
     return clients

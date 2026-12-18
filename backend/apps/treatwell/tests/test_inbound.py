@@ -94,3 +94,45 @@ class InboundTests(TreatwellTestBase):
     def test_one_bad_appointment_does_not_stop_the_others(self):
         report = self.apply({"id": "x"}, tw_appointment(9002, date=self.day))
         self.assertEqual(report["created"], 1)
+
+
+class InboundBlacklistTests(TreatwellTestBase):
+    """Lista nera di Treatwell: vale solo per le schede nate da quell'import."""
+
+    def apply(self, *appointments, customers=None):
+        return inbound.apply_changes(self.conn, list(appointments), customers or [])
+
+    def test_a_new_customer_blacklisted_on_treatwell_is_created_blacklisted(self):
+        report = self.apply(
+            tw_appointment(9001, date=self.day),
+            customers=[{"id": 5001, "full_name": "Carla Neri", "phone": "+39 345 111 2233",
+                        "blacklisted_at": "2026-11-02T10:00:00+01:00"}],
+        )
+        # La prenotazione entra comunque: Treatwell l'ha già confermata.
+        self.assertEqual(report["created"], 1)
+        client = Appointment.objects.get(treatwell_links__treatwell_id=9001).client
+        self.assertIsNotNone(client.blacklisted_at)
+        self.assertEqual(client.blacklist_reason, inbound.BLACKLIST_REASON)
+
+    def test_an_existing_client_is_not_changed(self):
+        self.apply(
+            tw_appointment(9001, date=self.day, phone="333 0000001", name="Anna Rossi"),
+            customers=[{"id": 5001, "full_name": "Anna Rossi", "phone": "333 0000001",
+                        "blacklisted_at": "2026-11-02T10:00:00+01:00"}],
+        )
+        self.anna.refresh_from_db()
+        self.assertIsNone(self.anna.blacklisted_at)
+
+    def test_without_the_flag_the_new_client_is_as_before(self):
+        self.apply(
+            tw_appointment(9001, date=self.day),
+            customers=[{"id": 5001, "full_name": "Carla Neri", "phone": "+39 345 111 2233", "blacklisted_at": None}],
+        )
+        client = Appointment.objects.get(treatwell_links__treatwell_id=9001).client
+        self.assertIsNone(client.blacklisted_at)
+        self.assertEqual(client.blacklist_reason, "")
+
+    def test_treatwell_visits_carry_no_operator_mark(self):
+        self.apply(tw_appointment(9001, date=self.day))
+        item = Appointment.objects.get(treatwell_links__treatwell_id=9001).items.get()
+        self.assertIsNone(item.operator_requested)

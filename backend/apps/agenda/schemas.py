@@ -93,9 +93,16 @@ class AppointmentCreateIn(Schema):
     _start_aware = aware_start_validator()
 
 
+# La nota che la cliente lascia al salone prenotando (app, assistente vocale).
+MAX_CLIENT_NOTE = 500
+
+
 class ClientAppointmentCreateIn(Schema):
     items: list[ItemIn] = Field(..., max_length=MAX_ITEMS_PER_REQUEST)
     start: dt.datetime
+    # «Note per il salone», facoltativa: finisce in `client_note`, accanto (non
+    # dentro) la nota interna dello staff.
+    client_note: str = Field("", max_length=MAX_CLIENT_NOTE)
 
     _start_aware = aware_start_validator()
 
@@ -220,6 +227,8 @@ class ClientMiniOut(Schema):
     id: int
     full_name: str
     phone: str
+    # In lista nera (clients.blacklist): lo staff la prenota dopo una conferma.
+    blacklisted: bool = False
 
 
 class ItemOut(Schema):
@@ -233,6 +242,9 @@ class ItemOut(Schema):
     price: Decimal
     order: int
     cabin_name: str = ""
+    # L'operatrice l'ha scelta chi prenota (true) o il sistema con «prima
+    # disponibile» (false); null = non si sa (visite di prima, sync, import).
+    operator_requested: Optional[bool] = None
 
 
 class GiftOut(Schema):
@@ -276,6 +288,12 @@ class AppointmentOut(Schema):
     total_duration_min: int
     total_price: Decimal
     note: str
+    # Nota della cliente per il salone (app, assistente vocale): `note` resta la
+    # nota interna dello staff.
+    client_note: str = ""
+    # «Nuova»: prima del giorno di questa visita la cliente in salone non c'era
+    # mai stata (visite chiuse o passaggi al banco, la regola di `client_stats`).
+    client_is_new: bool = False
     flexible: bool
     created_via: str
     cancel_reason: str
@@ -501,6 +519,24 @@ class DayMoneyOut(Schema):
     to_collect: Decimal
     visits: int
     closed: int
+
+
+class AppointmentHistoryOut(Schema):
+    """Una riga dello storico della visita (`GET /appointments/{id}/history`).
+
+    È la riga del registro attività: `type` come nel feed dal vivo
+    (`appointment.created`, `appointment.moved`, `deposit.paid`,
+    `appointment.undone`, …), `summary` la frase già pronta, `actor_name` chi
+    (vuoto per l'app, l'assistente e gli automatismi), `source` da dove è
+    arrivata se non dalla dashboard (`treatwell`, `yourang`).
+    """
+
+    id: int
+    type: str
+    summary: str
+    actor_name: str = ""
+    created_at: dt.datetime
+    source: str = ""
 
 
 class MoveStayOut(Schema):

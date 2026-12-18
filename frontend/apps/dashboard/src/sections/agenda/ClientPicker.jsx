@@ -346,7 +346,7 @@ export default function ClientPicker({ value, onChange, autoFocus = false, place
               <Avatar initials={initialsOf(c.full_name)} size={30} />
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.full_name}</span>
-                <span className="t-sm tabnum" style={{ color: 'var(--muted)', fontSize: 12 }}>{c.phone}{c.reliability != null && c.reliability < 60 ? ' · ' + t('affidabilità bassa', 'low reliability') : ''}</span>
+                <span className="t-sm tabnum" style={{ color: 'var(--muted)', fontSize: 12 }}>{c.phone}{c.reliability != null && c.reliability < 60 ? ' · ' + t('affidabilità bassa', 'low reliability') : ''}{c.blacklisted ? <b style={{ color: 'var(--danger)' }}>{' · ' + t('lista nera', 'blacklist')}</b> : null}</span>
               </span>
               {c.deposit_always && <Icon name="coupon" size={14} color="var(--warn)" title={t('Caparra sempre', 'Deposit always')} />}
             </button>

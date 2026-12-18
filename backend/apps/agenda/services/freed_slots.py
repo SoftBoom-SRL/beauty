@@ -131,7 +131,9 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
     del gesto: togliendo o staccando la piega, chi aspettava proprio una piega
     restava fuori dai match, perché la visita non l'aveva più. Mai chi aspetta
     un aggiuntivo (un'iscrizione di prima che lo fosse): la nail art da sola
-    non si prenota, e lo slot gliel'avremmo offerto per niente.
+    non si prenota, e lo slot gliel'avremmo offerto per niente. Mai chi è in
+    lista nera (clients.blacklist): il posto le verrebbe offerto e poi l'app
+    non la farebbe prenotare.
     """
     minutes = int((end - start).total_seconds() // 60)
     service_ids = {item.service_id for item in appointment.items.all()} | set(services_before)
@@ -141,6 +143,7 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
             status=WaitlistEntry.Status.ACTIVE,
             service_id__in=service_ids,
             service__is_addon=False,
+            client__blacklisted_at__isnull=True,
         )
         .filter(Q(operator__isnull=True) | Q(operator_id=operator_id))
         .annotate(needed=F("service__duration_min") + F("service__soak_min"))

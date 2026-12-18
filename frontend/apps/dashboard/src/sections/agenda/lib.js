@@ -36,6 +36,10 @@ export { noShowSteps, lateCancel, cancelSteps } from './lib/flowSteps.js';
 
 export { weekDayOps } from './lib/week.js';
 
+export {
+  isBlacklisted, clientBlacklisted, isNewClient, clientNoteOf, noteTitle, operatorMark, operatorMarkMeta, groupOperatorMark, historyRows,
+} from './lib/marks.js';
+
 export { workingOperatorIds, visibleDayRows, restingIds, hiddenIdsOf, parseHiddenIds, locationOperators } from './lib/team.js';
 
 export { wantsLightText, inkOn, opColumnTint, isDone, blockLook } from './lib/colors.js';

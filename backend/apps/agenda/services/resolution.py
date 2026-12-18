@@ -57,6 +57,36 @@ class ResolvedItem(NamedTuple):
     duration_min: int
     soak_min: int
     price: object
+    # L'operatrice l'ha scelta chi prenota (True) o il sistema (False); None =
+    # non si sa (vedi AppointmentService.operator_requested). In fondo e con un
+    # default: chi costruisce la voce per posizione non deve cambiare.
+    requested: bool | None = None
+
+
+def requested_flags(items: list[dict], addon_flags) -> list:
+    """Per ogni voce della richiesta: l'operatrice l'ha scelta chi prenota?
+
+    Sì se la voce porta un `operator_id`, no se è «prima disponibile». Chi
+    costruisce le voci per conto del sistema lo dice con `operator_requested`
+    nella voce: False per l'assistente vocale, che prenota con le operatrici
+    trovate dalla ricerca; None per l'import da un altro gestionale, che non
+    lo sa. Un aggiuntivo senza operatrice va a chi fa il servizio a cui si
+    appoggia: prende il segno di quello, perché è la stessa scelta.
+    """
+    flags = []
+    parent, has_parent = None, False
+    for raw, addon in zip(items, addon_flags):
+        if "operator_requested" in raw:
+            given = raw["operator_requested"]
+            flag = None if given is None else bool(given)
+        elif addon and not raw.get("operator_id") and has_parent:
+            flag = parent
+        else:
+            flag = bool(raw.get("operator_id"))
+        flags.append(flag)
+        if not addon:
+            parent, has_parent = flag, True
+    return flags
 
 
 def _pick_operator(
@@ -266,9 +296,10 @@ def resolve_items(
         exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
         force=force, allow_soak=allow_soak,
     )
+    flags = requested_flags(items, [step.addon for step in steps])
     return [
-        ResolvedItem(service, operator, step.duration_min, step.soak_min, service.price)
-        for service, step, operator in zip(services, steps, chosen)
+        ResolvedItem(service, operator, step.duration_min, step.soak_min, service.price, flag)
+        for service, step, operator, flag in zip(services, steps, chosen, flags)
     ]
 
 
@@ -344,7 +375,7 @@ def resolve_items_edit(
     operator_by_id = {op.id: op for op in operators}
 
     known = existing_items or {}
-    agreed, steps = [], []
+    agreed, steps, kept_flags = [], [], []
     for raw in items:
         service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep)
         # la voce è quella già sulla visita solo se l'id combacia E il servizio è
@@ -397,7 +428,12 @@ def resolve_items_edit(
             previous=previous, addon=addon, any_operator=any_operator,
         ))
         agreed.append((service, duration_min, soak, price))
+        # Una riga già sulla visita tiene il suo segno anche se l'operatrice
+        # cambia mano: chi cambia operatrice dal pannello sta sistemando
+        # l'agenda, non dice che la cliente l'ha chiesta.
+        kept_flags.append((True, previous.operator_requested) if previous is not None else (False, None))
     check_chain(step.addon for step in steps)
+    new_flags = requested_flags(items, [step.addon for step in steps])
 
     # Operatrice indicata a mano: può sovrapporsi alla posa altrui (è un gesto
     # dello staff); in auto-assegnazione mai. Anche in modifica la cliente
@@ -410,8 +446,10 @@ def resolve_items_edit(
         force=force, allow_soak=True,
     )
     return [
-        ResolvedItem(service, operator, duration_min, soak, price)
-        for (service, duration_min, soak, price), operator in zip(agreed, chosen)
+        ResolvedItem(service, operator, duration_min, soak, price, kept if existed else fresh)
+        for (service, duration_min, soak, price), operator, (existed, kept), fresh in zip(
+            agreed, chosen, kept_flags, new_flags
+        )
     ]
 
 

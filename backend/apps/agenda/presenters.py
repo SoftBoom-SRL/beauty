@@ -8,6 +8,8 @@ Solo lettura e forma dei dati: nessuna regola di dominio (quelle stanno in
 import datetime as dt
 from collections import defaultdict
 
+from django.utils import timezone
+
 from . import undo as undo_log
 from .services import deposits
 
@@ -29,7 +31,32 @@ def _item_out(item) -> dict:
         "order": item.order,
         # la cabina che il servizio occupa (vuota se il servizio non ne ha una)
         "cabin_name": item.service.cabin.name if item.service.cabin_id else "",
+        # operatrice scelta da chi prenota (True) o assegnata dal sistema
+        # (False); None per le visite di prima: nessun segno
+        "operator_requested": item.operator_requested,
     }
+
+
+def first_visit_index(salon, client_ids) -> dict:
+    """{cliente: primo giorno in salone} per il segno «Nuova» (clients.services.first_visit_days).
+
+    Calcolato una volta per vista, come `gift_index`: le viste dell'agenda non
+    fanno due query per appuntamento.
+    """
+    from apps.clients.services import first_visit_days  # lazy: regola dell'anagrafica
+
+    return first_visit_days(salon, client_ids)
+
+
+def is_new_client(appointment, first_days: dict) -> bool:
+    """«Nuova»: prima del giorno di questa visita la cliente in salone non c'era mai stata.
+
+    Il giorno della prima visita resta «Nuova» per tutte le sue visite di quel
+    giorno (mani e piedi con due operatrici sono una visita sola, come in
+    `client_stats`), anche dopo l'incasso.
+    """
+    first = first_days.get(appointment.client_id)
+    return first is None or first >= timezone.localdate(appointment.start)
 
 
 def gift_index(salon, client_ids) -> dict[int, list]:
@@ -111,15 +138,26 @@ def _gifts_out(appointment, gifts_by_client, hide_codes: bool = False) -> list[d
     ]
 
 
-def _appointment_out(appointment, gifts_by_client=None, viewer=None) -> dict:
+def _appointment_out(appointment, gifts_by_client=None, viewer=None, first_days=None) -> dict:
     """La visita come la vede lo staff. `viewer` (il contesto di chi chiede)
-    decide se i codici delle gift card escono interi: senza, restano interi."""
+    decide se i codici delle gift card escono interi: senza, restano interi.
+    `first_days` (`first_visit_index`) serve al segno «Nuova»: chi serializza
+    molte visite lo calcola una volta; senza, lo si legge per questa."""
     client = appointment.client
     if gifts_by_client is None:
         gifts_by_client = gift_index(appointment.salon, [appointment.client_id])
+    if first_days is None:
+        first_days = first_visit_index(appointment.salon, [appointment.client_id])
     return {
         "id": appointment.id,
-        "client": {"id": client.id, "full_name": client.full_name, "phone": client.phone},
+        "client": {
+            "id": client.id,
+            "full_name": client.full_name,
+            "phone": client.phone,
+            "blacklisted": bool(client.blacklisted_at),
+        },
+        "client_is_new": is_new_client(appointment, first_days),
+        "client_note": appointment.client_note,
         "operator_id": appointment.operator_id,
         "location_id": appointment.location_id,
         "start": appointment.start,
