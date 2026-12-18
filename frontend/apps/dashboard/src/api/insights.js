@@ -10,5 +10,9 @@ export const insightsApi = {
   occupancyByWeekday: (params) => api.get('/api/insights/occupancy-by-weekday', { params }),
   // i KPI principali sede per sede (Confronto sedi)
   byLocation: (params) => api.get('/api/insights/by-location', { params }),
+  // servizi svolti nel periodo per operatrice e per servizio
+  services: (params) => api.get('/api/insights/services', { params }),
+  // incassi del periodo per metodo di pagamento (la regola della Cassa del giorno)
+  paymentMethods: (params) => api.get('/api/insights/payment-methods', { params }),
   ask: (body) => api.post('/api/insights/ask', body),
 };

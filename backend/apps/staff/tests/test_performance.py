@@ -14,6 +14,7 @@ from decimal import Decimal
 from django.test import TestCase
 from django.utils import timezone
 
+from apps.agenda.models import Appointment
 from apps.core.models import Salon
 from apps.sales.models import Sale, SaleLine
 from common.testing import aware
@@ -46,7 +47,8 @@ class PerformanceSeriesTests(TestCase):
     def test_series_is_built_with_a_bounded_number_of_queries(self):
         from ..stats import performance_series
 
-        with self.assertNumQueries(1):
+        # una query per l'incasso, una per i servizi svolti: mai una per mese
+        with self.assertNumQueries(2):
             series = performance_series(self.operator, months=24)
         self.assertEqual(len(series), 24)
         self.assertEqual(series[-1]["month"], timezone.localdate().strftime("%Y-%m"))
@@ -265,3 +267,57 @@ class OperatorOccupancyTests(_StaffSetup):
             appt.status = status
             appt.save(update_fields=["status"])
         self.assertEqual(self._row()["booked_min"], 4 * 30, "il no-show non occupa")
+
+
+class ServicesDoneTests(_StaffSetup):
+    """Rilievi 6 e 10: «Vendite (mese)» contava gli scontrini, non i trattamenti. Colore e taglio
+    fatti da Anna nella stessa visita valevano 1, e la seduta di un pacchetto (senza incasso) 0."""
+
+    def setUp(self):
+        super().setUp()
+        self.today = timezone.localdate()
+        self.day = self.today.replace(day=1)
+
+    def _closed(self, hour, items, **fields):
+        appt = self._visit(aware(self.day, hour), items)
+        Appointment.objects.filter(pk=appt.pk).update(status="closed", **fields)
+        return appt
+
+    def _row(self, rows=None, **kw):
+        from ..stats import performance_series
+
+        rows = rows if rows is not None else performance_series(self.anna, months=1, **kw)
+        return next(r for r in rows if r["month"] == self.today.strftime("%Y-%m"))
+
+    def test_services_are_the_visit_rows_she_did(self):
+        visit = self._closed(9, [(self.color, self.anna), (self.cut, self.anna)])
+        sale = Sale.objects.create(salon=self.salon, kind="checkout", total=Decimal("90"), appointment=visit)
+        SaleLine.objects.create(sale=sale, operator=self.anna, line_type="service", service=self.color,
+                                unit_price=Decimal("90"), amount=Decimal("90"))
+        self._closed(11, [(self.cut, self.bea), (self.cut, self.anna)])   # dentro la visita di Bea, senza incasso
+        open_visit = self._visit(aware(self.day, 14), [(self.color, self.anna)])  # non ancora chiusa
+        Appointment.objects.filter(pk=open_visit.pk).update(status="confirmed")
+        row = self._row()
+        self.assertEqual(row["sales_count"], 1)
+        self.assertEqual(row["services_count"], 3)
+
+    def test_by_location(self):
+        from apps.core.models import Location
+
+        north = Location.objects.create(salon=self.salon, name="Nord", is_default=True)
+        centre = Location.objects.create(salon=self.salon, name="Centro")
+        self._closed(9, [(self.color, self.anna)], location=north)
+        self._closed(10, [(self.cut, self.anna)], location=centre)
+        self._closed(11, [(self.cut, self.anna)])  # senza sede: in ogni sede
+        self.assertEqual(self._row()["services_count"], 3)
+        self.assertEqual(self._row(location_ids=frozenset({north.id}))["services_count"], 2)
+        self.assertEqual(self._row(location_ids=frozenset({centre.id}))["services_count"], 2)
+
+    def test_the_endpoint_shows_it_without_the_sales_permission(self):
+        """Non è un dato di cassa: la vede anche chi non vede gli incassi."""
+        self._closed(9, [(self.color, self.anna), (self.cut, self.anna)])
+        operatrice = self._member("op@theparlour.it", scopes=["agenda", "clients"])
+        rows = self.client.get(f"/api/staff/{self.anna.id}/performance", {"months": 1}, **operatrice).json()
+        row = self._row(rows)
+        self.assertEqual(row["services_count"], 2)
+        self.assertIsNone(row["revenue"])

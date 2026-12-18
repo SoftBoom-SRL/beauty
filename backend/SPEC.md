@@ -368,8 +368,11 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 - GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`),
   più `booked_min`, `shift_min`, `occupancy_pct` (null senza turni): minuti dei
   suoi servizi negli stati che occupano / minuti di `shift_windows`, la regola di Analisi.
-  `location_id` (facoltativo): solo le vendite di quella sede e quelle senza sede
-  (l'occupazione resta dell'operatrice: i turni non sono divisi per sede).
+  `services_count`: i servizi svolti nel mese, cioè le righe di visite chiuse fatte
+  da lei (anche dentro la visita di una collega e anche senza incasso), non gli
+  scontrini di `sales_count`; non è un dato di cassa (`stats.services_done_by_month`).
+  `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
+  sede (l'occupazione resta dell'operatrice: i turni non sono divisi per sede).
 - Orario di un giorno (scope team): GET `/{id}/days/{date}` → {pattern_windows,
   override|null, windows, absence|null, partial_absences, out_of_team, opening,
   outside_visits}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,
@@ -700,6 +703,11 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   payments/movement, sale FK null (SET_NULL: resta se la vendita si annulla),
   adjustment FK null, before/after JSON, reason, actor FK user null, actor_name,
   created_at.
+- `SaleRefund` (rimborso di una vendita in un giorno successivo: denaro che ESCE dalla
+  cassa del giorno del rimborso, la vendita resta nel suo): salon FK, sale FK null
+  (SET_NULL, related_name `refunds`), location FK null (la sede della vendita, copiata),
+  key (unica per salone), amount Decimal (positivo = uscito), method, reason,
+  created_by FK user null, created_at (il giorno di cassa in cui conta).
 
 **Servizi**
 - `finalize_sale(..., allow_due=False)` core condiviso checkout/POS, in transazione:
@@ -734,16 +742,24 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress` e
   visibili in agenda (log `appointment.reopened`); log `sale.voided` con righe e
   pagamenti, poi la vendita si cancella.
+- `refunds.refund_sale(salon, sale_id, amount, method, key, reason)`: rimborso in un
+  giorno successivo a quello della vendita (oggi: ordini del negozio online, §13d).
+  Lock del salone, poi della vendita; la vendita e i suoi pagamenti restano; merce a
+  magazzino (movimento «adjustment» col motivo), `reverse_loyalty`, `SaleRefund` con la
+  data di adesso, log `sale.refunded`. Stessa `key` → ritorna il rimborso già scritto;
+  importo ≤ 0 o più alto di quanto la vendita ha incassato → 422.
+  `refunds.same_cash_day(sale)`: la vendita è del giorno di cassa di adesso.
 - `reports.cash_movements(salon, start, end)`: il denaro entra quando arriva.
   `due_left` = parte delle vendite del periodo non pagata nel periodo (dovuto
   ancora aperto + saldi arrivati dopo), `settled` = pagamenti del periodo per
   vendite di prima, `written_off` = abbuoni sulle vendite del periodo,
   `gift_card_redeemed` = pagamenti con gift card del periodo,
   `package_sold`, `adjustments` = movimenti di cassa manuali dei giorni del periodo
-  (`CashAdjustment`, voce «Rettifiche»). Lo usano il riepilogo di oggi e i KPI degli insight
+  (`CashAdjustment`, voce «Rettifiche»), `sale_refunded` = rimborsi del periodo su
+  vendite di prima (`SaleRefund`). Lo usano il riepilogo di oggi e i KPI degli insight
   (`cash_in` = venduto + caparre incassate − gift card − caparre detratte
-  − caparre restituite − due_left − written_off + settled + adjustments, lo stesso
-  numero nella Cassa del giorno e in Analisi).
+  − caparre restituite − due_left − written_off + settled + adjustments
+  − sale_refunded, lo stesso numero nella Cassa del giorno e in Analisi).
 - `corrections.correct_payments(salon, sale_id, payments, reason, payment_ids=None)`:
   lock del salone, poi della vendita; sostituisce i pagamenti cash/card/transfer/other
   `payment_ids` (di serie tutti, che devono essere dello stesso giorno del salone) con
@@ -801,8 +817,10 @@ create_appointment collision → 409, cancel late → deposito forfeited.
 - GET `/dues?client_id=` (scope sales) → {client_id, amount_due, sales:[SaleOut]}: i
   conti da saldare della cliente, dal più vecchio.
 - Sedi: storico, `/register` e `/today-summary` contano le vendite delle sedi del membro e quelle
-  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico e
-  `/register` accettano `location_id` (facoltativo, 403 se non è sua).
+  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico,
+  `/register` e `/today-summary` accettano `location_id` (facoltativo, 403 se non è sua). La
+  dashboard lo manda solo con più sedi: Cassa del giorno e Storico hanno il selettore «Tutte le
+  sedi / sede» («Tutte» di serie), il riepilogo di cassa dell'agenda segue la sede dell'agenda.
 - GET `/` (paginate, scope sales) filtri: kind, date_from/to (data inesistente → 400), q (nome cliente), operator_id,
   due (solo i conti da saldare);
   response include KPI header {revenue, count, items_count, due_total} sul filtro corrente.
@@ -845,6 +863,11 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `/today-summary` porta `adjustments` (già in `cash_in`); `/register` porta
   `adjustments`, `adjustments_by_method` e `movements` (già in `cash_in`, fuori da
   `by_method`, che resta dei soli pagamenti). Senza movimenti 0, {} e [].
+- Rimborsi di vendite di giorni prima (`SaleRefund`): `/today-summary` porta
+  `sale_refunded`; `/register` porta `sale_refunded`, `sale_refunds_by_method` e
+  `refunds` [{id, sale_id, amount, method, reason, client_name, location_id,
+  created_at}] (già tolti da `cash_in`, fuori da `by_method`). Senza rimborsi 0, {} e [].
+  Sedi: la sede del rimborso è quella della vendita.
   Sedi: come i pagamenti, la cassa di chi è limitato ad alcune sedi (e quella filtrata
   con `location_id`) conta i movimenti di quelle sedi e quelli senza sede.
 - Note di vendita (scope sales): GET `/notes?month=AAAA-MM`, POST `/notes` {operator_id?, amount,
@@ -1104,14 +1127,30 @@ helper `periods.period_range(period, date)` → (start, end).
   avg_frequency (appuntamenti closed / clienti distinti),
   clients_by_category [{category, count}],
   cash_in (denaro entrato, regola di `sales.reports.cash_movements`), con le voci
-  deposit_cashed, deposit_used, gift_card_redeemed, due_left, settled, written_off e
+  deposit_cashed, deposit_used, gift_card_redeemed, due_left, settled, written_off,
   adjustments (movimenti di cassa manuali del titolare, già dentro `cash_in` come nella
-  Cassa del giorno) }.
+  Cassa del giorno) e sale_refunded (rimborsi del periodo su vendite di periodi prima,
+  già tolti da `cash_in`; il venduto del periodo del pagamento non cambia) }.
   Ogni KPI fallito per dati mancanti → 0, mai errore.
 - GET `/revenue-series?period=&granularity=day|week|month` → [{date, revenue, sales_count}] (sales_count = passaggi in cassa, senza le caparre).
 - GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
   (righe service via service.category; righe product → "Prodotti").
 - GET `/occupancy-by-weekday?period=` → [{weekday 0-6, occupancy_pct}].
+- GET `/services?period=` (anche `date_from`/`date_to`, `location_id`) → {total, revenue,
+  by_operator:[{operator_id, name, count, revenue}], by_service:[{service_id, name_it,
+  name_en, category, count, revenue}]}: i servizi svolti nel periodo (righe di visite
+  chiuse che cominciano nel periodo, anche senza incasso) per operatrice e per servizio,
+  dal più svolto; `revenue` = venduto delle righe servizio delle vendite del periodo (la
+  regola di «Per categoria»: un servizio venduto al banco ha venduto e nessun svolto).
+- GET `/payment-methods?period=` (anche `date_from`/`date_to`, `location_id`) → {methods:[{method
+  cash|card|transfer|other|gift_card, payments, adjustments, refunds, net}], payments,
+  adjustments, refunds, gift_card_redeemed, cash_in}: il denaro del periodo metodo per metodo
+  con la regola della Cassa del giorno (`sales.reports.method_totals`): pagamenti arrivati
+  nel periodo (saldi e caparre compresi), rettifiche del titolare, rimborsi (caparre e
+  vendite di prima), `net` = payments + adjustments − refunds; solo i metodi con qualcosa.
+  `cash_in` = somma dei `net` senza le gift card (denaro già incassato alla vendita della
+  carta): lo stesso «Incassato» della Cassa e dei KPI. Per un giorno, i `payments` sono il
+  `by_method` della Cassa di quel giorno.
 - Sedi: ogni endpoint accetta `location_id` (facoltativo): i dati di quella sede più quelli senza
   sede (la regola dell'agenda); l'occupazione è quella della squadra della sede (operatrici della
   sede o senza sede). Senza, i numeri di tutto il salone (identici a prima) o delle sedi del membro
@@ -1380,7 +1419,8 @@ acceso ma per le clienti è chiuso.
   `notes`, `tracking`, `subtotal`/`shipping_cost`/`total` Decimal, sessione Checkout,
   PaymentIntent e account Stripe, `checkout_url`/`checkout_expires_at`, `sale`
   OneToOne "sales.Sale" (related_name `shop_order`), istanti di ogni stato,
-  `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed),
+  `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed |
+  replaced),
   `refund_id`/`refund_status`. `ShopOrderLine`: nome, qty, prezzo e importo copiati
   al momento dell'ordine (listing e prodotto SET_NULL).
 
@@ -1390,6 +1430,13 @@ acceso ma per le clienti è chiuso.
   disponibili sono la giacenza intera meno quelli tenuti dagli ordini in attesa con
   il link non scaduto (`reserved_qty`): 409 «ne restano N» / «esaurito»; spedizione
   = `shipping_cost`, zero dalla soglia `free_shipping_over`; totale minimo € 0,50.
+  Prima di contare i pezzi tenuti, gli ordini della stessa cliente ancora in attesa di
+  pagamento si chiudono (`cancelled`, `replaced`) e smettono di tenere i pezzi: la
+  cliente che torna indietro da Stripe e riprova non trova esaurito l'ultimo pezzo che
+  si teneva da sola, e ha un solo link pagabile. Il loro link su Stripe scade dopo il
+  commit (`expire_shop_checkout`); se il nuovo ordine non nasce (409, 422) i vecchi
+  restano come sono. Un pagamento arrivato intanto su un ordine sostituito si
+  rimborsa da solo, come per un ordine annullato.
   Poi `stripe_service.create_shop_checkout` (account collegato del salone, metadata
   `kind=shop_order`, `shop_order_id`, `salon_id`, `acct` firmato, scadenza 31 minuti,
   righe in centesimi più la spedizione); se Stripe non crea la sessione l'ordine si
@@ -1412,9 +1459,19 @@ acceso ma per le clienti è chiuso.
   completed (anche direttamente); eventi `shop.order_ready`, `shop.order_shipped`.
 - Annullo (`orders.cancel_order`): non pagato → `cancelled` (staff) e link chiuso su
   Stripe. Pagato → solo il titolare: controllo `sales.voiding.content_blocker`,
-  rimborso intero su Stripe (chiave per ordine), poi `refunded`, vendita annullata
-  con `void_sale(from_shop=True)` (merce a magazzino, punti tolti, log `sale.voided`),
-  evento `shop.order_refunded`. Stripe che non rimborsa → 400 e niente cambia.
+  rimborso intero su Stripe (chiave per ordine), poi `refunded` ed evento
+  `shop.order_refunded`. La vendita dell'ordine:
+  - rimborso nello stesso giorno di cassa del pagamento → vendita annullata con
+    `void_sale(from_shop=True)` (merce a magazzino, punti tolti, log `sale.voided`),
+    l'ordine non punta più nessuna vendita;
+  - rimborso in un giorno successivo (decisione del titolare) → la vendita resta nel
+    giorno del pagamento (cassa, venduto e mese di quel giorno non cambiano) e il
+    rimborso è un'uscita di oggi (`sales.refunds.refund_sale`, `SaleRefund` con chiave
+    `shop_order:<id>`, metodo carta, importo = totale dell'ordine), contata dalla cassa
+    del giorno (`sale_refunded`), dai totali per metodo e dagli insight (`cash_in`);
+    merce a magazzino e punti tolti come nell'annullo, log `sale.refunded`. L'ordine
+    continua a puntare la vendita; la spesa della cliente (`client_stats`) non lo conta.
+  Stripe che non rimborsa → 400 e niente cambia.
 - La vendita di un ordine non si annulla dalla cassa: `void_blocker` lo dice, e il
   dettaglio vendita porta `online_order` {id, code, status}.
 

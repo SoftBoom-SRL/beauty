@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine
+from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine, SaleRefund
 
 
 class SaleLineInline(TabularInline):
@@ -69,6 +69,14 @@ class CashAdjustmentAdmin(_ReadOnlyAdmin):
     list_filter = ("salon", "method")
     date_hierarchy = "day"
     raw_id_fields = ("salon", "location", "created_by")
+
+
+@admin.register(SaleRefund)
+class SaleRefundAdmin(_ReadOnlyAdmin):
+    list_display = ("created_at", "salon", "sale", "amount", "method", "reason")
+    list_filter = ("salon", "method")
+    date_hierarchy = "created_at"
+    raw_id_fields = ("salon", "sale", "location", "created_by")
 
 
 @admin.register(CashCorrection)

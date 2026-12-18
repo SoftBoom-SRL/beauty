@@ -145,7 +145,8 @@ class ShopOrder(TimeStampedModel):
     refunded_at = models.DateTimeField(null=True, blank=True)
     # Perché è stato annullato: «expired» (pagamento non arrivato in tempo),
     # «out_of_stock» (esaurito fra l'ordine e il pagamento: rimborsato),
-    # «staff» (annullato dal salone), «payment_failed».
+    # «staff» (annullato dal salone), «payment_failed», «replaced» (la cliente
+    # ha rifatto il carrello prima di pagarlo: lo sostituisce l'ordine nuovo).
     cancel_reason = models.CharField(max_length=40, blank=True, default="")
     refund_id = models.CharField(max_length=255, blank=True, default="")
     refund_status = models.CharField(max_length=40, blank=True, default="")

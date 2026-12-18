@@ -178,6 +178,7 @@ const CASES = [
   [() => salesApi.settle(91, B), ['POST', '/api/sales/91/settle', { body: B }]],
   [() => salesApi.void(91), ['POST', '/api/sales/91/void']],
   [() => salesApi.register('2026-11-03'), ['GET', '/api/sales/register', { params: { date: '2026-11-03' } }]],
+  [() => salesApi.register('2026-11-03', { location_id: 2 }), ['GET', '/api/sales/register', { params: { date: '2026-11-03', location_id: 2 } }]],
   [() => salesApi.notes('2026-12'), ['GET', '/api/sales/notes', { params: { month: '2026-12' } }]],
   [() => salesApi.addNote(B), ['POST', '/api/sales/notes', { body: B }]],
   [() => salesApi.removeNote(7), ['DELETE', '/api/sales/notes/7']],
@@ -228,6 +229,8 @@ const CASES = [
   [() => insightsApi.occupancyByWeekday(P), ['GET', '/api/insights/occupancy-by-weekday', { params: P }]],
   [() => insightsApi.ask({ question: 'come va?' }), ['POST', '/api/insights/ask', { body: { question: 'come va?' } }]],
   [() => insightsApi.byLocation(P), ['GET', '/api/insights/by-location', { params: P }]],
+  [() => insightsApi.paymentMethods(P), ['GET', '/api/insights/payment-methods', { params: P }]],
+  [() => insightsApi.services(P), ['GET', '/api/insights/services', { params: P }]],
   // team e account
   [() => membersApi.list(), ['GET', '/api/auth/members']],
   [() => membersApi.setRole(161, { role_id: 2 }), ['POST', '/api/auth/members/161/role', { body: { role_id: 2 } }]],

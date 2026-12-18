@@ -21,10 +21,20 @@ from .schemas import (
     CategoryRevenueOut,
     KpisOut,
     LocationComparisonOut,
+    PaymentMethodsOut,
     RevenuePointOut,
+    ServicesDoneOut,
     WeekdayOccupancyOut,
 )
-from .services import by_location, kpis, occupancy_by_weekday, revenue_by_category, revenue_series
+from .services import (
+    by_location,
+    kpis,
+    occupancy_by_weekday,
+    payment_methods,
+    revenue_by_category,
+    revenue_series,
+    services_done,
+)
 
 router = Router(tags=["insights"])
 
@@ -96,6 +106,39 @@ def get_occupancy_by_weekday(
     ctx = request.auth
     require_scope(ctx, "insights")
     return occupancy_by_weekday(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
+
+
+@router.get("/services", auth=staff_auth, response=ServicesDoneOut)
+def get_services_done(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None, location_id: int | None = None,
+):
+    """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso) per
+    operatrice e per servizio, con il venduto delle righe servizio. Mese, trimestre,
+    anno o intervallo (`date_from`/`date_to`); `location_id` per una sede."""
+    ctx = request.auth
+    require_scope(ctx, "insights")
+    return services_done(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
+
+
+@router.get("/payment-methods", auth=staff_auth, response=PaymentMethodsOut)
+def get_payment_methods(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None, location_id: int | None = None,
+):
+    """Incassi del periodo per metodo di pagamento (contanti, carta, bonifico, gift card,
+    altro): pagamenti arrivati, rettifiche del titolare e rimborsi, metodo per metodo,
+    con la regola della Cassa del giorno (`cash_in` è lo stesso «Incassato»). Mese,
+    trimestre, anno o intervallo (`date_from`/`date_to`); `location_id` per una sede."""
+    ctx = request.auth
+    require_scope(ctx, "insights")
+    return payment_methods(
         ctx.salon, period, *_period_dates(date, date_from, date_to),
         location_ids=location_scope(ctx, location_id),
     )

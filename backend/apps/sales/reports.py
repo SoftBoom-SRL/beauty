@@ -19,7 +19,7 @@ from common.money import CENT
 from common.permissions import location_q
 
 from . import serializers
-from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine
+from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine, SaleRefund
 
 
 def day_bounds(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
@@ -60,6 +60,10 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
       periodo (`CashAdjustment`, voce «Rettifiche»): denaro entrato (+) o
       uscito (−) fuori da una vendita. Senza movimenti è 0 e la cassa è quella
       di sempre.
+    - `sale_refunded`: i rimborsi fatti nel periodo su vendite di giorni prima
+      (`SaleRefund`, oggi gli ordini del negozio online rimborsati dopo il
+      giorno del pagamento): denaro uscito, che la vendita nel suo giorno non
+      perde. Senza rimborsi è 0.
 
     Le vendite-caparra restano fuori: si pagano per intero quando arrivano, e
     stanno in `deposit_cashed`.
@@ -93,6 +97,7 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
     # Con le stesse sedi dei pagamenti: senza, a chi vede solo il Centro il
     # fondo cassa versato a Nord finiva nell'incassato del suo giorno.
     adjustments = cash_adjustments(salon, start, end, location_ids).aggregate(t=Sum("amount"))["t"] or zero
+    sale_refunded = sale_refunds(salon, start, end, location_ids).aggregate(t=Sum("amount"))["t"] or zero
     return {
         "due_left": still_due + paid_later,
         "settled": settled,
@@ -100,7 +105,19 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
         "gift_card_redeemed": gift_card_redeemed,
         "package_sold": package_sold,
         "adjustments": adjustments,
+        "sale_refunded": sale_refunded,
     }
+
+
+def sale_refunds(salon, start, end, location_ids=None):
+    """I rimborsi di vendite (`SaleRefund`) fatti in [start, end).
+
+    `location_ids` (None = tutte) tiene quelli delle vendite di quelle sedi e
+    quelli senza sede, come i pagamenti della stessa cassa.
+    """
+    return SaleRefund.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end).filter(
+        location_q(_location_ids(location_ids))
+    )
 
 
 def today_summary(salon, location_ids=None) -> dict:
@@ -112,7 +129,7 @@ def day_summary(salon, today: dt.date, location_ids=None) -> dict:
     """Incassi del giorno `today` (box agenda, e al passaggio sulla testata di un
     giorno in vista settimana): {total, count, checkout_total, pos_total,
     gift_card_sold, package_sold, gift_card_redeemed, deposit_used, deposit_cashed,
-    deposit_refunded, due_left, settled, written_off, adjustments, cash_in}.
+    deposit_refunded, due_left, settled, written_off, adjustments, sale_refunded, cash_in}.
 
     `total` è il venduto di oggi: le vendite-caparra restano fuori, perché sono
     un anticipo sul conto che al checkout verrà fatturato per intero — contarle
@@ -125,10 +142,11 @@ def day_summary(salon, today: dt.date, location_ids=None) -> dict:
     denaro uscito. `due_left` è la parte del venduto di oggi lasciata da
     saldare e `settled` i saldi arrivati oggi per conti di altri giorni
     (vedi `cash_movements`), `written_off` gli abbuoni sul venduto di oggi,
-    `adjustments` i movimenti di cassa manuali del titolare (± «Rettifiche»).
+    `adjustments` i movimenti di cassa manuali del titolare (± «Rettifiche»),
+    `sale_refunded` i rimborsi fatti oggi su vendite di giorni prima.
     `cash_in` è quello entrato davvero oggi, al netto di quello uscito:
     total + deposit_cashed − gift_card_redeemed − deposit_used − deposit_refunded
-    − due_left − written_off + settled + adjustments.
+    − due_left − written_off + settled + adjustments − sale_refunded.
     Così né un regalo né un anticipo vengono contati due volte, una caparra
     restituita non resta in cassa, e un conto lasciato da saldare entra il
     giorno in cui la cliente lo paga.
@@ -172,9 +190,11 @@ def day_summary(salon, today: dt.date, location_ids=None) -> dict:
         "settled": moves["settled"],
         "written_off": moves["written_off"],
         "adjustments": moves["adjustments"],
+        "sale_refunded": moves["sale_refunded"],
         "cash_in": (
             total + deposit_cashed - moves["gift_card_redeemed"] - deposit_used - deposit_refunded
             - moves["due_left"] - moves["written_off"] + moves["settled"] + moves["adjustments"]
+            - moves["sale_refunded"]
         ),
     }
 
@@ -331,6 +351,9 @@ def day_register(salon, day: dt.date, location_ids=None) -> dict:
     - `adjustments`, `adjustments_by_method`, `movements`: i movimenti di cassa
       manuali del titolare in quel giorno (voce «Rettifiche», già dentro
       `cash_in`, fuori da `by_method`, che resta dei soli pagamenti).
+    - `sale_refunded`, `sale_refunds_by_method`, `refunds`: i rimborsi fatti
+      quel giorno su vendite di giorni prima (`SaleRefund`): denaro uscito, già
+      tolto da `cash_in`, fuori da `by_method`. Senza rimborsi 0, {} e [].
 
     `location_ids` (None = tutte): i pagamenti delle vendite di quelle sedi e
     di quelle senza sede.
@@ -384,6 +407,100 @@ def day_register(salon, day: dt.date, location_ids=None) -> dict:
         "refunded": refunded.quantize(CENT),
         "payments": rows,
         **_register_adjustments(salon, start, end, location_ids),
+        **_register_refunds(salon, start, end, location_ids),
+    }
+
+
+def method_totals(salon, start, end, location_ids=None) -> dict:
+    """Il denaro di [start, end) metodo per metodo, con le regole della Cassa del giorno.
+
+    La Cassa divideva per metodo solo un giorno alla volta, sempre di tutto il
+    salone: il titolare non sapeva quanto era entrato a novembre in contanti,
+    carta e bonifico, né quanto aveva incassato una sede (rilievo 5). Qui lo
+    stesso conto su qualunque periodo, per metodo:
+
+    - `payments`: i pagamenti arrivati nel periodo (`Payment.created_at`: saldi
+      e caparre compresi, come i pagamenti della Cassa del giorno);
+    - `adjustments`: i movimenti di cassa manuali del titolare (± «Rettifiche»);
+    - `refunds`: il denaro restituito nel periodo, caparre (`DepositRefund`) e
+      rimborsi di vendite di prima (`SaleRefund`);
+    - `net` = payments + adjustments − refunds.
+
+    I pagamenti con gift card stanno nel loro metodo ma non sono denaro nuovo
+    (entrato quando la carta fu venduta): `cash_in` è la somma dei `net` degli
+    altri metodi, lo stesso «Incassato» della Cassa del giorno e degli insight.
+    `location_ids` (None = tutte) come la Cassa: le vendite di quelle sedi e
+    quelle senza sede (le caparre restituite per la sede della visita).
+    """
+    zero = Decimal("0.00")
+    location_ids = _location_ids(location_ids)
+
+    def by_method(qs):
+        return {row["method"]: row["t"] or zero for row in qs.values("method").annotate(t=Sum("amount")).order_by()}
+
+    payments = by_method(
+        Payment.objects.filter(sale__salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "sale__location"))
+    )
+    adjustments = by_method(cash_adjustments(salon, start, end, location_ids))
+    deposit_refunds = by_method(
+        DepositRefund.objects.filter(salon=salon, created_at__gte=start, created_at__lt=end)
+        .filter(location_q(location_ids, "appointment__location"))
+    )
+    refunds_of_sales = by_method(sale_refunds(salon, start, end, location_ids))
+    rows = []
+    for method in Payment.Method.values:
+        paid = payments.get(method, zero)
+        adjusted = adjustments.get(method, zero)
+        refunded = deposit_refunds.get(method, zero) + refunds_of_sales.get(method, zero)
+        if not (paid or adjusted or refunded):
+            continue
+        rows.append({
+            "method": method,
+            "payments": paid.quantize(CENT),
+            "adjustments": adjusted.quantize(CENT),
+            "refunds": refunded.quantize(CENT),
+            "net": (paid + adjusted - refunded).quantize(CENT),
+        })
+    gift = Payment.Method.GIFT_CARD.value
+    return {
+        "methods": rows,
+        "payments": sum((r["payments"] for r in rows), zero),
+        "adjustments": sum((r["adjustments"] for r in rows), zero),
+        "refunds": sum((r["refunds"] for r in rows), zero),
+        "gift_card_redeemed": next((r["payments"] for r in rows if r["method"] == gift), zero),
+        "cash_in": sum((r["net"] for r in rows if r["method"] != gift), zero),
+    }
+
+
+def refund_out(refund: SaleRefund) -> dict:
+    """Un rimborso di vendita come lo restituiscono le API (cassa del giorno)."""
+    sale = refund.sale
+    return {
+        "id": refund.id,
+        "sale_id": refund.sale_id,
+        "amount": refund.amount,
+        "method": refund.method,
+        "reason": refund.reason,
+        "client_name": sale.client.full_name if sale is not None and sale.client_id else "",
+        "location_id": refund.location_id,
+        "created_at": refund.created_at,
+    }
+
+
+def _register_refunds(salon, start, end, location_ids=None) -> dict:
+    """La voce «Rimborsi» della cassa di un giorno: totale, totali per metodo, elenco."""
+    zero = Decimal("0.00")
+    refunds = list(
+        sale_refunds(salon, start, end, location_ids).select_related("sale__client").order_by("-created_at", "-id")
+    )
+    by_method: dict[str, Decimal] = {}
+    for refund in refunds:
+        by_method[refund.method] = by_method.get(refund.method, zero) + refund.amount
+    return {
+        "sale_refunded": sum((r.amount for r in refunds), zero).quantize(CENT),
+        "sale_refunds_by_method": {k: v.quantize(CENT) for k, v in by_method.items()},
+        "refunds": [refund_out(r) for r in refunds],
     }
 
 

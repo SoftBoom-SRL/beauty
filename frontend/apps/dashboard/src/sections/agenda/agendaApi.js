@@ -22,7 +22,8 @@ export const getAvailability = (params) => api.get('/api/agenda/availability', {
 /* ---- colonna di destra, lista d'attesa, «torna indietro» ---- */
 export const getWaitlist = () => api.get('/api/agenda/waitlist');
 export const getReleased = () => api.get('/api/agenda/released');
-export const getTodaySummary = () => api.get('/api/sales/today-summary');
+/** Gli incassi di oggi; con `locationId` quelli di quella sede (e delle vendite senza sede). */
+export const getTodaySummary = (locationId) => api.get('/api/sales/today-summary', locationId ? { params: { location_id: locationId } } : undefined);
 export const markWaitlistContacted = (id) => api.post(`/api/agenda/waitlist/${id}/contacted`);
 export const getUndoStack = () => api.get('/api/agenda/undo');
 /** Annulla la voce `entryId`, o l'ultima di chi guarda se manca. */

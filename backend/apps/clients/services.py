@@ -214,11 +214,17 @@ def client_stats(client: Client) -> dict:
     chiedere la caparra dopo la prima caparra pagata, a chi in salone non era
     ancora venuta.
     """
+    from apps.sales.models import SaleRefund  # lazy
+
     billed = _billed_sales(client)
     days, last = visit_days(client)
+    # Un ordine online rimborsato in un giorno successivo resta una vendita (la
+    # cassa del giorno del pagamento non cambia), ma i soldi la cliente li ha
+    # riavuti: prima la vendita si cancellava e la spesa scendeva da sola.
+    refunded = SaleRefund.objects.filter(sale__in=billed).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     return {
         "visits": len(days),
-        "total_spent": billed.aggregate(total=Sum("total"))["total"] or Decimal("0"),
+        "total_spent": (billed.aggregate(total=Sum("total"))["total"] or Decimal("0")) - refunded,
         "last_visit": last,
     }
 

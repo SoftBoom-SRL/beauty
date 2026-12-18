@@ -19,11 +19,13 @@ import VoidSale from './VoidSale.jsx';
 import CorrectPayments from './CorrectPayments.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
+import LocationSelect from '../../ui/LocationSelect.jsx';
+import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 
 const LIMIT = 50;
 
 export default function HistoryTab() {
-  const { t, lang, operators, services, fireToast, hasScope, session } = useDash();
+  const { t, lang, operators, services, fireToast, hasScope, session, locations } = useDash();
   const isOwner = !!session?.is_owner;
 
   /* ---- filters ---- */
@@ -34,6 +36,9 @@ export default function HistoryTab() {
   const [dateTo, setDateTo] = useState('');
   const [dueOnly, setDueOnly] = useState(false);   // solo i conti con qualcosa da saldare
   const [receipt, setReceipt] = useState('');      // '' tutte · 'true' con scontrino · 'false' senza
+  // la sede (solo con più sedi; «Tutte le sedi» di serie, come in Analisi: rilievo 33)
+  const [locId, setLocId] = useState(null);
+  const filterLoc = chosenLocation(locations, locId);
   const qDeb = useDebounced(q, 300);
 
   /* ---- data ---- */
@@ -51,6 +56,7 @@ export default function HistoryTab() {
   const params = (offset) => ({
     kind: kind || null, date_from: dateFrom || null, date_to: dateTo || null,
     q: qDeb || null, operator_id: opId || null, due: dueOnly ? 1 : null, receipt: receipt || null, limit: LIMIT, offset,
+    ...locationFilterParams(locations, filterLoc),
   });
 
   /* Biglietto della richiesta in corso (useLatestRequest): ogni fetch ne
@@ -74,7 +80,7 @@ export default function HistoryTab() {
         toastApiError(err, fireToast, t);
       })
       .finally(() => { if (req.isLatest(seq)) setLoading(false); });
-  }, [kind, dateFrom, dateTo, qDeb, opId, dueOnly, receipt, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kind, dateFrom, dateTo, qDeb, opId, dueOnly, receipt, reloadKey, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onVoided = (id) => {
     setDetails((d) => { const next = { ...d }; delete next[id]; return next; });
@@ -200,6 +206,8 @@ export default function HistoryTab() {
           style={{ ...inputCss, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + (dueOnly ? 'var(--ink)' : 'var(--hair)'), fontWeight: dueOnly ? 800 : 600 }}>
           <Icon name={dueOnly ? 'check' : 'clock'} size={14} color={dueOnly ? 'var(--ink)' : 'var(--muted)'} />{t('Da saldare', 'Left to pay')}
         </button>
+        {/* in coda, per non spostare i filtri di sempre */}
+        <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} />
       </div>
 
       <div className="t-sm" style={{ color: 'var(--muted-2)', marginBottom: 10 }}>

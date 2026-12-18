@@ -192,6 +192,9 @@ class PerformanceOut(Schema):
     services_revenue: Optional[Decimal] = None
     products_revenue: Optional[Decimal] = None
     sales_count: int
+    # Servizi svolti nel mese: righe di visita chiuse fatte da lei (anche senza
+    # incasso), non gli scontrini di `sales_count`. Non è un dato di cassa.
+    services_count: int = 0
     cash_hidden: bool = False
     # Occupazione del mese (stessa regola di Analisi): minuti dei suoi servizi
     # negli stati che occupano / minuti delle sue finestre di turno. Null se

@@ -1,11 +1,14 @@
 """Ordini dalla dashboard: stati in avanti, annullo di un non pagato, rimborso (titolare) con merce a magazzino."""
 
+import datetime as dt
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.utils import timezone
+
 from apps.core.models import ActivityLog, OutboxEvent
 from apps.inventory.models import StockMovement
-from apps.sales.models import Sale
+from apps.sales.models import Payment, Sale
 from common.testing import postgres_row_locks
 
 from ..models import ShopOrder
@@ -117,8 +120,9 @@ class StaffOrderTests(ShopTestBase):
     def test_status_cancel_and_refund_on_postgresql(self):
         """Lo stesso lock dell'ordine (cliente e sede in LEFT OUTER JOIN) faceva rispondere 500 a
         «pronto», «ritirato», all'annullo e al rimborso, dopo che Stripe aveva già restituito i soldi."""
-        unpaid = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
         order = self.pay()
+        # Dopo il pagamento: un ordine nuovo della stessa cliente chiude quelli ancora da pagare.
+        unpaid = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
         with postgres_row_locks():
             self.assertEqual(self.status("ready").status_code, 200)
             with patch(PATCH_EXPIRE, return_value=True):
@@ -147,6 +151,89 @@ class StaffOrderTests(ShopTestBase):
         self.assertEqual(res.json()["status"], "refunded")
         self.assertTrue(Sale.objects.filter(pk=order.sale_id).exists())  # da sistemare a mano dalla cassa
         self.assertTrue(ActivityLog.objects.filter(type="shop.order_refund_unvoided").exists())
+
+    def _paid_days_ago(self, days):
+        """L'ordine pagato `days` giorni fa: vendita e pagamento con quella data."""
+        order = self.pay()
+        then = timezone.now() - dt.timedelta(days=days)
+        Sale.objects.filter(pk=order.sale_id).update(created_at=then)
+        Payment.objects.filter(sale_id=order.sale_id).update(created_at=then)
+        return order, timezone.localdate(then)
+
+    def test_refund_on_a_later_day_keeps_the_sale_and_cashes_out_today(self):
+        """Rilievo 28 (decisione del titolare): il rimborso fatto dieci giorni dopo cancellava la
+        vendita, e la cassa del giorno del pagamento (e il suo mese, già chiuso) perdeva l'incasso a
+        posteriori mentre oggi non usciva niente. Ora la vendita resta nel suo giorno e il rimborso
+        è un'uscita nella cassa di oggi; merce a magazzino e punti tolti come prima."""
+        from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
+        from apps.sales.models import SaleRefund
+
+        program = LoyaltyProgram.objects.create(
+            salon=self.salon, name="Punti", active=True, enrollment=LoyaltyProgram.Enrollment.AUTO,
+            earn_metric=LoyaltyProgram.EarnMetric.PER_EURO, earn_ratio=Decimal("1"), threshold=1000,
+        )
+        order, paid_day = self._paid_days_ago(10)
+        self.assertEqual(LoyaltyAccount.objects.get(program=program, client=self.client_obj).points, 37)
+        today = timezone.localdate()
+        before = self.client.get(f"/api/sales/register?date={paid_day}", **self.owner_auth).json()
+        self.assertEqual(Decimal(before["cash_in"]), Decimal("37.00"))
+
+        with patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}) as refund:
+            res = self.cancel()
+        self.assertEqual(res.status_code, 200, res.content)
+        refund.assert_called_once()
+        self.assertEqual(res.json()["status"], "refunded")
+        # La vendita resta, con il suo pagamento, nel giorno del pagamento.
+        self.assertEqual(res.json()["sale_id"], order.sale_id)
+        self.assertTrue(Payment.objects.filter(sale_id=order.sale_id, amount=Decimal("37.00")).exists())
+        paid = self.client.get(f"/api/sales/register?date={paid_day}", **self.owner_auth).json()
+        self.assertEqual(Decimal(paid["cash_in"]), Decimal("37.00"))
+        self.assertEqual(Decimal(paid["by_method"]["card"]), Decimal("37.00"))
+        self.assertEqual(paid["refunds"], [])
+        # Oggi esce il rimborso: cassa del giorno, «Incassato oggi» dell'agenda, Analisi.
+        out = SaleRefund.objects.get()
+        self.assertEqual((out.sale_id, out.amount, out.method, out.location), (
+            order.sale_id, Decimal("37.00"), "card", self.location,
+        ))
+        reg = self.client.get(f"/api/sales/register?date={today}", **self.owner_auth).json()
+        self.assertEqual(Decimal(reg["sale_refunded"]), Decimal("37.00"))
+        self.assertEqual(Decimal(reg["sale_refunds_by_method"]["card"]), Decimal("37.00"))
+        self.assertEqual(Decimal(reg["cash_in"]), Decimal("-37.00"))
+        self.assertEqual(reg["refunds"][0]["client_name"], "Sofia Ricci")
+        self.assertEqual(reg["refunds"][0]["sale_id"], order.sale_id)
+        summary = self.client.get("/api/sales/today-summary", **self.owner_auth).json()
+        self.assertEqual(Decimal(summary["sale_refunded"]), Decimal("37.00"))
+        self.assertEqual(Decimal(summary["cash_in"]), Decimal("-37.00"))
+        kpis = self.client.get(f"/api/insights/kpis?date_from={today}&date_to={today}", **self.owner_auth).json()
+        self.assertEqual(Decimal(kpis["sale_refunded"]), Decimal("37.00"))
+        self.assertEqual(Decimal(kpis["cash_in"]), Decimal("-37.00"))
+        kpis = self.client.get(f"/api/insights/kpis?date_from={paid_day}&date_to={paid_day}", **self.owner_auth).json()
+        self.assertEqual(Decimal(kpis["cash_in"]), Decimal("37.00"))
+        self.assertEqual(Decimal(kpis["revenue"]), Decimal("37.00"))
+        # Merce di nuovo a magazzino, punti tolti, traccia nel registro.
+        self.assertEqual(self.stock(self.shampoo), Decimal("5"))
+        self.assertTrue(StockMovement.objects.filter(
+            kind=StockMovement.Kind.ADJUSTMENT, reason=f"Rimborso ordine online n. {order.code}",
+        ).exists())
+        self.assertEqual(LoyaltyAccount.objects.get(program=program, client=self.client_obj).points, 0)
+        self.assertTrue(ActivityLog.objects.filter(type="sale.refunded", payload__sale_id=order.sale_id).exists())
+        self.assertFalse(ActivityLog.objects.filter(type="sale.voided").exists())
+        # La spesa della cliente non conta un ordine che le è stato restituito.
+        from apps.clients.services import client_stats
+
+        self.assertEqual(client_stats(self.client_obj)["total_spent"], Decimal("0.00"))
+        # Un secondo «Annulla» non rimborsa né registra di nuovo.
+        with patch(PATCH_REFUND) as again:
+            self.assertEqual(self.cancel().status_code, 400)
+        again.assert_not_called()
+        self.assertEqual(SaleRefund.objects.count(), 1)
+
+    def test_refund_on_a_later_day_on_postgresql(self):
+        self._paid_days_ago(3)
+        with postgres_row_locks(), patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}):
+            res = self.cancel()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["status"], "refunded")
 
     def test_refund_failure_changes_nothing(self):
         order = self.pay()

@@ -226,9 +226,11 @@ def set_order_status(request, order_id: int, data: OrderStatusIn):
 @router.post("/orders/{int:order_id}/cancel", auth=staff_auth, response=OrderOut)
 def cancel_order(request, order_id: int):
     """Annulla un ordine. Non pagato: si chiude (anche il link di pagamento). Pagato:
-    rimborso intero su Stripe, merce di nuovo a magazzino e vendita annullata come
-    dalla cassa — solo il titolare (403 per gli altri); 422 se la vendita non si può
-    annullare, 400 se Stripe non rimborsa (e allora non cambia niente)."""
+    rimborso intero su Stripe, merce di nuovo a magazzino e punti tolti — solo il
+    titolare (403 per gli altri). La vendita si annulla come dalla cassa se il
+    rimborso è nello stesso giorno del pagamento; in un giorno successivo resta nel
+    giorno del pagamento e il rimborso è un'uscita nella cassa di oggi. 422 se la
+    vendita non si può annullare, 400 se Stripe non rimborsa (e allora non cambia niente)."""
     ctx = request.auth
     require_scope(ctx, "sales")
     visible_or_404(ctx, salon_get(ShopOrder, ctx, order_id))  # 404 fuori dal salone o dalle sue sedi

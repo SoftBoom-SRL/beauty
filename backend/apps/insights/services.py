@@ -474,9 +474,14 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime, location_ids
         # giorno li conta nell'incassato, e senza qui Analisi diceva un altro
         # numero per lo stesso giorno (fondo cassa +100 → 1.100 in cassa, 1.000 qui).
         "adjustments": moves["adjustments"],
+        # Rimborsi del periodo su vendite di prima (ordini online rimborsati
+        # dopo il giorno del pagamento): escono qui, come nella Cassa del giorno,
+        # e il venduto del periodo del pagamento resta quello.
+        "sale_refunded": moves["sale_refunded"],
         "cash_in": (
             revenue + deposit_cashed - gift_card_redeemed - deposit_used
             - moves["due_left"] - moves["written_off"] + moves["settled"] + moves["adjustments"]
+            - moves["sale_refunded"]
         ),
         "sales_count": sales_count,
         "avg_ticket": avg_ticket,
@@ -577,6 +582,123 @@ def _client_figures(
         "avg_frequency": avg_frequency,
         "clients_by_category": clients_by_category,
     }
+
+
+# ---------------------------------------------------------------------------
+# Servizi svolti, per operatrice e per servizio
+# ---------------------------------------------------------------------------
+
+
+def services_done(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> dict:
+    """Servizi svolti nel periodo, per operatrice e per servizio, con il venduto dei servizi.
+
+    In Analisi c'erano solo il venduto per categoria e il numero di visite
+    chiuse: quanti trattamenti ha fatto Giulia nel trimestre, o quante manicure
+    il salone (o una sede), non si sapeva (rilievi 6 e 10). Un servizio svolto è
+    una riga di una visita chiusa che comincia nel periodo (`AppointmentService`,
+    la regola di `staff.stats.services_done_by_month`), anche senza incasso
+    (seduta di un pacchetto, omaggio). Il venduto è quello delle righe servizio
+    delle vendite del periodo (la regola di «Per categoria»): un servizio venduto
+    al banco senza visita ha venduto e nessun servizio svolto.
+
+    {total, revenue, by_operator: [{operator_id, name, count, revenue}],
+    by_service: [{service_id, name_it, name_en, category, count, revenue}]},
+    dal più svolto. `location_ids`: le visite e le vendite di quelle sedi e quelle
+    senza sede, come gli altri insight.
+    """
+    start, end = resolve_range(period, date, date_from, date_to)
+    done = AppointmentService.objects.filter(
+        appointment__salon=salon,
+        appointment__status=_CLOSED,
+        appointment__start__gte=start,
+        appointment__start__lt=end,
+    ).filter(location_q(location_ids, "appointment__location"))
+    count_by_operator = {
+        row["operator_id"]: row["n"] for row in done.values("operator_id").annotate(n=Count("id")).order_by()
+    }
+    count_by_service = {
+        row["service_id"]: row["n"] for row in done.values("service_id").annotate(n=Count("id")).order_by()
+    }
+    sold = SaleLine.objects.filter(
+        sale__salon=salon,
+        sale__created_at__gte=start,
+        sale__created_at__lt=end,
+        line_type=SaleLine.LineType.SERVICE,
+    ).filter(location_q(location_ids, "sale__location"))
+    revenue = sold.aggregate(total=Sum("amount"))["total"] or ZERO
+    # Le righe senza operatrice o senza servizio (la spedizione di un ordine
+    # online) restano nel totale ma non hanno una riga loro.
+    revenue_by_operator = {
+        row["operator_id"]: row["t"] or ZERO
+        for row in sold.filter(operator__isnull=False).values("operator_id").annotate(t=Sum("amount")).order_by()
+    }
+    revenue_by_service = {
+        row["service_id"]: row["t"] or ZERO
+        for row in sold.filter(service__isnull=False).values("service_id").annotate(t=Sum("amount")).order_by()
+    }
+
+    from apps.catalog.models import Service  # lazy: come Location in by_location
+
+    operator_ids = set(count_by_operator) | set(revenue_by_operator)
+    operators = {op.id: op for op in Operator.objects.filter(salon=salon, id__in=operator_ids)}
+    by_operator = [
+        {
+            "operator_id": op_id,
+            "name": f"{operators[op_id].first_name} {operators[op_id].last_name}".strip(),
+            "count": count_by_operator.get(op_id, 0),
+            "revenue": revenue_by_operator.get(op_id, ZERO),
+        }
+        for op_id in operator_ids
+        if op_id in operators
+    ]
+    by_operator.sort(key=lambda r: (-r["count"], -r["revenue"], r["name"].lower()))
+
+    service_ids = set(count_by_service) | set(revenue_by_service)
+    services = {
+        svc.id: svc
+        for svc in Service.objects.filter(salon=salon, id__in=service_ids).select_related("category")
+    }
+    by_service = [
+        {
+            "service_id": svc_id,
+            "name_it": services[svc_id].name_it,
+            "name_en": services[svc_id].name_en or "",
+            "category": services[svc_id].category.name_it if services[svc_id].category_id else "",
+            "count": count_by_service.get(svc_id, 0),
+            "revenue": revenue_by_service.get(svc_id, ZERO),
+        }
+        for svc_id in service_ids
+        if svc_id in services
+    ]
+    by_service.sort(key=lambda r: (-r["count"], -r["revenue"], r["name_it"].lower()))
+    return {
+        "total": sum(count_by_service.values()),
+        "revenue": revenue,
+        "by_operator": by_operator,
+        "by_service": by_service,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Incassi per metodo di pagamento
+# ---------------------------------------------------------------------------
+
+
+def payment_methods(
+    salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
+    date_to: date_cls | None = None, location_ids=None,
+) -> dict:
+    """Il denaro del periodo diviso per metodo (contanti, carta, bonifico, gift card,
+    altro), con rettifiche e rimborsi: la regola della Cassa del giorno
+    (`sales.reports.method_totals`) su un mese, un trimestre, un anno o un
+    intervallo, per sede o per tutto il salone."""
+    from apps.sales.reports import method_totals  # lazy: regola della cassa
+
+    start, end = resolve_range(period, date, date_from, date_to)
+    return method_totals(salon, start, end, location_ids)
 
 
 # ---------------------------------------------------------------------------

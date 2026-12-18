@@ -489,6 +489,8 @@ class InsightsScopeTests(TestCase):
         "/api/insights/revenue-series",
         "/api/insights/revenue-by-category",
         "/api/insights/occupancy-by-weekday",
+        "/api/insights/payment-methods",
+        "/api/insights/services",
     )
 
     def setUp(self):

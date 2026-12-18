@@ -278,13 +278,18 @@ def day_register(request, date: str = "", location_id: Optional[int] = None):
 
 
 @router.get("/today-summary", auth=staff_auth, response=TodaySummaryOut)
-def get_today_summary(request):
+def get_today_summary(request, location_id: Optional[int] = None):
+    """Gli incassi di oggi, il riquadro «Riepilogo di cassa» dell'agenda.
+    `location_id` (facoltativo, 403 se non è fra le sedi di chi chiama): i totali
+    di quella sede e delle vendite senza sede, come la cassa del giorno; senza,
+    quelli di tutto il salone, o delle sedi di chi ne vede solo alcune."""
     # Senza `require_scope`: è il riquadro incassi dell'agenda, che ogni
     # operatrice vede aprendo la sua giornata. Sono totali di giornata, non lo
     # scontrino di una cliente: il dettaglio, quello sì, chiede il permesso.
-    # Chi vede solo alcune sedi ha i totali di quelle (e delle vendite senza sede).
+    # Con più sedi l'agenda manda la sua (rilievo 33): la sede che si guarda in
+    # agenda, non la somma di tutte.
     ctx = request.auth
-    return reports.today_summary(ctx.salon, allowed_location_ids(ctx))
+    return reports.today_summary(ctx.salon, location_scope(ctx, location_id))
 
 
 @router.get("/{int:sale_id}", auth=staff_auth, response=SaleDetailOut)

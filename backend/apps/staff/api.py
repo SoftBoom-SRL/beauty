@@ -449,10 +449,11 @@ def delete_absence(request, operator_id: int, absence_id: int):
 
 @router.get("/{int:operator_id}/performance", auth=staff_auth, response=list[PerformanceOut])
 def get_performance(request, operator_id: int, months: int = 6, location_id: int = None):
-    """Serie mensile: incassi (null senza il permesso vendite), vendite e
-    occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
-    `location_id`: incassi e vendite solo di quella sede (e quelle senza sede);
-    senza, chi vede solo alcune sedi conta le sue. L'occupazione è
+    """Serie mensile: incassi (null senza il permesso vendite), vendite, servizi
+    svolti (`services_count`: righe di visita chiuse fatte da lei) e occupazione
+    (minuti prenotati / minuti di turno, la regola di Analisi).
+    `location_id`: incassi, vendite e servizi solo di quella sede (e quelli senza
+    sede); senza, chi vede solo alcune sedi conta le sue. L'occupazione è
     dell'operatrice, i suoi turni non sono divisi per sede."""
     ctx = request.auth
     operator = _operator(ctx, operator_id)

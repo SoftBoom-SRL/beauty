@@ -176,7 +176,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
       {staffTab === 'performance' && (
         perf == null
           ? <div className="skel" style={{ height: 320, borderRadius: 16 }} />
-          : <PerformancePanel perf={perf} clients={clients} color={color} hourlyCost={form.hourly_cost} rev={rev} t={t} lang={lang} />
+          : <PerformancePanel perf={perf} operatorId={id} clients={clients} color={color} hourlyCost={form.hourly_cost} rev={rev} t={t} lang={lang} />
       )}
 
       {/* ── CLIENTI SERVITI ── */}

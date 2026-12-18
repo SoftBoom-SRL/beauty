@@ -145,7 +145,14 @@ def _issue_reward(program, client):
 MAX_REWARDS_PER_SALE = 10
 
 
-def _loyalty_basis(sale) -> dict:
+def _is_online_order(sale) -> bool:
+    """La vendita è quella di un ordine del negozio online (`apps.shop`)."""
+    from apps.shop.models import ShopOrder  # lazy: il negozio è un'app a parte
+
+    return ShopOrder.objects.filter(sale_id=sale.id).exists()
+
+
+def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
     """Quanto della vendita conta per la fedeltà: una volta per vendita, non
     una per programma.
 
@@ -163,6 +170,12 @@ def _loyalty_basis(sale) -> dict:
       pagate invece che ogni dieci. Le carte premio sono quelle con
       paid_method="loyalty" (vedi _issue_reward); i buoni premio abbassano già
       `sale.total`, e contano solo se il conto l'hanno pagato per intero.
+    - L'ordine del negozio online (`online_order`) non è una visita, come per
+      le visite della scheda cliente (`clients.services._counter_visits`): la
+      cliente l'ha pagato da casa. E la sua spedizione, che nella vendita è una
+      riga «service» senza servizio (`shop.payments._sale_blocks`), non è un
+      trattamento: con la tessera «per servizio» uno shampoo spedito dava un
+      timbro, lo stesso shampoo ritirato in salone nessuno.
     """
     sold_cards = Decimal("0")
     gift_card_lines = other_lines = services = 0
@@ -173,7 +186,7 @@ def _loyalty_basis(sale) -> dict:
             sold_cards += Decimal(str(line.amount))
         else:
             other_lines += 1
-            if line.line_type == "service":
+            if line.line_type == "service" and not (online_order and line.service_id is None):
                 services += 1
     reward_paid = Decimal("0")
     reward_service_cards = set()
@@ -192,6 +205,7 @@ def _loyalty_basis(sale) -> dict:
         "reward_only": (reward_paid > 0 or reward_coupon) and paid <= 0,
         # Ogni carta «servizio omaggio» spesa copre un servizio del conto.
         "services": max(0, services - len(reward_service_cards)),
+        "visit": not online_order,
     }
 
 
@@ -217,15 +231,20 @@ def _points_earned(sale, program, basis=None) -> int:
     if basis["only_gift_cards"] or basis["reward_only"]:
         return 0
     if metric == LoyaltyProgram.EarnMetric.PER_VISIT:
+        if not basis.get("visit", True):
+            return 0
         return 1 if stamps else math.floor(program.earn_ratio)
     # per_service
     n_services = basis["services"]
     return n_services if stamps else math.floor(program.earn_ratio * n_services)
 
 
-def accrue_loyalty(sale):
+def accrue_loyalty(sale, *, online_order: bool = False):
     """Accredita punti per la vendita su ogni programma attivo; alla soglia genera
-    un Coupon origin=loyalty ed emette `loyalty.reward`. No-op se la vendita è anonima."""
+    un Coupon origin=loyalty ed emette `loyalty.reward`. No-op se la vendita è anonima.
+
+    `online_order`: la vendita di un ordine del negozio online, che la cassa
+    registra prima che l'ordine la punti (vedi `_loyalty_basis`)."""
     client = sale.client
     if client is None:
         return
@@ -256,7 +275,7 @@ def accrue_loyalty(sale):
                 )
 
             if basis is None:
-                basis = _loyalty_basis(sale)
+                basis = _loyalty_basis(sale, online_order=online_order)
             earned = _points_earned(sale, program, basis)
             if earned <= 0:
                 continue
@@ -348,7 +367,8 @@ def reverse_loyalty(sale):
             if account is None:
                 continue
             if basis is None:
-                basis = _loyalty_basis(sale)
+                # Quando si toglie, l'ordine online punta già la sua vendita.
+                basis = _loyalty_basis(sale, online_order=_is_online_order(sale))
             earned = _points_earned(sale, program, basis)
             if earned <= 0:
                 continue

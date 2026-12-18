@@ -1,23 +1,61 @@
 // PerformancePanel.jsx — linguetta «Performance» della scheda operatrice
-// (StaffPage): incasso, vendite e clienti del mese, andamento su 6 mesi,
-// occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
-import { Icon } from '@youty/shared';
+// (StaffPage): incasso, vendite, servizi svolti e clienti del mese, andamento
+// su 6 mesi, occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
+import { useEffect, useRef, useState } from 'react';
+import { Icon, toastApiError } from '@youty/shared';
+import { useDash } from '../../ctx.jsx';
+import { staffApi } from '../../api/staff.js';
+import LocationSelect from '../../ui/LocationSelect.jsx';
+import { chosenLocation } from '../../ui/locationFilter.js';
 import { HIDDEN, eur, monthShort, occupancyStats, perfStats } from './lib.js';
+import { performanceParams, servicesStats } from './performance.js';
+
+/* Con più sedi la Performance si legge anche sede per sede (rilievo 38): la
+ * serie di tutte le sedi arriva dalla scheda (`perf`), quella di una sede si
+ * chiede qui quando la si sceglie. «Tutte le sedi» di serie, come in Analisi;
+ * con una sede il selettore non c'è e la linguetta è quella di sempre.
+ * L'occupazione resta dell'operatrice: i suoi turni non sono divisi per sede. */
+export default function PerformancePanel({ perf: allPerf, operatorId, ...rest }) {
+  const { locations, fireToast, t } = useDash();
+  const [locId, setLocId] = useState(null);
+  const filterLoc = operatorId ? chosenLocation(locations, locId) : null;
+  const [byLoc, setByLoc] = useState(null);   // { loc, rows } della sede scelta
+  const seq = useRef(0);
+  useEffect(() => {
+    if (!filterLoc) return;
+    const my = ++seq.current;
+    staffApi.performance(operatorId, performanceParams(locations, filterLoc))
+      .then((rows) => { if (my === seq.current) setByLoc({ loc: filterLoc, rows }); })
+      .catch((err) => { if (my === seq.current) { toastApiError(err, fireToast, t); setLocId(null); } });
+  }, [operatorId, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const perf = filterLoc ? (byLoc?.loc === filterLoc ? byLoc.rows : null) : allPerf;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} style={{ alignSelf: 'flex-end' }} />
+      {perf == null
+        ? <div className="skel" style={{ height: 320, borderRadius: 16 }} />
+        : <PerformanceBody perf={perf} t={t} {...rest} />}
+    </div>
+  );
+}
 
 /* ================= Performance (hand-rolled bar chart, port of prototype) ================= */
-export default function PerformancePanel({ perf, clients, color, hourlyCost, rev, t, lang }) {
+function PerformanceBody({ perf, clients, color, hourlyCost, rev, t, lang }) {
   const { hidden, max, last, delta, avg } = perfStats(perf);
   const chartH = 150;
   const cur = perf[perf.length - 1] || {};
   const salesThisMonth = perf[perf.length - 1] ? perf[perf.length - 1].sales_count : 0;
 
   const occ = occupancyStats(perf);
+  const done = servicesStats(perf);
   const metrics = [
     { label: t('Incasso mese', 'Month revenue'), value: rev(hidden ? null : last) },
     // L'incasso diviso: trattamenti e vendita di prodotti (gift card e pacchetti restano solo nel totale).
     { label: t('Di cui servizi', 'Of which services'), value: rev(hidden ? null : Number(cur.services_revenue) || 0) },
     { label: t('Di cui prodotti', 'Of which products'), value: rev(hidden ? null : Number(cur.products_revenue) || 0) },
     { label: t('Vendite (mese)', 'Sales (month)'), value: salesThisMonth },
+    // i trattamenti fatti da lei nelle visite chiuse, anche senza incasso (non gli scontrini)
+    ...(done.known ? [{ label: t('Servizi svolti (mese)', 'Services done (month)'), value: done.last }] : []),
     { label: t('Clienti serviti', 'Clients served'), value: clients ? clients.length : '—' },
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
     // con un server che non la manda ancora (o un mese senza turni) resta «—»

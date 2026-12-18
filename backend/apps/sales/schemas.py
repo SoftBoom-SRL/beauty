@@ -167,6 +167,19 @@ class CashMovementOut(Schema):
     created_at: datetime
 
 
+class SaleRefundOut(Schema):
+    """Rimborso di una vendita di un giorno precedente: denaro uscito il giorno di `created_at`."""
+
+    id: int
+    sale_id: Optional[int] = None
+    amount: Decimal
+    method: str
+    reason: str = ""
+    client_name: str = ""
+    location_id: Optional[int] = None
+    created_at: datetime
+
+
 class DayRegisterOut(Schema):
     """La cassa di un giorno: i pagamenti arrivati e i loro totali."""
 
@@ -185,6 +198,12 @@ class DayRegisterOut(Schema):
     adjustments: Decimal = Decimal("0.00")
     adjustments_by_method: dict[str, Decimal] = {}
     movements: list[CashMovementOut] = []
+    # Rimborsi fatti quel giorno su vendite di giorni prima (ordini online
+    # rimborsati dopo il giorno del pagamento): denaro uscito, già tolto da
+    # `cash_in`, fuori da `by_method`. Senza rimborsi 0, {} e [].
+    sale_refunded: Decimal = Decimal("0.00")
+    sale_refunds_by_method: dict[str, Decimal] = {}
+    refunds: list[SaleRefundOut] = []
 
 
 class OnlineOrderRefOut(Schema):
@@ -274,6 +293,8 @@ class TodaySummaryOut(Schema):
     written_off: Decimal = Decimal("0.00")
     # Movimenti di cassa manuali del titolare di oggi (± «Rettifiche»): già in `cash_in`.
     adjustments: Decimal = Decimal("0.00")
+    # Rimborsi fatti oggi su vendite di giorni prima: denaro uscito, già tolto da `cash_in`.
+    sale_refunded: Decimal = Decimal("0.00")
     cash_in: Decimal = Decimal("0.00")
 
 

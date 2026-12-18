@@ -115,10 +115,14 @@ class ShopTestBase(TestCase):
         )
 
     def place_order(self, lines, **body):
-        """Ordine «in attesa di pagamento» creato dalla web app (Stripe sostituito)."""
+        """Ordine «in attesa di pagamento» creato dalla web app (Stripe sostituito).
+
+        Anche la chiusura dei link degli ordini che il nuovo sostituisce
+        (`orders._replace_pending`): senza, partirebbe una chiamata vera a Stripe.
+        """
         from unittest.mock import patch
 
-        with patch(PATCH_CHECKOUT, side_effect=fake_session) as created:
+        with patch(PATCH_CHECKOUT, side_effect=fake_session) as created, patch(PATCH_EXPIRE, return_value=True):
             res = self.checkout(lines, **body)
         self.assertEqual(res.status_code, 200, res.content)
         created.assert_called_once()

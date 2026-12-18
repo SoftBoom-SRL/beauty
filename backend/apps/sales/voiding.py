@@ -185,8 +185,11 @@ def _undo_issued(sale: Sale, actor) -> None:
             )
 
 
-def _restock(sale: Sale, actor) -> None:
-    """Rimette a magazzino quello che la vendita aveva scaricato, movimento per movimento."""
+def _restock(sale: Sale, actor, reason: str = "") -> None:
+    """Rimette a magazzino quello che la vendita aveva scaricato, movimento per movimento.
+
+    `reason` è il motivo del movimento (di serie «Annullamento vendita #id»;
+    il rimborso di un giorno successivo, `refunds.py`, scrive il suo)."""
     from apps.inventory.models import StockMovement  # lazy
     from apps.inventory.services import apply_movement  # lazy
 
@@ -198,7 +201,7 @@ def _restock(sale: Sale, actor) -> None:
             movement.product,
             kind=StockMovement.Kind.ADJUSTMENT,
             qty=-movement.qty,
-            reason=f"Annullamento vendita #{sale.id}",
+            reason=reason or f"Annullamento vendita #{sale.id}",
             author=actor,
         )
 
