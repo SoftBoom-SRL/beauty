@@ -20,8 +20,16 @@ from common.auth import create_staff_tokens, decode_token, staff_auth
 from common.schemas import OkOut
 
 from ..models import StaffRefreshToken, User
-from ..schemas import MeOut, PasswordChangeIn, RefreshIn, StaffAuthOut, StaffLoginIn
-from ..sessions import find_membership, first_membership, session_payload, tv_matches
+from ..schemas import (
+    MeOut,
+    PasswordChangeIn,
+    RefreshIn,
+    SalonChoiceOut,
+    StaffAuthOut,
+    StaffLoginIn,
+    SwitchSalonIn,
+)
+from ..sessions import find_membership, first_membership, session_payload, tv_matches, user_salons
 
 # Sotto «youty», come gli altri logger del progetto: la configurazione
 # (LOGGING) stampa gli INFO solo lì. Col nome di prima, «apps.accounts.api», le
@@ -198,6 +206,43 @@ def staff_logout(request):
 @router.get("/me", auth=staff_auth, response=MeOut)
 def me(request):
     return session_payload(request.auth.membership)
+
+
+@router.get("/staff/salons", auth=staff_auth, response=list[SalonChoiceOut])
+def staff_salons(request):
+    """I saloni in cui l'utente entra (titolare, supporto o membro con un
+    ruolo), nell'ordine della scelta al login; `current` è quello della
+    sessione. Serve al selettore del salone: chi ne ha uno solo non lo vede."""
+    ctx = request.auth
+    return user_salons(ctx.user, ctx.salon.id)
+
+
+@router.post("/staff/switch-salon", auth=staff_auth, response=StaffAuthOut)
+def staff_switch_salon(request, data: SwitchSalonIn):
+    """Entra in un altro salone dell'utente senza rifare login: token nuovi per
+    quella membership, con le regole di login e rinnovo (membership viva,
+    versione della password). Con `refresh` la sessione di partenza si chiude
+    come in un rinnovo (pochi secondi di tolleranza per le altre schede): il
+    cambio non lascia un secondo accesso vivo per trenta giorni.
+
+    Prima chi aveva più saloni entrava sempre nel primo e per gli altri non
+    c'era strada: il titolare di due centri doveva farsi due account.
+    """
+    ctx = request.auth
+    membership = find_membership(ctx.user.id, data.salon_id)
+    if membership is None:
+        raise HttpError(404, "Non fai parte di questo salone")
+    # La versione della password l'ha già controllata l'autenticazione: è lo
+    # stesso utente. Qui resta da chiudere la sessione da cui si parte.
+    if data.refresh:
+        payload = decode_token(data.refresh)
+        if payload and payload.get("typ") == "staff_refresh" and payload.get("jti") \
+                and str(payload.get("sub")) == str(ctx.user.id):
+            StaffRefreshToken.objects.filter(
+                jti=payload["jti"], user=ctx.user, revoked_at__isnull=True
+            ).update(revoked_at=timezone.now(), rotated=True)
+    tokens = create_staff_tokens(membership.user, membership.salon)
+    return session_payload(membership, tokens)
 
 
 @router.post("/staff/password", auth=staff_auth, response=StaffAuthOut)

@@ -3,7 +3,10 @@
 Il titolare (Membership.is_owner) bypassa ogni controllo.
 """
 
+from django.db.models import Q
 from ninja.errors import HttpError
+
+from common.auth import LOCATIONS_UNREAD
 
 SCOPES = [
     "agenda",        # Agenda
@@ -44,6 +47,69 @@ def require_owner(ctx) -> None:
     """Titolare o supporto Yourang (vedi `accounts.sessions.acts_as_owner`)."""
     if not ctx.is_owner:
         raise HttpError(403, "Funzione riservata al titolare")
+
+# ---- Sedi --------------------------------------------------------------------
+#
+# Un membro può essere limitato ad alcune sedi (`Membership.locations`): vede e
+# tocca solo i dati operativi di quelle (agenda, cassa, operatrici, analisi).
+# Le clienti restano del salone. Senza sedi assegnate, e per il titolare, vale
+# «tutte»: per chi c'era prima non cambia niente. Ciò che non ha sede (una
+# visita importata, una vendita al banco) resta visibile a tutti, come in
+# agenda col filtro della sede.
+
+
+def allowed_location_ids(ctx):
+    """Le sedi consentite a chi chiama: un frozenset di id, o None = tutte.
+
+    Letta una volta per richiesta e tenuta nel contesto. Un contesto senza
+    membership (i test che chiamano le viste a mano) vede tutto, come prima.
+    """
+    ids = getattr(ctx, "location_ids", None)
+    if ids is LOCATIONS_UNREAD:
+        from apps.accounts.sessions import membership_location_ids  # lazy: evita cicli
+
+        ids = None if ctx.is_owner else membership_location_ids(ctx.membership)
+        ctx.location_ids = ids
+    return ids
+
+
+def can_see_location(ctx, location_id) -> bool:
+    """Vero se chi chiama vede i dati della sede; quelli senza sede li vedono tutti."""
+    if location_id is None:
+        return True
+    ids = allowed_location_ids(ctx)
+    return ids is None or location_id in ids
+
+
+def require_location(ctx, location_id) -> None:
+    """403 se la sede chiesta non è fra quelle di chi chiama (None = nessuna sede: passa)."""
+    if not can_see_location(ctx, location_id):
+        raise HttpError(403, "Non hai accesso a questa sede")
+
+
+def location_scope(ctx, location_id=None):
+    """Le sedi da mostrare a una vista con il filtro facoltativo `location_id`.
+
+    - con `location_id`: quella sola (403 se non è fra le consentite);
+    - senza, per chi è limitato: le sue sedi;
+    - senza, per chi le vede tutte: None, cioè nessun filtro (com'era).
+    """
+    if location_id:
+        require_location(ctx, location_id)
+        return frozenset({location_id})
+    return allowed_location_ids(ctx)
+
+
+def location_q(location_ids, field: str = "location") -> Q:
+    """Filtro «delle sedi indicate, o senza sede» su `field` (None = nessun filtro).
+
+    La regola dell'agenda: visite e operatrici senza sede si vedono in ogni sede,
+    altrimenti sparirebbero (prenotazioni importate, operatrici che girano).
+    """
+    if location_ids is None:
+        return Q()
+    return Q(**{f"{field}__in": list(location_ids)}) | Q(**{f"{field}__isnull": True})
+
 
 # Nota: la mappa «quale permesso serve per vedere quale evento del feed live»
 # vive in apps.core.livefeed (LIVE_FEED_SCOPES), accanto al codice che consegna gli

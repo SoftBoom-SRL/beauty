@@ -108,6 +108,13 @@ class Membership(models.Model):
         Role, on_delete=models.SET_NULL, null=True, blank=True, related_name="memberships"
     )  # il titolare può non avere ruolo
     is_owner = models.BooleanField(default=False)
+    # Le sedi di cui la persona vede e tocca i dati operativi (agenda, cassa,
+    # operatrici, analisi). VUOTO = tutte le sedi, ed è il valore di tutti i
+    # membri che c'erano prima: nessuno perde niente finché il titolare non
+    # sceglie. Il titolare vede sempre tutto, qualunque cosa ci sia scritto
+    # (vedi `accounts.sessions.membership_location_ids`). Le clienti restano
+    # condivise: sono le stesse persone che vanno in più sedi.
+    locations = models.ManyToManyField("core.Location", blank=True, related_name="+")
 
     class Meta:
         unique_together = [("user", "salon")]

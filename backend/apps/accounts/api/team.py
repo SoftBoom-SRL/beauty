@@ -23,6 +23,7 @@ from ..schemas import (
     InvitationOut,
     InvitationPreviewOut,
     InvitationTokenIn,
+    MemberLocationsIn,
     MemberOut,
     MemberRoleIn,
     RoleIn,
@@ -38,6 +39,7 @@ from ..team import (
     member_out,
     require_can_touch_role,
     require_grantable,
+    set_member_locations,
     validate_scopes,
 )
 
@@ -80,6 +82,7 @@ def list_members(request):
     memberships = (
         Membership.objects.filter(salon=ctx.salon)
         .select_related("user", "role")
+        .prefetch_related("locations")
         .order_by("id")
     )
     operators = _operators_by_user(ctx.salon)
@@ -117,6 +120,27 @@ def set_member_role(request, member_id: int, data: MemberRoleIn):
         f"{role.name if role else 'nessuno'}",
         actor=ctx.user,
         payload={"membership_id": membership.id, "role_id": role.id if role else None},
+    )
+    return _member(membership)
+
+
+@router.post("/members/{int:member_id}/locations", auth=staff_auth, response=MemberOut)
+def set_member_locations_view(request, member_id: int, data: MemberLocationsIn):
+    """Le sedi di cui il membro vede e tocca i dati operativi (agenda, cassa,
+    operatrici, analisi). Lista vuota = tutte le sedi, com'è per chi non ne ha
+    mai avute. Le clienti restano condivise. Chi è limitato ad alcune sedi
+    assegna solo quelle (403 altrimenti); il titolare non si limita (400)."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    membership = salon_get(Membership, ctx, member_id)
+    chosen = set_member_locations(ctx, membership, data.location_ids)
+    name = membership.user.get_full_name() or membership.user.email
+    log_activity(
+        ctx.salon,
+        "team.locations_assigned",
+        f"Sedi di {name}: " + (", ".join(loc.name for loc in chosen) if chosen else "tutte"),
+        actor=ctx.user,
+        payload={"membership_id": membership.id, "location_ids": [loc.id for loc in chosen]},
     )
     return _member(membership)
 
