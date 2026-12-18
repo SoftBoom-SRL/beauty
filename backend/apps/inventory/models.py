@@ -190,3 +190,23 @@ class PurchaseOrderLine(models.Model):
 
     def __str__(self):
         return f"{self.product} × {self.qty_ordered}"
+
+
+class StockAlertSettings(models.Model):
+    """Impostazioni degli avvisi di sotto scorta del salone (una riga per salone, facoltativa).
+
+    L'avviso nel registro attività e l'evento `stock.low` per Yourang partono
+    sempre (`alerts.notify_low_stock`); l'email no: la attiva il titolare, e
+    senza questa riga è spenta. Senza destinatari scritti va ai titolari.
+    """
+
+    salon = models.OneToOneField(
+        "core.Salon", on_delete=models.CASCADE, related_name="stock_alert_settings"
+    )
+    email_enabled = models.BooleanField(default=False, db_default=False)
+    # Indirizzi email; vuoto = le email dei titolari del salone.
+    recipients = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Avvisi di magazzino · {self.salon}"

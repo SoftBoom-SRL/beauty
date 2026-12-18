@@ -17,6 +17,7 @@ from ninja.errors import HttpError
 from apps.core.models import Salon
 from apps.core.services import log_activity
 
+from .alerts import crossed_below, notify_low_stock
 from .models import Product, StockMovement
 
 # Causali ammesse per uno scarico a mano dal magazzino.
@@ -68,7 +69,9 @@ def apply_movement(
 
     qty positiva = carico, negativa = scarico. Per gli scarichi vieta lo stock
     negativo (HttpError 422 "Giacenza insufficiente"). Ritorna lo StockMovement
-    creato; `product.stock_qty` viene ricaricata dal DB.
+    creato; `product.stock_qty` viene ricaricata dal DB. Lo scarico che porta un
+    prodotto attivo da sopra la sua soglia a uguale o sotto manda l'avviso di
+    sotto scorta (`alerts.notify_low_stock`).
     """
     qty = Decimal(str(qty))
     if qty == 0:
@@ -90,6 +93,10 @@ def apply_movement(
             invoice=invoice,
         )
         Product.objects.filter(pk=locked.pk).update(stock_qty=F("stock_qty") + qty)
+        # Sotto il lock del prodotto «prima» e «dopo» sono quelli veri: due
+        # scarichi in parallelo non mandano due avvisi per la stessa discesa.
+        if locked.active and crossed_below(locked.stock_qty, locked.stock_qty + qty, locked.min_threshold):
+            notify_low_stock(locked, locked.stock_qty + qty, movement)
     product.refresh_from_db(fields=["stock_qty"])
     return movement
 
