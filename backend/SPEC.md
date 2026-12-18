@@ -971,13 +971,13 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `/today-summary` porta `adjustments` (già in `cash_in`); `/register` porta
   `adjustments`, `adjustments_by_method` e `movements` (già in `cash_in`, fuori da
   `by_method`, che resta dei soli pagamenti). Senza movimenti 0, {} e [].
+  Sedi: come i pagamenti, la cassa di chi è limitato ad alcune sedi (e quella filtrata
+  con `location_id`) conta i movimenti di quelle sedi e quelli senza sede.
 - Rimborsi di vendite di giorni prima (`SaleRefund`): `/today-summary` porta
   `sale_refunded`; `/register` porta `sale_refunded`, `sale_refunds_by_method` e
   `refunds` [{id, sale_id, amount, method, reason, client_name, location_id,
   created_at}] (già tolti da `cash_in`, fuori da `by_method`). Senza rimborsi 0, {} e [].
   Sedi: la sede del rimborso è quella della vendita.
-  Sedi: come i pagamenti, la cassa di chi è limitato ad alcune sedi (e quella filtrata
-  con `location_id`) conta i movimenti di quelle sedi e quelli senza sede.
 - Note di vendita (scope sales): GET `/notes?month=AAAA-MM`, POST `/notes` {operator_id?, amount,
   sold_on?, label?}, DELETE `/notes/{id}`. Chi è limitato ad alcune sedi vede, scrive e cancella
   le note delle operatrici delle sue sedi, di quelle senza sede e quelle senza operatrice
