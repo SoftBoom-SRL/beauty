@@ -139,6 +139,8 @@ def _within_shifts(pieces) -> list:
     from apps.staff.models import Operator
     from apps.staff.services import shift_override_on, shift_windows  # lazy: i test le sostituiscono
 
+    if not pieces:
+        return []
     operators = Operator.objects.filter(pk__in={op_id for op_id, _, _ in pieces})
     operators = {
         op.id: op
