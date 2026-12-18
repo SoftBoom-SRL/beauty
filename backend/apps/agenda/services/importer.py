@@ -148,6 +148,9 @@ def _resolve(salon, visit: dict, client, location):
             "duration_min": item["duration_min"],
             # Niente posa: gli orari del file sono già quelli di ogni servizio.
             "soak_min": 0,
+            # Il file non dice se la cliente aveva chiesto quell'operatrice:
+            # nessun segno, come per le visite di prima.
+            "operator_requested": None,
         })
     kwargs = {"location": location, "ignore_client_id": client.id if client else None}
     forced = False

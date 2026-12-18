@@ -119,8 +119,15 @@ def public_availability(request, salon: str, date: str, items: str):
 def client_create_appointment(request, data: ClientAppointmentCreateIn):
     """Prenotazione dall'app: mai nel passato, solo servizi attivi, sulla sede
     predefinita del salone (l'app non sceglie la sede), mai nella posa di
-    un'altra cliente nemmeno con la stilista scelta."""
+    un'altra cliente nemmeno con la stilista scelta.
+
+    `client_note` (facoltativa, al massimo 500 caratteri) è la nota della
+    cliente per il salone: lo staff la vede accanto alla sua nota interna.
+    Una cliente in lista nera riceve 403 «Per prenotare contatta il salone»."""
     ctx = request.auth
+    from apps.clients.blacklist import ensure_can_self_book  # lazy
+
+    ensure_can_self_book(ctx.client)
     location = default_location(ctx.salon)
     appointment = appointment_services.create_appointment(
         ctx.salon,
@@ -131,6 +138,7 @@ def client_create_appointment(request, data: ClientAppointmentCreateIn):
         location=location,
         allow_past=False,
         allow_soak=False,
+        client_note=data.client_note,
     )
     deposits.send_deposit_link(appointment)
     return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
@@ -187,7 +195,12 @@ def client_list_waitlist(request):
 
 @router.post("/client/waitlist", auth=client_auth, response=WaitlistOut)
 def client_create_waitlist(request, data: WaitlistIn):
+    """Iscrizione alla lista d'attesa. Una cliente in lista nera riceve 403
+    «Per prenotare contatta il salone», come per la prenotazione."""
     ctx = request.auth
+    from apps.clients.blacklist import ensure_can_self_book  # lazy
+
+    ensure_can_self_book(ctx.client)
 
     from apps.catalog.models import Service  # lazy
 

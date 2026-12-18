@@ -224,6 +224,15 @@ NOT_ALLOWED = {
     "error": "not_allowed",
     "message": "Il salone non permette all'assistente di farlo: proponi alla cliente di contattare il salone",
 }
+# La cliente in lista nera (clients.blacklist): l'agente non prenota e la
+# rimanda al salone, con garbo e senza spiegare perché. Lo stesso esito degli
+# strumenti spenti, che l'agente sa già gestire.
+CONTACT_SALON = {
+    "success": False,
+    "error": "not_allowed",
+    "message": "Per questa prenotazione la cliente deve contattare direttamente il salone: "
+    "diglielo con gentilezza, senza aggiungere altro",
+}
 
 
 def enabled_tools(salon) -> list[str]:
@@ -454,12 +463,15 @@ def booking_reply(salon, data) -> dict:
         if not name:
             raise HttpError(400, "Manca il nome della cliente")
         phone = _phone(data.customer_phone)
+        if _blacklisted(salon, phone):
+            return dict(CONTACT_SALON)
         # Prima di `book`, che crea la scheda: una cliente nuova lo resta
         # finché non viene in salone, anche al ritentativo.
         new_client = is_new_client(salon, phone)
         appointment = book(
             salon, day=day, time=time, service_ids=service_ids, name=name, phone=phone,
             notes=str(data.notes or "")[:MAX_NOTES], new_client=new_client,
+            client_note=str(getattr(data, "client_note", "") or "")[:MAX_NOTES],
         )
     except HttpError as err:
         if err.status_code != 409:
@@ -481,7 +493,14 @@ def booking_reply(salon, data) -> dict:
     }
 
 
-def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=False) -> Appointment:
+def _blacklisted(salon, phone: str) -> bool:
+    """La scheda di quel numero è in lista nera: l'agente non prenota per lei."""
+    from apps.clients.blacklist import is_blacklisted
+
+    return is_blacklisted(find_client_by_phone(salon, phone))
+
+
+def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=False, client_note="") -> Appointment:
     """Crea l'appuntamento all'orario detto dalla cliente, o ritrova quello appena creato.
 
     Tutto sotto il lock del salone: due ritentativi in parallelo non passano
@@ -517,13 +536,16 @@ def book(salon, *, day, time, service_ids, name, phone, notes="", new_client=Fal
         appointment = create_appointment(
             salon,
             client,
-            slot["assignment"],
+            # Le operatrici le ha trovate la ricerca, non le ha chieste la
+            # cliente: «assegnata» sul blocco in agenda.
+            [{**item, "operator_requested": False} for item in slot["assignment"]],
             dt.datetime.fromisoformat(slot["start"]),
             via=Appointment.CreatedVia.YOURANG,
             note=f"{PHONE_NOTE}: {notes}" if notes else PHONE_NOTE,
             location=default_location(salon),
             allow_past=False,
             allow_soak=False,
+            client_note=client_note,
         )
     # Fuori dalla transazione: prepara il link Stripe (chiamata esterna).
     deposits.send_deposit_link(appointment)

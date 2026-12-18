@@ -54,6 +54,7 @@ def _write_items(appointment: Appointment, rows: list[ResolvedItem]) -> None:
             soak_min=row.soak_min,
             price=row.price,
             order=index,
+            operator_requested=row.requested,
         )
 
 
@@ -75,8 +76,14 @@ def create_appointment(
     allow_soak: bool = True,
     deposit_paid=None,
     any_operator: bool = False,
+    client_note: str = "",
 ) -> Appointment:
     """Crea l'appuntamento rivalidando che lo slot sia libero (altrimenti 409).
+
+    `client_note`: la nota che la cliente lascia al salone (app, assistente
+    vocale), separata dalla nota interna `note`. Ogni servizio si segna se
+    l'operatrice l'ha scelta chi prenota o il sistema (`operator_requested`,
+    vedi `resolution.requested_flags`).
 
     `deposit_paid` (solo staff, `.amount` e `.method`): la cliente ha già
     versato la caparra fuori da beauty — bonifico o link Nexi, contanti o POS
@@ -146,6 +153,7 @@ def create_appointment(
         start=start,
         flexible=flexible,
         note=note,
+        client_note=(client_note or "").strip(),
         created_via=via,
         forced=forced,
         deposit_amount=deposit,
@@ -578,8 +586,11 @@ def split_appointment(
     # sovrapposizione fra i due pezzi. Siamo in transazione: un conflitto
     # annulla tutto.
     service = item.service
+    # Il servizio staccato porta con sé il segno «richiesta/assegnata»: lo
+    # stacco è un gesto dello staff, non una nuova scelta della cliente.
     leaving = [
-        ResolvedItem(row.service, who, row.duration_min, row.soak_min, row.price) for row, who in movers
+        ResolvedItem(row.service, who, row.duration_min, row.soak_min, row.price, row.operator_requested)
+        for row, who in movers
     ]
     taken = sum(row.duration_min + row.soak_min for row in group)
     appointment.items.filter(id__in=[row.id for row in group]).delete()
@@ -625,6 +636,7 @@ def split_appointment(
         start=new_start,
         flexible=appointment.flexible,
         note=appointment.note,
+        client_note=appointment.client_note,
         created_via=Appointment.CreatedVia.DASHBOARD,
         forced=force,
         deposit_amount=Decimal("0.00"),

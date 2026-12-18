@@ -45,7 +45,8 @@ from .models import (
     ClientNoteAttachment,
     TechnicalSheet,
 )
-from .presenters import attach_amounts_due, client_detail, contact_out
+from .blacklist import clear_blacklist, set_blacklist
+from .presenters import attach_amounts_due, attach_new_flags, client_detail, contact_out
 from .profiles import (
     DUPLICATE_PHONE,
     archive_profile,
@@ -64,6 +65,7 @@ from .records import (
     validate_attachment,
 )
 from .schemas import (
+    BlacklistIn,
     ClientArchiveOut,
     ClientCategoryIn,
     ClientCategoryOut,
@@ -84,6 +86,7 @@ from .schemas import (
     TechnicalSheetOut,
 )
 from .search import search_filter
+from .services import never_visited
 
 logger = logging.getLogger("youty.clients")
 router = Router(tags=["clients"])
@@ -93,12 +96,14 @@ class ClientPagination(LimitOffsetPagination):
     """La paginazione dell'elenco, con il debito delle clienti della pagina.
 
     Una query in più per pagina (`sales.dues.amounts_due_by_client` sulle sole
-    righe mostrate), non una per riga.
+    righe mostrate), non una per riga; due per il segno «Nuova»
+    (`presenters.attach_new_flags`).
     """
 
     def paginate_queryset(self, queryset, pagination, request, **params):
         page = super().paginate_queryset(queryset, pagination, request, **params)
-        page[self.items_attribute] = attach_amounts_due(request.auth, list(page[self.items_attribute]))
+        rows = attach_amounts_due(request.auth, list(page[self.items_attribute]))
+        page[self.items_attribute] = attach_new_flags(request.auth.salon, rows)
         return page
 
 
@@ -187,12 +192,18 @@ def list_clients(
     reliability_max: Optional[int] = None,
     is_active: Optional[bool] = None,
     birthday_today: Optional[bool] = None,
+    blacklisted: Optional[bool] = None,
+    is_new: Optional[bool] = None,
 ):
-    """Elenco paginato. Ogni riga ha `contact` (si contatta tramite) e
-    `amount_due` (da saldare; null senza il permesso «vendite»). La ricerca per
-    numero trova anche chi, senza un telefono suo, passa da quel numero.
+    """Elenco paginato. Ogni riga ha `contact` (si contatta tramite),
+    `amount_due` (da saldare; null senza il permesso «vendite») e `is_new`
+    (in salone non è ancora venuta). La ricerca per numero trova anche chi,
+    senza un telefono suo, passa da quel numero.
     Con `birthday_today=true` solo chi compie gli anni oggi (fuso del salone;
-    chi è nata il 29 febbraio, negli anni non bisestili, il 28)."""
+    chi è nata il 29 febbraio, negli anni non bisestili, il 28). Con
+    `blacklisted=true|false` solo chi è (o non è) in lista nera; con
+    `is_new=true|false` solo le nuove (o le già venute). Senza questi
+    parametri l'elenco è quello di sempre."""
     ctx = request.auth
     qs = (
         Client.objects.filter(salon=ctx.salon)
@@ -211,6 +222,10 @@ def list_clients(
         qs = qs.filter(is_active=is_active)
     if birthday_today:
         qs = qs.filter(birthday_on(timezone.localdate()))
+    if blacklisted is not None:
+        qs = qs.filter(blacklisted_at__isnull=not blacklisted)
+    if is_new is not None:
+        qs = qs.filter(never_visited(ctx.salon) if is_new else ~never_visited(ctx.salon))
     return qs.distinct()
 
 
@@ -286,6 +301,30 @@ def delete_client(request, client_id: int):
     client = salon_get(Client, ctx, client_id)
     unlinked = archive_profile(ctx, client)
     return {"ok": True, "unlinked_dependents": [contact_out(d) for d in unlinked]}
+
+
+@router.post("/{int:client_id}/blacklist", auth=staff_auth, response=ClientOut)
+def blacklist_client(request, client_id: int, data: BlacklistIn):
+    """Mette la cliente in lista nera (o ne cambia il motivo).
+
+    Da quel momento non prenota più da sola né si iscrive alla lista d'attesa
+    (app e assistente vocale le dicono di contattare il salone) e gli annunci
+    dei posti liberi la saltano. Lo staff la può ancora prenotare. Il motivo
+    resta interno. Permesso «clienti».
+    """
+    ctx = request.auth
+    require_scope(ctx, "clients")
+    client = salon_get(Client, ctx, client_id)
+    return set_blacklist(ctx, client, data.reason)
+
+
+@router.delete("/{int:client_id}/blacklist", auth=staff_auth, response=ClientOut)
+def unblacklist_client(request, client_id: int):
+    """Toglie la cliente dalla lista nera: torna a prenotare come prima. Permesso «clienti»."""
+    ctx = request.auth
+    require_scope(ctx, "clients")
+    client = salon_get(Client, ctx, client_id)
+    return clear_blacklist(ctx, client)
 
 
 @router.post("/import", auth=staff_auth, response=ImportOut)

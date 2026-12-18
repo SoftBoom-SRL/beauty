@@ -152,6 +152,7 @@ def client_for(salon, tw: dict, customers: dict) -> Client:
                     origin=ORIGIN,
                     since=timezone.localdate(),
                 )
+                _blacklist_if_flagged(client, info)
         except IntegrityError:
             client = find_client_by_phone(salon, phone) if phone else None
             if client is None:
@@ -159,6 +160,31 @@ def client_for(salon, tw: dict, customers: dict) -> Client:
     if customer_id:
         mapping.link(salon, mapping.CUSTOMER, customer_id, client)
     return client
+
+
+# Il motivo che la scheda nuova porta quando Treatwell la dà in lista nera.
+BLACKLIST_REASON = "In lista nera sul gestionale esterno"
+
+
+def _blacklist_if_flagged(client: Client, info: dict) -> None:
+    """La scheda appena creata da Treatwell nasce in lista nera se là lo è.
+
+    Solo le schede nate qui, in questo import: una cliente che il salone ha già
+    in rubrica resta come il salone l'ha decisa. La prenotazione che arriva
+    entra comunque in agenda: Treatwell l'ha già confermata alla cliente.
+    """
+    flagged = info.get("blacklisted_at")
+    if not flagged:
+        return
+    from apps.clients.blacklist import blacklist_new_client  # lazy
+
+    try:
+        since = parse_datetime(str(flagged))
+    except ValueError:  # data scritta male: vale da adesso
+        since = None
+    if since is not None and timezone.is_naive(since):
+        since = timezone.make_aware(since)
+    blacklist_new_client(client, since=since, reason=BLACKLIST_REASON)
 
 
 def _log(appt: Appointment, event_type: str, summary: str, treatwell_id: int, **extra) -> None:

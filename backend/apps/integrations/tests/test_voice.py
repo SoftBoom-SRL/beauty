@@ -476,3 +476,36 @@ class VoiceNewClientTests(VoiceTestBase):
         self.assertTrue(self.client.get(url + "%2B393451112233", **self.auth).json()["is_new_client"])
         self.assertTrue(self.client.get(url + "%2B393330000002", **self.auth).json()["is_new_client"])
         self.assertFalse(self.client.get(url + "%2B393330000001", **self.auth).json()["is_new_client"])
+
+
+class VoiceBlacklistAndNoteTests(VoiceTestBase):
+    """Lista nera, nota della cliente e operatrice assegnata nelle prenotazioni al telefono."""
+
+    def test_a_blacklisted_caller_is_sent_politely_to_the_salon(self):
+        Client.objects.filter(pk=self.anna.pk).update(blacklisted_at=timezone.now(), blacklist_reason="No-show")
+        data = self.book_call(customer_phone="333 000 0001", customer_name="Anna Rossi")
+        self.assertFalse(data["success"])
+        self.assertEqual(data["error"], "not_allowed")
+        self.assertIn("contattare direttamente il salone", data["message"])
+        self.assertNotIn("nera", data["message"].lower())
+        self.assertFalse(Appointment.objects.filter(client=self.anna).exists())
+
+    def test_without_the_mark_the_same_caller_books_as_before(self):
+        data = self.book_call(customer_phone="333 000 0001", customer_name="Anna Rossi")
+        self.assertTrue(data["success"], data)
+
+    def test_client_note_goes_to_its_field_and_notes_stay_where_they_were(self):
+        data = self.book_call(notes="Richiesta", client_note="Arrivo con il passeggino")
+        appointment = Appointment.objects.get(id=data["appointment_id"])
+        self.assertEqual(appointment.client_note, "Arrivo con il passeggino")
+        self.assertIn("Richiesta", appointment.note)
+        self.assertNotIn("passeggino", appointment.note)
+
+    def test_without_client_note_nothing_changes(self):
+        appointment = Appointment.objects.get(id=self.book_call()["appointment_id"])
+        self.assertEqual(appointment.client_note, "")
+        self.assertEqual(appointment.note, voice.PHONE_NOTE)
+
+    def test_the_operator_found_by_the_search_is_marked_assigned(self):
+        appointment = Appointment.objects.get(id=self.book_call()["appointment_id"])
+        self.assertEqual([item.operator_requested for item in appointment.items.all()], [False])

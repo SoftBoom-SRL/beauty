@@ -15,6 +15,7 @@ from ..models import Appointment
 from ..presenters import _appointment_out
 from ..schemas import (
     AppointmentCreateIn,
+    AppointmentHistoryOut,
     AppointmentHitOut,
     AppointmentImportIn,
     AppointmentImportOut,
@@ -34,7 +35,7 @@ from ..schemas import (
 # `appointments` è anche il nome dei queryset: il modulo dei servizi si importa
 # col suffisso, come negli altri moduli delle rotte.
 from ..services import appointments as appointment_services
-from ..services import deposit_holds, deposits, importer, margin, refunds, search, stay, transitions
+from ..services import deposit_holds, deposits, history, importer, margin, refunds, search, stay, transitions
 from .params import _get_location
 
 router = Router()
@@ -388,6 +389,20 @@ def appointment_margin(request, appointment_id: int):
     require_scope(ctx, "agenda")
     appointment = salon_get(Appointment, ctx, appointment_id)
     return margin.appointment_margin(appointment)
+
+
+@router.get("/appointments/{int:appointment_id}/history", auth=staff_auth, response=list[AppointmentHistoryOut])
+def appointment_history(request, appointment_id: int):
+    """Lo storico della visita, dalla riga più vecchia: creata, modificata,
+    spostata, staccata, check-in, inizio, no-show, annullata, incassata,
+    caparra, «torna indietro», con chi e quando (le righe del registro
+    attività che la riguardano, vedi services.history). Ognuno vede le righe
+    che vedrebbe nel feed dal vivo: quelle di cassa solo con il permesso
+    «vendite». Permesso «agenda»."""
+    ctx = request.auth
+    require_scope(ctx, "agenda")
+    appointment = salon_get(Appointment, ctx, appointment_id)
+    return history.appointment_history(appointment, is_owner=ctx.is_owner, scopes=ctx.scopes)
 
 
 # Registrato DOPO le rotte con suffisso letterale (/move, /check-in, .../margin)

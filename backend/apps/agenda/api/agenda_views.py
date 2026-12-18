@@ -13,7 +13,16 @@ from common.auth import staff_auth
 from common.permissions import require_scope
 
 from ..models import Appointment, Pause
-from ..presenters import _appointment_out, _codes_hidden, _fmt_min, _gifts_out, _pause_out, gift_index
+from ..presenters import (
+    _appointment_out,
+    _codes_hidden,
+    _fmt_min,
+    _gifts_out,
+    _pause_out,
+    first_visit_index,
+    gift_index,
+    is_new_client,
+)
 from ..schemas import AppointmentOut, DayMoneyOut
 from ..services import deposit_holds
 from ..services.occupancy import _operators_qs
@@ -78,6 +87,7 @@ def agenda_day(request, date: str, location_id: int = None):
 
     appointments = list(appointments)
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
+    first_days = first_visit_index(ctx.salon, [a.client_id for a in appointments])
     appointments_by_operator = defaultdict(list)
     for appointment in appointments:
         appointments_by_operator[appointment.operator_id].append(appointment)
@@ -133,7 +143,7 @@ def agenda_day(request, date: str, location_id: int = None):
             # «before»/«after»: quel giorno non è (ancora, più) nel team
             "out_of_team": out_of_team(operator, day),
             "appointments": [
-                _appointment_out(a, gifts, ctx)
+                _appointment_out(a, gifts, ctx, first_days)
                 for a in appointments_by_operator.get(operator.id, [])
             ],
             "pauses": [_pause_out(p) for p in pauses_by_operator.get(operator.id, [])],
@@ -177,6 +187,7 @@ def agenda_week(request, start: str, location_id: int = None):
         ).prefetch_related("items__service")
     )
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
+    first_days = first_visit_index(ctx.salon, [a.client_id for a in appointments])
     hide_codes = _codes_hidden(ctx)
     by_day = _by_local_day(appointments)
 
@@ -262,6 +273,11 @@ def agenda_week(request, start: str, location_id: int = None):
                         # vista giorno: senza la nota il riquadro di avviso
                         # («allergia alla tinta») spariva in settimana.
                         "note": a.note,
+                        # I segni della vista giorno: nota della cliente,
+                        # cliente nuova, lista nera.
+                        "client_note": a.client_note,
+                        "client_is_new": is_new_client(a, first_days),
+                        "client_blacklisted": bool(a.client.blacklisted_at),
                         "gifts": _gifts_out(a, gifts, hide_codes),
                         "items": [
                             {
@@ -285,6 +301,7 @@ def agenda_week(request, start: str, location_id: int = None):
                                 # passaggio del mouse e a far vedere che la visita
                                 # è composta da più servizi.
                                 "service_name": it.service.name_it,
+                                "operator_requested": it.operator_requested,
                             }
                             for it in a.items.all()
                         ],
@@ -407,4 +424,5 @@ def list_released(request, days: int = 30):
     deposit_holds.process_deposit_holds(ctx.salon)
     released = list(deposit_holds.released_appointments(ctx.salon, days=max(1, min(days, 90))))
     gifts = gift_index(ctx.salon, [a.client_id for a in released])
-    return [_appointment_out(a, gifts, ctx) for a in released]
+    first_days = first_visit_index(ctx.salon, [a.client_id for a in released])
+    return [_appointment_out(a, gifts, ctx, first_days) for a in released]

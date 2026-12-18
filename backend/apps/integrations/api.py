@@ -265,7 +265,9 @@ def voice_book(request, data: VoiceAppointmentIn):
     """Prenota per la cliente al telefono (trovata o creata dal numero).
 
     `success: false` con `error`: `unavailable` (orario preso, proporre
-    `alternatives`) o `invalid_request` (correggere quanto dice `message`).
+    `alternatives`), `invalid_request` (correggere quanto dice `message`) o
+    `not_allowed` (la cliente deve contattare il salone: `message` lo dice
+    con garbo). `client_note`, facoltativa, è la nota della cliente per il salone.
     """
     return voice.refused(request.auth, "create_appointment") or voice.booking_reply(request.auth, data)
 

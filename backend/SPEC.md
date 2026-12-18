@@ -168,6 +168,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   whatsapp_reminders bool default True,
   stripe_customer_id char blank, stripe_payment_method_id char blank,
   deposit_always bool default False, is_active bool default True.
+  Lista nera: blacklisted_at datetime null (null = no), blacklist_reason
+  char(255) blank db_default "", blacklisted_by FK user SET_NULL null.
   property `full_name`; property `contact_phone` (il numero a cui scrivere: il
   suo, altrimenti quello di `contact_client`, un livello solo, altrimenti "").
   Regole del contatto (`profiles.resolve_contact`): stesso salone, non sé
@@ -198,6 +200,17 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - `client_facts(client) -> dict`: {reliability (calcolata ora, non la colonna),
   categories:[nomi], total_spent, visits (giorni), noshow_count,
   latecancel_count (giorni, di sempre), deposit_always}. Campi mancanti → 0/[].
+- «Nuova» (`first_visit_days(salon, client_ids)` → {cliente: primo giorno in
+  salone}, `never_visited(salon)` → Q): la stessa regola delle visite qui sopra
+  (giorni con una visita chiusa o un passaggio al banco), per tante clienti in
+  due query. Calcolata, mai scritta.
+- Lista nera (`clients.blacklist`): `set_blacklist` / `clear_blacklist` (lock
+  sulla riga, log `client.updated` con `fields` e `blacklisted`). Effetti: l'app
+  rifiuta prenotazione e lista d'attesa con 403 «Per prenotare contatta il
+  salone» (mai «lista nera»), l'assistente vocale risponde `success: false,
+  error: "not_allowed"`, gli annunci `slot.freed` la saltano. Lo staff la può
+  prenotare (la dashboard chiede conferma). Treatwell: solo una scheda NATA
+  dall'import con `blacklisted_at` su Treatwell entra in lista nera.
 
 **Comando** `python manage.py recompute_reliability [--salon ID]`: ricalcola
 l'affidabilità di tutte le schede (una query per salone, un UPDATE per
@@ -212,6 +225,13 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
   telefono), category_id, reliability_min/max, is_active, birthday_today
   (chi compie gli anni oggi; nati il 29/02 il 28 negli anni non bisestili). Ogni riga
   (`ClientListOut`) ha `contact` e `amount_due` (debito, null senza «vendite»).
+- GET `/` accetta anche blacklisted (true/false: in lista nera o no) e is_new
+  (true/false: mai venuta in salone, o già venuta); ogni riga ha `is_new`.
+  Senza questi parametri l'elenco è quello di sempre.
+- Ogni `ClientOut` ha anche `blacklisted`, `blacklisted_at`, `blacklist_reason`.
+- POST `/{id}/blacklist` {reason?} (scope clients) → `ClientOut`: mette in lista
+  nera (di nuovo: cambia solo il motivo, la data resta). DELETE `/{id}/blacklist`
+  (scope clients) → `ClientOut`: la toglie.
 - GET `/counts` (staff_auth) → `{active, categories: [{id, count}], birthdays_today}`:
   le schede attive, quante per etichetta e quante compiono gli anni oggi, in una risposta (la sezione Clienti), con lo
   stesso filtro per salone della lista.
@@ -392,6 +412,20 @@ risposte in `presenters.py`.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
   {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.
+  Ogni appuntamento compatto ha anche `client_note`, `client_is_new`,
+  `client_blacklisted` e, per servizio, `operator_requested`.
+- `AppointmentOut` (giorno, dettaglio, ogni gesto): `client.blacklisted`,
+  `client_is_new` (prima del giorno della visita la cliente in salone non c'era
+  mai stata: `clients.first_visit_days`), `client_note` (la nota della cliente,
+  accanto alla nota interna `note`), `items[].operator_requested` (true = scelta
+  da chi prenota, false = «prima disponibile» o assistente vocale, null = visite
+  di prima, sync Yourang, Treatwell, import). Spostare, staccare, cambiare
+  operatrice dal pannello e «Indietro» non cambiano `operator_requested`.
+- GET `/appointments/{id}/history` (scope agenda) → `[{id, type, summary,
+  actor_name, created_at, source}]` dalla più vecchia: le righe del registro
+  attività con `payload.appointment_id` (o `created_id` dello stacco, o
+  `appointment_ids` di «Indietro») di questa visita, filtrate come il feed dal
+  vivo (`sale.*` solo con «vendite»).
 - POST `/appointments` {client_id, items, start, flexible?} (scope agenda) → create_appointment via dashboard.
 - POST `/appointments/import` {visits:[{first_name,last_name,phone,email,start,note?,
   items:[{service_id,operator_id,duration_min,price?}]}], location_id?} (scope agenda) → visite di un
@@ -446,6 +480,9 @@ risposte in `presenters.py`.
 - GET `/client/availability?date=&items=<JSON urlencoded>` → get_free_slots.
 - POST `/client/appointments` {items, start} → create_appointment via app;
   response include deposit_amount e deposit_status.
+  Facoltativo `client_note` (max 500): la nota della cliente per il salone.
+  Cliente in lista nera → 403 «Per prenotare contatta il salone» (anche POST
+  `/client/waitlist`).
 - POST `/client/appointments/{id}/move` {start} → consentito solo se mancano ≥
   settings.CLIENT_MOVE_CANCEL_MIN_HOURS ore (altrimenti 400 con messaggio policy); rivalida slot.
 - POST `/client/appointments/{id}/cancel` → stessa policy; oltre il limite → 400
@@ -878,6 +915,11 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   minuti restituisce l'appuntamento già creato. Chiave: GET `/voice/key` →
   `{active, created_at}`, POST → `{key, created_at}` (in chiaro una volta sola,
   la precedente smette di valere), DELETE la revoca; solo titolare.
+  Prenotazione: un numero di una cliente in lista nera → `success: false, error:
+  "not_allowed"` con un messaggio cortese (contattare il salone). `notes` resta
+  nella nota interna; `client_note` (facoltativa) va in
+  `Appointment.client_note`; le operatrici le trova la ricerca
+  (`operator_requested: false`).
 
 ## 13b. apps/treatwell — collegamento con Treatwell Pro (plugin Chrome)
 

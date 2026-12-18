@@ -1,0 +1,62 @@
+"""Il segno «Nuova»: la cliente che in salone non è ancora venuta.
+
+La regola è quella delle visite di `client_stats` (giorni con una visita
+chiusa o un passaggio al banco): `first_visit_days` la calcola per tante
+clienti insieme, l'elenco e l'agenda la mostrano. Niente si scrive.
+"""
+
+import datetime as dt
+
+from apps.agenda.models import Appointment
+from apps.agenda.tests.base import RealShiftsTestBase
+from apps.clients.services import client_stats, first_visit_days
+from common.testing import aware
+
+
+class NewClientTests(RealShiftsTestBase):
+    def close(self, client, day, hour=10):
+        visit = self.book(client, self.giulia, aware(day, hour), [(self.cut30, 30, 0)])
+        Appointment.objects.filter(pk=visit.pk).update(status=Appointment.Status.CLOSED)
+        return visit
+
+    def test_first_visit_days_agrees_with_client_stats(self):
+        past = self.day - dt.timedelta(days=30)
+        self.close(self.anna, past)
+        self.close(self.anna, self.day)
+        # una visita solo prenotata non fa abituale
+        self.book(self.bea, self.giulia, aware(self.day, 12), [(self.cut30, 30, 0)])
+        days = first_visit_days(self.salon, [self.anna.id, self.bea.id])
+        self.assertEqual(days, {self.anna.id: past})
+        self.assertEqual(client_stats(self.bea)["visits"], 0)
+        self.assertGreater(client_stats(self.anna)["visits"], 0)
+
+    def test_the_list_marks_and_filters_the_new_ones(self):
+        self.close(self.anna, self.day - dt.timedelta(days=3))
+        auth = self.staff_auth(("clients",))
+        rows = {c["id"]: c["is_new"] for c in self.client.get("/api/clients/", **auth).json()["items"]}
+        self.assertEqual(rows, {self.anna.id: False, self.bea.id: True})
+        only_new = self.client.get("/api/clients/?is_new=true", **auth).json()
+        self.assertEqual([c["id"] for c in only_new["items"]], [self.bea.id])
+        old = self.client.get("/api/clients/?is_new=false", **auth).json()
+        self.assertEqual([c["id"] for c in old["items"]], [self.anna.id])
+
+    def test_the_agenda_marks_the_first_day_only(self):
+        first_day = self.day - dt.timedelta(days=7)
+        first = self.close(self.anna, first_day)
+        later = self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        auth = self.staff_auth(("agenda",))
+        self.assertTrue(self.client.get(f"/api/agenda/appointments/{first.id}", **auth).json()["client_is_new"])
+        self.assertFalse(self.client.get(f"/api/agenda/appointments/{later.id}", **auth).json()["client_is_new"])
+        day = self.client.get(f"/api/agenda/day?date={self.day.isoformat()}", **auth).json()
+        marks = [a["client_is_new"] for col in day for a in col["appointments"]]
+        self.assertEqual(marks, [False])
+
+    def test_a_never_seen_client_is_new_in_the_week_view(self):
+        self.book(self.bea, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        week = self.client.get(f"/api/agenda/week?start={self.day.isoformat()}", **self.staff_auth(("agenda",))).json()
+        rows = [a for d in week for a in d["appointments"]]
+        self.assertEqual([(a["client_is_new"], a["client_blacklisted"]) for a in rows], [(True, False)])
+
+    def test_without_new_params_the_list_is_unchanged(self):
+        res = self.client.get("/api/clients/", **self.staff_auth(("clients",))).json()
+        self.assertEqual(res["count"], 2)

@@ -126,6 +126,8 @@ def appointment_snapshot(appointment: Appointment) -> dict:
                 "soak_min": item.soak_min,
                 "price": _money(item.price),
                 "order": item.order,
+                # Rifatta la riga, il segno «richiesta/assegnata» torna com'era.
+                "operator_requested": item.operator_requested,
             }
             for item in appointment.items.all().order_by("order", "id")
         ],
@@ -404,6 +406,7 @@ def _restore_appointment(snap: dict) -> Appointment:
                 soak_min=item["soak_min"],
                 price=Decimal(item["price"]),
                 order=item["order"],
+                operator_requested=item.get("operator_requested"),
             )
         return appointment
     # Ogni servizio torna com'era nella SUA riga, con lo stesso id: un
@@ -420,6 +423,10 @@ def _restore_appointment(snap: dict) -> Appointment:
             "price": Decimal(item["price"]),
             "order": item["order"],
         }
+        # Una voce scritta prima di questo campo non lo porta: il segno resta
+        # quello che c'è.
+        if "operator_requested" in item:
+            values["operator_requested"] = item["operator_requested"]
         row = existing.get(item["id"])
         if row is None:
             AppointmentService.objects.create(id=item["id"], appointment=appointment, **values)
