@@ -23,6 +23,11 @@ export const salesApi = {
   notes: (month) => api.get('/api/sales/notes', { params: { month } }),
   addNote: (body) => api.post('/api/sales/notes', body),
   removeNote: (id) => api.del(`/api/sales/notes/${id}`),
+  // rettifiche del titolare: metodo o ripartizione dei pagamenti di un conto chiuso
+  // (a parità di totale), movimento di cassa manuale (± importo), registro delle rettifiche
+  correctPayments: (id, body) => api.post(`/api/sales/${id}/correct-payments`, body),
+  cashMovement: (body) => api.post('/api/sales/cash-movements', body),
+  corrections: (params) => api.get('/api/sales/corrections', { params }),
 };
 
 /* Stripe Connect: `start` e `callback` li chiama la finestra di servizio
