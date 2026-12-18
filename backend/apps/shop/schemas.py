@@ -149,7 +149,12 @@ class ShippingIn(Schema):
     phone: str = Field("", max_length=40)
 
 
-class CheckoutIn(Schema):
+# I nomi col prefisso del negozio servono: django-ninja chiama i componenti
+# OpenAPI con il nome della classe, e `OrderOut`, `OrderLineOut`, `CheckoutIn`
+# e `CheckoutOut` c'erano già per gli ordini ai fornitori e per il conto della
+# cassa. Ne restava uno solo per nome, e /api/docs documentava il conto della
+# cassa con la risposta del negozio.
+class ShopCheckoutIn(Schema):
     """Il carrello della cliente: le righe, ritiro (`pickup`) o spedizione (`shipping`,
     con l'indirizzo). Prezzi e totale li calcola il server."""
 
@@ -159,7 +164,7 @@ class CheckoutIn(Schema):
     notes: str = Field("", max_length=500)
 
 
-class OrderLineOut(Schema):
+class ShopOrderLineOut(Schema):
     id: int
     listing_id: Optional[int] = None
     product_id: Optional[int] = None
@@ -191,17 +196,17 @@ class ClientOrderOut(Schema):
     paid_at: Optional[datetime] = None
     checkout_url: str = ""
     checkout_expires_at: Optional[datetime] = None
-    lines: list[OrderLineOut]
+    lines: list[ShopOrderLineOut]
 
 
-class CheckoutOut(Schema):
+class ShopCheckoutOut(Schema):
     """L'ordine appena nato e il link di Stripe Checkout dove pagarlo."""
 
     order: ClientOrderOut
     checkout_url: str
 
 
-class OrderOut(ClientOrderOut):
+class ShopOrderOut(ClientOrderOut):
     """Un ordine per la dashboard: con cliente, vendita collegata e stato del rimborso.
     `refund_due`: pagato su un ordine annullato o esaurito e non ancora restituito."""
 
@@ -221,7 +226,7 @@ class OrderOut(ClientOrderOut):
 
 
 class OrderListOut(Schema):
-    items: list[OrderOut]
+    items: list[ShopOrderOut]
     count: int
     # Ordini pagati ancora da evadere (pagati, pronti, spediti): il numerino del menu.
     open_count: int = 0

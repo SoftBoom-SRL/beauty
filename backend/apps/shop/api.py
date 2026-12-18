@@ -33,17 +33,17 @@ from common.utils import salon_get
 from . import orders, presenters, services
 from .models import ShopListing, ShopOrder
 from .schemas import (
-    CheckoutIn,
-    CheckoutOut,
     ClientOrderOut,
     ListingIn,
     ListingOut,
     ListingUpdateIn,
     OrderListOut,
-    OrderOut,
     OrderStatusIn,
     PublicListingOut,
     PublicShopOut,
+    ShopCheckoutIn,
+    ShopCheckoutOut,
+    ShopOrderOut,
     ShopSettingsIn,
     ShopSettingsOut,
     ShowcaseOut,
@@ -206,7 +206,7 @@ def list_orders(
     return {"items": [presenters.order_out(o, now=now) for o in page], "count": count, "open_count": open_count}
 
 
-@router.get("/orders/{int:order_id}", auth=staff_auth, response=OrderOut)
+@router.get("/orders/{int:order_id}", auth=staff_auth, response=ShopOrderOut)
 def get_order(request, order_id: int):
     """Un ordine del negozio con righe, cliente, stato, consegna e rimborso. Permesso
     «sales»; 404 se non è del salone o, per chi vede solo alcune sedi, di un'altra sede."""
@@ -216,7 +216,7 @@ def get_order(request, order_id: int):
     return presenters.order_out(visible_or_404(ctx, order))  # 404 fuori dal salone o dalle sue sedi
 
 
-@router.post("/orders/{int:order_id}/status", auth=staff_auth, response=OrderOut)
+@router.post("/orders/{int:order_id}/status", auth=staff_auth, response=ShopOrderOut)
 def set_order_status(request, order_id: int, data: OrderStatusIn):
     """Pronto (`ready`), spedito (`shipped`, solo spedizioni, con il tracciamento) o
     completato/ritirato (`completed`). Pronto e spedito avvisano Yourang (`shop.order_*`)."""
@@ -227,7 +227,7 @@ def set_order_status(request, order_id: int, data: OrderStatusIn):
     return presenters.order_out(order)
 
 
-@router.post("/orders/{int:order_id}/cancel", auth=staff_auth, response=OrderOut)
+@router.post("/orders/{int:order_id}/cancel", auth=staff_auth, response=ShopOrderOut)
 def cancel_order(request, order_id: int):
     """Annulla un ordine. Non pagato: si chiude (anche il link di pagamento). Pagato:
     rimborso intero su Stripe, merce di nuovo a magazzino e vendita annullata come
@@ -266,8 +266,8 @@ def public_products(request, salon: str):
 # ---- Della cliente (web app, con la sessione) ---------------------------------------
 
 
-@router.post("/client/checkout", auth=client_auth, response=CheckoutOut)
-def client_checkout(request, data: CheckoutIn):
+@router.post("/client/checkout", auth=client_auth, response=ShopCheckoutOut)
+def client_checkout(request, data: ShopCheckoutIn):
     """Dal carrello all'ordine e al link di Stripe Checkout. 404 negozio chiuso, 409
     prodotto non più in vendita o non abbastanza pezzi (il messaggio dice quanti ne
     restano), 422 carrello o indirizzo non validi. L'ordine diventa «pagato» solo

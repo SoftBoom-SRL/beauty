@@ -14,6 +14,23 @@ def _operation(schema, path, method):
     return schema["paths"][path][method]
 
 
+def _component(schema, ref):
+    return schema["components"]["schemas"][ref["$ref"].rsplit("/", 1)[-1]]
+
+
+def _fields(schema, path, method, *, body=False, item=False):
+    """I campi documentati del corpo (`body`) o della risposta 200 dell'operazione;
+    `item`: quelli di un elemento della lista."""
+    operation = _operation(schema, path, method)
+    if body:
+        ref = operation["requestBody"]["content"]["application/json"]["schema"]
+    else:
+        ref = operation["responses"][200]["content"]["application/json"]["schema"]
+    if item:
+        ref = ref["items"]
+    return set(_component(schema, ref)["properties"])
+
+
 class EndpointDescriptionTests(SimpleTestCase):
     """Gli endpoint nuovi di negozio, consensi, HR e analisi erano senza
     docstring: in /api/docs non si leggeva cosa facessero, né la regola del
@@ -50,3 +67,38 @@ class EndpointDescriptionTests(SimpleTestCase):
                 description = _operation(schema, path, "get")["description"]
                 self.assertIn("location_id", description)
                 self.assertIn("403", description)
+
+
+class ShopSchemaNamesTests(SimpleTestCase):
+    """OpenAPI tiene uno schema per nome di classe: `OrderOut`, `OrderLineOut`,
+    `CheckoutIn` e `CheckoutOut` del negozio online avevano gli stessi nomi di
+    quelli degli ordini ai fornitori (magazzino) e del conto della cassa, e in
+    /api/docs ne restava uno solo. `POST /api/sales/checkout/{id}` risultava
+    rispondere `{order, checkout_url}` (il negozio), e le righe degli ordini ai
+    fornitori avevano i campi delle righe del negozio. Il JSON delle risposte
+    non cambia: cambia solo il nome dello schema nella documentazione."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.schema = api.get_openapi_schema()
+
+    def test_the_cash_checkout_is_documented_with_its_own_fields(self):
+        path = "/api/sales/checkout/{appointment_id}"
+        self.assertEqual(_fields(self.schema, path, "post"), {"sale", "breakdown"})
+        self.assertIn("blocks", _fields(self.schema, path, "post", body=True))
+
+    def test_the_supplier_orders_are_documented_with_their_own_fields(self):
+        fields = _fields(self.schema, "/api/inventory/orders/{order_id}", "get")
+        self.assertIn("supplier_id", fields)
+        lines = _component(
+            self.schema,
+            _component(self.schema, _operation(self.schema, "/api/inventory/orders/{order_id}", "get")[
+                "responses"][200]["content"]["application/json"]["schema"])["properties"]["lines"]["items"],
+        )
+        self.assertIn("qty_ordered", lines["properties"])
+
+    def test_the_shop_has_its_own_schemas(self):
+        self.assertEqual(_fields(self.schema, "/api/shop/client/checkout", "post"), {"order", "checkout_url"})
+        self.assertIn("fulfilment", _fields(self.schema, "/api/shop/client/checkout", "post", body=True))
+        self.assertIn("client_name", _fields(self.schema, "/api/shop/orders/{order_id}", "get"))
