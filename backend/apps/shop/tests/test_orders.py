@@ -121,10 +121,12 @@ class StaffOrderTests(ShopTestBase):
         order = self.pay()
         with postgres_row_locks():
             self.assertEqual(self.status("ready").status_code, 200)
-            with patch(PATCH_EXPIRE, return_value=True):
+            with patch(PATCH_EXPIRE, return_value=True) as expire:
                 self.assertEqual(self.cancel(order=unpaid).status_code, 200)
-            with patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}):
+            with patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}) as refund:
                 res = self.cancel()
+        expire.assert_called_once()
+        refund.assert_called_once()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["status"], "refunded")
         self.assertFalse(Sale.objects.filter(pk=order.sale_id).exists())

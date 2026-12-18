@@ -10,7 +10,7 @@ from apps.sales.models import Payment, Sale, SaleLine
 from common.testing import postgres_row_locks
 
 from ..models import ShopOrder
-from .base import PATCH_REFUND, ShopTestBase
+from .base import PATCH_EXPIRE, PATCH_REFUND, ShopTestBase
 
 
 class ShopPaymentTests(ShopTestBase):
@@ -171,8 +171,9 @@ class ShopPaymentTests(ShopTestBase):
         from apps.inventory.services import apply_movement
 
         apply_movement(self.mask, "adjustment", -2, reason="Venduta al banco")
-        with patch(PATCH_REFUND, return_value=None):
+        with patch(PATCH_REFUND, return_value=None) as refund:
             self.session_completed(self.order)
+        refund.assert_called_once()
         order = ShopOrder.objects.get(pk=self.order.pk)
         self.assertEqual(order.status, ShopOrder.Status.CANCELLED)
         self.assertEqual(order.refund_status, "failed")
@@ -180,14 +181,17 @@ class ShopPaymentTests(ShopTestBase):
         self.assertTrue(data["refund_due"])
         self.assertTrue(ActivityLog.objects.filter(type="shop.order_refund_failed").exists())
         # il titolare lo rimborsa dal negozio
-        with patch(PATCH_REFUND, return_value={"id": "re_2", "status": "succeeded"}):
+        with patch(PATCH_REFUND, return_value={"id": "re_2", "status": "succeeded"}) as retry:
             res = self.client.post(f"/api/shop/orders/{order.id}/cancel", **self.owner_auth)
+        retry.assert_called_once()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["status"], "refunded")
 
     def test_paid_after_cancel_is_refunded(self):
-        with patch("apps.sales.stripe_service.expire_shop_checkout", return_value=False):
+        with patch(PATCH_EXPIRE, return_value=False) as expire:
             res = self.client.post(f"/api/shop/orders/{self.order.id}/cancel", **self.cashier_auth)
+        # il link Stripe non si è chiuso in tempo: è il caso che porta al pagamento dopo l'annullo
+        expire.assert_called_once()
         self.assertEqual(res.json()["status"], "cancelled")
         with patch(PATCH_REFUND, return_value={"id": "re_3", "status": "pending"}) as refund:
             self.session_completed(self.order)
