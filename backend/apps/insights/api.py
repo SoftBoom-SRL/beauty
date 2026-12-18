@@ -23,6 +23,7 @@ from .schemas import (
     LocationComparisonOut,
     PaymentMethodsOut,
     RevenuePointOut,
+    ServicesDoneOut,
     WeekdayOccupancyOut,
 )
 from .services import (
@@ -32,6 +33,7 @@ from .services import (
     payment_methods,
     revenue_by_category,
     revenue_series,
+    services_done,
 )
 
 router = Router(tags=["insights"])
@@ -104,6 +106,22 @@ def get_occupancy_by_weekday(
     ctx = request.auth
     require_scope(ctx, "insights")
     return occupancy_by_weekday(
+        ctx.salon, period, *_period_dates(date, date_from, date_to),
+        location_ids=location_scope(ctx, location_id),
+    )
+
+
+@router.get("/services", auth=staff_auth, response=ServicesDoneOut)
+def get_services_done(
+    request, period: str = "month", date: str | None = None, date_from: str | None = None,
+    date_to: str | None = None, location_id: int | None = None,
+):
+    """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso) per
+    operatrice e per servizio, con il venduto delle righe servizio. Mese, trimestre,
+    anno o intervallo (`date_from`/`date_to`); `location_id` per una sede."""
+    ctx = request.auth
+    require_scope(ctx, "insights")
+    return services_done(
         ctx.salon, period, *_period_dates(date, date_from, date_to),
         location_ids=location_scope(ctx, location_id),
     )

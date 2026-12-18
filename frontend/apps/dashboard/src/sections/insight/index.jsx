@@ -20,6 +20,7 @@ import AskYoutyPanel from './AskYoutyPanel.jsx';
 import AnalystDrawer from './AnalystDrawer.jsx';
 import LocationCompare from './LocationCompare.jsx';
 import PaymentMethodsCard from './PaymentMethodsCard.jsx';
+import ServicesDoneCard from './ServicesDoneCard.jsx';
 import { insightsApi } from '../../api/insights.js';
 import { locationParams } from '../../app/locationAccess.js';
 
@@ -84,6 +85,8 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
   /* Incassi per metodo di pagamento del periodo e della sede (rilievo 5). Un
    * server di prima non ha l'endpoint: allora il riquadro non c'è, il resto sì. */
   const [methods, setMethods] = useState(null);
+  /* Servizi svolti per operatrice e per servizio (rilievi 6 e 10), come sopra. */
+  const [servicesDone, setServicesDone] = useState(null);
 
   const [favs, setFavs] = useState(loadFavs);
   const toggleFav = useCallback((k) => {
@@ -123,20 +126,21 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
       insightsApi.revenueByCategory(base),
       insightsApi.occupancyByWeekday(base),
       insightsApi.paymentMethods(base).catch(() => null),
-    ]).then(([k, ck, pk, rs, rc, ow, pm]) => {
+      insightsApi.services(base).catch(() => null),
+    ]).then(([k, ck, pk, rs, rc, ow, pm, sd]) => {
       if (!alive) return;
       // senza uno dei due tratti le frecce non si mostrano: meglio nessuna
       // freccia che un confronto fra un periodo parziale e uno intero
       setKpis(k); setCurCmpKpis(ck && pk ? ck : null); setPrevKpis(ck && pk ? pk : null);
       setCmpRange(cmp ? cmp.previous : null);
-      setSeries(rs || []); setByCategory(rc || []); setWeekday(ow || []); setMethods(pm || null);
+      setSeries(rs || []); setByCategory(rc || []); setWeekday(ow || []); setMethods(pm || null); setServicesDone(sd || null);
     }).catch((err) => {
       if (!alive) return;
       /* Se la richiesta fallisce (per esempio un intervallo oltre il limite)
        * restavano a video i numeri della richiesta precedente sotto il titolo
        * «intervallo scelto» (15-15): si svuota tutto e si dice perché. */
       setKpis(null); setCurCmpKpis(null); setPrevKpis(null); setCmpRange(null);
-      setSeries([]); setByCategory([]); setWeekday([]); setMethods(null);
+      setSeries([]); setByCategory([]); setWeekday([]); setMethods(null); setServicesDone(null);
       const msg = apiErrorText(err, t);
       setLoadError(msg);
       fireToast({ msg, icon: 'alert' });
@@ -311,6 +315,9 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
 
               {/* Incassi per metodo: contanti, carta, bonifico… del periodo e della sede scelti */}
               {methods && <PaymentMethodsCard data={methods} eur={eur} t={t} />}
+
+              {/* Servizi svolti per operatrice e per servizio, nel periodo e nella sede scelti */}
+              {servicesDone && <ServicesDoneCard data={servicesDone} eur={eur} t={t} lang={lang} />}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                 <div className="dk-card" style={{ padding: 20 }}>

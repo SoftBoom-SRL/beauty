@@ -109,3 +109,28 @@ test('rilievo 5: incassi per metodo, prima i metodi dell\'incassato, la gift car
   assert.equal(methodsEmpty(null), true);
   assert.deepEqual(methodRows(null, t), []);
 });
+
+test('rilievi 6 e 10: servizi svolti per operatrice e per servizio', async () => {
+  const { servicesRows, servicesCountLabel } = await import('../src/sections/insight/servicesDone.js');
+  const t = (it) => it;
+  const data = {
+    total: 4,
+    by_operator: [
+      { operator_id: 1, name: 'Giulia Rossi', count: 3, revenue: '60.00' },
+      { operator_id: 2, name: 'Anna Neri', count: 1, revenue: '20.00' },
+    ],
+    by_service: [
+      { service_id: 9, name_it: 'Manicure', name_en: 'Nails', category: 'Mani', count: 3, revenue: '45.00' },
+      { service_id: 8, name_it: 'Semipermanente', name_en: '', category: 'Mani', count: 0, revenue: '35.00' },
+    ],
+  };
+  assert.deepEqual(servicesRows(data, 'operator', 'it').map((r) => [r.id, r.name, r.count, r.revenue, r.share]), [
+    [1, 'Giulia Rossi', 3, 60, 100], [2, 'Anna Neri', 1, 20, 33],
+  ]);
+  assert.deepEqual(servicesRows(data, 'service', 'en').map((r) => [r.name, r.sub, r.count, r.share]), [
+    ['Nails', 'Mani', 3, 100], ['Semipermanente', 'Mani', 0, 0],
+  ]);
+  assert.deepEqual(servicesRows(null, 'operator', 'it'), []);
+  assert.equal(servicesCountLabel(1, t), '1 servizio');
+  assert.equal(servicesCountLabel(4, t), '4 servizi');
+});

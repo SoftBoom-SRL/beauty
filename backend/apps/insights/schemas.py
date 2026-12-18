@@ -67,6 +67,37 @@ class WeekdayOccupancyOut(Schema):
     occupancy_pct: float | None
 
 
+class OperatorServicesOut(Schema):
+    """I servizi svolti da un'operatrice nel periodo e il venduto delle sue righe servizio."""
+
+    operator_id: int
+    name: str
+    count: int
+    revenue: Decimal
+
+
+class ServiceDoneOut(Schema):
+    """Quante volte un servizio è stato svolto nel periodo e quanto ha venduto."""
+
+    service_id: int
+    name_it: str
+    name_en: str = ""
+    category: str = ""
+    count: int
+    revenue: Decimal
+
+
+class ServicesDoneOut(Schema):
+    """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso), per
+    operatrice e per servizio, dal più svolto; `revenue` è il venduto delle righe
+    servizio delle vendite del periodo."""
+
+    total: int
+    revenue: Decimal
+    by_operator: list[OperatorServicesOut]
+    by_service: list[ServiceDoneOut]
+
+
 class MethodTotalOut(Schema):
     """Il denaro di un metodo di pagamento nel periodo."""
 

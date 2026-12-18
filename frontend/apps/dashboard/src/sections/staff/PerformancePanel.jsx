@@ -1,8 +1,9 @@
 // PerformancePanel.jsx — linguetta «Performance» della scheda operatrice
-// (StaffPage): incasso, vendite e clienti del mese, andamento su 6 mesi,
-// occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
+// (StaffPage): incasso, vendite, servizi svolti e clienti del mese, andamento
+// su 6 mesi, occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
 import { Icon } from '@youty/shared';
 import { HIDDEN, eur, monthShort, occupancyStats, perfStats } from './lib.js';
+import { servicesStats } from './performance.js';
 
 /* ================= Performance (hand-rolled bar chart, port of prototype) ================= */
 export default function PerformancePanel({ perf, clients, color, hourlyCost, rev, t, lang }) {
@@ -12,12 +13,15 @@ export default function PerformancePanel({ perf, clients, color, hourlyCost, rev
   const salesThisMonth = perf[perf.length - 1] ? perf[perf.length - 1].sales_count : 0;
 
   const occ = occupancyStats(perf);
+  const done = servicesStats(perf);
   const metrics = [
     { label: t('Incasso mese', 'Month revenue'), value: rev(hidden ? null : last) },
     // L'incasso diviso: trattamenti e vendita di prodotti (gift card e pacchetti restano solo nel totale).
     { label: t('Di cui servizi', 'Of which services'), value: rev(hidden ? null : Number(cur.services_revenue) || 0) },
     { label: t('Di cui prodotti', 'Of which products'), value: rev(hidden ? null : Number(cur.products_revenue) || 0) },
     { label: t('Vendite (mese)', 'Sales (month)'), value: salesThisMonth },
+    // i trattamenti fatti da lei nelle visite chiuse, anche senza incasso (non gli scontrini)
+    ...(done.known ? [{ label: t('Servizi svolti (mese)', 'Services done (month)'), value: done.last }] : []),
     { label: t('Clienti serviti', 'Clients served'), value: clients ? clients.length : '—' },
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
     // con un server che non la manda ancora (o un mese senza turni) resta «—»

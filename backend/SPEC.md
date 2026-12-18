@@ -355,8 +355,11 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 - GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`),
   più `booked_min`, `shift_min`, `occupancy_pct` (null senza turni): minuti dei
   suoi servizi negli stati che occupano / minuti di `shift_windows`, la regola di Analisi.
-  `location_id` (facoltativo): solo le vendite di quella sede e quelle senza sede
-  (l'occupazione resta dell'operatrice: i turni non sono divisi per sede).
+  `services_count`: i servizi svolti nel mese, cioè le righe di visite chiuse fatte
+  da lei (anche dentro la visita di una collega e anche senza incasso), non gli
+  scontrini di `sales_count`; non è un dato di cassa (`stats.services_done_by_month`).
+  `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
+  sede (l'occupazione resta dell'operatrice: i turni non sono divisi per sede).
 - Orario di un giorno (scope team): GET `/{id}/days/{date}` → {pattern_windows,
   override|null, windows, absence|null, partial_absences, out_of_team, opening,
   outside_visits}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,
@@ -1105,6 +1108,12 @@ helper `periods.period_range(period, date)` → (start, end).
 - GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
   (righe service via service.category; righe product → "Prodotti").
 - GET `/occupancy-by-weekday?period=` → [{weekday 0-6, occupancy_pct}].
+- GET `/services?period=` (anche `date_from`/`date_to`, `location_id`) → {total, revenue,
+  by_operator:[{operator_id, name, count, revenue}], by_service:[{service_id, name_it,
+  name_en, category, count, revenue}]}: i servizi svolti nel periodo (righe di visite
+  chiuse che cominciano nel periodo, anche senza incasso) per operatrice e per servizio,
+  dal più svolto; `revenue` = venduto delle righe servizio delle vendite del periodo (la
+  regola di «Per categoria»: un servizio venduto al banco ha venduto e nessun svolto).
 - GET `/payment-methods?period=` (anche `date_from`/`date_to`, `location_id`) → {methods:[{method
   cash|card|transfer|other|gift_card, payments, adjustments, refunds, net}], payments,
   adjustments, refunds, gift_card_redeemed, cash_in}: il denaro del periodo metodo per metodo

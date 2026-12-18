@@ -229,6 +229,7 @@ const CASES = [
   [() => insightsApi.ask({ question: 'come va?' }), ['POST', '/api/insights/ask', { body: { question: 'come va?' } }]],
   [() => insightsApi.byLocation(P), ['GET', '/api/insights/by-location', { params: P }]],
   [() => insightsApi.paymentMethods(P), ['GET', '/api/insights/payment-methods', { params: P }]],
+  [() => insightsApi.services(P), ['GET', '/api/insights/services', { params: P }]],
   // team e account
   [() => membersApi.list(), ['GET', '/api/auth/members']],
   [() => membersApi.setRole(161, { role_id: 2 }), ['POST', '/api/auth/members/161/role', { body: { role_id: 2 } }]],
