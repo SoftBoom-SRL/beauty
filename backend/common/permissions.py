@@ -113,6 +113,37 @@ def location_scope(ctx, location_id=None):
     return allowed_location_ids(ctx)
 
 
+def location_reach(location_id):
+    """Le sedi di un oggetto che ne ha al più una (un'operatrice): quella, o None = tutte.
+
+    Un'operatrice senza sede gira su tutte: per le regole qui sotto vale come
+    «tutte le sedi», non come «nessuna».
+    """
+    return frozenset({location_id}) if location_id else None
+
+
+def within_my_locations(ctx, location_ids) -> bool:
+    """Vero se chi chiama può toccare qualcosa che vede le sedi `location_ids` (vuoto o None = tutte).
+
+    Chi vede tutte le sedi tocca tutto, come prima. Chi è limitato tocca solo
+    ciò che sta per intero dentro le sue: un membro, un ruolo, un invito o
+    un'operatrice che vede anche un'altra sede (o «tutte») cambia l'agenda, la
+    cassa o gli accessi di sedi che non sono sue. È la regola di
+    `accounts.team.set_member_locations` e del collegamento Treatwell, scritta
+    una volta per membri, ruoli, inviti e operatrici.
+    """
+    mine = allowed_location_ids(ctx)
+    if mine is None:
+        return True
+    return bool(location_ids) and set(location_ids) <= mine
+
+
+def require_within_my_locations(ctx, location_ids, message: str = "Non hai accesso a questa sede") -> None:
+    """403 con `message` se chi chiama è limitato e `location_ids` esce dalle sue sedi (vedi sopra)."""
+    if not within_my_locations(ctx, location_ids):
+        raise HttpError(403, message)
+
+
 def location_q(location_ids, field: str = "location") -> Q:
     """Filtro «delle sedi indicate, o senza sede» su `field` (None = nessun filtro).
 

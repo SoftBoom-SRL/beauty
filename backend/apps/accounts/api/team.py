@@ -39,8 +39,12 @@ from ..team import (
     member_out,
     require_can_touch_role,
     require_grantable,
+    require_invitation_within,
+    require_member_within,
+    require_role_within,
     set_member_locations,
     validate_scopes,
+    within_invitation,
 )
 
 router = Router()
@@ -109,6 +113,10 @@ def set_member_role(request, member_id: int, data: MemberRoleIn):
         # già vietato (10-05, 15-02).
         if membership.role is not None:
             require_can_touch_role(ctx, membership.role)
+        # Chi vede solo alcune sedi non cambia i permessi di chi ne vede altre:
+        # dando il proprio ruolo alla receptionist di tutte le sedi le apriva
+        # la cassa di Sud (rilievo 16).
+        require_member_within(ctx, membership)
     if role is not None:
         require_grantable(ctx, role.scopes or [])
     membership.role = role
@@ -187,6 +195,8 @@ def remove_member(request, member_id: int):
     # lui: toglierebbe al salone accessi che non era autorizzato a concedere.
     if membership.role is not None:
         require_can_touch_role(ctx, membership.role)
+    # Né chi lavora in sedi che non vede (rilievo 16).
+    require_member_within(ctx, membership)
     email = membership.user.email
     # Fuori dal team, la sua scheda Staff non resta legata a un accesso che
     # non c'è più (la scheda rimane: turni e storico sono del salone).
@@ -240,6 +250,8 @@ def update_role(request, role_id: int, data: RoleIn):
     validate_scopes(data.scopes)
     role = salon_get(Role, ctx, role_id)
     require_can_touch_role(ctx, role)
+    # Un ruolo usato anche in altre sedi cambia i permessi anche lì (rilievo 16).
+    require_role_within(ctx, role)
     # La dashboard li presenta come «permessi non modificabili» a tutti, il
     # titolare compreso, ma l'API li riscriveva: con una chiamata diretta chi
     # aveva team+agenda+clienti toglieva l'agenda al ruolo «Operatrice» e a
@@ -268,6 +280,7 @@ def delete_role(request, role_id: int):
     require_scope(ctx, "team")
     role = salon_get(Role, ctx, role_id)
     require_can_touch_role(ctx, role)
+    require_role_within(ctx, role)
     if role.is_system:
         raise HttpError(400, "I ruoli di sistema non sono eliminabili")
     name = role.name
@@ -280,10 +293,12 @@ def delete_role(request, role_id: int):
 
 
 def _invitation_of(ctx, invitation_id: int) -> Invitation:
-    """L'invito del salone che chi chiama può gestire (chi può concedere il suo ruolo)."""
+    """L'invito del salone che chi chiama può gestire: chi può concedere il suo
+    ruolo e, se è limitato ad alcune sedi, solo un invito dentro le sue."""
     invitation = salon_get(Invitation, ctx, invitation_id)
     if not can_grant(ctx, invitation.role):
         raise HttpError(403, "Questo invito dà permessi che tu non hai: può gestirlo il titolare")
+    require_invitation_within(ctx, invitation)
     return invitation
 
 
@@ -298,7 +313,8 @@ def list_invitations(request):
     diventava Manager lui (10-01). A chi può assegnare quel ruolo invece non
     toglie nulla vederlo: un invito per sé potrebbe crearlo comunque. Il link
     serve quando la mail non parte (server SMTP non configurato): lo manda il
-    titolare.
+    titolare. Per chi è limitato ad alcune sedi, anche l'invito deve stare
+    dentro le sue: il codice di un invito per tutte le sedi gli apriva le altre.
     """
     ctx = request.auth
     require_scope(ctx, "team")
@@ -310,6 +326,7 @@ def list_invitations(request):
                 invitation.status == Invitation.Status.PENDING
                 and invitation.expires_at > now
                 and can_grant(ctx, invitation.role)
+                and within_invitation(ctx, invitation)
             ),
         )
         for invitation in Invitation.objects.filter(salon=ctx.salon).select_related("role", "operator")

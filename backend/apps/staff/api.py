@@ -18,9 +18,10 @@ from common.permissions import (
     allowed_location_ids,
     has_scope,
     location_q,
+    location_reach,
     location_scope,
-    require_location,
     require_scope,
+    require_within_my_locations,
     visible_or_404,
 )
 from common.schemas import OkOut
@@ -130,6 +131,27 @@ def _hr_operator(ctx, operator_id: int) -> Operator:
     if operator is None:
         raise HttpError(404, "Operatrice non trovata")
     return visible_or_404(ctx, operator)
+
+
+# Chi vede solo alcune sedi gestisce le operatrici di quelle: una manager di
+# Nord spostava su Nord Giulia, che gira su tutte le sedi (sparendo dall'agenda e
+# dalla prenotazione online di Sud), e metteva in «Tutte le sedi», o creava senza
+# sede, un'operatrice che diventava prenotabile anche a Sud (rilievo 17). Le
+# operatrici senza sede le gestisce chi le vede tutte.
+OTHER_LOCATIONS_OPERATOR = (
+    "Quest'operatrice lavora anche in sedi a cui non hai accesso: può modificarla chi le vede tutte"
+)
+OPERATOR_LOCATION_REQUIRED = "Scegli una delle tue sedi per l'operatrice"
+
+
+def _require_operator_within(ctx, operator) -> None:
+    """403 se chi chiama è limitato e l'operatrice è di un'altra sede o senza sede (tutte)."""
+    require_within_my_locations(ctx, location_reach(operator.location_id), OTHER_LOCATIONS_OPERATOR)
+
+
+def _require_operator_location(ctx, location_id) -> None:
+    """La sede in cui chi chiama mette l'operatrice: per chi è limitato, una delle sue (mai «tutte»)."""
+    require_within_my_locations(ctx, location_reach(location_id), OPERATOR_LOCATION_REQUIRED)
 
 
 def _parse_date(raw: str) -> date_cls:
@@ -245,7 +267,7 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
 def create_operator(request, data: OperatorIn):
     ctx = request.auth
     require_scope(ctx, "team")
-    require_location(ctx, data.location_id)
+    _require_operator_location(ctx, data.location_id)
     operator = save_operator(Operator(), ctx, data.dict())
     log_activity(
         ctx.salon,
@@ -272,8 +294,13 @@ def update_operator(request, operator_id: int, data: OperatorPatchIn):
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
     payload = data.dict(exclude_unset=True)
+    # La lunghezza del ciclo fa parte dei turni (la scheda la manda prima di
+    # PUT /{id}/shifts), e i turni di chi gira fra le sedi li gestisce anche chi
+    # ne vede una: segue la loro regola, non quella della scheda.
+    if set(payload) - {"cycle_weeks"}:
+        _require_operator_within(ctx, operator)
     if "location_id" in payload:
-        require_location(ctx, payload["location_id"])
+        _require_operator_location(ctx, payload["location_id"])
     operator = save_operator(operator, ctx, payload)
     log_activity(
         ctx.salon,
@@ -317,6 +344,8 @@ def delete_operator(request, operator_id: int):
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
+    # Archiviarla la toglie anche dalle altre sedi in cui lavora.
+    _require_operator_within(ctx, operator)
     operator_id, name = operator.id, f"{operator.first_name} {operator.last_name}"
     deleted = delete_or_archive_operator(operator)
     log_activity(

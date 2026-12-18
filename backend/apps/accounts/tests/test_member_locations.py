@@ -96,6 +96,89 @@ class MemberLocationsTests(TestCase):
         res = post_json(self.client, "/api/auth/invitations", body, **bearer(self.manager, self.salon))
         self.assertEqual(res.status_code, 200, res.content)
 
+    # ---- rilievo 16: ruoli, rimozioni e inviti dentro le proprie sedi ---------
+
+    def _limited_manager(self):
+        """La manager vede solo Nord e ha team+agenda+sales; la receptionist ha solo agenda."""
+        self.manager_role.scopes = ["team", "agenda", "sales"]
+        self.manager_role.save()
+        self.manager_m.locations.set([self.nord])
+
+    def test_a_limited_manager_does_not_give_her_role_to_who_sees_all_locations(self):
+        self._limited_manager()
+        res = post_json(
+            self.client, f"/api/auth/members/{self.desk_m.id}/role", {"role_id": self.manager_role.id},
+            **bearer(self.manager, self.salon),
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("sedi a cui non hai accesso", res.json()["detail"])
+        self.desk_m.refresh_from_db()
+        self.assertEqual(self.desk_m.role_id, self.desk_role.id)
+
+    def test_a_limited_manager_does_not_touch_the_members_of_another_location(self):
+        self._limited_manager()
+        self.desk_m.locations.set([self.sud])
+        auth = bearer(self.manager, self.salon)
+        res = post_json(self.client, f"/api/auth/members/{self.desk_m.id}/role", {"role_id": None}, **auth)
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/auth/members/{self.desk_m.id}", **auth).status_code, 403)
+        self.assertTrue(Membership.objects.filter(pk=self.desk_m.pk, role=self.desk_role).exists())
+        # anche chi vede Nord e Sud: Sud non è sua
+        self.desk_m.locations.set([self.nord, self.sud])
+        self.assertEqual(self.client.delete(f"/api/auth/members/{self.desk_m.id}", **auth).status_code, 403)
+
+    def test_a_limited_manager_manages_the_members_of_her_location(self):
+        self._limited_manager()
+        self.desk_m.locations.set([self.nord])
+        auth = bearer(self.manager, self.salon)
+        res = post_json(self.client, f"/api/auth/members/{self.desk_m.id}/role", {"role_id": None}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.client.delete(f"/api/auth/members/{self.desk_m.id}", **auth).status_code, 200)
+
+    def test_a_limited_manager_does_not_rewrite_a_role_used_elsewhere(self):
+        self._limited_manager()
+        self.desk_m.locations.set([self.sud])
+        auth = bearer(self.manager, self.salon)
+        body = {"name": "Banco ritoccato", "scopes": []}
+        res = self.client.put(
+            f"/api/auth/roles/{self.desk_role.id}", body, content_type="application/json", **auth
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/auth/roles/{self.desk_role.id}", **auth).status_code, 403)
+        self.desk_role.refresh_from_db()
+        self.assertEqual(self.desk_role.scopes, ["agenda"])
+        # usato solo a Nord, invece, è suo
+        self.desk_m.locations.set([self.nord])
+        res = self.client.put(
+            f"/api/auth/roles/{self.desk_role.id}", body, content_type="application/json", **auth
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_a_limited_manager_does_not_handle_invitations_to_all_locations(self):
+        from ..models import Invitation
+
+        self._limited_manager()
+        invitation = Invitation.objects.create(salon=self.salon, email="nuova@parlour.it", role=self.desk_role)
+        auth = bearer(self.manager, self.salon)
+        listed = self.client.get("/api/auth/invitations", **auth).json()
+        self.assertIsNone(listed[0]["token"])
+        self.assertIsNone(listed[0]["link"])
+        self.assertEqual(post_json(self.client, f"/api/auth/invitations/{invitation.id}/resend", {}, **auth).status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/auth/invitations/{invitation.id}", **auth).status_code, 403)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, Invitation.Status.PENDING)
+
+    def test_who_sees_all_locations_manages_the_team_as_before(self):
+        self.desk_m.locations.set([self.sud])
+        auth = bearer(self.manager, self.salon)
+        res = post_json(self.client, f"/api/auth/members/{self.desk_m.id}/role", {"role_id": None}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        res = self.client.put(
+            f"/api/auth/roles/{self.desk_role.id}", {"name": "Banco 2", "scopes": []},
+            content_type="application/json", **auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_deleting_the_only_location_of_a_member_is_stopped(self):
         """Eliminata la sua unica sede, resterebbe senza sedi, cioè con tutte."""
         self.desk_m.locations.set([self.nord])

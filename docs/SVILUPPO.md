@@ -153,6 +153,10 @@ vuoto = tutte). Ogni endpoint che legge dati operativi (visite, vendite, operatr
 pause, analisi) passa dagli aiuti di `permissions.py`: `location_scope` per le viste
 col filtro `location_id`, `location_q` per il filtro (le sedi più ciò che non ha
 sede), `visible_or_404` per un oggetto letto per id. Le clienti non si filtrano.
+Per le scritture su ciò che dà accesso a più sedi (membri, ruoli, inviti,
+operatrici) chi è limitato passa da `require_within_my_locations`: tocca solo
+ciò che sta per intero nelle sue sedi, e «tutte» (vuoto, operatrice senza sede)
+non è mai dentro.
 
 ## 2. Regole che valgono ovunque
 

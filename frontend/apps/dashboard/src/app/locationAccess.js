@@ -67,3 +67,26 @@ export function locationParams(locationId) {
 export function posLocationParams(salon, locationId) {
   return (salon?.locations?.length || 0) > 1 && locationId ? { location_id: locationId } : {};
 }
+
+/** Vero se la persona vede solo alcune sedi (profilo sede); il titolare mai. */
+export function isLocationLimited(session) {
+  return !session?.is_owner && Array.isArray(session?.location_ids);
+}
+
+/** Vero se la persona può toccare qualcosa che vede le sedi `ids` (vuoto o
+ *  null = tutte): un membro, un invito, un'operatrice. Chi vede tutte le sedi
+ *  tocca tutto, come prima; chi è limitata solo ciò che sta per intero nelle
+ *  sue, e «tutte» non è mai dentro. È la regola del server
+ *  (`within_my_locations`): qui si spegne prima quello che risponderebbe 403. */
+export function withinMyLocations(session, ids) {
+  if (!isLocationLimited(session)) return true;
+  const list = ids || [];
+  const mine = new Set(session.location_ids);
+  return list.length > 0 && list.every((id) => mine.has(id));
+}
+
+/** La scheda dell'operatrice si modifica se è di una sede della persona: chi
+ *  gira su tutte le sedi (senza sede) la gestisce chi le vede tutte. */
+export function canEditOperator(session, operator) {
+  return withinMyLocations(session, operator?.location_id ? [operator.location_id] : []);
+}

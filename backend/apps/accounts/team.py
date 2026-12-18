@@ -10,9 +10,14 @@ from django.conf import settings
 from django.db import transaction
 from ninja.errors import HttpError
 
-from common.permissions import SCOPES
+from common.permissions import (
+    SCOPES,
+    allowed_location_ids,
+    require_within_my_locations,
+    within_my_locations,
+)
 
-from .sessions import user_out
+from .sessions import membership_location_ids, user_out
 
 
 def role_out(role) -> dict | None:
@@ -107,6 +112,56 @@ def can_grant(ctx, role) -> bool:
     return ctx.is_owner or all(s in ctx.scopes for s in (role.scopes or []))
 
 
+# ---- Profili sede: chi è limitato tocca solo ciò che sta nelle sue sedi -----------
+#
+# Una manager limitata a Nord, con «team», poteva dare il proprio ruolo alla
+# receptionist che vede tutte le sedi (che così leggeva la cassa di Sud),
+# togliere il ruolo o rimuovere dal team la receptionist di Sud, e riscrivere un
+# ruolo usato solo a Sud: lo stesso aggiramento chiuso per le sedi del membro.
+# La regola è una sola (`common.permissions.within_my_locations`); qui si dice
+# quali sedi «vede» un membro, un ruolo e un invito.
+
+OTHER_LOCATIONS_MEMBER = "Questa persona vede anche sedi a cui non hai accesso: può gestirla il titolare"
+OTHER_LOCATIONS_ROLE = "Questo ruolo è usato anche in sedi a cui non hai accesso: può modificarlo il titolare"
+OTHER_LOCATIONS_INVITATION = "Questo invito apre anche sedi a cui non hai accesso: può gestirlo il titolare"
+
+
+def invitation_location_ids(invitation) -> frozenset | None:
+    """Le sedi che vedrà chi accetta l'invito; None = tutte."""
+    return None
+
+
+def require_member_within(ctx, membership) -> None:
+    """403 se chi chiama è limitato e il membro vede anche altre sedi (o tutte, o è titolare)."""
+    require_within_my_locations(ctx, membership_location_ids(membership), OTHER_LOCATIONS_MEMBER)
+
+
+def within_invitation(ctx, invitation) -> bool:
+    """Vero se chi chiama può gestire l'invito per le sedi (vedi `require_invitation_within`)."""
+    return within_my_locations(ctx, invitation_location_ids(invitation))
+
+
+def require_invitation_within(ctx, invitation) -> None:
+    """403 se chi chiama è limitato e l'invito apre anche altre sedi (o tutte)."""
+    require_within_my_locations(ctx, invitation_location_ids(invitation), OTHER_LOCATIONS_INVITATION)
+
+
+def require_role_within(ctx, role) -> None:
+    """403 se chi chiama è limitato e il ruolo lo usa chi vede altre sedi.
+
+    Cambiare i permessi di un ruolo li cambia a tutti quelli che ce l'hanno,
+    compresi gli inviti ancora aperti.
+    """
+    from .models import Invitation, Membership
+
+    if allowed_location_ids(ctx) is None:
+        return
+    for membership in Membership.objects.filter(role=role).select_related("user", "role"):
+        require_within_my_locations(ctx, membership_location_ids(membership), OTHER_LOCATIONS_ROLE)
+    for invitation in Invitation.objects.filter(role=role, status=Invitation.Status.PENDING):
+        require_within_my_locations(ctx, invitation_location_ids(invitation), OTHER_LOCATIONS_ROLE)
+
+
 def set_member_locations(ctx, membership, location_ids) -> list:
     """Assegna le sedi del membro (lista vuota = tutte). Restituisce le sedi scelte.
 
@@ -117,8 +172,6 @@ def set_member_locations(ctx, membership, location_ids) -> list:
     tutto: scrivergli delle sedi non lo limiterebbe e confonderebbe chi legge.
     """
     from apps.core.models import Location  # lazy: core non dipende dagli account
-
-    from common.permissions import allowed_location_ids
 
     if membership.is_owner:
         raise HttpError(400, "Il titolare vede sempre tutte le sedi")
@@ -131,11 +184,8 @@ def set_member_locations(ctx, membership, location_ids) -> list:
             raise HttpError(403, "Non puoi modificare le tue sedi")
         if membership.role is not None:
             require_can_touch_role(ctx, membership.role)
-        mine = allowed_location_ids(ctx)
-        if mine is not None:
-            theirs = set(membership.locations.values_list("id", flat=True))
-            if not wanted or not wanted <= mine or not theirs or not theirs <= mine:
-                raise HttpError(403, "Puoi assegnare solo le sedi a cui hai accesso tu")
+        require_member_within(ctx, membership)
+        require_within_my_locations(ctx, wanted, "Puoi assegnare solo le sedi a cui hai accesso tu")
     membership.locations.set(found)
     return found
 

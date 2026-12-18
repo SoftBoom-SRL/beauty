@@ -64,6 +64,68 @@ class StaffLocationAccessTests(TestCase):
         )
         self.assertEqual(res.status_code, 403)
 
+    def test_she_cannot_take_a_floating_stylist_to_her_location(self):
+        """Rilievo 17: Lia gira su tutte le sedi; spostandola al Centro sparirebbe dall'agenda di Nord."""
+        auth = bearer(self.centro_user, self.salon)
+        res = put_json(self.client, f"/api/staff/{self.lia.id}", {"location_id": self.centro.id}, **auth)
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("sedi a cui non hai accesso", res.json()["detail"])
+        # nemmeno il resto della scheda: servizi e stato valgono anche a Nord
+        res = put_json(self.client, f"/api/staff/{self.lia.id}", {"role_title": "Capo"}, **auth)
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/staff/{self.lia.id}", **auth).status_code, 403)
+        self.lia.refresh_from_db()
+        self.assertIsNone(self.lia.location_id)
+        self.assertTrue(self.lia.active)
+        self.assertEqual(self.lia.role_title, "")
+
+    def test_she_still_changes_the_shift_cycle_of_a_floating_stylist(self):
+        """La lunghezza del ciclo va con i turni, che di chi gira fra le sedi gestisce anche lei."""
+        res = put_json(
+            self.client, f"/api/staff/{self.lia.id}", {"cycle_weeks": 2}, **bearer(self.centro_user, self.salon)
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.lia.refresh_from_db()
+        self.assertEqual(self.lia.cycle_weeks, 2)
+
+    def test_she_cannot_send_her_stylist_to_all_locations(self):
+        res = put_json(
+            self.client, f"/api/staff/{self.giulia.id}", {"location_id": None},
+            **bearer(self.centro_user, self.salon),
+        )
+        self.assertEqual(res.status_code, 403)
+        self.giulia.refresh_from_db()
+        self.assertEqual(self.giulia.location_id, self.centro.id)
+
+    def test_she_creates_stylists_only_in_her_locations(self):
+        auth = bearer(self.centro_user, self.salon)
+        body = {"first_name": "Nuova", "last_name": "D"}
+        self.assertEqual(post_json(self.client, "/api/staff/", body, **auth).status_code, 403)
+        self.assertEqual(
+            post_json(self.client, "/api/staff/", {**body, "location_id": self.nord.id}, **auth).status_code, 403
+        )
+        self.assertFalse(Operator.objects.filter(first_name="Nuova").exists())
+        res = post_json(self.client, "/api/staff/", {**body, "location_id": self.centro.id}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location_id"], self.centro.id)
+
+    def test_she_still_edits_the_stylists_of_her_location(self):
+        auth = bearer(self.centro_user, self.salon)
+        res = put_json(self.client, f"/api/staff/{self.giulia.id}", {"role_title": "Capo"}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        res = put_json(self.client, f"/api/staff/{self.giulia.id}", {"location_id": self.centro.id}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_without_locations_stylists_are_managed_as_before(self):
+        auth = bearer(self.all_user, self.salon)
+        res = post_json(self.client, "/api/staff/", {"first_name": "Nuova", "last_name": "D"}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(res.json()["location_id"])
+        res = put_json(self.client, f"/api/staff/{self.lia.id}", {"location_id": self.nord.id}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        res = put_json(self.client, f"/api/staff/{self.marta.id}", {"location_id": None}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_the_performance_can_be_read_location_by_location(self):
         """Lia gira: 40 € al Centro, 60 € a Nord, 5 € al banco senza sede."""
         for amount, location in (("40.00", self.centro), ("60.00", self.nord), ("5.00", None)):

@@ -20,7 +20,9 @@ import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
 import { ShareLink, deliveryLine, roleSummary } from './InviteParts.jsx';
 import { linkableOperators, openInvites } from './invites.js';
-import { lostLocations, memberLocationsLabel, toggleMemberLocation } from '../../app/locationAccess.js';
+import {
+  canEditOperator, lostLocations, memberLocationsLabel, toggleMemberLocation, withinMyLocations,
+} from '../../app/locationAccess.js';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
 
@@ -50,7 +52,13 @@ export default function TeamDrawer({ onClose, onRoles }) {
    * quanto si ha: il server lo rifiuta (403), come già la rimozione. Prima il
    * menu restava attivo e «Nessun ruolo» toglieva alla Manager vendite,
    * magazzino e listino con un clic di chi aveva il solo «team» (15-02). */
-  const canTouch = (m) => canAssign(m.role);
+  /* Né, per chi vede solo alcune sedi, chi ne vede altre o tutte: il server
+   * risponde 403 (rilievo 16), qui ruolo, rimozione e sedi si vedono spenti. */
+  const canTouch = (m) => canAssign(m.role) && withinMyLocations(session, m.location_ids);
+  /* La scheda Staff si collega o scollega scrivendo sull'operatrice: chi è
+   * limitata tocca solo quelle delle sue sedi (non chi gira su tutte). */
+  const canEditOp = (opId) => canEditOperator(session, operators.find((o) => o.id === opId) || { location_id: null });
+  const canLinkFor = (m) => withinMyLocations(session, m.location_ids) && (!m.operator || canEditOp(m.operator.id));
   const [members, setMembers] = useState(null);
   const [roles, setRoles] = useState([]);
   const [invitations, setInvitations] = useState(null);
@@ -268,11 +276,11 @@ export default function TeamDrawer({ onClose, onRoles }) {
                 <label data-member-operator style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, paddingTop: 9, borderTop: '1px solid var(--hair-2)' }}>
                   <Icon name="user" size={14} color="var(--muted)" />
                   <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, flexShrink: 0 }}>{t('Scheda Staff', 'Staff profile')}</span>
-                  <select value={m.operator?.id ?? ''} disabled={linking === m.id} onChange={(e) => linkOperator(m, e.target.value ? Number(e.target.value) : null)}
+                  <select value={m.operator?.id ?? ''} disabled={linking === m.id || !canLinkFor(m)} onChange={(e) => linkOperator(m, e.target.value ? Number(e.target.value) : null)}
                     style={{ flex: 1, minWidth: 0, border: '1px solid var(--hair)', borderRadius: 8, outline: 'none', fontSize: 12.5, fontWeight: 600, padding: '5px 8px', fontFamily: 'var(--sans)', background: 'var(--surface)', cursor: 'pointer', color: m.operator ? 'var(--ink)' : 'var(--muted)' }}>
                     <option value="">{t('Nessuna: non lavora in agenda', 'None: not in the calendar')}</option>
-                    {linkableOperators(operators, m.user.id).map((o) => <option key={o.id} value={o.id}>{opName(o)}</option>)}
-                    {m.operator && !operators.some((o) => o.id === m.operator.id) && <option value={m.operator.id}>{m.operator.name}</option>}
+                    {linkableOperators(operators, m.user.id).filter((o) => canEditOp(o.id)).map((o) => <option key={o.id} value={o.id}>{opName(o)}</option>)}
+                    {m.operator && !(operators.some((o) => o.id === m.operator.id) && canEditOp(m.operator.id)) && <option value={m.operator.id}>{m.operator.name}</option>}
                   </select>
                 </label>
                 {/* le sedi di cui vede agenda, cassa e analisi (solo con più sedi) */}
@@ -284,10 +292,12 @@ export default function TeamDrawer({ onClose, onRoles }) {
                     <div data-member-locations style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, paddingTop: 9, borderTop: '1px solid var(--hair-2)', flexWrap: 'wrap' }}>
                       <Icon name="mapPin" size={14} color="var(--muted)" />
                       <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, flexShrink: 0 }}>{t('Sedi', 'Locations')}</span>
-                      <button type="button" data-all-locations disabled={!editable || limitedMe || !ids.length} onClick={() => setMemberLocations(m, [])} style={pill(!ids.length, !editable || limitedMe)}
-                        title={limitedMe ? t('Puoi assegnare solo le sedi a cui hai accesso tu', 'You can only assign the locations you have access to') : undefined}>
-                        {!ids.length && <Icon name="check" size={12} stroke={2.4} />}{t('Tutte le sedi', 'All locations')}
-                      </button>
+                      {/* «Tutte le sedi» non si offre a chi è limitata: sarebbe più di quanto ha */}
+                      {(!limitedMe || !ids.length) && (
+                        <button type="button" data-all-locations disabled={!editable || limitedMe || !ids.length} onClick={() => setMemberLocations(m, [])} style={pill(!ids.length, !editable || limitedMe)}>
+                          {!ids.length && <Icon name="check" size={12} stroke={2.4} />}{t('Tutte le sedi', 'All locations')}
+                        </button>
+                      )}
                       {locations.map((l) => {
                         const on = ids.includes(l.id);
                         return (

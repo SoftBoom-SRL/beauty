@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import {
-  hasManySalons, locationParams, lostLocations, memberLocationsLabel, posLocationParams, switchSalonBody,
-  toggleMemberLocation, visibleLocations,
+  canEditOperator, hasManySalons, isLocationLimited, locationParams, lostLocations, memberLocationsLabel,
+  posLocationParams, switchSalonBody, toggleMemberLocation, visibleLocations, withinMyLocations,
 } from '../src/app/locationAccess.js';
 import { compareRows, unassignedNote } from '../src/sections/insight/locationCompare.js';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
@@ -41,6 +41,26 @@ test('le sedi del membro: vuoto = tutte, l\'ultima non si toglie con un clic', (
   assert.equal(toggleMemberLocation(only, 2), only, 'stessa lista: niente richiesta');
   assert.equal(memberLocationsLabel([], LOCS, t), 'Tutte le sedi');
   assert.equal(memberLocationsLabel([2, 3, 99], LOCS, t), 'Nord, Sud');
+});
+
+test('chi è limitato tocca solo ciò che sta nelle sue sedi, mai «tutte» (rilievi 16 e 17)', () => {
+  const limited = { location_ids: [2] };
+  assert.equal(isLocationLimited(null), false);
+  assert.equal(isLocationLimited({ location_ids: null }), false);
+  assert.equal(isLocationLimited({ location_ids: [2], is_owner: true }), false, 'il titolare non è mai limitato');
+  assert.equal(isLocationLimited(limited), true);
+  // senza limiti, tutto come prima
+  assert.equal(withinMyLocations({}, []), true);
+  assert.equal(withinMyLocations({ location_ids: null }, [3]), true);
+  assert.equal(canEditOperator({}, { location_id: null }), true);
+  // limitata a Nord
+  assert.equal(withinMyLocations(limited, [2]), true);
+  assert.equal(withinMyLocations(limited, []), false, 'un membro con tutte le sedi non è suo');
+  assert.equal(withinMyLocations(limited, null), false);
+  assert.equal(withinMyLocations(limited, [2, 3]), false, 'Sud non è sua');
+  assert.equal(canEditOperator(limited, { location_id: 2 }), true);
+  assert.equal(canEditOperator(limited, { location_id: null }), false, 'chi gira su tutte le sedi');
+  assert.equal(canEditOperator(limited, { location_id: 3 }), false);
 });
 
 test('i parametri della sede: niente con «tutte», e la vendita al banco solo con più sedi', () => {

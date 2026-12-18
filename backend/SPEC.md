@@ -154,6 +154,10 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   ([] = tutte). Titolare → 400; sede di un altro salone → 400; chi non è titolare non tocca le
   proprie sedi né quelle di chi ha un ruolo più potente, e se è limitato ad alcune sedi assegna
   solo quelle (mai «tutte») → 403. Log `team.locations_assigned`. MemberOut porta `location_ids`.
+  Chi è limitato ad alcune sedi non cambia il ruolo, le sedi né rimuove chi vede anche altre sedi
+  (o tutte, o il titolare) → 403; non modifica né elimina un ruolo che ha chi vede altre sedi
+  (membri o inviti in attesa) → 403; e gestisce (codice, link, rimando, annullo) solo gli
+  inviti che stanno nelle sue sedi (`common.permissions.within_my_locations`).
 - CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400).
 - POST `/invitations` {email, role_id, operator_id?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
@@ -378,8 +382,11 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 - GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern).
 - Sedi: elenco, `/roster` e schede seguono le sedi del membro (operatrici delle sue sedi e senza
   sede; la scheda di un'operatrice di un'altra sede è un 404, anche da orario del giorno,
-  riepilogo HR, monte ferie e contratti; creare o spostare un'operatrice in una sede non sua
-  è un 403).
+  riepilogo HR, monte ferie e contratti). Chi è limitato ad alcune sedi crea operatrici solo in
+  una sua sede (senza sede o in una non sua → 403), e PUT e DELETE `/{id}` toccano solo le
+  operatrici delle sue sedi: quelle senza sede girano su tutte e le modifica chi le vede tutte
+  (403; resta libero il solo `cycle_weeks`, che va con i turni). Spostarle fuori dalle sue sedi,
+  anche in «tutte», → 403.
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
 - Pubblico (no auth, tetto per IP): GET `/public/operators?salon=slug&location_id=` →
   operatrici prenotabili dall'app nella sede (`location_id` facoltativo: senza, la
