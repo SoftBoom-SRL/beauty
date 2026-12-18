@@ -71,6 +71,18 @@ class PublicLocationsTests(ClientLocationsTestBase):
     def test_an_unknown_salon_is_404(self):
         self.assertEqual(self.client.get("/api/agenda/public/locations", {"salon": "nessuno"}).status_code, 404)
 
+    def test_the_list_is_limited_per_ip_like_the_other_public_endpoints(self):
+        """Rilievo #22: senza tetto per IP chiunque poteva interrogare a raffica
+        le sedi di ogni salone, mentre listino, operatrici e orari ce l'hanno."""
+        from unittest import mock
+
+        with mock.patch("apps.agenda.api.client_app.PUBLIC_LOCATIONS_MAX_PER_WINDOW", 2):
+            codes = [
+                self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug}).status_code
+                for _ in range(3)
+            ]
+        self.assertEqual(codes, [200, 200, 429])
+
 
 class ChosenLocationTests(ClientLocationsTestBase):
     def test_times_and_operators_are_those_of_the_chosen_location(self):

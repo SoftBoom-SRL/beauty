@@ -644,7 +644,8 @@ risposte in `presenters.py`.
 **Endpoint pubblici della web app** (no auth, salone per slug)
 - GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default}]`: la
   predefinita per prima, poi le sedi `bookable_online`. Con più di una l'app chiede
-  «Scegli la sede».
+  «Scegli la sede». Tetto per IP come gli altri endpoint pubblici (120 ogni 5
+  minuti, poi 429).
 - GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come
   `/client/availability` (tetto per IP); `location_id` facoltativo come sopra.
 

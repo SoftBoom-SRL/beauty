@@ -128,6 +128,14 @@ def public_availability(request, salon: str, date: str, items: str, location_id:
     )
 
 
+# Le sedi pubbliche: due query leggere, ma senza autenticazione come listino,
+# operatrici e orari, e come loro con un tetto per IP (rilievo #22). La web app
+# le legge a ogni apertura di Home, Prenotazioni e prenotazione: 120 ogni 5
+# minuti, come le operatrici pubbliche.
+PUBLIC_LOCATIONS_MAX_PER_WINDOW = 120
+PUBLIC_LOCATIONS_WINDOW_SECONDS = 300
+
+
 @router.get("/public/locations", response=list[PublicLocationOut])
 def public_locations(request, salon: str):
     """Sedi del salone in cui si prenota dall'app (no auth): la predefinita per prima.
@@ -139,6 +147,9 @@ def public_locations(request, salon: str):
     Nome, indirizzo e telefono sono quelli che il salone mostra già al pubblico.
     """
     s = get_salon_by_slug(salon)
+    ratelimit.enforce_public(
+        request, s, "locations", PUBLIC_LOCATIONS_MAX_PER_WINDOW, PUBLIC_LOCATIONS_WINDOW_SECONDS
+    )
     return online_locations(s)
 
 
