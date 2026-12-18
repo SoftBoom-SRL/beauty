@@ -30,6 +30,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
   const {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
+    canEditProfile,
   } = useOperatorEditor({ id, onBack, canTeam });
   const [staffTab, setStaffTab] = useState(initialTab || 'anagrafica');
   /* Le operatrici attive in fila, per passare dall'una all'altra senza tornare
@@ -84,10 +85,6 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
   }
 
   const initials = ((form.first_name[0] || '') + (form.last_name[0] || '')).toUpperCase() || detail.initials;
-  /* Profili sede: la scheda di chi gira su tutte le sedi (o di un'altra sede)
-   * la modifica chi le vede tutte; il server risponde 403. Turni e assenze
-   * restano dove sono. */
-  const canEditProfile = canTeam && canEditOperator(session, detail);
   const color = form.color;
 
   return (
