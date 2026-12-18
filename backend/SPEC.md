@@ -29,6 +29,14 @@ in cui vivono le funzioni principali.
   Le letture base richiedono solo staff_auth; le scritture richiedono lo scope indicato.
 - **Multi-tenant**: ogni modello top-level ha `salon = FK("core.Salon")`. Ogni query filtra
   per `salon=ctx.salon` (helper: `common.utils.salon_get`). I figli ereditano il tenant dal padre.
+- **Sedi (profili sede)**: un membro può avere sedi assegnate (`Membership.locations`);
+  nessuna = tutte, e il titolare le vede sempre tutte. I dati OPERATIVI (agenda, cassa,
+  operatrici, analisi) si filtrano con gli aiuti di `common.permissions`:
+  `allowed_location_ids(ctx)` (None = tutte), `location_scope(ctx, location_id)` (le sedi di
+  una vista col filtro facoltativo; una sede non consentita → 403), `location_q(ids, campo)`
+  (le sedi indicate più ciò che non ha sede, la regola dell'agenda), `visible_or_404(ctx, obj)`
+  (un oggetto di una sede non consentita è un 404, come uno di un altro salone). Le clienti
+  restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
 - **Soldi**: `DecimalField(max_digits=10, decimal_places=2)`. Durate: minuti `int`.
   Orari dei turni: minuti da mezzanotte (`start_min`). Datetime: timezone-aware.
 - **i18n**: campi testo bilingui come `name_it` + `name_en` (blank). Lingua cliente: `lang` it/en.
@@ -104,6 +112,7 @@ in cui vivono le funzioni principali.
 - `Role`: salon FK, name, `scopes` JSONField (lista di scope), is_system bool. unique (salon, name).
 - `Membership`: user FK, salon FK, role FK null/blank (il titolare può non avere ruolo),
   is_owner bool default False. unique (user, salon).
+  `locations` M2M "core.Location" blank: vuoto = tutte le sedi; ignorato per il titolare.
 - `Invitation`: salon FK, email, role FK, token UUID auto, status pending/accepted/expired,
   expires_at (default: +7 giorni), created_at.
 - `ClientOTP`: client FK ("clients.Client"), code (6 cifre), expires_at (+10 min), used bool.
@@ -121,8 +130,20 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - POST `/staff/login` {email, password} → {access, refresh, user:{id,email,name}, salon:{id,name,slug}, scopes, is_owner}. Usa `common.auth.create_staff_tokens`. Se l'utente ha più membership prende la prima (v1 mono-salone).
 - POST `/staff/refresh` {refresh} → nuovi token (verifica typ staff_refresh).
 - GET `/me` (staff_auth) → utente + salone + scopes + is_owner.
+- Login, refresh, /me, accettazione invito e cambio salone portano anche `location_ids` (le sedi
+  di cui si vedono i dati operativi, null = tutte) e `salons_count` (in quanti saloni entra
+  l'utente). Il login sceglie con `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
+- GET `/staff/salons` (staff_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
+  nell'ordine della scelta al login (profilo Master).
+- POST `/staff/switch-salon` (staff_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
+  salone; 404 se non ne fa parte (membership viva, utente attivo). Con `refresh` la sessione di
+  partenza si chiude come in un rinnovo (rotated, pochi secondi di tolleranza).
 - GET `/members` (scope team) → membri con ruolo. POST `/members/{id}/role` {role_id} (scope team).
   DELETE `/members/{id}` (scope team; vietato rimuovere l'owner → 400).
+  POST `/members/{id}/locations` {location_ids} (scope team) → MemberOut: le sedi del membro
+  ([] = tutte). Titolare → 400; sede di un altro salone → 400; chi non è titolare non tocca le
+  proprie sedi né quelle di chi ha un ruolo più potente, e se è limitato ad alcune sedi assegna
+  solo quelle (mai «tutte») → 403. Log `team.locations_assigned`. MemberOut porta `location_ids`.
 - CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400).
 - POST `/invitations` {email, role_id, operator_id?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
@@ -273,6 +294,10 @@ finestre lavorabili in minuti per quella data = turno del weekday
 - CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?}]} → sostituzione integrale del pattern (scope team).
 - CRUD `/{id}/absences` (scope team).
 - GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`).
+  `location_id` (facoltativo): solo le vendite di quella sede e quelle senza sede.
+- Sedi: elenco, `/roster` e schede seguono le sedi del membro (operatrici delle sue sedi e senza
+  sede; la scheda di un'operatrice di un'altra sede è un 404; creare o spostare un'operatrice in
+  una sede non sua è un 403).
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
 
 **Tests**: shift_windows (turno normale, pausa, assenza, cycle_weeks=2).
@@ -389,6 +414,11 @@ Gli endpoint stanno in `api/`, un modulo per risorsa (`agenda_views`, `appointme
 risposte in `presenters.py`.
 
 **Endpoint staff** (/api/agenda)
+- Sedi: `/day`, `/week`, `/range`, `/day-money` senza `location_id` mostrano le sedi del membro
+  (tutte se non ne ha), con `location_id` quella sede (403 se non è sua); visite e operatrici
+  senza sede restano visibili. Una visita, una pausa o un'operatrice di un'altra sede è un 404
+  (dettaglio, sposta, incassa, stati…); prenotare/importare in una sede non sua è un 403.
+  Ricerca, «da richiamare», pause e lista d'attesa (per sede dell'operatrice) filtrate allo stesso modo.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
   {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.
@@ -555,11 +585,16 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   finalize_sale(kind=pos). Vendita gift card dal POS: line_type gift_card con {value,
   recipient_name?} (o a trattamento: gift_service_id, sessions, kind); pacchetto:
   line_type package con {package_id}.
+  `location_id?` (facoltativo, 403 se non è fra le sedi del membro): la sede della vendita; senza
+  resta senza sede, com'era.
 - POST `/{id}/settle` (scope sales) {payments:[…]} → settle_sale; response: dettaglio vendita.
 - POST `/{id}/void` (scope sales + titolare) → void_sale; response {sale_id, total,
   reopened_appointment_ids}. Il dettaglio vendita porta `void_blocker` ("" = annullabile).
 - GET `/dues?client_id=` (scope sales) → {client_id, amount_due, sales:[SaleOut]}: i
   conti da saldare della cliente, dal più vecchio.
+- Sedi: storico, `/register` e `/today-summary` contano le vendite delle sedi del membro e quelle
+  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico e
+  `/register` accettano `location_id` (facoltativo, 403 se non è sua).
 - GET `/` (paginate, scope sales) filtri: kind, date_from/to (data inesistente → 400), q (nome cliente), operator_id,
   due (solo i conti da saldare);
   response include KPI header {revenue, count, items_count, due_total} sul filtro corrente.
@@ -824,6 +859,14 @@ helper `periods.period_range(period, date)` → (start, end).
 - GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
   (righe service via service.category; righe product → "Prodotti").
 - GET `/occupancy-by-weekday?period=` → [{weekday 0-6, occupancy_pct}].
+- Sedi: ogni endpoint accetta `location_id` (facoltativo): i dati di quella sede più quelli senza
+  sede (la regola dell'agenda); l'occupazione è quella della squadra della sede (operatrici della
+  sede o senza sede). Senza, i numeri di tutto il salone (identici a prima) o delle sedi del membro
+  se ne ha di assegnate; una sede non sua → 403.
+- GET `/by-location?period=` (scope insights) → {locations:[{location_id, name, revenue, cash_in,
+  sales_count, avg_ticket, appointments_count, noshow_rate, occupancy_pct, new_clients}],
+  unassigned:{revenue, sales_count, appointments_count}}: una riga per sede (le sedi del membro),
+  ognuna con la regola del filtro; `unassigned` quantifica i dati senza sede contati in ogni riga.
 - POST `/ask` {question} → HttpError(501, "Chiedi a Youty sarà disponibile nella fase 2").
 
 **Tests**: period_range; kpis su dataset minimo (1 vendita, 1 appuntamento) senza eccezioni.

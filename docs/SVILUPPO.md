@@ -119,6 +119,12 @@ Le app, con i moduli di dominio principali:
 | `utils.py` | `salon_get`, `human_code` |
 | `testing/` | aiuti comuni ai test (vedi §3.7) |
 
+Sedi (profili sede): un membro può vedere solo alcune sedi (`Membership.locations`,
+vuoto = tutte). Ogni endpoint che legge dati operativi (visite, vendite, operatrici,
+pause, analisi) passa dagli aiuti di `permissions.py`: `location_scope` per le viste
+col filtro `location_id`, `location_q` per il filtro (le sedi più ciò che non ha
+sede), `visible_or_404` per un oggetto letto per id. Le clienti non si filtrano.
+
 ## 2. Regole che valgono ovunque
 
 - **Un salone per richiesta.** Ogni modello di primo livello ha la FK `salon`;
