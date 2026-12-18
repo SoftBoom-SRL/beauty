@@ -29,6 +29,7 @@ import { useDepositActions } from '../hooks/useDepositActions.js';
 import { useMoveFromPanel } from '../hooks/useMoveFromPanel.js';
 import DetailFooter from './detail/DetailFooter.jsx';
 import ClientMetaBar from './detail/ClientMetaBar.jsx';
+import ConsentAlert from './detail/ConsentAlert.jsx';
 import WhoWhenCard from './detail/WhoWhenCard.jsx';
 import DepositCard from './detail/DepositCard.jsx';
 import AddDepositCard from './detail/AddDepositCard.jsx';
@@ -548,6 +549,8 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       />
       {/* client meta bar */}
       <ClientMetaBar appt={appt} sm={sm} clientDetail={clientDetail} t={t} lang={lang} openClient={openClient} />
+      {/* consensi informati da firmare e allergie dichiarate: solo avvisi, niente si blocca */}
+      <ConsentAlert appt={appt} />
 
       {/* Una colonna: il pannello è stretto e le due colonne del vecchio modale
           restavano sbilanciate, una piena e una mezza vuota. `order` mette per
