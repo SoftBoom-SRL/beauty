@@ -32,6 +32,7 @@ from apps.catalog.models import ServiceCategory
 from apps.clients.models import Client, ClientCategory
 from apps.sales.models import DepositRefund, Sale, SaleLine
 from apps.staff.models import Operator
+from common.intervals import merge_intervals
 from common.money import CENT
 from common.permissions import location_q
 
@@ -85,10 +86,23 @@ def _safe_avg_money(total: Decimal, count: int) -> Decimal:
 # ---------------------------------------------------------------------------
 
 
-def _operator_shift_minutes(operator, d: date_cls) -> int:
+def _operator_shift_minutes(operator, d: date_cls, places=None) -> int:
+    """I minuti di turno dell'operatrice quel giorno.
+
+    `places`: le sedi della vista (None = tutte). Per chi gira fra le sedi
+    (senza sede) contano i turni di quelle sedi e quelli senza sede, con i loro
+    orari (`shift_windows` con la sede), come nell'agenda della sede: Rosa, il
+    martedì al Centro e il mercoledì a Nord, pesava sull'occupazione del Centro
+    anche il mercoledì. Senza turni legati a una sede né orari di sede è lo
+    stesso conto di prima. Un'operatrice di una sede lavora solo lì: i suoi
+    turni contano tutti, come prima.
+    """
     from apps.staff.services import shift_windows  # lazy: si risolve a ogni chiamata (vedi in testa)
 
-    windows = shift_windows(operator, d) or []
+    if places is None or operator.location_id is not None:
+        windows = shift_windows(operator, d) or []
+    else:
+        windows = merge_intervals([w for place in places for w in shift_windows(operator, d, place) or []])
     return sum(max(0, end - start) for start, end in windows)
 
 
@@ -105,7 +119,8 @@ def _daily_shift_minutes(
     scorso passava da 33 % a 67 % da solo.
 
     `location_ids`: solo le operatrici di quelle sedi e quelle senza sede, come
-    le colonne dell'agenda della sede.
+    le colonne dell'agenda della sede, e di chi gira fra le sedi solo i turni
+    di quelle sedi (`_operator_shift_minutes`).
     """
     if not days:
         return {}
@@ -121,7 +136,8 @@ def _daily_shift_minutes(
     )
     if not operators:
         return {d: 0 for d in days}
-    return {d: sum(_operator_shift_minutes(op, d) for op in operators) for d in days}
+    places = sorted(location_ids) if location_ids is not None else None
+    return {d: sum(_operator_shift_minutes(op, d, places) for op in operators) for d in days}
 
 
 def _booked_services(salon, start: datetime, end: datetime, statuses, location_ids=None):

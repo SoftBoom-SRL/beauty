@@ -115,6 +115,30 @@ class LocationInsightsTests(TestCase):
         # Nord: Marta, 60 su 2400; la visita senza sede di Giulia non è della squadra di Nord
         self.assertEqual(tuesday({self.nord.id}), 2.5)
 
+    def test_who_works_in_two_locations_counts_in_each_only_with_its_shifts(self):
+        """Turni per sede e analisi per sede insieme. Rosa gira fra le sedi: il
+        martedì al Centro, il mercoledì a Nord. L'agenda di una sede la conta
+        solo nei suoi giorni lì; l'occupazione della sede contava invece tutti i
+        suoi turni, e il confronto fra sedi metteva le sue ore di Nord anche al
+        Centro e quelle del Centro a Nord."""
+        rosa = Operator.objects.create(salon=self.salon, first_name="Rosa")
+        for weekday, location in ((1, self.centro), (2, self.nord)):
+            WeeklyShift.objects.create(
+                operator=rosa, week_index=0, weekday=weekday, start_min=540, end_min=1140, location=location
+            )
+        self._visit(self._client("Dora", 4), rosa, self.centro, 16)
+        self._visit(self._client("Elsa", 5), rosa, self.centro, 17)
+        wednesday = self._visit(self._client("Fede", 6), rosa, self.nord, 12)
+        Appointment.objects.filter(pk=wednesday.pk).update(start=_aware(2026, 5, 13, 12))
+        # Centro: (Giulia 120 + Rosa 120) su (Giulia 2400 + i martedì di Rosa 2400)
+        centro = kpis(self.salon, "month", MAY, location_ids={self.centro.id})
+        self.assertEqual(centro["occupancy_pct"], 5.0)
+        # Nord: (Marta 60 + Rosa 60) su (Marta 2400 + i mercoledì di Rosa 2400)
+        nord = kpis(self.salon, "month", MAY, location_ids={self.nord.id})
+        self.assertEqual(nord["occupancy_pct"], 2.5)
+        rows = {r["name"]: r["occupancy_pct"] for r in by_location(self.salon, "month", MAY)["locations"]}
+        self.assertEqual(rows, {"Centro": 5.0, "Nord": 2.5})
+
     def test_series_and_categories_follow_the_location(self):
         series = revenue_series(self.salon, "month", "month", MAY, location_ids={self.nord.id})
         self.assertEqual(sum(p["revenue"] for p in series), Decimal("80.00"))

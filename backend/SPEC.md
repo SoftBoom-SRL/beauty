@@ -412,7 +412,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   da lei (anche dentro la visita di una collega e anche senza incasso), non gli
   scontrini di `sales_count`; non è un dato di cassa (`stats.services_done_by_month`).
   `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
-  sede (l'occupazione resta dell'operatrice: i turni non sono divisi per sede).
+  sede (l'occupazione resta dell'operatrice, su tutti i suoi turni).
 - Orario di un giorno (scope team): GET `/{id}/days/{date}` → {pattern_windows,
   override|null, windows, absence|null, partial_absences, out_of_team, opening,
   outside_visits, location_id}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,
@@ -1260,7 +1260,9 @@ helper `periods.period_range(period, date)` → (start, end).
   `by_method` della Cassa di quel giorno.
 - Sedi: ogni endpoint accetta `location_id` (facoltativo): i dati di quella sede più quelli senza
   sede (la regola dell'agenda); l'occupazione è quella della squadra della sede (operatrici della
-  sede o senza sede). Senza, i numeri di tutto il salone (identici a prima) o delle sedi del membro
+  sede o senza sede), e di chi gira fra le sedi contano i turni di quelle sedi e quelli senza
+  sede (`shift_windows` con la sede, come nell'agenda della sede: turni per sede, §5). Senza, i
+  numeri di tutto il salone (identici a prima) o delle sedi del membro
   se ne ha di assegnate; una sede non sua → 403.
 - GET `/by-location?period=` (scope insights) → {locations:[{location_id, name, revenue, cash_in,
   sales_count, avg_ticket, appointments_count, noshow_rate, occupancy_pct, new_clients}],
