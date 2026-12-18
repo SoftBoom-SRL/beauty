@@ -1238,7 +1238,9 @@ quello. Il lato staff non dipende dagli interruttori.
   `consent_signatures/`, prefisso riservato: solo URL firmato), signer_name, ip,
   user_agent, content_hash (copia di quello del modulo), actor, appointment,
   health_snapshot, revoked_at/revoked_reason/revoked_by. Non si cancella: si
-  revoca. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
+  revoca. Nell'admin firme, dichiarazioni, revisioni, preferenze e registro sono
+  in sola lettura e non si cancellano una per una; eliminare la cliente (diritto
+  all'oblio) o il salone le porta via a cascata. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
   digitale qualificata richiede un fornitore certificato e non c'è.
 - `HealthProfile` (OneToOne cliente): allergies, sensitivities,
   contraindications, medications, pregnancy ""|no|pregnant|breastfeeding,

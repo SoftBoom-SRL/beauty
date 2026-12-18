@@ -1,4 +1,11 @@
-"""Admin in sola lettura: firme, revisioni e registro sono prove, non si correggono a mano."""
+"""Admin in sola lettura: firme, revisioni e registro sono prove, non si correggono a mano.
+
+Una riga singola non si aggiunge, non si modifica e non si cancella. La
+cancellazione a cascata invece passa: eliminare dall'admin una cliente (diritto
+all'oblio, la dashboard archivia soltanto) o un salone di prova porta via anche
+le sue prove (rilievo 23: con la cancellazione negata a tutti, l'admin
+rifiutava di eliminare la cliente appena aveva una riga di consenso).
+"""
 
 from django.contrib import admin
 from unfold.admin import ModelAdmin
@@ -15,6 +22,9 @@ from .models import (
 
 
 class _ReadOnly(ModelAdmin):
+    # Niente azioni sulla lista (la «cancella selezionati» è la via per le righe singole).
+    actions = None
+
     def has_add_permission(self, request, obj=None):
         return False
 
@@ -22,7 +32,17 @@ class _ReadOnly(ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        """No sulle pagine di questo modello; la regola di Django altrove (la cascata).
+
+        L'admin chiede il permesso di cancellare anche quando raccoglie gli
+        oggetti collegati alla cliente o al salone che si sta eliminando: lì la
+        richiesta è sulla pagina di quel modello, e vale il permesso normale.
+        """
+        match = getattr(request, "resolver_match", None)
+        own = f"{self.opts.app_label}_{self.opts.model_name}_"
+        if match is None or (match.url_name or "").startswith(own):
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 @admin.register(ConsentDocument)
