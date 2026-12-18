@@ -8,6 +8,11 @@
 // passo per passo (scarica, aggiungi a Chrome, collega, login), si accorge da
 // sé se il plugin è installato in questo Chrome e se è aggiornato, e spiega
 // cosa fare quando qualcosa non va.
+//
+// Con più sedi ogni sede può avere il suo collegamento (la sua venue, il suo
+// computer con il plugin): «Sedi collegate» li elenca e il pannello mostra quello
+// scelto (`connId`; null = quello che dà il server, il primo del salone). Con
+// una sede sola, o finché non se ne collega un'altra, il pannello è quello di prima.
 import { useEffect, useRef, useState } from 'react';
 import { API_URL, Icon, Toggle, fmtDateIt, fmtTime, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
@@ -18,8 +23,9 @@ import { useDash } from '../../ctx.jsx';
 import { treatwellApi } from '../../api/integrations.js';
 import { CopyField } from './lib.jsx';
 import {
-  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, browserKind, compareVersions, hasLocationChoice, installSteps,
-  linkState, locationHint, locationOptions, mappingChanges, opLabel, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
+  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, addConnectionState, browserKind, compareVersions, connectionLabel,
+  connectionRows, hasLocationChoice, installSteps, linkState, locationHint, locationOptions, mappingChanges, opLabel, pingPlugin,
+  sendCodeToPlugin, stateText, unmappedCount,
 } from './treatwell.js';
 
 const when = (x) => fmtDateIt(x, { weekday: false }) + ' ' + fmtTime(x);
@@ -60,22 +66,49 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   const [draft, setDraft] = useState(null);
   const [ops, setOps] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(null);   // 'disconnect' | 'import'
+  const [confirm, setConfirm] = useState(null);   // 'disconnect' | 'import' | 'remove'
   const [help, setHelp] = useState(false);
+  const [connId, setConnId] = useState(null);     // il collegamento mostrato (null = il primo del salone)
+  const [adding, setAdding] = useState(null);     // «Collega un'altra sede»: la sede scelta, o null se chiuso
   const browser = browserKind();
 
   // La riga in Impostazioni mostra lo stesso stato: le si passa ogni lettura.
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const load = () => treatwellApi.status().then((s) => { setStatus(s); onChangeRef.current?.(s); return s; }).catch(() => setStatus(null));
-  const loadOps = () => treatwellApi.ops().then(setOps).catch(() => setOps([]));
-  const loadMapping = () => treatwellApi.mapping().then((m) => { setMapping(m); setDraft(m); }).catch(() => setMapping(null));
+  // Una risposta arrivata dopo il cambio di sede è di un altro collegamento: si scarta.
+  const connRef = useRef(connId);
+  connRef.current = connId;
+  const fresh = (id) => connRef.current === id;
+  const load = () => {
+    const id = connId;
+    return treatwellApi.status(id).then((s) => {
+      if (!fresh(id)) return null;
+      setStatus(s); onChangeRef.current?.(s); return s;
+    }).catch(() => { if (fresh(id)) setStatus(null); });
+  };
+  const loadOps = () => {
+    const id = connId;
+    return treatwellApi.ops(id).then((o) => { if (fresh(id)) setOps(o); }).catch(() => { if (fresh(id)) setOps([]); });
+  };
+  const loadMapping = () => {
+    const id = connId;
+    return treatwellApi.mapping(id).then((m) => { if (fresh(id)) { setMapping(m); setDraft(m); } })
+      .catch(() => { if (fresh(id)) setMapping(null); });
+  };
+  // Da capo: stato, coda e abbinamento del collegamento mostrato.
+  const reload = () => {
+    setMapping(null); setDraft(null); setOps([]); setCode(null);
+    const l = loaders.current;
+    l.load().then((s) => { if (s?.paired) { l.loadOps(); l.loadMapping(); } });
+  };
   const loaders = useRef(null);
-  loaders.current = { load, loadOps, loadMapping, hasMapping: () => !!mapping };
+  loaders.current = { load, loadOps, loadMapping, reload, hasMapping: () => !!mapping };
+
+  // All'apertura e a ogni cambio di sede.
+  useEffect(() => { loaders.current.reload(); }, [connId]);
 
   useEffect(() => {
     const l = () => loaders.current;
-    l().load().then((s) => { if (s?.paired) { l().loadOps(); l().loadMapping(); } });
     fetch(PLUGIN_INFO_URL + '?t=' + Date.now()).then((r) => (r.ok ? r.json() : null)).then(setLatest).catch(() => setLatest(null));
     pingPlugin().then(setPlugin);
     // Il plugin si installa e si collega mentre il pannello è aperto: lo stato si
@@ -98,19 +131,28 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   };
 
   const pair = () => act(async () => {
-    const fresh = await treatwellApi.pairing();
-    const taken = await sendCodeToPlugin(fresh.code, API_URL);
+    const issued = await treatwellApi.pairing(connId);
+    const taken = await sendCodeToPlugin(issued.code, API_URL);
     if (taken) {
       setCode(null);
       fireToast({ msg: t('Plugin collegato a questo salone', 'Plugin connected to this salon'), icon: 'check' });
-      setTimeout(() => { load().then((s) => { if (s?.paired) { loadOps(); loadMapping(); } }); }, 1500);
+      setTimeout(() => {
+        const l = loaders.current;
+        l.load().then((s) => { if (s?.paired) { l.loadOps(); l.loadMapping(); } });
+      }, 1500);
     } else {
-      setCode(fresh);
+      setCode(issued);
     }
   });
 
+  const addConnection = () => act(async () => {
+    const s = await treatwellApi.addConnection(adding);
+    setAdding(null);
+    setConnId(s.connection_id);
+  }, t('Sede aggiunta: collega il computer della sua reception', 'Location added: connect its front-desk computer'));
+
   const saveMapping = () => act(async () => {
-    const m = await treatwellApi.saveMapping(mappingChanges(mapping, draft));
+    const m = await treatwellApi.saveMapping(mappingChanges(mapping, draft), connId);
     setMapping(m);
     setDraft(m);
     loadOps();
@@ -132,6 +174,11 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   const opNone = { value: null, label: t('— non abbinata —', '— not mapped —') };
   const svcNone = { value: null, label: t('— non abbinato —', '— not mapped —') };
   const done = Object.fromEntries(steps.map((s) => [s.key, s.done]));
+  // Più sedi: l'elenco dei collegamenti, solo quando c'è qualcosa da scegliere o da aggiungere.
+  const rows = connectionRows(status, locations, t);
+  const more = addConnectionState(status, locations, t);
+  const showConnections = hasLocationChoice(locations) && (rows.length > 1 || more.show);
+  const selected = rows.find((r) => r.selected);
 
   return (
     <DkDrawer open onClose={onClose}>
@@ -139,9 +186,54 @@ export default function TreatwellDrawer({ onClose, onChange }) {
         sub={t('L’agenda allineata con il gestionale della reception, in tempo reale', 'The calendar kept in sync with the front-desk software, in real time')} />
 
       <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '18px 22px 30px' }}>
+        {showConnections && (
+          <div style={{ marginBottom: 16 }}>
+            <div className="t-sm" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--muted)', marginBottom: 8 }}>
+              {t('Sedi collegate', 'Linked locations')}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {rows.map((r) => (
+                <button key={r.id} className={'dk-btn ' + (r.selected ? 'dk-btn--soft' : 'dk-btn--ghost')} disabled={busy}
+                  onClick={() => setConnId(r.id)} style={{ fontWeight: r.selected ? 800 : 600 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 99, background: TONE_COLOR[r.tone] }} />
+                  {r.label}{r.problems ? ` · ${r.problems}` : ''}
+                </button>
+              ))}
+            </div>
+            {more.show && (adding == null ? (
+              <div style={{ marginTop: 10 }}>
+                <button className="dk-btn dk-btn--soft" disabled={busy || !!more.blocked} onClick={() => setAdding(more.free[0].id)}>
+                  <Icon name="plus" size={15} />{t('Collega un’altra sede', 'Link another location')}
+                </button>
+                <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginTop: 6 }}>
+                  {more.blocked || t('Per una sede con il suo salone sul gestionale: ci vuole il plugin sul computer della sua reception. Le scritture partono spente.',
+                    'For a location with its own salon in the front-desk software: it needs the plugin on its front-desk computer. Writes start off.')}
+                </div>
+              </div>
+            ) : (
+              <div className="dk-card" style={{ marginTop: 10, padding: 12 }}>
+                <div className="t-sm" style={{ fontWeight: 700, marginBottom: 8 }}>{t('Quale sede colleghi?', 'Which location do you link?')}</div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <DkDrop value={adding} options={more.free.map((l) => ({ value: l.id, label: l.name }))} onChange={setAdding} />
+                  <button className="dk-btn dk-btn--clay" disabled={busy} onClick={addConnection}>{t('Collega', 'Link')}</button>
+                  <button className="dk-btn dk-btn--ghost" disabled={busy} onClick={() => setAdding(null)}>{t('Annulla', 'Cancel')}</button>
+                </div>
+              </div>
+            ))}
+            {selected && !selected.primary && (
+              <button className="dk-btn dk-btn--ghost" style={{ marginTop: 10 }} disabled={busy} onClick={() => setConfirm('remove')}>
+                {t(`Togli il collegamento di ${selected.label}`, `Remove the link of ${selected.label}`)}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="dk-card" style={{ padding: 14, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
           <span style={{ width: 10, height: 10, borderRadius: 99, marginTop: 5, background: TONE_COLOR[info.tone], flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
+            {showConnections && status && (
+              <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 700 }}>{connectionLabel(status, locations, t)}</div>
+            )}
             <div style={{ fontWeight: 700, fontSize: 15 }}>{info.title}</div>
             {info.sub && <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginTop: 3 }}>{info.sub}</div>}
             {status?.last_error && state !== 'unpaired' && (
@@ -241,7 +333,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
             <Section title={t('Scritture sul gestionale', 'Writes to the front-desk software')}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
                 <span style={{ opacity: busy ? 0.55 : 1, pointerEvents: busy ? 'none' : 'auto', marginTop: 2 }}>
-                  <Toggle on={!!status.writes_enabled} onChange={(on) => act(async () => setStatus(await treatwellApi.setWrites(on)))} />
+                  <Toggle on={!!status.writes_enabled} onChange={(on) => act(async () => setStatus(await treatwellApi.setWrites(on, connId)))} />
                 </span>
                 <span className="t-sm" style={{ lineHeight: 1.5 }}>
                   <b>{t('Scrivi sul gestionale le prenotazioni prese qui', 'Write bookings made here to the front-desk software')}</b><br />
@@ -259,8 +351,8 @@ export default function TreatwellDrawer({ onClose, onChange }) {
             {hasLocationChoice(locations) && (
               <Section title={t('Sede collegata', 'Linked location')}>
                 <div style={{ opacity: busy ? 0.55 : 1, pointerEvents: busy ? 'none' : 'auto' }}>
-                  <DkDrop value={status.location_id ?? null} options={locationOptions(locations, t)}
-                    onChange={(v) => act(async () => setStatus(await treatwellApi.setLocation(v)), t('Sede collegata salvata', 'Linked location saved'))} />
+                  <DkDrop value={status.location_id ?? null} options={locationOptions(locations, t, status)}
+                    onChange={(v) => act(async () => setStatus(await treatwellApi.setLocation(v, connId)), t('Sede collegata salvata', 'Linked location saved'))} />
                 </div>
                 <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginTop: 8 }}>{locationHint(status, locations, t)}</div>
               </Section>
@@ -325,7 +417,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
                   {t('Importa dal gestionale operatrici, servizi e clienti', 'Import staff, services and clients from the software')}
                 </button>
                 <button className="dk-btn dk-btn--soft" disabled={busy}
-                  onClick={() => act(() => treatwellApi.request('resync'), t('Riallineamento chiesto al plugin', 'Resync requested from the plugin'))}>
+                  onClick={() => act(() => treatwellApi.request('resync', connId), t('Riallineamento chiesto al plugin', 'Resync requested from the plugin'))}>
                   {t('Riallinea l’agenda dei prossimi 90 giorni', 'Resync the next 90 days')}
                 </button>
                 <a className="dk-btn dk-btn--ghost" style={{ textDecoration: 'none' }} href={latest?.file || '/plugin/yourang-collegamento-agenda.zip'} download>
@@ -350,15 +442,27 @@ export default function TreatwellDrawer({ onClose, onChange }) {
         busy={busy}
         onClose={() => setConfirm(null)}
         onConfirm={() => act(async () => {
-          if (confirm === 'disconnect') setStatus(await treatwellApi.disconnect());
-          else await treatwellApi.request('import');
+          if (confirm === 'disconnect') setStatus(await treatwellApi.disconnect(connId));
+          else if (confirm === 'remove') {
+            await treatwellApi.removeConnection(status.connection_id);
+            // Si torna al collegamento di default (il primo del salone).
+            if (connId == null) reload(); else setConnId(null);
+          } else await treatwellApi.request('import', connId);
           setConfirm(null);
-        }, confirm === 'disconnect' ? t('Plugin scollegato', 'Plugin disconnected') : t('Import chiesto al plugin', 'Import requested from the plugin'))}
-        title={confirm === 'disconnect' ? t('Scollegare il plugin?', 'Disconnect the plugin?') : t('Importare dal gestionale?', 'Import from the software?')}
-        message={confirm === 'disconnect'
-          ? t('Il plugin smette subito di lavorare per questo salone e le scritture sul gestionale si spengono.', 'The plugin stops working for this salon at once and writes to the software are turned off.')
-          : t('Si creano le operatrici, i servizi e le clienti del gestionale che qui non ci sono ancora. Quelli già abbinati non si toccano.', 'Staff, services and clients of the software not here yet are created. Those already mapped are left alone.')}
-        confirmLabel={confirm === 'disconnect' ? t('Scollega', 'Disconnect') : t('Importa', 'Import')}
+        }, {
+          disconnect: t('Plugin scollegato', 'Plugin disconnected'),
+          remove: t('Collegamento della sede tolto', 'Location link removed'),
+        }[confirm] || t('Import chiesto al plugin', 'Import requested from the plugin'))}
+        title={{
+          disconnect: t('Scollegare il plugin?', 'Disconnect the plugin?'),
+          remove: t(`Togliere il collegamento di ${selected?.label || ''}?`, `Remove the link of ${selected?.label || ''}?`),
+        }[confirm] || t('Importare dal gestionale?', 'Import from the software?')}
+        message={{
+          disconnect: t('Il plugin smette subito di lavorare per questo salone e le scritture sul gestionale si spengono.', 'The plugin stops working for this salon at once and writes to the software are turned off.'),
+          remove: t('Il plugin di quella sede smette di lavorare, e il suo abbinamento e la sua coda si cancellano. Le visite restano in agenda e sul gestionale non si tocca niente.',
+            'The plugin of that location stops working, and its mapping and queue are deleted. Visits stay in the calendar and nothing is touched in the software.'),
+        }[confirm] || t('Si creano le operatrici, i servizi e le clienti del gestionale che qui non ci sono ancora. Quelli già abbinati non si toccano.', 'Staff, services and clients of the software not here yet are created. Those already mapped are left alone.')}
+        confirmLabel={{ disconnect: t('Scollega', 'Disconnect'), remove: t('Togli', 'Remove') }[confirm] || t('Importa', 'Import')}
         cancelLabel={t('Annulla', 'Cancel')} />
     </DkDrawer>
   );
