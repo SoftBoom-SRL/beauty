@@ -1259,8 +1259,9 @@ quello. Il lato staff non dipende dagli interruttori.
 - Firmare un modulo privacy accende `consents.privacy` (con `privacy_at`); uno
   marketing dà il consenso principale passando da `marketing.consent`
   (registro, evento a Yourang). Revocare un modulo marketing revoca il consenso
-  principale (la cliente esce dagli invii in coda); revocare l'ultimo modulo
-  privacy valido spegne il flag.
+  principale (la cliente esce dagli invii in coda), a meno che resti una firma
+  valida su un modulo marketing in uso (revocare il doppione di una versione
+  vecchia non lo tocca); revocare l'ultimo modulo privacy valido spegne il flag.
 - Canali: ammesso = consenso principale E canale non spento. Revocare il
   principale li spegne tutti; ridato, i canali spenti prima restano spenti. Le
   automazioni WhatsApp di categoria MARKETING saltano chi ha spento WhatsApp

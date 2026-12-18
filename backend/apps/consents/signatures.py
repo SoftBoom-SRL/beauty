@@ -232,26 +232,38 @@ def revoke_signature(salon, signature: ConsentSignature, *, reason: str = "", ac
             ip=ip,
             note=signature.revoked_reason,
         )
-        still_valid = ConsentSignature.objects.filter(
-            client=client, document__kind=document.kind, revoked_at__isnull=True
-        ).exists()
         if document.kind == ConsentDocument.Kind.MARKETING:
+            # Una firma valida su un modulo marketing IN USO: il consenso resta.
+            # Revocare il doppione della v1 a chi ha firmato anche la v2 in uso
+            # le toglieva il marketing mentre il modulo risultava ancora
+            # firmato (rilievo 14). Una firma rimasta solo su una versione
+            # vecchia invece non lo tiene acceso: nel dubbio vale la revoca.
+            still_signed = ConsentSignature.objects.filter(
+                client=client,
+                document__kind=ConsentDocument.Kind.MARKETING,
+                document__is_current=True,
+                revoked_at__isnull=True,
+            ).exists()
             # Revocare il modulo marketing è revocare il consenso: passa dal
             # marketing, che toglie la cliente dagli invii in coda (07-03).
-            if (client.consents or {}).get("marketing"):
+            if not still_signed and (client.consents or {}).get("marketing"):
                 from .preferences import set_main_marketing
 
                 set_main_marketing(salon, client, False, source=source, actor=actor, ip=ip)
-        elif document.kind == ConsentDocument.Kind.PRIVACY and not still_valid:
-            from apps.clients.fields import stamped_consents  # lazy
+        elif document.kind == ConsentDocument.Kind.PRIVACY:
+            still_valid = ConsentSignature.objects.filter(
+                client=client, document__kind=document.kind, revoked_at__isnull=True
+            ).exists()
+            if not still_valid:
+                from apps.clients.fields import stamped_consents  # lazy
 
-            locked = Client.objects.select_for_update().get(pk=client.pk)
-            if (locked.consents or {}).get("privacy"):
-                locked.consents = stamped_consents(locked.consents, {"privacy": False})
-                locked.save(update_fields=["consents"])
-                record_event(
-                    client, ConsentEvent.Kind.PRIVACY, False, document=document, source=source, actor=actor, ip=ip
-                )
+                locked = Client.objects.select_for_update().get(pk=client.pk)
+                if (locked.consents or {}).get("privacy"):
+                    locked.consents = stamped_consents(locked.consents, {"privacy": False})
+                    locked.save(update_fields=["consents"])
+                    record_event(
+                        client, ConsentEvent.Kind.PRIVACY, False, document=document, source=source, actor=actor, ip=ip
+                    )
     log_activity(
         salon,
         "client.consent_revoked",

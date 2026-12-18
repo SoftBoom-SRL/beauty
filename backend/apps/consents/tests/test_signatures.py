@@ -128,6 +128,35 @@ class SignatureFlagsTests(ConsentsTestCase):
         again = self.post(f"/api/consents/clients/{self.client_obj.id}/signatures/{sig['id']}/revoke", {})
         self.assertEqual(again.status_code, 400)
 
+    def test_revoking_an_old_marketing_signature_keeps_the_consent_of_the_one_in_use(self):
+        """Rilievo 14: firmata la v1 e la v2 in uso, la revoca della v1 non toglie il marketing."""
+        doc = self.make_doc(kind="marketing", service_ids=[], requires_signature=False)
+        old = self.sign(doc, channel="staff", signature_png="", accepted=True).json()
+        res = self.put(f"/api/consents/documents/{doc.id}", {"body_it": "Consenso marketing v2"})
+        v2 = res.json()["document"]
+        from ..models import ConsentDocument
+
+        self.sign(ConsentDocument.objects.get(pk=v2["id"]), channel="staff", signature_png="", accepted=True)
+        url = f"/api/consents/clients/{self.client_obj.id}/signatures/%s/revoke"
+        self.assertEqual(self.post(url % old["id"], {"reason": "Doppione"}).status_code, 200)
+        self.client_obj.refresh_from_db()
+        self.assertTrue(self.client_obj.consents["marketing"])
+        self.assertFalse(ConsentEvent.objects.filter(kind="marketing", granted=False).exists())
+        status = self.get(f"/api/consents/clients/{self.client_obj.id}").json()["documents"]
+        self.assertEqual([d["status"] for d in status], ["signed"])
+
+    def test_revoking_the_marketing_signature_in_use_revokes_even_with_an_old_one_left(self):
+        """Nel dubbio vale la revoca: una firma rimasta solo sulla v1 non tiene acceso il marketing."""
+        from ..models import ConsentDocument
+
+        doc = self.make_doc(kind="marketing", service_ids=[], requires_signature=False)
+        self.sign(doc, channel="staff", signature_png="", accepted=True)
+        v2 = ConsentDocument.objects.get(pk=self.put(f"/api/consents/documents/{doc.id}", {"body_it": "v2"}).json()["document"]["id"])
+        current = self.sign(v2, channel="staff", signature_png="", accepted=True).json()
+        self.post(f"/api/consents/clients/{self.client_obj.id}/signatures/{current['id']}/revoke", {})
+        self.client_obj.refresh_from_db()
+        self.assertFalse(self.client_obj.consents["marketing"])
+
     def test_revoking_the_last_privacy_signature_turns_the_flag_off(self):
         doc = self.make_doc(kind="privacy", service_ids=[])
         first = self.sign(doc).json()
