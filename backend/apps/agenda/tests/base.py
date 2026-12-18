@@ -81,10 +81,11 @@ class AgendaTestBase(TestCase):
         cls.day = timezone.localdate() + dt.timedelta(days=7)
 
     def _windows(self, mapping):
-        """Patcha shift_windows: mapping = {operator_id: [(start_min, end_min), ...]}."""
+        """Patcha shift_windows: mapping = {operator_id: [(start_min, end_min), ...]}
+        (in ogni sede: chi cerca in una sede passa anche quella)."""
         return patch(
             "apps.staff.services.shift_windows",
-            side_effect=lambda operator, date: mapping.get(operator.id, []),
+            side_effect=lambda operator, date, location=None: mapping.get(operator.id, []),
         )
 
     def _no_automation_delay(self):

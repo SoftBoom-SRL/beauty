@@ -215,7 +215,8 @@ def _assign_chain(
     solo fra `addons.extension_candidates`: chi fa il servizio a cui si
     appoggia, se lo sa fare.
 
-    `location`: la sede della visita, per le cabine (`occupancy._cabin_load`).
+    `location`: la sede della visita, per le cabine (`occupancy._cabin_load`),
+    i turni e gli orari del centro (quelli di quella sede).
     """
     busy, same_client_busy = _busy_maps(
         salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
@@ -228,7 +229,7 @@ def _assign_chain(
         if not force
         else None
     )
-    windows_of = _shift_windows_memo(day)
+    windows_of = _shift_windows_memo(day, location)
     chosen_operators = []
     timed_operators = []  # chi ha davvero del tempo nella catena: decide il turno
     parent = None
@@ -255,7 +256,7 @@ def _assign_chain(
     if not force:
         _ensure_within_opening(
             salon, day, cursor, force=False, start_min=first_min,
-            windows=[w for op in set(timed_operators) for w in windows_of(op)],
+            windows=[w for op in set(timed_operators) for w in windows_of(op)], location=location,
         )
     return chosen_operators
 
@@ -539,7 +540,7 @@ def _validate_segments(
     `cabin_ids` (uno per segmento, None = nessuna cabina): la cabina del
     servizio deve essere libera per attivo + posa, come per l'operatrice.
     `location` è la sede della visita: una cabina di un'altra sede non conta
-    (`occupancy._cabin_load`).
+    (`occupancy._cabin_load`), e turni e orari del centro sono quelli di lì.
     """
     day, first_min = day_and_minute(start)
     cursor = first_min
@@ -557,7 +558,7 @@ def _validate_segments(
         exclude_appointment_id=exclude_appointment_id,
         ignore_client_id=ignore_client_id,
     )
-    windows_of = _shift_windows_memo(day)
+    windows_of = _shift_windows_memo(day, location)
     for index, (active_min, soak_min, operator) in enumerate(segments):
         end = cursor + active_min
         if cabins is not None and active_min and not cabins.free(
@@ -577,6 +578,7 @@ def _validate_segments(
     _ensure_within_opening(
         salon, day, cursor, force=False, start_min=first_min,
         windows=[w for op in {op for active, soak, op in segments if active or soak} for w in windows_of(op)],
+        location=location,
     )
 
 

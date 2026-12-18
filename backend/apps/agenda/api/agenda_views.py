@@ -62,6 +62,24 @@ def _in_scope(operator, location_ids) -> bool:
     return location_ids is None or operator.location_id is None or operator.location_id in location_ids
 
 
+def _view_location(location_ids):
+    """La sede della vista quando è una sola (None con più sedi o senza filtro).
+
+    Con una sede i turni sono quelli di quella sede (`shift_windows`): Anna,
+    che il lunedì è al Centro, nell'agenda di Mare il lunedì non è in turno.
+    """
+    if location_ids is not None and len(location_ids) == 1:
+        return next(iter(location_ids))
+    return None
+
+
+def _windows_at(shift_windows, operator, day, location_id):
+    """`shift_windows` con la sede della vista, se c'è (senza, la chiamata di sempre)."""
+    if location_id is None:
+        return shift_windows(operator, day)
+    return shift_windows(operator, day, location_id)
+
+
 def _by_local_day(appointments) -> dict:
     """{giorno: [visite]}, col giorno del salone (non quello UTC)."""
     by_day = defaultdict(list)
@@ -76,11 +94,13 @@ def agenda_day(request, date: str, location_id: int = None):
 
     `location_id` filtra la sede (con le operatrici e le visite senza sede);
     senza, chi vede solo alcune sedi vede quelle. Una sede che non è fra le sue
-    è un 403."""
+    è un 403. Con una sede sola i turni (`windows`) sono quelli di quella sede:
+    i turni legati a un'altra sede non contano, e valgono i suoi orari."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     day = _parse_day(date)
     scope = location_scope(ctx, location_id)
+    here = _view_location(scope)
     deposit_holds.process_deposit_holds(ctx.salon)
 
     from apps.staff.models import Operator  # lazy
@@ -150,7 +170,7 @@ def agenda_day(request, date: str, location_id: int = None):
             },
             "windows": [
                 [_fmt_min(start), _fmt_min(end)]
-                for start, end in shift_windows(operator, day)
+                for start, end in _windows_at(shift_windows, operator, day, here)
             ],
             # «before»/«after»: quel giorno non è (ancora, più) nel team
             "out_of_team": out_of_team(operator, day),
@@ -170,7 +190,7 @@ def agenda_week(request, start: str, location_id: int = None):
 
     `location_id` filtra come nella vista giorno: senza, cambiare sede dalla
     barra in alto non cambiava nulla in settimana e i conteggi mescolavano le
-    sedi.
+    sedi. Anche i turni sono quelli della sede, come nella vista giorno.
 
     `shifts`: per ogni operatrice le finestre di turno del giorno (HH:MM,
     già tagliate sugli orari del centro, come in vista giorno) e il tipo di
@@ -188,6 +208,7 @@ def agenda_week(request, start: str, location_id: int = None):
     require_scope(ctx, "agenda")
     first_day = _parse_day(start)
     scope = location_scope(ctx, location_id)
+    here = _view_location(scope)
     deposit_holds.process_deposit_holds(ctx.salon)
     days = [first_day + dt.timedelta(days=offset) for offset in range(7)]
 
@@ -240,7 +261,7 @@ def agenda_week(request, start: str, location_id: int = None):
     def day_shifts(day):
         shifts = []
         for operator in operators:
-            status = today_status(operator, day)
+            status = today_status(operator, day) if here is None else today_status(operator, day, here)
             shifts.append(
                 {
                     "operator_id": operator.id,
@@ -349,8 +370,9 @@ def agenda_day_money(request, date: str, location_id: int = None):
 @router.get("/range", auth=staff_auth)
 def agenda_range(request, start: str, end: str, location_id: int = None):
     """Riepilogo per intervallo di giorni (vista mese): per ogni giorno capacità
-    (minuti di turno), minuti prenotati, incasso atteso, stato per operatrice e
-    appuntamenti compatti. Massimo 42 giorni (6 settimane)."""
+    (minuti di turno, nella sede della vista se è una sola), minuti prenotati,
+    incasso atteso, stato per operatrice e appuntamenti compatti. Massimo 42
+    giorni (6 settimane)."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     first_day, last_day = _parse_day(start), _parse_day(end)
@@ -359,6 +381,7 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
     if last_day < first_day or (last_day - first_day).days + 1 > 42:
         raise HttpError(400, "Intervallo non valido (massimo 42 giorni)")
     scope = location_scope(ctx, location_id)
+    here = _view_location(scope)
     deposit_holds.process_deposit_holds(ctx.salon)
 
     from apps.staff.models import Operator  # lazy
@@ -387,7 +410,7 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
         per_operator = {
             o.id: {
                 "operator_id": o.id,
-                "capacity_min": sum(e - s for s, e in shift_windows(o, day)),
+                "capacity_min": sum(e - s for s, e in _windows_at(shift_windows, o, day, here)),
                 "booked_min": 0,
             }
             for o in operators

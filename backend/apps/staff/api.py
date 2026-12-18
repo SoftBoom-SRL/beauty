@@ -215,9 +215,10 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
     """I turni delle operatrici attive giorno per giorno, da `start` per `days`
     giorni (al massimo 42): finestre di turno, settimana del ciclo e assenze, con
     gli orari del centro. Con `location_id` le operatrici della sede e quelle
-    senza sede, come in agenda (403 per una sede che chi chiama non vede). Si
-    legge come l'elenco operatrici, senza permessi in più; le assenze si
-    scrivono con i loro endpoint (permesso «team»)."""
+    senza sede, come in agenda (403 per una sede che chi chiama non vede), con
+    i turni e gli orari di quella sede: un'operatrice che gira fra le sedi ha
+    lì solo i turni di lì. Si legge come l'elenco operatrici, senza permessi in
+    più; le assenze si scrivono con i loro endpoint (permesso «team»)."""
     from apps.agenda.api.params import _parse_day  # lazy: l'agenda dipende dallo staff
 
     ctx = request.auth
@@ -228,7 +229,7 @@ def get_roster(request, start: str, days: int = 14, location_id: int = None):
     if location_id:
         operators = operators.filter(location_q(location_scope(ctx, location_id)))
     operators = list(operators)
-    out = roster(ctx.salon, operators, first, days)
+    out = roster(ctx.salon, operators, first, days, location_id or None)
     # la malattia la vede solo chi gestisce il personale (hr.py)
     for day in out:
         for cell in day["cells"]:
@@ -337,7 +338,7 @@ def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
-    operator, shifts = replace_operator_shifts(operator, data.shifts)
+    operator, shifts = replace_operator_shifts(operator, data.shifts, ctx)
     log_activity(
         ctx.salon,
         "operator.shifts_updated",
@@ -458,37 +459,51 @@ def get_served_clients(request, operator_id: int, q: str = ""):
 # ---- Orario di un giorno (dall'agenda) ---------------------------------------------
 
 
-def _day_out(ctx, operator_id: int, day: date_cls) -> dict:
-    out = day_rules.day_schedule(_hr_operator(ctx, operator_id), day)
+def _day_out(ctx, operator_id: int, day: date_cls, location_id=None) -> dict:
+    out = day_rules.day_schedule(_hr_operator(ctx, operator_id), day, location_id or None)
     if out["absence"] is not None:
         out["absence"] = hr.absence_seen_by(ctx, out["absence"])
     out["partial_absences"] = [hr.absence_seen_by(ctx, a) for a in out["partial_absences"]]
     return out
 
 
+def _view_location(ctx, location_id):
+    """La sede della vista (`location_id` facoltativo): 403 se chi chiama non la vede."""
+    if location_id:
+        location_scope(ctx, location_id)
+    return location_id or None
+
+
 @router.get("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
-def get_day(request, operator_id: int, day: str):
+def get_day(request, operator_id: int, day: str, location_id: int = None):
     """Cosa vale per l'operatrice in quel giorno: il pattern, l'orario del
     giorno se è stato cambiato, le finestre vere (quelle dell'agenda), le
-    assenze e le visite da fare che restano fuori turno. Permesso «team»,
-    come i turni."""
+    assenze e le visite da fare che restano fuori turno. Con `location_id` (la
+    sede dell'agenda) pattern, finestre e orari del centro sono quelli di
+    quella sede. Permesso «team», come i turni."""
     ctx = request.auth
     require_scope(ctx, "team")
-    return _day_out(ctx, operator_id, _parse_date(day))
+    return _day_out(ctx, operator_id, _parse_date(day), _view_location(ctx, location_id))
 
 
 @router.put("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
-def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn):
+def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn, location_id: int = None):
     """Cambia l'orario di QUEL giorno soltanto (il pattern resta com'è):
     `windows` vuoto = riposo. Con visite ancora da fare fuori dal nuovo orario
     risponde 409 e non salva; con `force: true` salva e le visite restano dove
-    sono, da spostare a mano. Permesso «team»."""
+    sono, da spostare a mano. `location_id` nel corpo: la sede in cui vale
+    (vedi `ShiftOverrideIn`); `location_id` fra i parametri: la sede della
+    vista, per la risposta come in GET. Permesso «team»."""
     ctx = request.auth
     require_scope(ctx, "team")
     on = _parse_date(day)
+    view = _view_location(ctx, location_id)
     operator = _operator(ctx, operator_id)
+    kwargs = {}
+    if "location_id" in data.model_fields_set:
+        kwargs["location"] = day_rules.override_location(ctx, operator, data.location_id)
     override, outside = day_rules.set_day_override(
-        operator, on, data.windows, data.note.strip(), force=data.force
+        operator, on, data.windows, data.note.strip(), force=data.force, **kwargs
     )
     name = f"{operator.first_name} {operator.last_name}"
     log_activity(
@@ -498,19 +513,21 @@ def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn):
         + (" (riposo)" if override.is_rest else ""),
         actor=ctx.user,
         payload={"operator_id": operator.id, "date": on.isoformat(), "rest": override.is_rest,
-                 "visits_outside": len(outside)},
+                 "visits_outside": len(outside), "location_id": override.location_id},
     )
-    return _day_out(ctx, operator_id, on)
+    return _day_out(ctx, operator_id, on, view)
 
 
 @router.delete("/{int:operator_id}/days/{day}", auth=staff_auth, response=DayScheduleOut)
-def clear_day(request, operator_id: int, day: str):
+def clear_day(request, operator_id: int, day: str, location_id: int = None):
     """Ripristina il turno del pattern per quel giorno (toglie l'orario del
     giorno). Le visite fuori dal turno ripristinato, se ce ne sono, si leggono
-    in `outside_visits`. Permesso «team»."""
+    in `outside_visits`. `location_id`: la sede della vista, come in GET.
+    Permesso «team»."""
     ctx = request.auth
     require_scope(ctx, "team")
     on = _parse_date(day)
+    view = _view_location(ctx, location_id)
     operator = _operator(ctx, operator_id)
     if day_rules.clear_day_override(operator, on):
         log_activity(
@@ -520,18 +537,19 @@ def clear_day(request, operator_id: int, day: str):
             actor=ctx.user,
             payload={"operator_id": operator.id, "date": on.isoformat()},
         )
-    return _day_out(ctx, operator_id, on)
+    return _day_out(ctx, operator_id, on, view)
 
 
 @router.post("/{int:operator_id}/days/{day}/absence", auth=staff_auth, response=DayScheduleOut)
-def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn):
+def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn, location_id: int = None):
     """Assente tutto quel giorno (ferie, permesso, malattia, formazione, altro):
     un'assenza come quelle della scheda Staff. Con visite ancora da fare quel
     giorno risponde 409; con `force: true` la segna e le visite restano da
-    spostare. Permesso «team»."""
+    spostare. `location_id`: la sede della vista, come in GET. Permesso «team»."""
     ctx = request.auth
     require_scope(ctx, "team")
     on = _parse_date(day)
+    view = _view_location(ctx, location_id)
     operator = _operator(ctx, operator_id)
     absence, _outside = day_rules.mark_day_absent(
         operator, on, data.type, data.note.strip(), force=data.force
@@ -543,7 +561,7 @@ def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn):
         actor=ctx.user,
         payload={"operator_id": operator.id, "absence_id": absence.id},
     )
-    return _day_out(ctx, operator_id, on)
+    return _day_out(ctx, operator_id, on, view)
 
 
 # ---- Area HR: riepilogo dell'anno, monte ferie e permessi, contratti -------------

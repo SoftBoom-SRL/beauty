@@ -121,6 +121,9 @@ class WeeklyShiftOut(Schema):
     end_min: int
     break_start_min: Optional[int] = None
     break_end_min: Optional[int] = None
+    location_id: Optional[int] = Field(
+        None, description="La sede in cui vale la riga; null = in tutte le sedi in cui lavora"
+    )
 
 
 class OperatorDetailOut(OperatorOut):
@@ -157,6 +160,13 @@ class WeeklyShiftIn(Schema):
     end_min: int
     break_start_min: Optional[int] = None
     break_end_min: Optional[int] = None
+    location_id: Optional[int] = Field(
+        None,
+        description=(
+            "La sede in cui vale la riga (null = in tutte le sedi in cui lavora). "
+            "Se manca, la riga tiene la sede che avevano le righe di quel giorno"
+        ),
+    )
 
 
 class ShiftsReplaceIn(Schema):
@@ -249,11 +259,15 @@ class RosterCellOut(Schema):
     shift_override: Optional["ShiftOverrideOut"] = Field(
         None, description="L'orario di quel giorno cambiato dall'agenda al posto del pattern (null = vale il pattern)"
     )
+    location_ids: list[int] = Field(
+        [], description="Le sedi dei suoi turni legati a una sede quel giorno ([] = dove lavora di solito)"
+    )
 
 
 class RosterDayOut(Schema):
-    """Un giorno: gli orari del centro (null se non impostati, [] se chiuso) e
-    una cella per operatrice, nell'ordine di `operators`."""
+    """Un giorno: gli orari del centro (null se non impostati, [] se chiuso; con
+    `location_id` quelli della sede) e una cella per operatrice, nell'ordine di
+    `operators`."""
 
     date: date
     opening: Optional[list[tuple[str, str]]] = None
@@ -279,11 +293,15 @@ class ShiftOverrideIn(Schema):
     """PUT /api/staff/{id}/days/{date}: l'orario di quel giorno al posto del
     pattern. `windows` vuoto = riposo; una pausa è il buco fra due finestre
     (9–13 e 14–19). Con visite ancora da fare fuori dal nuovo orario risponde
-    409 (le visite non si toccano); `force: true` salva comunque."""
+    409 (le visite non si toccano); `force: true` salva comunque.
+    `location_id`: la sede in cui vale quel giorno (null = in tutte le sue
+    sedi); se manca resta quella che aveva, o per un orario nuovo quella dei
+    suoi turni legati a una sede (vedi `DayScheduleOut.location_id`)."""
 
     windows: list[ShiftWindowIn] = []
     note: str = Field("", max_length=255)
     force: bool = False
+    location_id: Optional[int] = None
 
 
 class ShiftOverrideOut(Schema):
@@ -291,6 +309,7 @@ class ShiftOverrideOut(Schema):
     windows: list[tuple[str, str]] = Field(description="Finestre «HH:MM» del giorno; vuoto = riposo")
     note: str = ""
     updated_at: datetime
+    location_id: Optional[int] = Field(None, description="La sede in cui vale; null = in tutte le sue sedi")
 
 
 class DayAbsenceIn(Schema):
@@ -308,6 +327,7 @@ class DayVisitOut(Schema):
     start_min: int
     end_min: int
     client_name: str = ""
+    location_id: Optional[int] = None
 
 
 class DayScheduleOut(Schema):
@@ -327,6 +347,13 @@ class DayScheduleOut(Schema):
     out_of_team: Optional[str] = None
     opening: Optional[list[tuple[str, str]]] = None
     outside_visits: list[DayVisitOut] = []
+    location_id: Optional[int] = Field(
+        None,
+        description=(
+            "La sede dell'orario del giorno, o quella che prenderebbe salvandolo senza dirla "
+            "(la sede della vista se ha turni legati a una sede); null = in tutte le sue sedi"
+        ),
+    )
 
 
 RosterCellOut.model_rebuild()
