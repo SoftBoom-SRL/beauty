@@ -35,7 +35,7 @@ const reactivate = (s) => servicesApi.update(s.id, {
 export default function ServiziSection() {
   const {
     t, lang, subTab, setSubTab, serviceCategories, operators,
-    reload, fireToast, hasScope, openModal,
+    reload, fireToast, hasScope, openModal, locations,
   } = useDash();
 
   const sub = subTab || 'servizi';
@@ -264,6 +264,7 @@ export default function ServiziSection() {
           service={editSvc.id ? editSvc : null}
           categories={serviceCategories} operators={operators}
           cabins={cabins} onCabins={canPricing ? () => setCabinsOpen(true) : null}
+          locations={locations || []}
           canTeam={canTeam}
           canPricing={canPricing}
           onSave={saveService}
@@ -277,7 +278,7 @@ export default function ServiziSection() {
       )}
       {cabinsOpen && (
         <CabinsModal
-          cabins={cabins} canEdit={canPricing} t={t}
+          cabins={cabins} locations={locations || []} canEdit={canPricing} t={t}
           onChanged={async () => { await fetchCabins(); await fetchServices().catch(() => {}); }}
           onError={toastErr}
           onClose={() => setCabinsOpen(false)}
