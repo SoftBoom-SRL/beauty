@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "apps.insights",
     "apps.integrations",
     "apps.treatwell",
+    "apps.shop",
 ]
 
 MIDDLEWARE = [

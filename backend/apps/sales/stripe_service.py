@@ -1033,6 +1033,132 @@ def refund_payment_intent(
         return None
 
 
+# ---- Negozio online (apps.shop) -------------------------------------------------
+
+# Il link di pagamento di un ordine online vive poco: finché è aperto l'ordine
+# tiene i pezzi (apps.shop.services.reserved_qty), e Stripe non accetta una
+# scadenza sotto i 30 minuti dalla creazione della sessione. Il minuto in più
+# copre il tempo fra la scadenza calcolata e la chiamata.
+SHOP_CHECKOUT_LIFETIME = dt.timedelta(minutes=31)
+
+
+def _shop_return_urls(order) -> tuple[str, str]:
+    base = (settings.CLIENT_APP_ORIGIN or settings.FRONTEND_ORIGIN).rstrip("/")
+    slug = order.salon.slug
+    return (
+        f"{base}/{slug}?shop=paid&order={order.id}",
+        f"{base}/{slug}?shop=cancelled&order={order.id}",
+    )
+
+
+def create_shop_checkout(order, lines) -> dict:
+    """Checkout Session Stripe di un ordine del negozio: {"url", "id", "expires_at", "account"}.
+
+    Sull'account collegato del salone, come le caparre: i soldi vanno al salone.
+    Sessione e PaymentIntent portano `kind=shop_order` e l'id dell'ordine nei
+    metadata, più l'account firmato (`acct`): il webhook li smista al negozio
+    (`stripe_webhooks.handle_event`) e riconosce l'account anche se il titolare
+    lo cambia mentre la cliente paga. Le righe sono quelle dell'ordine, prezzo
+    per prezzo, più la spedizione: il totale di Stripe è quello dell'ordine.
+    """
+    stripe = _client()
+    salon = order.salon
+    account = require_salon_account(salon)
+    metadata = {
+        "kind": "shop_order",
+        "shop_order_id": str(order.id),
+        "salon_id": str(order.salon_id),
+        "acct": account_token(salon),
+    }
+    currency = _currency(salon)
+    line_items = [
+        {
+            "quantity": int(line.qty),
+            "price_data": {
+                "currency": currency,
+                "unit_amount": to_cents(line.unit_price),
+                "product_data": {"name": (line.name or "Prodotto")[:250]},
+            },
+        }
+        for line in lines
+    ]
+    if order.shipping_cost and Decimal(order.shipping_cost) > 0:
+        line_items.append({
+            "quantity": 1,
+            "price_data": {
+                "currency": currency,
+                "unit_amount": to_cents(order.shipping_cost),
+                "product_data": {"name": "Spedizione" if order.lang != "en" else "Shipping"},
+            },
+        })
+    success_url, cancel_url = _shop_return_urls(order)
+    expires_at = order.checkout_expires_at or timezone.now() + SHOP_CHECKOUT_LIFETIME
+    params = {
+        "mode": "payment",
+        "line_items": line_items,
+        "metadata": metadata,
+        "payment_intent_data": {"metadata": metadata},
+        "client_reference_id": str(order.id),
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "expires_at": int(expires_at.timestamp()),
+        "locale": "en" if order.lang == "en" else "it",
+    }
+    client = order.client
+    if client is not None and client.email:
+        params["customer_email"] = client.email
+    try:
+        session = as_dict(
+            stripe.checkout.Session.create(
+                **params,
+                # Una sessione per ordine: un doppio tocco riprende la stessa.
+                idempotency_key=f"shop-checkout-{order.salon_id}-{order.id}",
+                **_account_kwargs(account),
+            )
+        )
+    except stripe.StripeError as exc:
+        raise HttpError(400, f"Pagamento non avviato: {getattr(exc, 'user_message', None) or exc}")
+    return {
+        "url": session.get("url") or "",
+        "id": session.get("id") or "",
+        "expires_at": _from_timestamp(session.get("expires_at")) or expires_at,
+        "account": account,
+    }
+
+
+def expire_shop_checkout(order) -> bool:
+    """Chiude il link di pagamento di un ordine annullato dal salone. True se Stripe l'ha chiuso.
+
+    Senza, la cliente poteva pagare un ordine già annullato (il webhook lo
+    rimborserebbe, ma intanto avrebbe pagato). Una sessione già pagata, già
+    scaduta o sconosciuta risponde con un errore: non si ferma l'annullo.
+    """
+    if not order.stripe_session_id or not settings.STRIPE_SECRET_KEY:
+        return False
+    stripe = _client()
+    try:
+        stripe.checkout.Session.expire(order.stripe_session_id, **_account_kwargs(order.stripe_account))
+    except stripe.StripeError as exc:
+        logger.info("Sessione dell'ordine %s non chiusa: %s", order.id, exc)
+        return False
+    return True
+
+
+def refund_shop_order(order):
+    """Rimborsa per intero il pagamento di un ordine del negozio. Ritorna il Refund, o None.
+
+    Sull'account dove il pagamento è arrivato (`order.stripe_account`), con una
+    chiave per ordine: due tocchi su «Rimborsa», o il rimborso automatico e
+    quello dal gestionale, non restituiscono due volte.
+    """
+    return refund_payment_intent(
+        order.salon,
+        order.stripe_payment_intent_id,
+        idempotency_key=f"shop-refund-{order.salon_id}-{order.id}",
+        account=order.stripe_account or "",
+    )
+
+
 def webhook_secrets() -> list[str]:
     """Segreti di firma accettati dal webhook, nell'ordine e senza doppioni.
 

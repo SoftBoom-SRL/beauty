@@ -163,6 +163,14 @@ class DayRegisterOut(Schema):
     payments: list[RegisterPaymentOut]
 
 
+class OnlineOrderRefOut(Schema):
+    """L'ordine del negozio online da cui nasce una vendita."""
+
+    id: int
+    code: str
+    status: str
+
+
 class SaleDetailOut(SaleOut):
     lines: list[SaleLineOut]
     payments: list[PaymentOut]
@@ -171,6 +179,8 @@ class SaleDetailOut(SaleOut):
     # Perché il conto non si può annullare dalla cassa (`POST /{id}/void`);
     # vuoto = si può (solo il titolare).
     void_blocker: str = ""
+    # La vendita di un ordine del negozio online (apps.shop): {id, code, status}.
+    online_order: Optional[OnlineOrderRefOut] = None
 
 
 class VoidOut(Schema):

@@ -114,8 +114,35 @@ def _issued_blocker(sale: Sale) -> str:
     return ""
 
 
+# La vendita nata da un ordine del negozio online si annulla dal negozio: lì
+# parte anche il rimborso sulla carta della cliente. Annullata dalla cassa,
+# spariva la vendita e tornava la merce a magazzino, ma l'ordine restava
+# «pagato» e i soldi alla cliente non tornavano.
+SHOP_ORDER_BLOCKER = (
+    "È un ordine del negozio online: si annulla dal Negozio online, che rimborsa anche la cliente"
+)
+
+
+def _from_shop_order(sale: Sale) -> bool:
+    from apps.shop.models import ShopOrder  # lazy: il negozio è un'app a parte
+
+    return ShopOrder.objects.filter(sale_id=sale.id).exists()
+
+
 def void_blocker(sale: Sale) -> str:
-    """Perché la vendita non si può annullare da qui; "" se si può."""
+    """Perché la vendita non si può annullare dalla cassa; "" se si può."""
+    if _from_shop_order(sale):
+        return SHOP_ORDER_BLOCKER
+    return content_blocker(sale)
+
+
+def content_blocker(sale: Sale) -> str:
+    """Perché il CONTENUTO della vendita non si può annullare (caparra, buono,
+    gift card usate…), a prescindere da chi la annulla; "" se si può.
+
+    Il negozio online la usa prima di rimborsare un ordine: se la vendita non
+    si potrà annullare, il rimborso non deve nemmeno partire.
+    """
     if sale.deposit_appointment_id is not None:
         return "È la caparra di un appuntamento: si gestisce dall'appuntamento"
     if sale.kind == Sale.Kind.POS and sale.appointment_id is not None:
@@ -192,10 +219,13 @@ def _reopen(visit: Appointment, sale: Sale, actor) -> None:
     )
 
 
-def void_sale(salon, sale_id: int, *, actor=None) -> dict:
+def void_sale(salon, sale_id: int, *, actor=None, from_shop: bool = False) -> dict:
     """Annulla (cancella) la vendita `sale_id` del salone e ritorna cosa ha riaperto.
 
     404 se non c'è; 422 con il motivo se non è annullabile (`void_blocker`).
+    `from_shop`: la chiama il negozio online mentre rimborsa l'ordine della
+    vendita, quindi vale solo `content_blocker` (dalla cassa no, vedi
+    `SHOP_ORDER_BLOCKER`).
     """
     from apps.agenda.services.locking import lock_salon  # lazy
     from apps.marketing.loyalty import reverse_loyalty  # lazy
@@ -211,7 +241,7 @@ def void_sale(salon, sale_id: int, *, actor=None) -> dict:
         )
         if sale is None:
             raise HttpError(404, "Vendita non trovata")
-        reason = void_blocker(sale)
+        reason = content_blocker(sale) if from_shop else void_blocker(sale)
         if reason:
             raise HttpError(422, reason)
 

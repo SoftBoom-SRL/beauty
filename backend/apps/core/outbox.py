@@ -166,6 +166,12 @@ EXPIRY_AGES = {
     "supplier.order": dt.timedelta(days=3),
     "loyalty.reward": dt.timedelta(days=7),
     "deposit.paid_after_release": dt.timedelta(days=7),
+    # Negozio online (apps.shop): la conferma d'ordine e il rimborso hanno
+    # senso per qualche giorno; «pronto da ritirare» e «spedito» meno.
+    "shop.order_paid": dt.timedelta(days=7),
+    "shop.order_refunded": dt.timedelta(days=7),
+    "shop.order_ready": dt.timedelta(days=3),
+    "shop.order_shipped": dt.timedelta(days=3),
 }
 
 

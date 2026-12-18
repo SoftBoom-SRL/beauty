@@ -81,7 +81,22 @@ def sale_detail(sale: Sale) -> dict:
             sale.covered_appointments.order_by("start", "id").values_list("id", flat=True)
         ),
         "void_blocker": void_blocker(sale),
+        "online_order": online_order_ref(sale),
     }
+
+
+def online_order_ref(sale: Sale) -> dict | None:
+    """L'ordine del negozio online da cui nasce la vendita ({id, code, status}), o None.
+
+    Una vendita online è una vendita al banco come le altre (tipo `pos`,
+    pagamento con carta): è questo riferimento a distinguerla nel dettaglio.
+    """
+    from apps.shop.models import ShopOrder  # lazy: il negozio è un'app a parte
+
+    order = ShopOrder.objects.filter(sale_id=sale.id).only("id", "number", "status").first()
+    if order is None:
+        return None
+    return {"id": order.id, "code": order.code, "status": order.status}
 
 
 def operator_breakdown(sale: Sale) -> list[dict]:

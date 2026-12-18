@@ -1,0 +1,211 @@
+"""Webhook Stripe degli ordini: pagato una volta sola, vendita e scarico, esaurito → rimborso, scaduto → niente."""
+
+from decimal import Decimal
+from unittest.mock import patch
+
+from apps.core.models import ActivityLog, OutboxEvent
+from apps.inventory.models import StockMovement
+from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
+from apps.sales.models import Payment, Sale, SaleLine
+
+from ..models import ShopOrder
+from .base import PATCH_REFUND, ShopTestBase
+
+
+class ShopPaymentTests(ShopTestBase):
+    def setUp(self):
+        super().setUp()
+        self.open_shop(shipping_enabled=True, shipping_cost=Decimal("6.90"))
+        self.l_shampoo = self.list_product(self.shampoo)
+        self.l_mask = self.list_product(self.mask)
+        self.order = self.place_order(
+            [{"listing_id": self.l_shampoo.id, "qty": 2}, {"listing_id": self.l_mask.id, "qty": 1}],
+            fulfilment="shipping", shipping={"name": "Sofia", "address": "Via Po 3", "zip": "10100", "city": "Torino"},
+        )
+
+    def test_paid_records_sale_stock_and_event(self):
+        res = self.session_completed(self.order)
+        self.assertEqual(res.status_code, 200, res.content)
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.PAID)
+        self.assertEqual(order.stripe_payment_intent_id, "pi_shop_1")
+        self.assertIsNotNone(order.paid_at)
+        sale = order.sale
+        # Vendita al banco pagata con carta, della cliente, nella sede del ritiro.
+        self.assertEqual(sale.kind, Sale.Kind.POS)
+        self.assertEqual(sale.client, self.client_obj)
+        self.assertEqual(sale.location, self.location)
+        self.assertEqual(sale.total, Decimal("67.90"))  # 37.00 + 24.00 + 6.90
+        self.assertEqual(list(sale.payments.values_list("method", "amount")), [(Payment.Method.CARD, Decimal("67.90"))])
+        products = sale.lines.filter(line_type=SaleLine.LineType.PRODUCT).order_by("id")
+        self.assertEqual([(line.product_id, line.qty, line.amount) for line in products], [
+            (self.shampoo.id, 2, Decimal("37.00")), (self.mask.id, 1, Decimal("24.00")),
+        ])
+        shipping = sale.lines.get(line_type=SaleLine.LineType.SERVICE)
+        self.assertIsNone(shipping.service_id)
+        self.assertEqual(shipping.amount, Decimal("6.90"))
+        # Scarico di magazzino con il movimento della vendita.
+        self.assertEqual(self.stock(self.shampoo), Decimal("3"))
+        self.assertEqual(self.stock(self.mask), Decimal("1"))
+        self.assertEqual(StockMovement.objects.filter(sale=sale, kind=StockMovement.Kind.SALE).count(), 2)
+        # Yourang/CRM e feed live.
+        event = OutboxEvent.objects.get(event_type="shop.order_paid")
+        self.assertEqual(event.payload["order_id"], order.id)
+        self.assertEqual(event.payload["total"], "67.90")
+        self.assertEqual(event.payload["phone"], "+393331112222")
+        self.assertEqual(len(event.payload["items"]), 2)
+        self.assertEqual(event.coalesce_key, f"shop_order:{order.id}")
+        self.assertTrue(ActivityLog.objects.filter(salon=self.salon, type="shop.order_paid").exists())
+        # La vendita si riconosce come online nel dettaglio della cassa, e dalla cassa non si annulla.
+        detail = self.client.get(f"/api/sales/{sale.id}", **self.owner_auth).json()
+        self.assertEqual(detail["online_order"], {"id": order.id, "code": order.code, "status": "paid"})
+        self.assertIn("negozio online", detail["void_blocker"])
+        res = self.client.post(f"/api/sales/{sale.id}/void", **self.owner_auth)
+        self.assertEqual(res.status_code, 422)
+        self.assertTrue(Sale.objects.filter(pk=sale.pk).exists())
+
+    def test_webhook_is_idempotent(self):
+        """Stripe manda la sessione completata e il PaymentIntent riuscito, e a volte li ripete."""
+        self.assertEqual(self.session_completed(self.order).status_code, 200)
+        self.assertEqual(self.intent_succeeded(self.order).status_code, 200)
+        self.assertEqual(self.session_completed(self.order).status_code, 200)
+        self.assertEqual(Sale.objects.count(), 1)
+        self.assertEqual(StockMovement.objects.filter(kind=StockMovement.Kind.SALE).count(), 2)
+        self.assertEqual(self.stock(self.shampoo), Decimal("3"))
+        self.assertEqual(OutboxEvent.objects.filter(event_type="shop.order_paid").count(), 1)
+
+    def test_payment_intent_alone_pays(self):
+        self.assertEqual(self.intent_succeeded(self.order, intent="pi_only").status_code, 200)
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.PAID)
+        self.assertEqual(order.stripe_payment_intent_id, "pi_only")
+
+    def test_loyalty_points_like_a_counter_sale(self):
+        program = LoyaltyProgram.objects.create(
+            salon=self.salon, name="Punti", active=True, enrollment=LoyaltyProgram.Enrollment.AUTO,
+            earn_metric=LoyaltyProgram.EarnMetric.PER_EURO, earn_ratio=Decimal("1"), threshold=1000,
+        )
+        self.session_completed(self.order)
+        account = LoyaltyAccount.objects.get(program=program, client=self.client_obj)
+        self.assertEqual(account.points, 67)  # € 67,90 pagati
+
+    def test_amount_mismatch_is_not_paid(self):
+        res = self.session_completed(self.order, cents=100)
+        self.assertEqual(res.status_code, 200)
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.PENDING_PAYMENT)
+        self.assertFalse(Sale.objects.exists())
+        self.assertTrue(ActivityLog.objects.filter(type="shop.payment_mismatch").exists())
+
+    def test_unpaid_async_session_waits(self):
+        res = self.session_completed(self.order, payment_status="unpaid")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(ShopOrder.objects.get(pk=self.order.pk).status, ShopOrder.Status.PENDING_PAYMENT)
+
+    def test_unknown_account_is_ignored(self):
+        from common.money import to_cents
+
+        obj = {"id": self.order.stripe_session_id, "payment_status": "paid", "payment_intent": "pi_x",
+               "amount_total": to_cents(self.order.total), "metadata": self.metadata(self.order)}
+        res = self.post_event("checkout.session.completed", obj, account="acct_intruso")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(ShopOrder.objects.get(pk=self.order.pk).status, ShopOrder.Status.PENDING_PAYMENT)
+        self.assertFalse(Sale.objects.exists())
+
+    def test_expired_link_cancels_without_sale_or_stock(self):
+        obj = {"id": self.order.stripe_session_id, "object": "checkout.session", "metadata": self.metadata(self.order)}
+        self.assertEqual(self.post_event("checkout.session.expired", obj).status_code, 200)
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.CANCELLED)
+        self.assertEqual(order.cancel_reason, "expired")
+        self.assertFalse(Sale.objects.exists())
+        self.assertFalse(StockMovement.objects.filter(kind=StockMovement.Kind.SALE).exists())
+        self.assertEqual(self.stock(self.shampoo), Decimal("5"))
+
+    def test_sold_out_meanwhile_refunds_automatically(self):
+        """L'ultima maschera venduta al banco fra l'ordine e il pagamento: niente vendita, rimborso."""
+        from apps.inventory.services import apply_movement
+
+        apply_movement(self.mask, "adjustment", -2, reason="Venduta al banco")
+        with patch(PATCH_REFUND, return_value={"id": "re_1", "status": "succeeded"}) as refund:
+            res = self.session_completed(self.order)
+        self.assertEqual(res.status_code, 200)
+        refund.assert_called_once()
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.REFUNDED)
+        self.assertEqual(order.cancel_reason, "out_of_stock")
+        self.assertEqual(order.refund_id, "re_1")
+        self.assertIsNone(order.sale)
+        self.assertFalse(Sale.objects.exists())
+        self.assertEqual(self.stock(self.shampoo), Decimal("5"))  # niente scarico
+        self.assertTrue(OutboxEvent.objects.filter(event_type="shop.order_refunded").exists())
+        # il secondo evento dello stesso pagamento non rimborsa di nuovo
+        with patch(PATCH_REFUND) as again:
+            self.intent_succeeded(self.order)
+        again.assert_not_called()
+
+    def test_failed_auto_refund_stays_due(self):
+        from apps.inventory.services import apply_movement
+
+        apply_movement(self.mask, "adjustment", -2, reason="Venduta al banco")
+        with patch(PATCH_REFUND, return_value=None):
+            self.session_completed(self.order)
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.CANCELLED)
+        self.assertEqual(order.refund_status, "failed")
+        data = self.client.get(f"/api/shop/orders/{order.id}", **self.owner_auth).json()
+        self.assertTrue(data["refund_due"])
+        self.assertTrue(ActivityLog.objects.filter(type="shop.order_refund_failed").exists())
+        # il titolare lo rimborsa dal negozio
+        with patch(PATCH_REFUND, return_value={"id": "re_2", "status": "succeeded"}):
+            res = self.client.post(f"/api/shop/orders/{order.id}/cancel", **self.owner_auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["status"], "refunded")
+
+    def test_paid_after_cancel_is_refunded(self):
+        with patch("apps.sales.stripe_service.expire_shop_checkout", return_value=False):
+            res = self.client.post(f"/api/shop/orders/{self.order.id}/cancel", **self.cashier_auth)
+        self.assertEqual(res.json()["status"], "cancelled")
+        with patch(PATCH_REFUND, return_value={"id": "re_3", "status": "pending"}) as refund:
+            self.session_completed(self.order)
+        refund.assert_called_once()
+        order = ShopOrder.objects.get(pk=self.order.pk)
+        self.assertEqual(order.status, ShopOrder.Status.REFUNDED)
+        self.assertEqual(order.refund_status, "pending")
+        self.assertFalse(Sale.objects.exists())
+
+    def test_deposit_events_are_untouched(self):
+        """Un evento senza `kind=shop_order` non arriva al negozio (le caparre restano come sono)."""
+        with patch("apps.shop.payments.handle_stripe_event") as shop:
+            obj = {"id": "pi_dep", "amount": 100, "amount_received": 100,
+                   "metadata": {"appointment_id": "999999", "kind": "deposit", "salon_id": str(self.salon.id)}}
+            self.post_event("payment_intent.succeeded", obj)
+        shop.assert_not_called()
+
+
+class ShopNotifyMailTests(ShopTestBase):
+    def test_salon_gets_mail_when_email_is_set(self):
+        from django.core import mail
+        from django.test import override_settings
+
+        self.open_shop(notify_email="negozio@theparlour.it")
+        listing = self.list_product(self.shampoo)
+        order = self.place_order([{"listing_id": listing.id, "qty": 1}])
+        with override_settings(EMAIL_ENABLED=True, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.session_completed(order)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["negozio@theparlour.it"])
+        self.assertIn(order.code, mail.outbox[0].subject)
+
+    def test_no_mail_without_address(self):
+        from django.core import mail
+        from django.test import override_settings
+
+        self.open_shop()
+        listing = self.list_product(self.shampoo)
+        order = self.place_order([{"listing_id": listing.id, "qty": 1}])
+        with override_settings(EMAIL_ENABLED=True, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.session_completed(order)
+        self.assertEqual(len(mail.outbox), 0)

@@ -61,6 +61,16 @@ def handle_event(event: dict) -> None:
     # serve a verificare che riguardi davvero il salone indicato nei metadata.
     account = event.get("account") or ""
 
+    if metadata.get("kind") == "shop_order":
+        # Gli ordini del negozio online (apps.shop) non sono caparre: pagamento,
+        # scadenza del link e vendita li gestisce il negozio. Senza questo
+        # smistamento il pagamento di un ordine cadeva fra gli eventi ignorati
+        # (nessun `appointment_id`) e l'ordine restava «in attesa» per sempre.
+        from apps.shop.payments import handle_stripe_event  # lazy: i test lo sostituiscono
+
+        handle_stripe_event(event_type, obj, metadata, account)
+        return
+
     if event_type == "payment_intent.succeeded":
         on_payment_intent_succeeded(obj, metadata, account)
     elif event_type == "checkout.session.completed":
