@@ -143,11 +143,12 @@ class StaffOrderTests(ShopTestBase):
 
         order = self.pay()
         with (
-            patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}),
+            patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}) as refund,
             patch("apps.sales.voiding.void_sale", side_effect=DatabaseError("boom")) as void,
             self.assertLogs("apps.shop.orders", level="ERROR"),
         ):
             res = self.cancel()
+        refund.assert_called_once()
         void.assert_called_once()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["status"], "refunded")
@@ -232,16 +233,18 @@ class StaffOrderTests(ShopTestBase):
 
     def test_refund_on_a_later_day_on_postgresql(self):
         self._paid_days_ago(3)
-        with postgres_row_locks(), patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}):
+        with postgres_row_locks(), patch(PATCH_REFUND, return_value={"id": "re_9", "status": "succeeded"}) as refund:
             res = self.cancel()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["status"], "refunded")
+        refund.assert_called_once()
 
     def test_refund_failure_changes_nothing(self):
         order = self.pay()
-        with patch(PATCH_REFUND, return_value=None):
+        with patch(PATCH_REFUND, return_value=None) as refund:
             res = self.cancel()
         self.assertEqual(res.status_code, 400)
+        refund.assert_called_once()
         order.refresh_from_db()
         self.assertEqual(order.status, ShopOrder.Status.PAID)
         self.assertTrue(Sale.objects.filter(pk=order.sale_id).exists())
