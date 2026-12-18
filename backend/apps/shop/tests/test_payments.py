@@ -112,6 +112,44 @@ class ShopPaymentTests(ShopTestBase):
         account = LoyaltyAccount.objects.get(program=program, client=self.client_obj)
         self.assertEqual(account.points, 67)  # € 67,90 pagati
 
+    def _stamps_program(self, metric):
+        return LoyaltyProgram.objects.create(
+            salon=self.salon, name="Timbri", type=LoyaltyProgram.Type.STAMPS, active=True,
+            enrollment=LoyaltyProgram.Enrollment.AUTO, earn_metric=metric, threshold=10,
+        )
+
+    def test_shipping_is_not_a_service_for_stamps(self):
+        """Rilievo 27: la spedizione è una riga «service» senza servizio. Con la tessera
+        «per servizio» uno shampoo spedito dava un timbro, lo stesso ritirato nessuno."""
+        program = self._stamps_program(LoyaltyProgram.EarnMetric.PER_SERVICE)
+        self.session_completed(self.order)
+        self.assertTrue(self.order.__class__.objects.get(pk=self.order.pk).sale.lines.filter(
+            line_type=SaleLine.LineType.SERVICE, service__isnull=True).exists())
+        account = LoyaltyAccount.objects.get(program=program, client=self.client_obj)
+        self.assertEqual(account.points, 0)
+
+    def test_online_order_is_not_a_visit_for_stamps(self):
+        """Rilievo 27: l'ordine online non è una visita (come `_counter_visits` della scheda
+        cliente): la tessera «per visita» non dà il timbro a un acquisto fatto da casa."""
+        program = self._stamps_program(LoyaltyProgram.EarnMetric.PER_VISIT)
+        self.session_completed(self.order)
+        account = LoyaltyAccount.objects.get(program=program, client=self.client_obj)
+        self.assertEqual(account.points, 0)
+
+    def test_counter_sale_still_stamps_per_visit(self):
+        """Senza negozio niente cambia: la vendita al banco di soli prodotti vale ancora una visita."""
+        from apps.sales.services import finalize_sale
+
+        program = self._stamps_program(LoyaltyProgram.EarnMetric.PER_VISIT)
+        finalize_sale(
+            self.salon, kind=Sale.Kind.POS, client=self.client_obj,
+            blocks=[{"operator_id": None, "lines": [
+                {"line_type": "product", "product_id": self.shampoo.id, "qty": 1, "unit_price": Decimal("18.50")},
+            ]}],
+            payments=[{"method": "cash", "amount": Decimal("18.50")}],
+        )
+        self.assertEqual(LoyaltyAccount.objects.get(program=program, client=self.client_obj).points, 1)
+
     def test_amount_mismatch_is_not_paid(self):
         res = self.session_completed(self.order, cents=100)
         self.assertEqual(res.status_code, 200)

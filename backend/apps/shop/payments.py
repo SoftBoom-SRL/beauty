@@ -221,6 +221,8 @@ def _apply_payment(salon, order_id: int, *, intent: str, cents, session_id: str,
                     client=order.client,
                     location=order.location,
                     actor=None,
+                    # Per la fedeltà non è una visita, e la spedizione non è un servizio.
+                    online_order=True,
                 )
         except HttpError as exc:
             # I soldi sono arrivati e la merce c'è: l'ordine è pagato comunque.
