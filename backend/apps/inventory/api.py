@@ -433,6 +433,10 @@ def list_product_movements(
     request, product_id: int, kind: str = "", date_from: str = "", date_to: str = "",
     location_id: Optional[int] = None,
 ):
+    """I movimenti di un prodotto, dal più recente (`kind`, `date_from`/`date_to` per filtrare).
+    `location_id` (facoltativo, 403 se non è fra le sedi di chi chiama): i movimenti di
+    quella sede e quelli senza sede; senza, chi vede solo alcune sedi vede le sue e quelli
+    senza sede."""
     ctx = request.auth
     product = salon_get(Product, ctx, product_id)
     qs = product.movements.select_related("product", "author", "operator", "location")
@@ -449,6 +453,10 @@ def list_movements(
     product_id: Optional[int] = None,
     location_id: Optional[int] = None,
 ):
+    """Lo storico dei movimenti di magazzino, dal più recente (`kind`, `date_from`/`date_to`,
+    `product_id` per filtrare). `location_id` (facoltativo, 403 se non è fra le sedi di chi
+    chiama): i movimenti di quella sede e quelli senza sede; senza, chi vede solo alcune
+    sedi vede le sue e quelli senza sede."""
     ctx = request.auth
     qs = StockMovement.objects.filter(salon=ctx.salon).select_related("product", "author", "operator", "location")
     if product_id:

@@ -68,9 +68,13 @@ class EndpointDescriptionTests(SimpleTestCase):
             with self.subTest(path=path, method=method):
                 self.assertTrue(_operation(schema, path, method).get("description", "").strip())
 
+    # I movimenti di magazzino per sede: senza docstring /api/docs non diceva che
+    # con `location_id` ci sono anche i movimenti senza sede, né il 403.
+    MOVEMENTS = ("/api/inventory/movements", "/api/inventory/products/{product_id}/movements")
+
     def test_the_insights_say_what_location_id_does(self):
         schema = api.get_openapi_schema()
-        for path in self.WITH_LOCATION:
+        for path in self.WITH_LOCATION + self.MOVEMENTS:
             with self.subTest(path=path):
                 description = _operation(schema, path, "get")["description"]
                 self.assertIn("location_id", description)
