@@ -557,6 +557,11 @@ risposte in `presenters.py`.
   (tutte se non ne ha), con `location_id` quella sede (403 se non è sua); visite e operatrici
   senza sede restano visibili. Una visita, una pausa o un'operatrice di un'altra sede è un 404
   (dettaglio, sposta, incassa, stati…); prenotare/importare in una sede non sua è un 403.
+  Senza `location_id`, chi è limitato prenota, importa e cerca gli orari liberi
+  (`/availability` per una visita nuova) nella sua sede se ne ha una sola, altrimenti 400 «Scegli
+  la sede della visita»: una visita senza sede comparirebbe in ogni sede. Un'operatrice indicata
+  in una prenotazione di una sede che non vede → 404; nell'import la riga finisce fra gli errori.
+  Chi vede tutte le sedi prenota senza sede come prima.
   Ricerca, «da richiamare», pause e lista d'attesa (per sede dell'operatrice) filtrate allo stesso modo.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
   {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
