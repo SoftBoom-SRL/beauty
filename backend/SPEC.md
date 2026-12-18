@@ -1012,8 +1012,9 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   il canale non è spento — e lo stesso evento parte quando cambia solo un
   canale. Senza preferenze l'evento è identico a prima. Ogni cambio del
   consenso principale finisce anche nel registro dei consensi
-  (`consents.ConsentEvent`, `source` vuota per scheda cliente e modulo
-  contatti, `app` dall'app).
+  (`consents.ConsentEvent`: `source` `dashboard` con l'autore dalla scheda
+  cliente, `form` dal modulo contatti, `app` dall'app; vuota solo nelle righe
+  scritte prima).
 
 **Endpoint cliente**
 - GET `/client/wallet` → {gift_cards (recipient o buyer, attive, non scadute; con
@@ -1245,8 +1246,14 @@ quello. Il lato staff non dipende dagli interruttori.
   dopo ogni modifica, i campi cambiati, chi e da dove.
 - `MarketingPreference` (client, channel whatsapp|email|sms|phone, allowed):
   nessuna riga = canale ammesso. `ConsentEvent` append-only: kind
-  marketing|channel|document, channel, document, granted, at, source
-  ""|dashboard|app|signature|import, actor, ip, note.
+  marketing|channel|document|privacy|reminders, channel, document, granted, at,
+  source ""|dashboard|app|signature|import|form, actor, ip (solo un indirizzo
+  valido), note. Ci finiscono: i consensi privacy e marketing dati alla
+  creazione della scheda (dashboard, con l'autore e la nota «Scheda creata») o
+  dal modulo contatti (`form`, con l'IP); ogni cambio di privacy, marketing e
+  promemoria WhatsApp (`reminders`) dalla scheda (con l'autore) o dall'app;
+  firme e revoche dei moduli, con il flag privacy che la firma accende o la
+  revoca spegne; i cambi dei canali.
 
 **Regole** (moduli `documents`, `signatures`, `health`, `preferences`, `checks`)
 - Firmare un modulo privacy accende `consents.privacy` (con `privacy_at`); uno

@@ -172,6 +172,17 @@ def _sync_flags_after_signature(salon, client, document, *, actor, ip, source) -
             locked.consents = stamped_consents(locked.consents, {"privacy": True})
             locked.save(update_fields=["consents"])
             client.consents = locked.consents
+            # Il flag della scheda acceso dalla firma: anche lui nel registro,
+            # con la stessa fonte della firma (app, o firma raccolta in salone).
+            record_event(
+                client,
+                ConsentEvent.Kind.PRIVACY,
+                True,
+                document=document,
+                source="app" if source == "app" else ConsentEvent.Source.SIGNATURE,
+                actor=actor,
+                ip=ip,
+            )
     elif document.kind == ConsentDocument.Kind.MARKETING:
         if not (client.consents or {}).get("marketing"):
             from .preferences import set_main_marketing
@@ -218,6 +229,9 @@ def revoke_signature(salon, signature: ConsentSignature, *, reason: str = "", ac
             if (locked.consents or {}).get("privacy"):
                 locked.consents = stamped_consents(locked.consents, {"privacy": False})
                 locked.save(update_fields=["consents"])
+                record_event(
+                    client, ConsentEvent.Kind.PRIVACY, False, document=document, source=source, actor=actor, ip=ip
+                )
     log_activity(
         salon,
         "client.consent_revoked",

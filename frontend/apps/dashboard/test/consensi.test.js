@@ -119,6 +119,10 @@ test('il registro dei consensi in parole', () => {
   assert.equal(eventSentence({ kind: 'document', granted: true, document_title_it: 'Privacy' }, t, 'it'), 'Firmato «Privacy»');
   assert.equal(sourceLabel('', t), 'Scheda cliente o modulo contatti');
   assert.equal(sourceLabel('app', t), 'App cliente');
+  // le righe nuove del registro: flag privacy, promemoria, modulo contatti
+  assert.equal(eventSentence({ kind: 'privacy', granted: true }, t, 'it'), 'Informativa privacy accettata');
+  assert.equal(eventSentence({ kind: 'reminders', granted: false }, t, 'it'), 'Promemoria WhatsApp disattivati');
+  assert.equal(sourceLabel('form', t), 'Modulo contatti');
 });
 
 test('gli avvisi della visita: vuoti senza moduli né allergie', () => {

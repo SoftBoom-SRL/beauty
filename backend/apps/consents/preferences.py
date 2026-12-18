@@ -11,6 +11,8 @@ non lo si riscrive. Le preferenze per canale viaggiano verso Yourang dentro lo
 stesso evento del consenso (`client.marketing_consent`, campo `channels`).
 """
 
+import ipaddress
+
 from django.db import transaction
 from ninja.errors import HttpError
 
@@ -28,9 +30,26 @@ CHANNEL_LABELS = {
 }
 
 
+def clean_ip(value) -> str | None:
+    """L'IP se è un indirizzo vero, altrimenti None.
+
+    `ratelimit.client_ip` può dare «unknown» (nessun REMOTE_ADDR): nella colonna
+    inet di PostgreSQL farebbe fallire il salvataggio, e con lui il modulo
+    contatti, che deve rispondere sempre allo stesso modo.
+    """
+    try:
+        return str(ipaddress.ip_address((value or "").strip()))
+    except ValueError:
+        return None
+
+
 def record_event(client, kind: str, granted: bool, *, channel: str = "", document=None,
                  source: str = "", actor=None, ip=None, note: str = "") -> ConsentEvent:
-    """Una riga del registro dei consensi. Append-only: nessuno la modifica dopo."""
+    """Una riga del registro dei consensi. Append-only: nessuno la modifica dopo.
+
+    `kind`: marketing | channel | document | privacy | reminders; `source` da
+    dove arriva il cambio (dashboard, app, signature, import, form).
+    """
     return ConsentEvent.objects.create(
         salon_id=client.salon_id,
         client=client,
@@ -40,7 +59,7 @@ def record_event(client, kind: str, granted: bool, *, channel: str = "", documen
         granted=bool(granted),
         source=source or "",
         actor=actor if (actor and getattr(actor, "pk", None)) else None,
-        ip=ip or None,
+        ip=clean_ip(ip),
         note=(note or "")[:300],
     )
 

@@ -20,12 +20,14 @@ export const channelLabel = (channel, t) => ({
   phone: t('Telefono', 'Phone'),
 }[channel] || channel);
 
-/** Da dove è arrivato un consenso: la fonte vuota è la scheda cliente o il modulo contatti. */
+/** Da dove è arrivato un consenso: la fonte vuota sono le righe scritte prima
+ *  che scheda cliente e modulo contatti la dicessero. */
 export const sourceLabel = (source, t) => ({
   dashboard: t('Dashboard', 'Dashboard'),
   app: t('App cliente', 'Client app'),
   signature: t('Firma di un modulo', 'Form signature'),
   import: 'Import',
+  form: t('Modulo contatti', 'Contact form'),
 }[source] || t('Scheda cliente o modulo contatti', 'Client card or contact form'));
 
 export const signChannelLabel = (channel, t) => ({
@@ -51,6 +53,12 @@ export function eventSentence(e, t, lang) {
   }
   if (e.kind === 'document') {
     return e.granted ? t(`Firmato «${title}»`, `Signed “${title}”`) : t(`Firma revocata: «${title}»`, `Signature revoked: “${title}”`);
+  }
+  if (e.kind === 'privacy') {
+    return e.granted ? t('Informativa privacy accettata', 'Privacy notice accepted') : t('Informativa privacy revocata', 'Privacy notice revoked');
+  }
+  if (e.kind === 'reminders') {
+    return e.granted ? t('Promemoria WhatsApp attivati', 'WhatsApp reminders enabled') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders disabled');
   }
   return e.granted ? t('Consenso marketing concesso', 'Marketing consent given') : t('Consenso marketing revocato', 'Marketing consent revoked');
 }

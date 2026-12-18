@@ -99,16 +99,117 @@ class ChannelPreferenceTests(ConsentsTestCase):
         self.assertIn(res.status_code, (400, 422))
         self.assertFalse(MarketingPreference.objects.exists())
 
-    def test_the_card_toggle_is_recorded_too_without_a_source(self):
-        """Il consenso cambiato dalla scheda (PUT /api/clients) finisce nel registro."""
+    def test_the_card_toggle_is_recorded_too_with_who_and_how(self):
+        """Il consenso cambiato dalla scheda (PUT /api/clients) finisce nel registro, con fonte e autore."""
         from common.testing import put_json
 
         res = put_json(self.client, f"/api/clients/{self.client_obj.id}", {"consents": {"marketing": False}}, **self.auth)
         self.assertEqual(res.status_code, 200, res.content)
         main = ConsentEvent.objects.get(kind="marketing")
         self.assertFalse(main.granted)
-        self.assertEqual(main.source, "")
+        self.assertEqual((main.source, main.actor_id), ("dashboard", self.owner.id))
 
     def test_preferences_need_the_clients_permission(self):
         auth = self.staff_with(["agenda"])
         self.assertEqual(self.put(self.url(), {"channels": {"sms": False}}, auth=auth).status_code, 403)
+
+
+class ConsentRegisterTests(ConsentsTestCase):
+    """Rilievo 13: il registro dice quando, come e da chi è stato raccolto ogni consenso.
+
+    Prima la scheda creata con privacy e marketing non lasciava nessuna riga, il
+    flag privacy cambiato nemmeno, e le revoche dalla scheda restavano senza
+    fonte né autore.
+    """
+
+    def rows(self, client=None, **filters):
+        client = client or self.client_obj
+        return list(
+            ConsentEvent.objects.filter(client=client, **filters)
+            .order_by("id")
+            .values_list("kind", "granted", "source", "actor_id")
+        )
+
+    def test_the_consents_given_when_the_card_is_created_are_recorded(self):
+        from apps.clients.models import Client
+
+        res = self.post("/api/clients/", {
+            "first_name": "Maria", "phone": "+393334445566",
+            "consents": {"privacy": True, "marketing": True},
+        })
+        self.assertEqual(res.status_code, 200, res.content)
+        maria = Client.objects.get(pk=res.json()["id"])
+        self.assertEqual(self.rows(maria), [
+            ("privacy", True, "dashboard", self.owner.id),
+            ("marketing", True, "dashboard", self.owner.id),
+        ])
+        self.assertEqual(ConsentEvent.objects.filter(client=maria).first().note, "Scheda creata")
+
+    def test_a_card_created_without_consents_records_nothing(self):
+        from apps.clients.models import Client
+
+        res = self.post("/api/clients/", {"first_name": "Lia", "phone": "+393334445567"})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.rows(Client.objects.get(pk=res.json()["id"])), [])
+
+    def test_changes_from_the_card_say_who_and_how(self):
+        url = f"/api/clients/{self.client_obj.id}"
+        self.assertEqual(self.put(url, {"consents": {"marketing": False}}).status_code, 200)
+        self.assertEqual(self.put(url, {"consents": {"privacy": True}}).status_code, 200)
+        self.assertEqual(self.put(url, {"consents": {"privacy": False}}).status_code, 200)
+        self.assertEqual(self.put(url, {"whatsapp_reminders": False}).status_code, 200)
+        self.assertEqual(self.rows(), [
+            ("marketing", False, "dashboard", self.owner.id),
+            ("privacy", True, "dashboard", self.owner.id),
+            ("privacy", False, "dashboard", self.owner.id),
+            ("reminders", False, "dashboard", self.owner.id),
+        ])
+        # Un salvataggio che non tocca i consensi non scrive righe.
+        self.assertEqual(self.put(url, {"last_name": "Neri", "consents": {"privacy": False}}).status_code, 200)
+        self.assertEqual(len(self.rows()), 4)
+
+    def test_the_contact_form_records_a_new_contact_with_its_source(self):
+        from apps.clients.models import Client
+
+        res = self.client.post("/api/clients/public/hook", {
+            "salon_slug": "the-parlour", "first_name": "Gaia", "phone": "3337778888",
+            "marketing": True, "privacy": True,
+        }, content_type="application/json")
+        self.assertEqual(res.status_code, 200, res.content)
+        gaia = Client.objects.get(salon=self.salon, first_name="Gaia")
+        self.assertEqual(self.rows(gaia), [("privacy", True, "form", None), ("marketing", True, "form", None)])
+        self.assertEqual(ConsentEvent.objects.filter(client=gaia).first().ip, "127.0.0.1")
+
+    def test_the_contact_form_records_the_consents_it_gives_to_a_known_client(self):
+        self.client_obj.consents = {"privacy": False, "marketing": False}
+        self.client_obj.save()
+        res = self.client.post("/api/clients/public/hook", {
+            "salon_slug": "the-parlour", "first_name": "Sofia", "phone": self.client_obj.phone,
+            "marketing": True, "privacy": True,
+        }, content_type="application/json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.rows(), [("privacy", True, "form", None), ("marketing", True, "form", None)])
+
+    def test_the_reminders_toggle_of_the_app_is_recorded(self):
+        res = self.put("/api/auth/client/me", {"whatsapp_reminders": False}, auth=self.client_auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.rows(), [("reminders", False, "app", None)])
+        self.assertEqual(ConsentEvent.objects.get(client=self.client_obj).ip, "127.0.0.1")
+
+    def test_the_privacy_flag_set_by_a_signature_is_recorded(self):
+        doc = self.make_doc(kind="privacy", service_ids=[])
+        sig = self.sign(doc).json()
+        self.assertIn(("privacy", True, "signature", self.owner.id), self.rows())
+        self.post(f"/api/consents/clients/{self.client_obj.id}/signatures/{sig['id']}/revoke", {})
+        self.assertEqual(self.rows(kind="privacy"), [
+            ("privacy", True, "signature", self.owner.id),
+            ("privacy", False, "dashboard", self.owner.id),
+        ])
+
+    def test_an_ip_that_is_not_an_address_is_not_stored(self):
+        """«unknown» (nessun REMOTE_ADDR) nella colonna inet di PostgreSQL farebbe fallire il salvataggio."""
+        from ..preferences import record_event
+
+        event = record_event(self.client_obj, "privacy", True, source="form", ip="unknown")
+        event.refresh_from_db()
+        self.assertIsNone(event.ip)

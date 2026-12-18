@@ -336,23 +336,27 @@ class ConsentEvent(models.Model):
     """Registro append-only dei consensi dati e revocati: cosa, quando, da dove, chi.
 
     `kind`: marketing (il consenso principale), channel (un canale), document
-    (firma o revoca di un modulo). Nessun endpoint modifica o cancella queste
-    righe.
+    (firma o revoca di un modulo), privacy (il flag privacy della scheda),
+    reminders (conferme e promemoria WhatsApp, le automazioni). Nessun
+    endpoint modifica o cancella queste righe.
     """
 
     class Kind(models.TextChoices):
         MARKETING = "marketing", "Consenso marketing"
         CHANNEL = "channel", "Canale marketing"
         DOCUMENT = "document", "Modulo"
+        PRIVACY = "privacy", "Informativa privacy"
+        REMINDERS = "reminders", "Promemoria WhatsApp"
 
     class Source(models.TextChoices):
-        # Vuoto: il cambio arriva dalla scheda cliente o dal modulo contatti,
-        # che passano dal marketing senza dire da dove (clients.profiles, hook).
-        UNSPECIFIED = "", "Scheda cliente o modulo contatti"
+        # Vuoto: righe scritte prima che ogni via dicesse da dove arriva il
+        # cambio (la scheda cliente e il modulo contatti non lo dicevano).
+        UNSPECIFIED = "", "Non indicata"
         DASHBOARD = "dashboard", "Dashboard"
         APP = "app", "App cliente"
         SIGNATURE = "signature", "Firma di un modulo"
         IMPORT = "import", "Import"
+        FORM = "form", "Modulo contatti"
 
     salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="+")
     client = models.ForeignKey(
