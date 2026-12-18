@@ -93,6 +93,15 @@ Le app, con i moduli di dominio principali:
   Yourang»), `webhooks.py` (smistamento degli eventi in arrivo), `sync.py`
   (sincronizzazione di contatti, catalogo, eventi), `client.py` (client HTTP),
   `voice.py` (l'agente vocale che prenota al telefono).
+- **consents** — moduli da firmare (privacy, consenso informato per
+  trattamento, marketing) con le versioni, firme elettroniche semplici,
+  dichiarazione di salute, preferenze marketing per canale e registro dei
+  consensi. `documents.py` (versioni: una firmata non cambia più),
+  `signatures.py` (firma, PNG controllato, revoca, flag della scheda allineati),
+  `health.py` (dichiarazione e revisioni), `preferences.py` (canali, registro
+  `ConsentEvent`, consenso principale passando da `marketing.consent`),
+  `checks.py` (cosa manca da firmare per una visita o per la cliente),
+  `presenters.py`.
 - **treatwell** — collegamento con Treatwell Pro tramite il plugin Chrome, che
   esegue soltanto: `driver.py` (tutto ciò che si sa delle API di Treatwell),
   `plugin_config.py` (configurazione mandata al plugin), `consumers.py` (il

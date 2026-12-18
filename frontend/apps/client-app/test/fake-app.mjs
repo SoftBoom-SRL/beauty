@@ -43,6 +43,8 @@ export function NumInput() { return null; }
 NumInput.stub = true;
 export function ProgressBar() { return null; }
 ProgressBar.stub = true;
+export function SignaturePad() { return null; }
+SignaturePad.stub = true;
 export const SALON_SLUG = 'the-parlour';
 const N = globalThis.__net;
 N.ApiError = E.ApiError;

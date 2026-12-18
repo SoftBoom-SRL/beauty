@@ -1,6 +1,7 @@
 // ClientProfile.jsx — full client profile (ported DkClientProfile): header with
 // contact actions, editable labels, KPI stats, deposit banner, language card
-// and the 5 tabs (Storico / Scheda tecnica / Note / Wallet / Consensi).
+// and the tabs (Storico / Scheda tecnica / Note / Wallet / Consensi / Moduli e
+// salute: dichiarazione di salute, moduli firmati e «Fai firmare»).
 // I dati (caricamento, ricarico dal vivo, modifiche in coda) stanno in
 // useClientDetail.js, i pezzi della pagina in ProfileHeader, ProfileLabels e
 // ProfileCards.
@@ -18,6 +19,7 @@ import TechSheetTab from './tabs/TechSheetTab.jsx';
 import NotesTab from './tabs/NotesTab.jsx';
 import WalletTab from './tabs/WalletTab.jsx';
 import ConsensiTab from './tabs/ConsensiTab.jsx';
+import ModuliTab from './tabs/ModuliTab.jsx';
 import { clientsApi } from '../../api/clients.js';
 
 export default function ClientProfile({ clientId, onChanged, onDeleted }) {
@@ -87,6 +89,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
     ['note', t('Note', 'Notes')],
     ['voucher', 'Wallet'],
     ['consensi', t('Consensi', 'Consents')],
+    ['moduli', t('Moduli e salute', 'Forms & health')],
   ];
 
   return (
@@ -137,6 +140,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
       {tab === 'note' && <NotesTab clientId={c.id} />}
       {tab === 'voucher' && <WalletTab c={c} />}
       {tab === 'consensi' && <ConsensiTab c={c} updateClient={updateClient} canWrite={canWrite} />}
+      {tab === 'moduli' && <ModuliTab c={c} />}
 
       {confirmDel && (
         <ConfirmModal t={t}

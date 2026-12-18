@@ -65,3 +65,9 @@ export const createClient = (body) => api.post('/api/clients/', body);
 export const addClientNote = (id, body) => api.post(`/api/clients/${id}/notes`, body);
 export const reactivateClient = (id) => api.put(`/api/clients/${id}`, { is_active: true });
 export const getClientGiftCards = (clientId) => api.get('/api/marketing/gift-cards', { params: { client_id: clientId, status: 'active', payment_status: 'paid' } });
+
+/* ---- consensi (apps.consents): avvisi della visita e firma dal dettaglio ---- */
+/** { missing: [{ document_id, title_it, status, service_ids }], has_alerts, health } — solo avvisi. */
+export const getConsentCheck = (id) => api.get(`/api/consents/appointments/${id}/check`);
+/** Per «Fai firmare» dal dettaglio: i moduli in uso con lo stato della cliente e la sua dichiarazione. */
+export const getClientConsents = (clientId) => api.get(`/api/consents/clients/${clientId}`);

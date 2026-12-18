@@ -1,0 +1,194 @@
+// Moduli e consensi nella dashboard: il contratto con /api/consents, le regole
+// pure della scheda «Moduli e salute» (consents.js) e dell'editor dei moduli
+// (consentDocs.js), e l'avviso nel dettaglio della visita (ConsentAlert vero,
+// montato con test/grid-harness.mjs): senza moduli né dichiarazione non
+// compare niente.
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+
+import { clientConsentsApi, consentDocsApi } from '../src/api/consents.js';
+import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
+import {
+  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, signBlocker, signBody, sourceLabel, visitAlerts,
+} from '../src/sections/clienti/consents.js';
+import { changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice } from '../src/sections/impostazioni/consentDocs.js';
+import { find, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
+
+const t = (it) => it;
+const flush = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
+
+/* ---- contratto con il server --------------------------------------------- */
+
+test('le chiamate di /api/consents: percorso, metodo e corpo come li vuole il server', () => {
+  const calls = [];
+  const rec = (method) => (path, a, b) => { calls.push([method, path, a, b]); return 'ok'; };
+  globalThis.__api = { get: rec('GET'), post: rec('POST'), put: rec('PUT'), del: rec('DELETE'), patch: rec('PATCH'), postForm: rec('POSTFORM') };
+  const B = { x: 1 };
+  consentDocsApi.list();
+  consentDocsApi.list({ archived: true });
+  consentDocsApi.get(5);
+  consentDocsApi.versions(5);
+  consentDocsApi.create(B);
+  consentDocsApi.update(5, B);
+  consentDocsApi.remove(5);
+  clientConsentsApi.get(7);
+  clientConsentsApi.signature(7, 3);
+  clientConsentsApi.sign(7, B);
+  clientConsentsApi.revoke(7, 3, B);
+  clientConsentsApi.updateHealth(7, B);
+  clientConsentsApi.healthRevisions(7);
+  clientConsentsApi.updatePreferences(7, B);
+  getConsentCheck(41);
+  getClientConsents(7);
+  assert.deepEqual(calls, [
+    ['GET', '/api/consents/documents', undefined, undefined],
+    ['GET', '/api/consents/documents', { params: { archived: true } }, undefined],
+    ['GET', '/api/consents/documents/5', undefined, undefined],
+    ['GET', '/api/consents/documents/5/versions', undefined, undefined],
+    ['POST', '/api/consents/documents', B, undefined],
+    ['PUT', '/api/consents/documents/5', B, undefined],
+    ['DELETE', '/api/consents/documents/5', undefined, undefined],
+    ['GET', '/api/consents/clients/7', undefined, undefined],
+    ['GET', '/api/consents/clients/7/signatures/3', undefined, undefined],
+    ['POST', '/api/consents/clients/7/signatures', B, undefined],
+    ['POST', '/api/consents/clients/7/signatures/3/revoke', B, undefined],
+    ['PUT', '/api/consents/clients/7/health', B, undefined],
+    ['GET', '/api/consents/clients/7/health/revisions', undefined, undefined],
+    ['PUT', '/api/consents/clients/7/preferences', B, undefined],
+    ['GET', '/api/consents/appointments/41/check', undefined, undefined],
+    ['GET', '/api/consents/clients/7', undefined, undefined],
+  ]);
+});
+
+/* ---- scheda «Moduli e salute» -------------------------------------------- */
+
+test('lo stato della cliente rispetto a un modulo', () => {
+  assert.equal(docStatusMeta('signed', t).label, 'Firmato');
+  assert.equal(docStatusMeta('outdated', t).label, 'Da rinnovare');
+  assert.equal(docStatusMeta('missing', t).label, 'Da firmare');
+});
+
+test('in evidenza solo ciò che conta per il trattamento', () => {
+  assert.deepEqual(healthAlerts(null, t), []);
+  const h = { allergies: ' Nichel ', sensitivities: '', contraindications: 'Pacemaker', medications: 'Antistaminici', pregnancy: 'no', notes: 'x' };
+  assert.deepEqual(healthAlerts(h, t).map((a) => [a.field, a.text]), [['allergies', 'Nichel'], ['contraindications', 'Pacemaker']]);
+  assert.deepEqual(healthAlerts({ ...h, allergies: '', contraindications: '', pregnancy: 'breastfeeding' }, t).map((a) => a.text), ['In allattamento']);
+});
+
+test('la dichiarazione si salva con i soli campi cambiati e la data della copia', () => {
+  const saved = { allergies: 'Nichel', sensitivities: '', contraindications: '', medications: '', pregnancy: '', notes: '', updated_at: '2026-12-01T10:00:00.000Z' };
+  const form = healthForm(saved);
+  assert.equal(healthBody(form, saved), null, 'niente cambiato, niente da mandare');
+  assert.deepEqual(healthBody({ ...form, allergies: 'Nichel, lattice ', pregnancy: 'pregnant' }, saved),
+    { allergies: 'Nichel, lattice', pregnancy: 'pregnant', expected_updated_at: '2026-12-01T10:00:00.000Z' });
+  // la prima dichiarazione: nessuna copia da proteggere
+  assert.deepEqual(healthBody({ ...healthForm(null), allergies: 'Nichel' }, null), { allergies: 'Nichel' });
+});
+
+test('la firma: cosa manca, e il corpo che parte', () => {
+  const doc = { id: 3, requires_signature: true };
+  assert.equal(signBlocker({ document: null }, t), 'Scegli il modulo da firmare');
+  assert.equal(signBlocker({ document: doc, channel: 'tablet', valid: false }, t), 'Manca la firma: firma nel riquadro');
+  assert.equal(signBlocker({ document: doc, channel: 'tablet', valid: true }, t), '');
+  // su carta la firma è sul foglio: serve la conferma dello staff
+  assert.equal(signBlocker({ document: doc, channel: 'paper', valid: false, accepted: false }, t), 'Conferma che il modulo cartaceo è firmato');
+  assert.equal(signBlocker({ document: doc, channel: 'paper', accepted: true }, t), '');
+  assert.equal(signBlocker({ document: { id: 4, requires_signature: false }, channel: 'staff', accepted: false }, t), 'Spunta la conferma di accettazione');
+
+  assert.deepEqual(signBody({ document: doc, channel: 'tablet', lang: 'en', signerName: ' Sofia ', png: 'data:image/png;base64,AA', accepted: false, appointmentId: 41 }),
+    { document_id: 3, channel: 'tablet', lang: 'en', signer_name: 'Sofia', accepted: false, signature_png: 'data:image/png;base64,AA', appointment_id: 41 });
+  // su carta il disegno non parte, anche se c'è
+  assert.equal('signature_png' in signBody({ document: doc, channel: 'paper', png: 'data:image/png;base64,AA', accepted: true }), false);
+});
+
+test('il testo nella lingua della cliente, con l’italiano come ripiego', () => {
+  const doc = { title_it: 'Consenso', title_en: 'Consent', body_it: 'Testo', body_en: '  ', warnings_it: 'Sole', warnings_en: '' };
+  assert.deepEqual(docText(doc, 'en'), { title: 'Consent', body: 'Testo', warnings: 'Sole' });
+  assert.deepEqual(docText(doc, 'it'), { title: 'Consenso', body: 'Testo', warnings: 'Sole' });
+});
+
+test('il registro dei consensi in parole', () => {
+  assert.equal(eventSentence({ kind: 'channel', channel: 'sms', granted: false }, t, 'it'), 'Marketing via SMS revocato');
+  assert.equal(eventSentence({ kind: 'marketing', granted: true }, t, 'it'), 'Consenso marketing concesso');
+  assert.equal(eventSentence({ kind: 'document', granted: true, document_title_it: 'Privacy' }, t, 'it'), 'Firmato «Privacy»');
+  assert.equal(sourceLabel('', t), 'Scheda cliente o modulo contatti');
+  assert.equal(sourceLabel('app', t), 'App cliente');
+});
+
+test('gli avvisi della visita: vuoti senza moduli né allergie', () => {
+  assert.deepEqual(visitAlerts(null, [], t, 'it'), { consents: [], health: [] });
+  assert.deepEqual(visitAlerts({ missing: [], has_alerts: false, health: null }, [], t, 'it'), { consents: [], health: [] });
+  const check = {
+    missing: [{ document_id: 9, title_it: 'Laser', title_en: '', version: 2, status: 'outdated', service_ids: [3] }],
+    has_alerts: true,
+    health: { allergies: 'Nichel', sensitivities: '', contraindications: '', pregnancy: '' },
+  };
+  const out = visitAlerts(check, [{ id: 3, name_it: 'Epilazione laser' }], t, 'it');
+  assert.deepEqual(out.consents, [{ id: 9, text: "«Laser» da rinnovare: c'è una versione nuova", services: 'Epilazione laser' }]);
+  assert.deepEqual(out.health.map((a) => a.text), ['Nichel']);
+});
+
+/* ---- editor dei moduli ---------------------------------------------------- */
+
+test('un modulo nuovo si manda intero; uno esistente con i soli campi cambiati', () => {
+  const form = { ...emptyDocForm(), title_it: ' Privacy ', body_it: 'Testo', service_ids: [3] };
+  assert.equal(docProblems(emptyDocForm(), t), 'Scrivi il titolo del modulo');
+  assert.equal(docProblems({ ...emptyDocForm(), title_it: 'A' }, t), 'Scrivi il testo del modulo');
+  assert.equal(docProblems(form, t), '');
+  assert.equal(docBody(form, null).title_it, 'Privacy');
+
+  const original = { id: 5, version: 1, kind: 'informed', title_it: 'Laser', title_en: '', body_it: 'Testo', body_en: '', warnings_it: '', warnings_en: '', requires_signature: true, service_ids: [3, 4], signatures_count: 2 };
+  const same = docForm(original);
+  assert.equal(docBody(same, original), null);
+  // servizi nello stesso insieme ma in ordine diverso: non è un cambio
+  assert.equal(docBody({ ...same, service_ids: [4, 3] }, original), null);
+  const onlyServices = docBody({ ...same, service_ids: [3] }, original);
+  assert.deepEqual(onlyServices, { service_ids: [3] });
+  assert.equal(changesSignedText(onlyServices), false, 'i servizi non sono il testo firmato');
+  const text = docBody({ ...same, warnings_it: 'Niente sole' }, original);
+  assert.deepEqual(text, { warnings_it: 'Niente sole' });
+  assert.equal(changesSignedText(text), true);
+});
+
+test('l’avviso della versione nuova solo per i moduli già firmati', () => {
+  assert.equal(versionNotice({ version: 1, signatures_count: 0 }, t), '');
+  assert.match(versionNotice({ version: 2, signatures_count: 4 }, t), /versione 3/);
+});
+
+/* ---- l'avviso nel dettaglio della visita (componente vero) ----------------- */
+
+const { default: ConsentAlert } = await loadComponent('apps/dashboard/src/sections/agenda/modals/detail/ConsentAlert.jsx', {
+  stubs: ['SignModal.jsx'],
+});
+const mounted = [];
+afterEach(() => { while (mounted.length) mounted.pop().unmount(); });
+
+function setupAlert(check) {
+  installDom();
+  globalThis.__api = { get: spy(Promise.resolve(check)) };
+  globalThis.__dash = { t, lang: 'it', services: [{ id: 3, name_it: 'Laser' }], hasScope: () => true, fireToast: spy() };
+  const m = mount(ConsentAlert, { appt: { id: 41, updated_at: 'x', client: { id: 7, full_name: 'Maria Russo' } } });
+  mounted.push(m);
+  return m;
+}
+
+test('senza moduli né dichiarazione l’avviso non compare', async () => {
+  const m = setupAlert({ missing: [], has_alerts: false, health: null });
+  await flush(); m.render();
+  assert.equal(globalThis.__api.get.calls[0][0], '/api/consents/appointments/41/check');
+  assert.equal(textOf(m.tree), '');
+});
+
+test('consenso da firmare e allergie dichiarate compaiono, con «Fai firmare»', async () => {
+  const m = setupAlert({
+    missing: [{ document_id: 9, title_it: 'Consenso laser', version: 1, status: 'missing', service_ids: [3] }],
+    has_alerts: true,
+    health: { allergies: 'Nichel', sensitivities: '', contraindications: '', pregnancy: '' },
+  });
+  await flush(); m.render();
+  const text = textOf(m.tree);
+  assert.match(text, /«Consenso laser» non firmato/);
+  assert.match(text, /Laser/);
+  assert.match(text, /Nichel/);
+  assert.ok(find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Fai firmare')));
+});

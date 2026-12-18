@@ -28,6 +28,7 @@ from apps.agenda.api import router as agenda_router  # noqa: E402
 from apps.automations.api import router as automations_router  # noqa: E402
 from apps.catalog.api import router as catalog_router  # noqa: E402
 from apps.clients.api import router as clients_router  # noqa: E402
+from apps.consents.api import router as consents_router  # noqa: E402
 from apps.core.api import router as core_router  # noqa: E402
 from apps.insights.api import router as insights_router  # noqa: E402
 from apps.integrations.api import router as integrations_router  # noqa: E402
@@ -50,3 +51,4 @@ api.add_router("/automations", automations_router)
 api.add_router("/insights", insights_router)
 api.add_router("/integrations", integrations_router)
 api.add_router("/treatwell", treatwell_router)
+api.add_router("/consents", consents_router)
