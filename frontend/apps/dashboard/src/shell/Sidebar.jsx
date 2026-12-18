@@ -6,9 +6,28 @@ import { useDash } from '../ctx.jsx';
 import { useClickAway } from '../hooks/useClickAway.js';
 import { staffAccountApi } from '../api/team.js';
 import { hasManySalons, switchSalonBody } from '../app/locationAccess.js';
+import { needsShopState, shopNavVisible } from '../app/shopNav.js';
+import { shopApi } from '../api/shop.js';
+
+/** Il negozio è acceso? null finché non si sa, o quando non serve saperlo
+ *  (vedi app/shopNav.js). Un errore vale «spento»: la voce non compare. */
+function useShopEnabled(ask) {
+  const [enabled, setEnabled] = useState(null);
+  useEffect(() => {
+    if (!ask) return undefined;
+    let alive = true;
+    shopApi.settings()
+      .then((s) => { if (alive) setEnabled(!!s?.enabled); })
+      .catch(() => { if (alive) setEnabled(false); });
+    return () => { alive = false; };
+  }, [ask]);
+  return enabled;
+}
 
 export default function Sidebar({ collapsed, onToggleCollapse }) {
-  const { t, tab, setTab, subTab, hasScope } = useDash();
+  const { t, tab, setTab, subTab, hasScope, session } = useDash();
+  const who = { isOwner: !!session?.is_owner, canSell: hasScope('sales') };
+  const shopEnabled = useShopEnabled(needsShopState(who));
 
   const SECTION_SUBTABS = {
     magazzino: [['prodotti', t('Prodotti', 'Products')], ['ordini', t('Ordini', 'Orders')], ['fornitori', t('Fornitori', 'Suppliers')], ['storico', t('Storico', 'History')]],
@@ -31,8 +50,9 @@ export default function Sidebar({ collapsed, onToggleCollapse }) {
     { id: 'comunicazioni', icon: 'message', label: t('Comunicazioni', 'Communications') },
     { id: 'staff', icon: 'user', label: t('Staff', 'Staff') },
     { id: 'impostazioni', icon: 'settings', label: t('Impostazioni', 'Settings') },
-    // In fondo, così le voci di sempre restano dov'erano; solo per chi ha la cassa.
-    hasScope('sales') && { id: 'negozio', icon: 'tag', label: t('Negozio online', 'Online shop') },
+    // In fondo, così le voci di sempre restano dov'erano: al titolare sempre,
+    // a chi ha la cassa solo a negozio acceso (app/shopNav.js).
+    shopNavVisible({ ...who, shopEnabled }) && { id: 'negozio', icon: 'tag', label: t('Negozio online', 'Online shop') },
   ].filter(Boolean);
 
   return (

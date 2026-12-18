@@ -7,6 +7,7 @@ import {
   cancelReasonLabel, linesSummary, listingCandidates, onlinePriceBody, orderActions, orderBadge,
   orderFilters, orderStatusMeta, settingsBody, showcaseBadge,
 } from '../src/sections/negozio/lib.js';
+import { needsShopState, shopNavVisible } from '../src/app/shopNav.js';
 
 const t = (it) => it;
 const keys = (order) => orderActions(order, t).map((a) => a.key);
@@ -102,4 +103,18 @@ test('prezzo online: vuoto = prezzo del magazzino, zero o testo = non valido', (
   assert.equal(onlinePriceBody('16,9'), '16.90');
   assert.equal(onlinePriceBody('0'), undefined);
   assert.equal(onlinePriceBody('abc'), undefined);
+});
+
+test('la voce «Negozio online»: al titolare sempre, alla cassa solo a negozio acceso', () => {
+  // Compariva a ogni receptionist dal giorno dell'aggiornamento, anche con il
+  // negozio mai acceso: «Il negozio online è spento».
+  assert.equal(shopNavVisible({ isOwner: true, canSell: true, shopEnabled: null }), true);
+  assert.equal(shopNavVisible({ isOwner: false, canSell: true, shopEnabled: null }), false);  // non si sa ancora
+  assert.equal(shopNavVisible({ isOwner: false, canSell: true, shopEnabled: false }), false);
+  assert.equal(shopNavVisible({ isOwner: false, canSell: true, shopEnabled: true }), true);
+  assert.equal(shopNavVisible({ isOwner: false, canSell: false, shopEnabled: true }), false);
+  // si chiede al server solo per chi ha la cassa e non è il titolare
+  assert.equal(needsShopState({ isOwner: true, canSell: true }), false);
+  assert.equal(needsShopState({ isOwner: false, canSell: false }), false);
+  assert.equal(needsShopState({ isOwner: false, canSell: true }), true);
 });
