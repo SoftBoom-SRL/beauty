@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toastApiError } from '@youty/shared';
 import { useDash, useLive } from '../../ctx.jsx';
 import { STOCK_META } from './lib.js';
+import { byLocationOn } from './locations.js';
 import ProdottiSub from './ProdottiSub.jsx';
 import OrdiniSub from './OrdiniSub.jsx';
 import FornitoriSub from './FornitoriSub.jsx';
@@ -22,19 +23,24 @@ export default function MagazzinoSection() {
   const [suppliers, setSuppliers] = useState([]);
   const [allProds, setAllProds] = useState(null); // full snapshot for metrics/pickers/enrichment
   const [prodsPartial, setProdsPartial] = useState(false); // snapshot incompleto (catalogo oltre il tetto)
+  // Giacenze per sede (spente di serie): senza risposta restano spente, e il
+  // magazzino è quello di sempre.
+  const [stockSettings, setStockSettings] = useState(null);
 
   const loadShared = useCallback(async (silent = false) => {
     try {
-      const [c, s, p] = await Promise.all([
+      const [c, s, p, ls] = await Promise.all([
         productCategoriesApi.list(),
         suppliersApi.list(),
         // tutto il catalogo, a pagine fino a `count` (vedi productsApi.listAll)
         productsApi.listAll(),
+        productsApi.locationStock().catch(() => null),
       ]);
       setCats(c || []);
       setSuppliers(s || []);
       setAllProds(p.items);
       setProdsPartial(p.partial);
+      setStockSettings(ls);
     } catch (err) {
       if (!silent) toastApiError(err, fireToast, t);
       setAllProds((prev) => prev || []);
@@ -66,7 +72,8 @@ export default function MagazzinoSection() {
     ['storico', t('Storico', 'History')],
   ];
 
-  const shared = { cats, suppliers, allProds, prodsPartial, canWrite, refreshShared, liveTick };
+  const byLocation = byLocationOn(stockSettings);
+  const shared = { cats, suppliers, allProds, prodsPartial, canWrite, refreshShared, liveTick, byLocation, stockSettings, setStockSettings };
 
   return (
     <div className="dk-page" style={{ maxWidth: 1080 }}>

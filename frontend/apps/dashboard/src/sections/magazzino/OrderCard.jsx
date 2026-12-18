@@ -1,13 +1,15 @@
 // OrderCard.jsx — un ordine al fornitore nella linguetta Ordini (OrdiniSub):
-// righe e quantità della bozza, invio, stampa, ricevimento della merce.
+// righe e quantità della bozza, invio, stampa, ricevimento della merce. Con le
+// giacenze per sede accese (`byLocation`) la consegna chiede la sede in cui entra.
 import React, { useState } from 'react';
 import { fmtEur, Icon, NumInput, toastApiError } from '@youty/shared';
 import { ORDER_METHODS, ORDER_STATUS_META, STOCK_META, eur0, fmtQty, fmtWhen, num, openOrderPrint, orderLineMath, parseRestockCsv, round2, unitCost } from './lib.js';
-import { inputCss } from './bits.jsx';
+import { LocationChips, inputCss } from './bits.jsx';
 import { ordersApi } from '../../api/inventory.js';
+import { locationMissing, withLocation } from './locations.js';
 
 /* ─────────────────────── single order card ─────────────────────── */
-export default function OrderCard({ order, prodById, supplier, salonName, canWrite, t, lang, fireToast, onChanged, onStockChanged }) {
+export default function OrderCard({ order, prodById, supplier, salonName, canWrite, t, lang, fireToast, onChanged, onStockChanged, byLocation = false, locations = [], defaultLocationId = null }) {
   const isDraft = order.status === 'draft';
   const isSent = order.status === 'sent';
   const isDone = order.status === 'received' || order.status === 'partial';
@@ -19,6 +21,8 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
   const [receiving, setReceiving] = useState(false);
   const [recv, setRecv] = useState({});           // lineId → received qty
   const [recvCsv, setRecvCsv] = useState(null);   // string | null
+  const [recvLoc, setRecvLoc] = useState(defaultLocationId); // sede in cui entra la merce (giacenze per sede)
+  const recvMissing = locationMissing({ on: byLocation, locationId: recvLoc }, t);
 
   /* enrich lines with product data (price net of discount, VAT, unit, stock).
    * Il prodotto può mancare dallo snapshot (catalogo enorme, articolo
@@ -125,11 +129,12 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
   };
   const confirmReceive = async () => {
     if (busy) return;
+    if (recvMissing) { fireToast({ msg: recvMissing, icon: 'alert' }); return; }
     setBusy(true);
     try {
-      const res = await ordersApi.receive(order.id, {
+      const res = await ordersApi.receive(order.id, withLocation({
         lines: order.lines.map((l) => ({ id: l.id, qty_received: recv[l.id] != null ? recv[l.id] : 0 })),
-      });
+      }, { on: byLocation, locationId: recvLoc }));
       onChanged(res.order);
       setReceiving(false); setRecv({}); setRecvCsv(null);
       onStockChanged();
@@ -191,6 +196,12 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
             <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--clay-ink)', flex: 1 }}>{t('Registra consegna · inserisci le quantità ricevute', 'Record delivery · enter received quantities')}</span>
             <button onClick={() => setRecvCsv(recvCsv == null ? '' : null)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 11px', borderRadius: 8, border: '1px solid var(--clay)', background: 'var(--surface)', cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: 'var(--clay-ink)' }}><Icon name="arrowUp" size={14} color="var(--clay-ink)" />{t('Importa CSV', 'Import CSV')}</button>
           </div>
+          {byLocation && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 20px', borderBottom: '1px solid var(--hair)' }}>
+              <span className="t-meta">{t('Sede in cui entra la merce', 'Location receiving the goods')}</span>
+              <LocationChips locations={locations} value={recvLoc} onChange={setRecvLoc} disabled={busy} />
+            </div>
+          )}
           {recvCsv != null && (
             <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--hair)', background: 'var(--surface-2)' }}>
               <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 8 }}>{t('Una riga per prodotto: nome o SKU, quantità ricevuta — es. "Base coat, 10"', 'One row per product: name or SKU, received qty — e.g. "Base coat, 10"')}</div>

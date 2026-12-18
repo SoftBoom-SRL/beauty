@@ -70,9 +70,13 @@ test('dati comuni che non arrivano all\'apertura: un avviso; dal feed live si ri
     m.render();
     // senza avviso categorie, fornitori e catalogo restavano vuoti senza spiegazione
     assert.deepEqual(fireToast.calls, [[{ msg: 'Errore di rete', icon: 'alert' }]]);
-    assert.deepEqual([...new Set(urls)].sort(), ['/api/inventory/categories', '/api/inventory/products', '/api/inventory/suppliers']);
+    // (e l'interruttore delle giacenze per sede, che senza risposta resta spento)
+    assert.deepEqual([...new Set(urls)].sort(), [
+      '/api/inventory/categories', '/api/inventory/location-stock', '/api/inventory/products', '/api/inventory/suppliers',
+    ]);
     // la sezione si apre lo stesso, col catalogo vuoto
     assert.equal(findAll(m.tree, (el) => el.type?.name === 'ProdottiSub').length, 1);
+    assert.equal(findAll(m.tree, (el) => el.type?.name === 'ProdottiSub')[0].props.byLocation, false);
     // le riletture dal feed live restano silenziose, anche quando falliscono
     urls.length = 0;
     globalThis.__useLive([{ type: 'product.updated' }]);

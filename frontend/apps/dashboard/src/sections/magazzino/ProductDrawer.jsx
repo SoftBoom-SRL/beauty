@@ -1,6 +1,9 @@
 // ProductDrawer.jsx — unified product card: create/edit form + movement log + quick load/unload.
 // Ported from the prototype's ProductDrawer (which superseded ProdEditModal); mock state →
 // POST/PUT /api/inventory/products, movements from GET /products/{id}/movements.
+// Con le giacenze per sede accese (`byLocation`): la giacenza e la scorta minima
+// di ogni sede (LevelThresholds), la sede nel registro movimenti, e la scorta
+// iniziale di un prodotto nuovo entra nella sede proposta (`defaultLocationId`).
 import React, { useEffect, useState } from 'react';
 import { fmtEur, Icon, toastApiError, apiErrorText } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -10,9 +13,11 @@ import { Fld, MoneyBox, NumBox, Sec, inputCss } from './bits.jsx';
 import { productsApi } from '../../api/inventory.js';
 import CatColorControl, { CAT_FALLBACK } from './CatColorControl.jsx';
 import SupplierPicker from './SupplierPicker.jsx';
+import LevelThresholds from './LevelThresholds.jsx';
+import { withLocation } from './locations.js';
 
-export default function ProductDrawer({ prod, cats, suppliers, canWrite, onClose, onSaved, onDeleted, onAdj, onCatColor, onCreated }) {
-  const { t, lang, fireToast } = useDash();
+export default function ProductDrawer({ prod, cats, suppliers, canWrite, onClose, onSaved, onDeleted, onAdj, onCatColor, onCreated, byLocation = false, defaultLocationId = null }) {
+  const { t, lang, fireToast, locations } = useDash();
   const isNew = !!prod._new;
   const [draft, setDraft] = useState(() => (isNew ? {
     name: '', sku: '', brand: '', category_id: cats[0]?.id ?? null, usage: 'internal',
@@ -73,9 +78,9 @@ export default function ProductDrawer({ prod, cats, suppliers, canWrite, onClose
          * da cui la scorta si carica con «+». */
         if (draft.initial_qty > 0) {
           try {
-            await productsApi.load(created.id, {
+            await productsApi.load(created.id, withLocation({
               qty: draft.initial_qty, reason: t('Scorta iniziale', 'Initial stock'),
-            });
+            }, { on: byLocation, locationId: defaultLocationId }));
           } catch (err) {
             fireToast({ msg: t('Prodotto creato, ma la scorta iniziale non è stata caricata: caricala con «+» dalla scheda', 'Product created, but the initial stock was not loaded: add it with “+” from the card') + ' (' + apiErrorText(err, t) + ')', icon: 'alert' });
             onSaved();
@@ -280,6 +285,9 @@ export default function ProductDrawer({ prod, cats, suppliers, canWrite, onClose
             </div>
           </Fld>
         )}
+        {byLocation && !isNew && locations.length > 0 && (
+          <LevelThresholds prod={prod} locations={locations} canWrite={canWrite} unit={curUnit} onSaved={onSaved} fireToast={fireToast} t={t} lang={lang} />
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px 16px', marginBottom: 14 }}>
           <div>
             <div className="t-meta" style={{ marginBottom: 6 }}>{t('Soglia minima', 'Minimum threshold')}</div>
@@ -314,7 +322,7 @@ export default function ProductDrawer({ prod, cats, suppliers, canWrite, onClose
                   <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '11px 14px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
                     <div style={{ width: 30, height: 30, borderRadius: 9, background: meta.tint, display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name={meta.icon} size={14} color={meta.color} /></div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="t-sm" style={{ fontWeight: 700 }}>{meta[lang]}{m.reason ? ' · ' + m.reason : ''}</div>
+                      <div className="t-sm" style={{ fontWeight: 700 }}>{meta[lang]}{m.location_name ? ' · ' + m.location_name : ''}{m.reason ? ' · ' + m.reason : ''}</div>
                       <div className="t-sm" style={{ color: 'var(--muted-2)' }}>{fmtWhen(m.created_at, lang)}{m.author_name ? ' · ' + m.author_name : ''}</div>
                     </div>
                     <span style={{ fontWeight: 700, fontSize: 14, color: d > 0 ? 'var(--ok)' : 'var(--ink-2)', flexShrink: 0 }}>{d > 0 ? '+' : ''}{fmtQty(d, lang)} {curUnit}</span>

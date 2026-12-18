@@ -1,17 +1,22 @@
 // ProdottiSub.jsx — paginated product table from GET /api/inventory/products.
 // Filters (q, category_id, supplier_id, brand, usage, stock_state) are server-side;
-// the server already sorts below-threshold products first.
+// the server already sorts below-threshold products first. Con le giacenze per
+// sede accese c'è il selettore della sede (`location_id`: stato scorte e ordine
+// guardano quella sede) e la colonna Scorta mostra la sede scelta o, su
+// «Totale salone», il totale con la giacenza di ogni sede sotto.
 import React, { useMemo, useState } from 'react';
 import { EmptyState, fmtEur, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { GroupedFilterMenu } from '../../ui/index.js';
 import { STOCK_META, USAGE_META, eur0, fmtQty, num, unitCost } from './lib.js';
 import SearchToolbar from '../../ui/SearchToolbar.jsx';
-import { MiniMetric, Pager, SkelRows } from './bits.jsx';
+import { LocationChips, MiniMetric, Pager, SkelRows } from './bits.jsx';
 import ProductDrawer from './ProductDrawer.jsx';
 import AdjModal from './AdjModal.jsx';
 import LowStockBanner from './LowStockBanner.jsx';
 import StockAlertsModal from './StockAlertsModal.jsx';
+import LocationStockModal from './LocationStockModal.jsx';
+import { defaultMoveLocation, levelAt, levelsLine, showLocationSwitch } from './locations.js';
 import { lowStockList } from './alerts.js';
 import RestockModal from './RestockModal.jsx';
 import ScaricoManualeModal from './ScaricoManualeModal.jsx';
@@ -23,9 +28,13 @@ import { useResource } from '../../hooks/useResource.js';
 
 const PAGE = 30;
 
-export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, canWrite, refreshShared, liveTick }) {
-  const { t, lang, fireToast, session, setSubTab } = useDash();
+export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, canWrite, refreshShared, liveTick, byLocation, stockSettings, setStockSettings }) {
+  const { t, lang, fireToast, session, setSubTab, salon, locations, locationId } = useDash();
   const isOwner = !!session?.is_owner;
+  /* giacenze per sede: 'all' = il totale del salone, altrimenti l'id della sede */
+  const [locF, setLocF] = useState('all');
+  const sedeF = byLocation && locF !== 'all' && locations.some((l) => l.id === locF) ? locF : null;
+  const moveLocationId = defaultMoveLocation({ selected: sedeF, activeId: locationId, locations });
 
   /* ---- server-side filters ---- */
   const [q, setQ] = useState('');
@@ -54,8 +63,9 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
     usage: usageF !== 'all' ? usageF : undefined,
     stock_state: stockF !== 'all' ? stockF : undefined,
     include_inactive: activeF === 'inactive' ? true : undefined,
+    location_id: sedeF || undefined,
     limit: PAGE, offset,
-  }), [qDeb, catF, supF, brandF, usageF, stockF, activeF, offset, tick, liveTick], {
+  }), [qDeb, catF, supF, brandF, usageF, stockF, activeF, sedeF, offset, tick, liveTick], {
     fallback: { items: [], count: 0 },
     onError: (err) => toastApiError(err, fireToast, t),
   }); // data: {items, count}
@@ -90,6 +100,8 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
   const [restock, setRestock] = useState(false);
   const [scaricoOpen, setScaricoOpen] = useState(false); // scarico manuale multi-prodotto
   const [alertsOpen, setAlertsOpen] = useState(false);   // avvisi di sotto scorta (titolare)
+  const [sediOpen, setSediOpen] = useState(false);       // giacenze per sede (titolare)
+  const showSedi = showLocationSwitch({ isOwner, salonLocations: salon?.locations, settings: stockSettings });
 
   /* #1 — colore della categoria configurabile dalla scheda prodotto (resta un attributo della categoria) */
   const setCatColor = async (catId, color) => {
@@ -139,7 +151,16 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setScaricoOpen(true)} style={{ flexShrink: 0 }}><Icon name="arrowDn" size={16} />{t('Scarico manuale', 'Manual issue')}</button>}
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setRestock(true)} style={{ flexShrink: 0 }}><Icon name="box" size={16} />{t('Carico merce', 'Receive stock')}</button>}
           {isOwner && <button className="dk-btn dk-btn--ghost" onClick={() => setAlertsOpen(true)} style={{ flexShrink: 0 }} title={t('Avvisi di sotto scorta', 'Low-stock alerts')}><Icon name="bell" size={16} />{t('Avvisi', 'Alerts')}</button>}
+          {showSedi && <button className="dk-btn dk-btn--ghost" onClick={() => setSediOpen(true)} style={{ flexShrink: 0 }} title={t('Giacenze per sede', 'Stock by location')}><Icon name="mapPin" size={16} />{t('Sedi', 'Locations')}</button>}
         </React.Fragment>} />
+
+      {/* giacenze per sede: quale sede guarda la tabella (solo con l'interruttore acceso) */}
+      {byLocation && locations.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+          <span className="t-meta">{t('Giacenza', 'Stock')}</span>
+          <LocationChips locations={locations} value={sedeF || 'all'} onChange={(v) => { setLocF(v); setOffset(0); }} allLabel={t('Totale salone', 'Salon total')} />
+        </div>
+      )}
 
       {/* table */}
       <div className="dk-card" style={{ overflow: 'hidden' }}>
@@ -153,10 +174,13 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
           <React.Fragment>
             <div style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 120ms' }}>
               {items.map((p) => {
-                const st = STOCK_META[p.stock_state] || STOCK_META.ok;
-                const lowItem = p.stock_state === 'low';
+                // Con una sede scelta, giacenza, soglia e stato sono quelli della sede.
+                const lvl = sedeF ? levelAt(p, sedeF) : null;
+                const state = lvl ? lvl.state : p.stock_state;
+                const st = STOCK_META[state] || STOCK_META.ok;
+                const lowItem = state === 'low';
                 const usage = USAGE_META[p.usage];
-                const qtyN = num(p.stock_qty);
+                const qtyN = lvl ? lvl.qty : num(p.stock_qty);
                 const sub = [p.category_name, p.brand, p.sku].filter(Boolean).join(' · ') || p.supplier_name || '';
                 return (
                   <div key={p.id} className="dk-row" onClick={() => setSelProd(p)} style={{ display: 'grid', gridTemplateColumns: '16px 2.1fr 0.85fr 1fr 0.8fr 118px 40px', gap: 12, padding: '12px 20px', alignItems: 'center', borderTop: '1px solid var(--hair)', cursor: 'pointer', opacity: p.active === false ? 0.6 : 1 }}>
@@ -174,7 +198,10 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
                       : <span className="t-sm" style={{ color: 'var(--muted-2)' }}>—</span>}</div>
                     <div style={{ whiteSpace: 'nowrap' }}>
                       <div style={{ fontSize: 13.5, fontWeight: lowItem ? 700 : 600, color: lowItem ? st.color : 'var(--ink)' }}>{fmtQty(qtyN, lang)} <span style={{ fontWeight: 400, color: lowItem ? st.color : 'var(--muted)' }}>{p.package_unit || 'u'}</span></div>
-                      <div className="t-sm" style={{ color: 'var(--muted-2)' }}>min {fmtQty(p.min_threshold, lang)}</div>
+                      <div className="t-sm" style={{ color: 'var(--muted-2)' }}>min {fmtQty(lvl ? lvl.min : p.min_threshold, lang)}</div>
+                      {byLocation && !sedeF && locations.length > 0 && (
+                        <div className="t-sm" title={t('Giacenza per sede', 'Stock by location')} style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{levelsLine(p, locations, (q) => fmtQty(q, lang))}</div>
+                      )}
                     </div>
                     <div className="t-num" style={{ fontSize: 14 }}>{eur0(qtyN * unitCost(p), lang, fmtEur)}</div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7 }} onClick={(e) => e.stopPropagation()}>
@@ -195,15 +222,17 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
 
       {/* drawer + modals (rendered after the drawer so they stack on top) */}
       {selProd && (
-        <ProductDrawer key={selProd._new ? 'new' : selProd.id} prod={selProd} cats={cats} suppliers={suppliers} canWrite={canWrite}
+        <ProductDrawer key={selProd._new ? 'new' : selProd.id} prod={selProd} cats={cats} suppliers={suppliers} canWrite={canWrite} byLocation={byLocation} defaultLocationId={moveLocationId}
           onClose={() => setSelProd(null)} onSaved={refresh} onDeleted={refresh}
           onCreated={(p) => setSelProd(p)}
           onAdj={(p, type) => setAdj({ prod: p, type })} onCatColor={setCatColor} />
       )}
-      {adj && <AdjModal prod={adj.prod} type={adj.type} onClose={() => setAdj(null)} onDone={afterMovement} />}
-      {restock && <RestockModal allProds={allProds} suppliers={suppliers} onClose={() => setRestock(false)} onDone={refresh} />}
-      {scaricoOpen && <ScaricoManualeModal products={allProds} onClose={() => setScaricoOpen(false)} onDone={refresh} />}
+      {adj && <AdjModal prod={adj.prod} type={adj.type} byLocation={byLocation} defaultLocationId={moveLocationId} onClose={() => setAdj(null)} onDone={afterMovement} />}
+      {restock && <RestockModal allProds={allProds} suppliers={suppliers} byLocation={byLocation} defaultLocationId={moveLocationId} onClose={() => setRestock(false)} onDone={refresh} />}
+      {scaricoOpen && <ScaricoManualeModal products={allProds} byLocation={byLocation} defaultLocationId={moveLocationId} onClose={() => setScaricoOpen(false)} onDone={refresh} />}
       {alertsOpen && <StockAlertsModal onClose={() => setAlertsOpen(false)} fireToast={fireToast} t={t} />}
+      {sediOpen && <LocationStockModal settings={stockSettings} salonLocations={salon?.locations} onClose={() => setSediOpen(false)}
+        onSaved={(res) => { setStockSettings(res); setLocF('all'); refresh(); }} fireToast={fireToast} t={t} />}
     </React.Fragment>
   );
 }
