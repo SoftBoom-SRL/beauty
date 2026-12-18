@@ -639,6 +639,11 @@ risposte in `presenters.py`.
   prenotabile online → 400 «Questa sede non si prenota online: contatta il salone».
   Nello spostamento (`exclude_appointment_id`, `/move`) non conta: si resta sulla
   sede della visita.
+- Sede della visita nelle risposte (`ClientAppointmentOut.location`, anche in GET
+  `/client/appointments`): `{id, name, address, phone}` solo se le sedi prenotabili
+  online sono più di una (la sede della visita, la principale per una visita senza
+  sede); altrimenti null. La web app la mostra in Home, Prenotazioni, Sposta e
+  Annulla e la usa per «Indicazioni» e per l'evento del calendario.
 - Sedi prenotabili online: `core.Location.bookable_online` (bool, falso di serie, con
   `db_default`), scritto da POST/PUT `/api/core/locations` (facoltativo: se manca resta
   com'è) e letto in `LocationOut`. La predefinita si prenota sempre; le altre solo se

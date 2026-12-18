@@ -9,7 +9,7 @@ import { Meta } from '../components/Meta.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
-import { apptMinutes, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { fmtDayMed } from '../lib/dates.js';
 import { apptGiftLabel, treatmentIcon } from '../lib/wallet.js';
 
@@ -35,6 +35,7 @@ function ApptRow({ appt, t, lang, dim, actions, onSposta, onAnnulla, fireToast, 
         <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
         <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />
         {appt.operator?.name && <Meta icon="user" text={appt.operator.name} />}
+        {apptPlaceLabel(appt) && <Meta icon="mapPin" text={apptPlaceLabel(appt)} />}
       </div>
       {(appt.gifts || []).length > 0 && (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 10, marginRight: 8, padding: '4px 10px', borderRadius: 99, background: 'var(--brand-tint)', fontWeight: 700, fontSize: 12, color: 'var(--brand-ink)' }}>

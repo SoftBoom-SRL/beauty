@@ -46,3 +46,14 @@ export function sameBooking(appt, startIso, serviceIds) {
 export function apptServiceNames(appt) {
   return (appt.services || []).map((s) => s.name).join(' + ');
 }
+
+/** Dove si svolge la visita, «Mare · Lungomare 5»; '' se non lo si dice.
+ *  `appt.location` arriva solo quando le sedi prenotabili online sono più di
+ *  una: con una sede sola la scheda della visita resta quella di prima. Prima
+ *  la sede compariva solo nel riepilogo della prenotazione, e il giorno dopo
+ *  la cliente non la trovava scritta da nessuna parte (rilievo #34). */
+export function apptPlaceLabel(appt) {
+  const place = appt?.location;
+  if (!place?.name) return '';
+  return place.address ? `${place.name} · ${place.address}` : place.name;
+}

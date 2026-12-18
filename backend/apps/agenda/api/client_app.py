@@ -21,7 +21,7 @@ from common.schemas import OkOut
 from common.utils import salon_get
 
 from ..models import Appointment, WaitlistEntry
-from ..presenters import _client_appointment_out, _waitlist_out, gift_index
+from ..presenters import _client_appointment_out, _waitlist_out, client_main_place, gift_index
 from ..schemas import (
     ClientAppointmentCreateIn,
     ClientAppointmentOut,
@@ -43,24 +43,28 @@ router = Router()
 
 @router.get("/client/appointments", auth=client_auth)
 def client_appointments(request):
-    """Appuntamenti del cliente: futuri (attivi) e passati, in forma compatta."""
+    """Appuntamenti del cliente: futuri (attivi) e passati, in forma compatta.
+
+    Con più sedi prenotabili online ogni visita porta `location` (la sua sede,
+    la principale se non ne ha); con una sola `location` è null."""
     ctx = request.auth
     now = timezone.now()
     deposit_holds.process_deposit_holds(ctx.salon)
     appointments = list(
         Appointment.objects.filter(salon=ctx.salon, client=ctx.client)
-        .select_related("operator")
+        .select_related("operator", "location")
         .prefetch_related("items__service")
         .order_by("start")
     )
     gifts = gift_index(ctx.salon, [ctx.client.id])
+    main = client_main_place(ctx.salon)
     upcoming = [
-        _client_appointment_out(a, gifts)
+        _client_appointment_out(a, gifts, main)
         for a in appointments
         if a.start >= now and a.status in Appointment.OPEN_STATUSES
     ]
     past = [
-        _client_appointment_out(a, gifts)
+        _client_appointment_out(a, gifts, main)
         for a in reversed(appointments)
         if a.start < now or a.status not in Appointment.OPEN_STATUSES
     ]
@@ -179,7 +183,9 @@ def client_create_appointment(request, data: ClientAppointmentCreateIn):
         client_note=data.client_note,
     )
     deposits.send_deposit_link(appointment)
-    return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
+    return _client_appointment_out(
+        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+    )
 
 
 @router.post(
@@ -201,7 +207,9 @@ def client_move_appointment(request, appointment_id: int, data: ClientMoveIn):
     appointment = appointment_services.move_appointment(
         appointment, data.start, operator=operator, from_operator=from_operator, allow_past=False,
     )
-    return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
+    return _client_appointment_out(
+        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+    )
 
 
 @router.post(
@@ -213,7 +221,9 @@ def client_cancel_appointment(request, appointment_id: int):
     if not transitions.client_notice_ok(appointment):
         raise HttpError(400, "Annullamento non consentito: contatta il salone")
     appointment = transitions.cancel_appointment(appointment, by_client=True)
-    return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
+    return _client_appointment_out(
+        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+    )
 
 
 @router.get("/client/waitlist", auth=client_auth, response=list[WaitlistOut])

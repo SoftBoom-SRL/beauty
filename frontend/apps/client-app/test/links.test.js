@@ -60,3 +60,29 @@ test('indicazioni: ricerca su Google Maps col nome del salone', () => {
   assert.equal(mapsUrl(null), 'https://www.google.com/maps/search/?api=1&query=');
   assert.equal(mapsUrl({}), 'https://www.google.com/maps/search/?api=1&query=');
 });
+
+// Rilievo #34: con più sedi prenotabili la visita porta la sua sede
+// (`appt.location`), e «Indicazioni» e il calendario puntano lì invece che al
+// nome del salone, cioè di solito alla sede principale.
+const AT_SEA = {
+  id: 9, start: '2026-11-14T10:00:00+01:00', end: '2026-11-14T10:30:00+01:00', services: [{ name: 'Taglio' }],
+  location: { id: 2, name: 'Mare', address: 'Lungomare 5, Rimini', phone: '' },
+};
+
+test('ics: con la sede della visita, LOCATION dice salone, sede e indirizzo', () => {
+  const lines = icsLines(AT_SEA, 'The Parlour');
+  assert.ok(lines.includes('LOCATION:The Parlour - Mare - Lungomare 5  Rimini'));
+  assert.ok(lines.includes('SUMMARY:Taglio — The Parlour'));
+  // senza sede (una sede sola, `location` null): quello di prima
+  assert.ok(icsLines({ ...AT_SEA, location: null }, 'The Parlour').includes('LOCATION:The Parlour'));
+});
+
+test('indicazioni: con la sede della visita si cerca il salone in quella sede', () => {
+  assert.equal(
+    mapsUrl({ name: 'The Parlour' }, AT_SEA.location),
+    'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('The Parlour, Mare, Lungomare 5, Rimini'),
+  );
+  assert.equal(mapsUrl({ name: 'The Parlour' }, null), mapsUrl({ name: 'The Parlour' }));
+  assert.equal(mapsUrl({ name: 'The Parlour' }, { id: 1, name: 'Mare', address: '' }),
+    'https://www.google.com/maps/search/?api=1&query=The%20Parlour%2C%20Mare');
+});

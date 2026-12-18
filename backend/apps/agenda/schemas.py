@@ -344,6 +344,15 @@ class ClientServiceOut(Schema):
     price: Decimal
 
 
+class ClientVisitLocationOut(Schema):
+    """La sede di una visita come la vede la cliente: dove andare."""
+
+    id: int
+    name: str
+    address: str = ""
+    phone: str = ""
+
+
 class ClientAppointmentOut(Schema):
     """L'appuntamento come lo vede la cliente nell'app (vedi `_client_appointment_out`).
 
@@ -366,6 +375,11 @@ class ClientAppointmentOut(Schema):
     deposit_payment_link: str = ""
     auto_released: bool = False
     gifts: list[GiftOut] = []
+    # La sede della visita (la principale per una visita senza sede), solo se
+    # le sedi prenotabili online sono più di una: è allora che la web app la
+    # mostra e la usa per «Indicazioni» e per il calendario. Con una sede sola
+    # resta null e le schermate sono quelle di prima.
+    location: Optional[ClientVisitLocationOut] = None
 
 
 class SplitOut(Schema):
