@@ -11,6 +11,7 @@ una modifica concorrente del ciclo).
 from typing import Optional
 
 from django.db import transaction
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.accounts.models import Membership
@@ -159,6 +160,10 @@ def reject_shifts_elsewhere(operator: Operator, location_id) -> None:
     Con una sede l'operatrice compare solo lì (agenda, prenotazioni): un turno
     di un'altra sede non varrebbe da nessuna parte, ma conterebbe lo stesso
     nelle ore di lavoro. Meglio dirlo che lasciarlo lì senza che si veda.
+
+    Lo stesso per gli orari del giorno da oggi in poi legati a un'altra sede:
+    quel giorno l'operatrice spariva da tutte e due le agende (l'orario è
+    dell'altra sede, e lì non compariva più perché ora è di questa).
     """
     if location_id is None:
         return
@@ -171,6 +176,17 @@ def reject_shifts_elsewhere(operator: Operator, location_id) -> None:
             400,
             f"Ha turni legati alla sede {elsewhere.location.name}: cambiali nei turni "
             "prima di assegnarle un'altra sede",
+        )
+    day = (
+        operator.shift_overrides.filter(date__gte=timezone.localdate())
+        .exclude(location__isnull=True).exclude(location_id=location_id)
+        .select_related("location").order_by("date").first()
+    )
+    if day is not None:
+        raise HttpError(
+            400,
+            f"Il {day.date:%d/%m/%Y} ha un orario del giorno alla sede {day.location.name}: "
+            "cambialo dall'agenda prima di assegnarle un'altra sede",
         )
 
 

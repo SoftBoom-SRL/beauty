@@ -397,7 +397,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   la sede delle righe di quel giorno (la dashboard di prima non la manda). Sede di un altro
   salone → 404; una sede nuova non fra quelle di chi salva → 403; per un'operatrice di una
   sede sola, un'altra sede → 400. Assegnare una sede a un'operatrice con turni legati a
-  un'altra sede → 400 (PUT `/{id}`). `WeeklyShiftOut` ha `location_id`.
+  un'altra sede, o con orari del giorno da oggi in poi in un'altra sede, → 400 (PUT `/{id}`,
+  il messaggio dice la sede e il giorno). `WeeklyShiftOut` ha `location_id`.
   Chi vede solo alcune sedi riscrive i turni di un'operatrice che gira fra le sedi, ma
   le righe legate a una sede che non vede devono restare con lo stesso orario (pause
   tolte: 9–13 + 14–19 = 9–19 con pausa 13–14) e nella stessa sede: cambiate, spostate

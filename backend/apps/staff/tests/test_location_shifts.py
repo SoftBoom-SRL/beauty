@@ -268,6 +268,26 @@ class ShiftsApiTests(StaffApiTestCase):
         ok = put_json(self.client, f"/api/staff/{self.anna.id}", {"location_id": self.mare.id}, **self.auth)
         self.assertEqual(ok.status_code, 200, ok.content)
 
+    def test_moving_her_to_one_location_with_a_day_elsewhere_is_refused(self):
+        """Anna, «Tutte le sedi», giovedì prossimo ha un orario del giorno a Mare.
+        Assegnata al Centro, quel giorno spariva da tutte e due le agende: l'orario
+        del giorno è di Mare, e a Mare non compariva più perché ora è del Centro."""
+        day = timezone.localdate() + dt.timedelta(days=7)
+        ShiftOverride.objects.create(operator=self.anna, date=day, windows=[[600, 960]], location=self.mare)
+        # un orario del giorno passato, o senza sede, non conta
+        ShiftOverride.objects.create(
+            operator=self.anna, date=timezone.localdate() - dt.timedelta(days=1), windows=[[600, 960]], location=self.mare,
+        )
+        ShiftOverride.objects.create(operator=self.anna, date=day + dt.timedelta(days=1), windows=[[600, 960]])
+        res = put_json(self.client, f"/api/staff/{self.anna.id}", {"location_id": self.centro.id}, **self.auth)
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertIn("Mare", res.json()["detail"])
+        self.assertIn(day.strftime("%d/%m/%Y"), res.json()["detail"])
+        self.anna.refresh_from_db()
+        self.assertIsNone(self.anna.location_id)
+        ok = put_json(self.client, f"/api/staff/{self.anna.id}", {"location_id": self.mare.id}, **self.auth)
+        self.assertEqual(ok.status_code, 200, ok.content)
+
     def centro_member(self):
         from apps.accounts.models import Membership, Role, User
         from common.testing import bearer
