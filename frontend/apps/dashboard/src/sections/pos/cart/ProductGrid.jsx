@@ -11,8 +11,12 @@ const stockMeta = (state, t) => {
 };
 
 /* `products` null = catalogo in arrivo; `list` = quello da mostrare (con la
- * ricerca); `searching` = ricerca lato server in corso. */
-export default function ProductGrid({ products, list, cart, searching, onAdd, t, lang }) {
+ * ricerca); `searching` = ricerca lato server in corso; `stockOf(p)` = { qty,
+ * state } della giacenza da mostrare (quella della sede della vendita con le
+ * giacenze per sede, vedi ../stock.js). */
+const totalStock = (p) => ({ qty: Number(p.stock_qty), state: p.stock_state });
+
+export default function ProductGrid({ products, list, cart, searching, onAdd, stockOf = totalStock, t, lang }) {
   return products === null ? (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 }}>
       {[...Array(6)].map((_, i) => <div key={i} className="skel" style={{ height: 128, borderRadius: 16 }} />)}
@@ -21,7 +25,8 @@ export default function ProductGrid({ products, list, cart, searching, onAdd, t,
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 }}>
       {list.map((p) => {
         const inCart = cart.find((l) => l.line_type === 'product' && l.product_id === p.id);
-        const sm = stockMeta(p.stock_state, t);
+        const stock = stockOf(p);
+        const sm = stockMeta(stock.state, t);
         return (
           <button key={p.id} onClick={() => onAdd(p)} className="dk-card"
             style={{ padding: 16, textAlign: 'left', cursor: 'pointer', border: '1px solid ' + (inCart ? 'var(--clay)' : 'var(--hair)'), position: 'relative', transition: 'border-color 140ms' }}>
@@ -33,7 +38,7 @@ export default function ProductGrid({ products, list, cart, searching, onAdd, t,
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}>
               <span className="t-num" style={{ fontSize: 16, fontWeight: 700 }}>{money(p.sale_price, lang)}</span>
               <span title={sm.label} style={{ fontSize: 11, fontWeight: 700, color: sm.color, background: sm.tint, padding: '2px 8px', borderRadius: 99, marginLeft: 'auto' }}>
-                {Number(p.stock_qty)} {t('pz', 'pcs')}
+                {Number(stock.qty)} {t('pz', 'pcs')}
               </span>
             </div>
           </button>

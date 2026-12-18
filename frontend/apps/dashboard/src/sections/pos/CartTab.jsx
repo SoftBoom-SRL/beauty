@@ -28,7 +28,10 @@ import {
   applyExclusiveDiscount, counterDiscountPct, counterGiftLine, counterPackageLine, counterPrepaidLine, counterProductLine, counterServiceLine, needsClient, toApiLine,
 } from './lines.js';
 import useProductCatalog from './useProductCatalog.js';
+import { saleStock, saleStockLocation } from './stock.js';
 import { salesApi } from '../../api/sales.js';
+import { productsApi } from '../../api/inventory.js';
+import { useResource } from '../../hooks/useResource.js';
 import { posLocationParams } from '../../app/locationAccess.js';
 import { servicesForSale } from '../../app/locationPrices.js';
 import {
@@ -51,6 +54,13 @@ export default function CartTab({ onGoHistory }) {
   const { products, list: prodList, searching, refresh: refreshProducts } = useProductCatalog(q, {
     onError: (err) => toastApiError(err, fireToast, t),
   });
+  /* Con le giacenze per sede accese la vendita scarica dalla sua sede: il banco
+   * mostra e controlla la giacenza di lì, non il totale del salone (che a Mare
+   * diceva «5 pz» con tutta la merce al Centro, e la vendita si fermava solo
+   * alla conferma). Spente, o senza risposta, è il banco di sempre. */
+  const { data: stockSettings } = useResource(() => productsApi.locationStock(), [], { fallback: null });
+  const stockLocationId = saleStockLocation(stockSettings, salon, locationId);
+  const stockOf = (p) => saleStock(p, stockLocationId);
 
   /* ---- cart ---- */
   // line: { key, line_type:'product'|'service'|'gift_card'|'package', product_id | service_id, name, unit_price, qty, is_gift, disc, stock, value, recipient_name }
@@ -77,7 +87,7 @@ export default function CartTab({ onGoHistory }) {
   const addProduct = (p) => {
     setCart((c) => {
       const existing = c.find((l) => l.line_type === 'product' && l.product_id === p.id);
-      const stock = p.stock_qty != null ? Number(p.stock_qty) : null;
+      const stock = stockOf(p).qty;
       if (existing) {
         if (stock != null && existing.qty >= stock) {
           fireToast({ msg: t('Giacenza insufficiente', 'Not enough stock'), icon: 'alert' });
@@ -214,7 +224,7 @@ export default function CartTab({ onGoHistory }) {
           {q && <button onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
         </div>
 
-        <ProductGrid products={products} list={prodList} cart={cart} searching={searching} onAdd={addProduct} t={t} lang={lang} />
+        <ProductGrid products={products} list={prodList} cart={cart} searching={searching} onAdd={addProduct} stockOf={stockOf} t={t} lang={lang} />
 
         {/* trattamento fatto senza appuntamento */}
         <ServiceBuilder services={services} categories={serviceCategories} onAdd={addService} t={t} lang={lang} />
