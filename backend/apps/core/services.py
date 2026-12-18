@@ -254,6 +254,22 @@ def default_location(salon):
     return salon.locations.filter(is_default=True).first() or salon.locations.first()
 
 
+def online_locations(salon) -> list:
+    """Le sedi in cui si prenota dalla web app: la predefinita per prima, poi
+    quelle che il titolare ha reso prenotabili online (`bookable_online`).
+
+    Senza scelte del titolare c'è solo la predefinita, e l'app prenota lì come
+    ha sempre fatto: un salone che aveva già più sedi non si ritrova un passo
+    «Scegli la sede» che nessuno ha deciso, con visite che nascono in una sede
+    che la reception non guarda.
+    """
+    main = default_location(salon)
+    if main is None:
+        return []
+    others = salon.locations.filter(bookable_online=True).exclude(pk=main.pk).order_by("id")
+    return [main, *others]
+
+
 def make_only_default_location(salon, location) -> None:
     """La sede predefinita è UNA: le altre vanno azzerate nella stessa transazione.
 

@@ -489,6 +489,11 @@ def booking_location(salon, location_id=None):
     location = Location.objects.filter(salon=salon, pk=location_id).first()
     if location is None:
         raise HttpError(404, "Sede non trovata")
+    # Solo le sedi che l'app propone (`online_locations`): la predefinita e
+    # quelle rese prenotabili online dal titolare. Una sede che il titolare non
+    # ha aperto alle clienti non riceve visite dall'app.
+    if not location.bookable_online and location != default_location(salon):
+        raise HttpError(400, "Questa sede non si prenota online: contatta il salone")
     return location
 
 

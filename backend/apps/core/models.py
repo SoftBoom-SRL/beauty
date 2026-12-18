@@ -75,6 +75,12 @@ class Location(TimeStampedModel):
     address = models.CharField(max_length=255, blank=True)
     phone = models.CharField(max_length=40, blank=True)
     is_default = models.BooleanField(default=False)
+    # Sede in cui le clienti prenotano anche dalla web app. La predefinita lo è
+    # sempre; le altre solo se il titolare lo sceglie: le sedi già esistenti
+    # (create per la cassa, o che la reception non segue) non devono comparire
+    # da sole nel passo «Scegli la sede» dell'app. `db_default`: il codice di
+    # prima, durante il deploy, crea sedi senza conoscere il campo.
+    bookable_online = models.BooleanField(default=False, db_default=False)
 
     def __str__(self):
         return f"{self.salon.name} · {self.name}"

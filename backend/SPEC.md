@@ -616,12 +616,20 @@ risposte in `presenters.py`.
 - GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?}.
 - Sede (saloni con più sedi): `location_id` facoltativo su GET `/client/availability`
   e nel corpo di POST `/client/appointments`; senza, la sede predefinita come prima.
-  Una sede di un altro salone → 404. Nello spostamento (`exclude_appointment_id`,
-  `/move`) non conta: si resta sulla sede della visita.
+  Una sede di un altro salone → 404; una sede che il titolare non ha reso
+  prenotabile online → 400 «Questa sede non si prenota online: contatta il salone».
+  Nello spostamento (`exclude_appointment_id`, `/move`) non conta: si resta sulla
+  sede della visita.
+- Sedi prenotabili online: `core.Location.bookable_online` (bool, falso di serie, con
+  `db_default`), scritto da POST/PUT `/api/core/locations` (facoltativo: se manca resta
+  com'è) e letto in `LocationOut`. La predefinita si prenota sempre; le altre solo se
+  accese dal titolare (Impostazioni → Sedi). Un salone che aveva già più sedi resta
+  con l'app sulla predefinita finché il titolare non ne accende un'altra.
 
 **Endpoint pubblici della web app** (no auth, salone per slug)
-- GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default}]`, la
-  predefinita per prima: con più di una sede l'app chiede «Scegli la sede».
+- GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default}]`: la
+  predefinita per prima, poi le sedi `bookable_online`. Con più di una l'app chiede
+  «Scegli la sede».
 - GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come
   `/client/availability` (tetto per IP); `location_id` facoltativo come sopra.
 

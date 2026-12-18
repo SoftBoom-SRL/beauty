@@ -178,12 +178,21 @@ def list_locations(request):
     return request.auth.salon.locations.all()
 
 
+def _location_fields(data: LocationIn) -> dict:
+    """I campi da scrivere: `bookable_online` solo se arriva (la dashboard di
+    prima non lo manda, e non deve spegnere quello che il titolare ha acceso)."""
+    fields = data.dict()
+    if fields.get("bookable_online") is None:
+        fields.pop("bookable_online", None)
+    return fields
+
+
 @router.post("/locations", auth=staff_auth, response=LocationOut)
 def create_location(request, data: LocationIn):
     ctx = request.auth
     require_owner(ctx)
     with transaction.atomic():
-        location = Location.objects.create(salon=ctx.salon, **data.dict())
+        location = Location.objects.create(salon=ctx.salon, **_location_fields(data))
         if location.is_default:
             make_only_default_location(ctx.salon, location)
     return location
@@ -195,7 +204,7 @@ def update_location(request, location_id: int, data: LocationIn):
     require_owner(ctx)
     with transaction.atomic():
         loc = salon_get(Location, ctx, location_id)
-        for name, value in data.dict().items():
+        for name, value in _location_fields(data).items():
             setattr(loc, name, value)
         loc.save()
         if loc.is_default:

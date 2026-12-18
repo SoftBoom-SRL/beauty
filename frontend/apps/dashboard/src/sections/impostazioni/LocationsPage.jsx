@@ -13,7 +13,7 @@ export default function LocationsPage({ onBack }) {
   const { t, lang, session, reload, fireToast } = useDash();
   const isOwner = !!session?.is_owner;
   const [list, setList] = useState(null); // null = loading
-  const [edit, setEdit] = useState(null); // draft {id?, name, address, phone, is_default}
+  const [edit, setEdit] = useState(null); // draft {id?, name, address, phone, is_default, bookable_online}
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -24,7 +24,10 @@ export default function LocationsPage({ onBack }) {
 
   const save = async () => {
     if (!edit || saving) return;
-    const payload = { name: edit.name.trim(), address: edit.address || '', phone: edit.phone || '', is_default: !!edit.is_default };
+    const payload = {
+      name: edit.name.trim(), address: edit.address || '', phone: edit.phone || '', is_default: !!edit.is_default,
+      bookable_online: !!edit.bookable_online,
+    };
     if (!payload.name) return;
     setSaving(true);
     try {
@@ -64,7 +67,7 @@ export default function LocationsPage({ onBack }) {
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{t('Le sedi del salone. La sede predefinita è usata dove non specificato.', 'Your salon locations. The default one is used where not specified.')}</div>
         </div>
         {isOwner && (
-          <button className="dk-btn dk-btn--clay" onClick={() => setEdit({ name: '', address: '', phone: '', is_default: false })}>
+          <button className="dk-btn dk-btn--clay" onClick={() => setEdit({ name: '', address: '', phone: '', is_default: false, bookable_online: false })}>
             <Icon name="plus" size={16} color="#fff" />{t('Nuova sede', 'New location')}
           </button>
         )}
@@ -86,6 +89,7 @@ export default function LocationsPage({ onBack }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontWeight: 700, fontSize: 14.5 }}>{l.name}</span>
                   {l.is_default && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 8px', borderRadius: 99 }}>{t('predefinita', 'default')}</span>}
+                  {!l.is_default && l.bookable_online && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', background: 'var(--surface-2)', padding: '1px 8px', borderRadius: 99 }}>{t('prenotabile in app', 'bookable in app')}</span>}
                 </div>
                 <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {[l.address, l.phone].filter(Boolean).join(' · ') || t('Nessun dettaglio', 'No details')}
@@ -118,6 +122,19 @@ export default function LocationsPage({ onBack }) {
             <input type="checkbox" checked={!!edit.is_default} onChange={(e) => setEdit((d) => ({ ...d, is_default: e.target.checked }))} />
             <span style={{ fontWeight: 600, fontSize: 13.5 }}>{t('Sede predefinita', 'Default location')}</span>
           </label>
+          {/* Le clienti prenotano dall'app nella sede predefinita; le altre
+            * compaiono nel passo «Scegli la sede» solo se il titolare lo decide
+            * qui (spento di serie: una sede creata per la cassa non deve
+            * ricevere prenotazioni che la reception non guarda). */}
+          {!edit.is_default && (
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', padding: '11px 13px', background: 'var(--surface-2)', borderRadius: 11, marginTop: 8 }}>
+              <input type="checkbox" checked={!!edit.bookable_online} onChange={(e) => setEdit((d) => ({ ...d, bookable_online: e.target.checked }))} style={{ marginTop: 2 }} />
+              <span>
+                <span style={{ fontWeight: 600, fontSize: 13.5, display: 'block' }}>{t('Prenotabile dall\'app delle clienti', 'Bookable from the client app')}</span>
+                <span className="t-sm" style={{ color: 'var(--muted)' }}>{t('Le clienti potranno scegliere questa sede quando prenotano. La sede predefinita lo è sempre.', 'Clients will be able to pick this location when booking. The default location always is.')}</span>
+              </span>
+            </label>
+          )}
         </DkModal>
       )}
       <DkConfirm

@@ -4,7 +4,8 @@ orari e prenotazione sono quelli di quella sede.
 Prima l'app prenotava sempre nella sede principale: con due sedi la cliente
 della seconda non trovava le sue operatrici né i suoi orari. Senza `location_id`
 (un salone con una sede sola, o l'app aperta prima dell'aggiornamento) tutto
-resta com'era: la sede principale.
+resta com'era: la sede principale. Le sedi oltre alla principale si prenotano
+dall'app solo se il titolare le rende prenotabili online (`bookable_online`).
 """
 
 import json
@@ -22,7 +23,9 @@ class ClientLocationsTestBase(RealShiftsTestBase):
         super().setUpTestData()
         # Giulia lavora in centro (la principale), Marta al mare.
         cls.centro = Location.objects.create(salon=cls.salon, name="Centro", address="Via Roma 1", is_default=True)
-        cls.mare = Location.objects.create(salon=cls.salon, name="Mare", address="Lungomare 5", phone="+390541000")
+        cls.mare = Location.objects.create(
+            salon=cls.salon, name="Mare", address="Lungomare 5", phone="+390541000", bookable_online=True,
+        )
         cls.giulia.location = cls.centro
         cls.giulia.save(update_fields=["location"])
         cls.marta.location = cls.mare
@@ -60,7 +63,8 @@ class PublicLocationsTests(ClientLocationsTestBase):
             res.json(),
             [
                 {"id": self.centro.id, "name": "Centro", "address": "Via Roma 1", "phone": "", "is_default": True},
-                {"id": self.mare.id, "name": "Mare", "address": "Lungomare 5", "phone": "+390541000", "is_default": False},
+                {"id": self.mare.id, "name": "Mare", "address": "Lungomare 5", "phone": "+390541000",
+                 "is_default": False},
             ],
         )
 
@@ -143,3 +147,53 @@ class WithoutChoiceTests(ClientLocationsTestBase):
         res = self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug})
         self.assertEqual([loc["id"] for loc in res.json()], [self.centro.id])
         self.assertEqual(self.public_slots(location_id=self.centro.id), self.public_slots())
+
+
+class NotChosenByTheOwnerTests(ClientLocationsTestBase):
+    """Un salone che aveva già più sedi: senza la scelta del titolare l'app resta sulla principale.
+
+    Prima dell'impostazione `bookable_online` ogni sede compariva da sola nel passo
+    «Scegli la sede», e la visita nasceva in una sede che la reception non guardava.
+    """
+
+    def setUp(self):
+        super().setUp()
+        Location.objects.filter(pk=self.mare.pk).update(bookable_online=False)
+
+    def test_only_the_main_location_is_offered(self):
+        res = self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual([loc["id"] for loc in res.json()], [self.centro.id])
+
+    def test_a_location_not_open_to_the_app_is_refused_everywhere(self):
+        params = {"salon": self.salon.slug, "date": self.day.isoformat(),
+                  "items": json.dumps([{"service_id": self.cut30.id}]), "location_id": self.mare.id}
+        self.assertEqual(self.client.get("/api/agenda/public/availability", params).status_code, 400)
+        self.assertEqual(self.client_slots(location_id=self.mare.id).status_code, 400)
+        res = self.book_from_app(location_id=self.mare.id)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("non si prenota online", res.json()["detail"])
+        self.assertFalse(Appointment.objects.exists())
+        # Senza sede, la principale come sempre.
+        res = self.book_from_app()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(Appointment.objects.get(pk=res.json()["id"]).location, self.centro)
+
+    def test_the_owner_opens_a_location_and_the_old_dashboard_does_not_close_it(self):
+        from apps.accounts.models import Membership, User
+        from common.testing import bearer, put_json
+
+        owner = User.objects.create_user(email="titolare@sedi.it", password="x" * 10)
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        auth = bearer(owner, self.salon)
+        url = f"/api/core/locations/{self.mare.id}"
+        res = put_json(self.client, url, {"name": "Mare", "address": "Lungomare 5", "bookable_online": True}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json()["bookable_online"])
+        # La dashboard di prima (aperta durante il deploy) non manda il campo: resta acceso.
+        res = put_json(self.client, url, {"name": "Mare al porto", "address": "Lungomare 5"}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.mare.refresh_from_db()
+        self.assertEqual((self.mare.name, self.mare.bookable_online), ("Mare al porto", True))
+        ids = [loc["id"] for loc in self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug}).json()]
+        self.assertEqual(ids, [self.centro.id, self.mare.id])

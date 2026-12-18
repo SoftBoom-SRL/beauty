@@ -11,6 +11,8 @@ class LocationOut(Schema):
     address: str
     phone: str
     is_default: bool
+    # Prenotabile dalla web app delle clienti (la predefinita lo è sempre).
+    bookable_online: bool = False
 
 
 class LocationIn(Schema):
@@ -18,6 +20,8 @@ class LocationIn(Schema):
     address: str = ""
     phone: str = ""
     is_default: bool = False
+    # Facoltativo: senza (la dashboard di prima) resta com'era.
+    bookable_online: Optional[bool] = None
 
 
 class GiftCardBonusRule(Schema):

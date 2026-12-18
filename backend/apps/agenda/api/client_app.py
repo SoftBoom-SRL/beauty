@@ -14,8 +14,7 @@ from django.utils import timezone
 from ninja import Router
 from ninja.errors import HttpError
 
-from apps.core.models import Location
-from apps.core.services import get_salon_by_slug
+from apps.core.services import get_salon_by_slug, online_locations
 from common import ratelimit
 from common.auth import client_auth
 from common.schemas import OkOut
@@ -133,12 +132,14 @@ def public_availability(request, salon: str, date: str, items: str, location_id:
 def public_locations(request, salon: str):
     """Sedi del salone in cui si prenota dall'app (no auth): la predefinita per prima.
 
-    Con più di una sede la web app chiede «Scegli la sede» e passa `location_id`
-    a operatrici, disponibilità e prenotazione; con una sola il passo non c'è.
+    Sono la predefinita e le sedi che il titolare ha reso prenotabili online
+    (`bookable_online`, spento di serie). Con più di una la web app chiede
+    «Scegli la sede» e passa `location_id` a operatrici, disponibilità e
+    prenotazione; con una sola il passo non c'è e si prenota nella predefinita.
     Nome, indirizzo e telefono sono quelli che il salone mostra già al pubblico.
     """
     s = get_salon_by_slug(salon)
-    return list(Location.objects.filter(salon=s).order_by("-is_default", "id"))
+    return online_locations(s)
 
 
 @router.post("/client/appointments", auth=client_auth, response=ClientAppointmentOut)
