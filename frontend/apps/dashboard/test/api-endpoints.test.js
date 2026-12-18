@@ -92,6 +92,11 @@ const CASES = [
   [() => staffDaysApi.set(7, '2026-10-12', B), ['PUT', '/api/staff/7/days/2026-10-12', { body: B }]],
   [() => staffDaysApi.clear(7, '2026-10-12'), ['DELETE', '/api/staff/7/days/2026-10-12']],
   [() => staffDaysApi.absence(7, '2026-10-12', B), ['POST', '/api/staff/7/days/2026-10-12/absence', { body: B }]],
+  // con la sede dell'agenda (turni e orari di quella sede)
+  [() => staffDaysApi.get(7, '2026-10-12', P), ['GET', '/api/staff/7/days/2026-10-12', { params: P }]],
+  [() => staffDaysApi.set(7, '2026-10-12', B, P), ['PUT', '/api/staff/7/days/2026-10-12', { body: B, params: P }]],
+  [() => staffDaysApi.clear(7, '2026-10-12', P), ['DELETE', '/api/staff/7/days/2026-10-12', { params: P }]],
+  [() => staffDaysApi.absence(7, '2026-10-12', B, P), ['POST', '/api/staff/7/days/2026-10-12/absence', { body: B, params: P }]],
   [() => hrApi.summary(7, { year: 2026 }), ['GET', '/api/staff/7/hr-summary', { params: { year: 2026 } }]],
   [() => hrApi.setAllowance(7, 2026, B), ['PUT', '/api/staff/7/leave-allowance/2026', { body: B }]],
   [() => hrApi.contracts(7), ['GET', '/api/staff/7/contracts']],

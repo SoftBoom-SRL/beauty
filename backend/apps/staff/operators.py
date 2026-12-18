@@ -17,6 +17,7 @@ from apps.accounts.models import Membership
 from apps.catalog.models import Service
 from apps.core.models import Location
 from apps.core.services import log_activity
+from common.permissions import require_location
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color
 
@@ -99,6 +100,8 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
         location_id = payload.pop("location_id")
         operator.location = salon_get(Location, ctx, location_id) if location_id else None
         fields.append("location")
+        if operator.pk is not None:
+            reject_shifts_elsewhere(operator, operator.location_id)
     if "user_id" in payload:
         user = resolve_user(ctx, payload.pop("user_id"))
         if user is not None:
@@ -148,6 +151,67 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
     return operator
 
 
+def reject_shifts_elsewhere(operator: Operator, location_id) -> None:
+    """400 se l'operatrice di una sede sola ha turni legati a un'altra sede.
+
+    Con una sede l'operatrice compare solo lì (agenda, prenotazioni): un turno
+    di un'altra sede non varrebbe da nessuna parte, ma conterebbe lo stesso
+    nelle ore di lavoro. Meglio dirlo che lasciarlo lì senza che si veda.
+    """
+    if location_id is None:
+        return
+    elsewhere = (
+        operator.shifts.exclude(location__isnull=True).exclude(location_id=location_id)
+        .select_related("location").first()
+    )
+    if elsewhere is not None:
+        raise HttpError(
+            400,
+            f"Ha turni legati alla sede {elsewhere.location.name}: cambiali nei turni "
+            "prima di assegnarle un'altra sede",
+        )
+
+
+def shift_locations(operator: Operator, rows, ctx) -> list:
+    """La sede di ogni riga di turno (`Location` o None), nell'ordine di `rows`.
+
+    Una riga che porta `location_id` (anche null = tutte le sedi) ha quella; una
+    riga che non lo porta (la dashboard di prima, aperta durante
+    l'aggiornamento) tiene la sede che avevano le righe di quel giorno, se
+    erano tutte della stessa: riscrivendo gli orari non deve perdere la sede.
+    La sede deve essere del salone (404) e, se cambia, fra quelle di chi salva
+    (403): chi vede solo il Centro riscrive gli orari di un'operatrice che gira
+    senza dover vedere Mare, ma non le mette un turno a Mare. Per un'operatrice
+    di una sede sola, quella o nessuna (400).
+    """
+    previous: dict[tuple[int, int], set] = {}
+    for shift in operator.shifts.all():
+        previous.setdefault((shift.week_index, shift.weekday), set()).add(shift.location_id)
+    by_id: dict = {}
+    out = []
+    for row in rows:
+        kept = previous.get((row.week_index, row.weekday), set())
+        if "location_id" in row.model_fields_set:
+            location_id = row.location_id
+            if location_id is not None and location_id not in kept:
+                require_location(ctx, location_id)
+        else:
+            location_id = next(iter(kept)) if len(kept) == 1 else None
+        if location_id is None:
+            out.append(None)
+            continue
+        if location_id not in by_id:
+            by_id[location_id] = salon_get(Location, ctx, location_id)
+        if operator.location_id is not None and location_id != operator.location_id:
+            raise HttpError(
+                400,
+                f"{operator.first_name} lavora solo nella sua sede: "
+                "un turno di un'altra sede non varrebbe da nessuna parte",
+            )
+        out.append(by_id[location_id])
+    return out
+
+
 def validate_shift_row(operator: Operator, row) -> None:
     if row.weekday not in range(7):
         raise HttpError(400, "Giorno della settimana non valido")
@@ -179,8 +243,11 @@ def reject_overlapping_shifts(rows) -> None:
                 raise HttpError(400, "Due righe di turno si sovrappongono nello stesso giorno")
 
 
-def replace_operator_shifts(operator: Operator, rows):
-    """Sostituisce tutto il pattern di turno. Ritorna (operatrice riletta sotto lock, righe create)."""
+def replace_operator_shifts(operator: Operator, rows, ctx):
+    """Sostituisce tutto il pattern di turno. Ritorna (operatrice riletta sotto lock, righe create).
+
+    `ctx` (chi salva) serve alla sede delle righe (`shift_locations`).
+    """
     with transaction.atomic():
         # Cancella-e-ricrea sotto lock sulla riga dell'operatrice: su PostgreSQL
         # il DELETE del secondo di due salvataggi simultanei non vedeva le righe
@@ -192,6 +259,7 @@ def replace_operator_shifts(operator: Operator, rows):
         for row in rows:
             validate_shift_row(operator, row)
         reject_overlapping_shifts(rows)
+        locations = shift_locations(operator, rows, ctx)
         operator.shifts.all().delete()
         shifts = WeeklyShift.objects.bulk_create(
             [
@@ -203,8 +271,9 @@ def replace_operator_shifts(operator: Operator, rows):
                     end_min=row.end_min,
                     break_start_min=row.break_start_min,
                     break_end_min=row.break_end_min,
+                    location=location,
                 )
-                for row in rows
+                for row, location in zip(rows, locations)
             ]
         )
     return operator, shifts

@@ -63,7 +63,8 @@ Le app, con i moduli di dominio principali:
   e assistente vocale); in `services.py` anche `first_visit_days` (il segno
   «Nuova», con la regola delle visite di `client_stats`).
 - **staff** — operatrici. `services.py` (disponibilità: `shift_windows`,
-  `opening_windows`, `planned_windows`), `operators.py` (scheda, turni,
+  `opening_windows`, `planned_windows`, con la sede facoltativa per i turni
+  e gli orari di apertura per sede), `operators.py` (scheda, turni,
   assenze), `days.py` (l'orario di un giorno cambiato dall'agenda, visite
   fuori turno), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
   contratti, malattia mascherata a chi non ha «team»), `stats.py` (KPI,

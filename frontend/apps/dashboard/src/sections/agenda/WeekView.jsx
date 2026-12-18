@@ -25,6 +25,7 @@ import {
   GRID_DAY, firstScrollMin, openingFor, fitColumns,
 } from './lib.js';
 import { dragDy, snapStart, snapTolerance } from './lib/drag.js';
+import { withLocationHours } from './lib/grid.js';
 import { retryForced } from './lib/retry.js';
 import { splitText, weekMovedText } from './lib/toastText.js';
 import * as agendaApi from './agendaApi.js';
@@ -53,7 +54,9 @@ const DAY_MIN_W = 112;
  *  orizzontali, senza le colonne di chi non è in turno, senza i giorni di
  *  chiusura (trimWeek). */
 export default function WeekView({ weekStart, operators, colorOf, itemColor, nowMin = null, onOpenDay, onNewAppt, onOpenAppt, pickMode = false, undoMark, undoAfter, ghost, ghostDate, zoom = 1, onZoom, widthZoom = 1, onWidthZoom, widthApi, hiddenOps = [], dynamicCols = true, verticalText = true, hideOffShift = false, hideClosed = false, onOpenShiftDay = null }) {
-  const { t, lang, showRevenue, fireToast, hasScope, settings, live, locationId, modal } = useDash();
+  const { t, lang, showRevenue, fireToast, hasScope, settings: salonSettings, live, locationId, modal, location } = useDash();
+  // gli orari di apertura della sede della vista (i suoi, o quelli del salone)
+  const settings = withLocationHours(salonSettings, location);
   // come in vista giorno: il blocco aperto nel pannello resta cerchiato
   const openApptId = openApptIdOf(modal);
   const canWrite = hasScope('agenda');

@@ -43,6 +43,15 @@ in cui vivono le funzioni principali.
   vale anche per l'admin di Django (la sede bloccata compare fra gli oggetti protetti);
   eliminando più sedi insieme contano tutte: il salone deve tenerne una, e ogni membro o
   invito almeno una delle sue.
+- **Orari di apertura per sede**: una sede può avere orari suoi
+  (`SalonSettings.location_opening_hours` = {"<id sede>": settimana nel formato di
+  `opening_hours_week`}; null o sede assente = quelli del salone). Si leggono e si
+  scrivono come `opening_hours_week` di `LocationOut` / `LocationIn` (GET
+  `/api/core/locations`, GET `/api/core/salon`, POST/PUT `/api/core/locations`, solo il
+  titolare): null o {} = come il salone, campo assente nel PUT = restano com'erano.
+  Valgono nella sede per agenda, disponibilità e chiusura del centro
+  (`staff.services.opening_windows(salon, date, location)`). Eliminando una sede la sua
+  voce resta senza effetto.
 - **Soldi**: `DecimalField(max_digits=10, decimal_places=2)`. Durate: minuti `int`.
   Orari dei turni: minuti da mezzanotte (`start_min`). Datetime: timezone-aware.
 - **i18n**: campi testo bilingui come `name_it` + `name_en` (blank). Lingua cliente: `lang` it/en.
@@ -333,7 +342,9 @@ visite per giorno (`test_history_stats`), affidabilità e comando
   hourly_cost Decimal default 0, cycle_weeks int default 1, active bool default True, order int default 0.
   property `initials`.
 - `WeeklyShift`: operator FK related_name="shifts", week_index int default 0 (< cycle_weeks),
-  weekday int 0=lunedì, start_min, end_min, break_start_min null, break_end_min null.
+  weekday int 0=lunedì, start_min, end_min, break_start_min null, break_end_min null,
+  location FK "core.Location" null (CASCADE, related_name="weekly_shifts"): la sede in cui
+  vale la riga, null = in tutte le sedi in cui lavora (com'era).
 - `Absence`: operator FK related_name="absences", date_from, date_to,
   type vacation/holiday/other/sick/training/permit, note blank, start_time/end_time null
   (assenza a ore). `sick`, `training` e `permit` sono in coda: i valori di prima non
@@ -342,6 +353,8 @@ visite per giorno (`test_history_stats`), affidabilità e comando
 - `ShiftOverride`: operator FK related_name="shift_overrides", date, windows JSON
   `[[start_min, end_min], …]` (vuoto = riposo), note; unico per (operator, date).
   L'orario di quel giorno al posto del pattern; senza righe vale il pattern.
+  location FK "core.Location" null (CASCADE): la sede in cui lavora quel giorno (null =
+  in tutte le sue sedi); nelle altre sedi quel giorno non è in turno.
 - `LeaveAllowance`: operator FK related_name="leave_allowances", year, vacation_days
   Decimal null, permit_hours Decimal null; unico per (operator, year). Null o 0 =
   non gestito; un anno senza riga prende la più recente degli anni prima.
@@ -362,13 +375,29 @@ operatrici precarica `shifts`, `absences` e `shift_overrides`.
 (per contare ferie e permessi). Moduli: `days.py` (orario del giorno, visite
 fuori turno), `hr.py` (monte, riepilogo dell'anno, contratti, malattia
 mascherata), `stats.py` (KPI, `occupancy_series`).
+Sedi: `shift_windows(operator, date, location=None)` e `planned_windows(…, location=None)`
+(sede o id). Con la sede valgono le righe di quella sede e quelle senza sede (un orario
+del giorno di un'altra sede = quel giorno lì non c'è), tagliate sugli orari della sede
+(`opening_windows(salon, date, location)`: i suoi o quelli del salone). Senza sede tutte
+le righe, ciascuna con gli orari della sua sede (o di quella dell'operatrice): il suo
+lavoro del giorno, per HR e statistiche. Senza righe legate a una sede né orari di sede
+il risultato è identico con e senza `location`, con le stesse query. La sede la passano
+disponibilità (web app, dashboard, assistente vocale), conferma e spostamento di una
+visita (la sua sede), viste giorno/settimana/mese dell'agenda con una sede sola,
+`/roster`, `/{id}/days/{date}`. Gli annunci dei posti liberi e Treatwell usano la firma
+senza sede.
 
 **Endpoint** (/api/staff)
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
   absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese; per chi è limitato
   ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
   today_clients (n. appuntamenti di oggi): i KPI stanno in `staff/stats.py`.
-- CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?}]} → sostituzione integrale del pattern (scope team).
+- CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
+  `location_id` (anche null = tutte le sedi) è la sede della riga; se manca la riga tiene
+  la sede delle righe di quel giorno (la dashboard di prima non la manda). Sede di un altro
+  salone → 404; una sede nuova non fra quelle di chi salva → 403; per un'operatrice di una
+  sede sola, un'altra sede → 400. Assegnare una sede a un'operatrice con turni legati a
+  un'altra sede → 400 (PUT `/{id}`). `WeeklyShiftOut` ha `location_id`.
 - CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
   malattia come `other` e senza nota (anche in `/`, `/roster` e in
   `/api/agenda/week`): è un dato sanitario.
@@ -382,11 +411,19 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   sede (l'occupazione resta dell'operatrice: i turni non sono divisi per sede).
 - Orario di un giorno (scope team): GET `/{id}/days/{date}` → {pattern_windows,
   override|null, windows, absence|null, partial_absences, out_of_team, opening,
-  outside_visits}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,
-  force} (vuoto = riposo); DELETE `/{id}/days/{date}` (torna il pattern); POST
+  outside_visits, location_id}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,
+  force, location_id?} (vuoto = riposo); DELETE `/{id}/days/{date}` (torna il pattern); POST
   `/{id}/days/{date}/absence` {type, note, force} (assente tutto il giorno). Con
   visite da fare fuori dal nuovo orario PUT e POST rispondono 409 senza
   scrivere; con `force` scrivono e le visite restano dove sono.
+  Sedi: `?location_id=` (tutti e quattro, facoltativo) è la sede della vista: pattern,
+  finestre e `opening` di quella sede (403 se non è fra quelle di chi chiama). Nel corpo
+  del PUT `location_id` è la sede in cui vale l'orario (null = tutte; 404 di un altro
+  salone, 400 se l'operatrice è di un'altra sede); se manca resta quella che aveva, o
+  per un orario nuovo `location_id` della risposta GET: nessuna senza turni legati a una
+  sede (com'era), altrimenti la sede della vista o quella dei turni di quel giorno. Ogni
+  visita da fare si controlla sulle finestre della sua sede. `override.location_id` e
+  `outside_visits[].location_id` nella risposta.
 - Area HR (scope team, la regola del costo orario): GET
   `/{id}/hr-summary?year=` → {allowance, vacation {used_days, residual_days|null,
   partial_hours}, permits {used_hours, residual_hours|null: solo le assenze `permit`,
@@ -395,7 +432,9 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
   `/{id}/contracts` (PUT parziale), POST/DELETE `/{id}/contracts/{cid}/document`
   (multipart `file`: PDF, Word, JPEG/PNG).
-- GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern).
+- GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern) e
+  `location_ids` (le sedi dei suoi turni legati a una sede quel giorno, [] = nessuna in
+  particolare). Con `location_id` finestre e `opening` sono quelli di quella sede.
 - Sedi: elenco, `/roster` e schede seguono le sedi del membro (operatrici delle sue sedi e senza
   sede; la scheda di un'operatrice di un'altra sede è un 404, anche da orario del giorno,
   riepilogo HR, monte ferie e contratti). Chi è limitato ad alcune sedi crea operatrici solo in
@@ -603,6 +642,10 @@ risposte in `presenters.py`.
   in una prenotazione di una sede che non vede → 404; nell'import la riga finisce fra gli errori.
   Chi vede tutte le sedi prenota senza sede come prima.
   Ricerca, «da richiamare», pause e lista d'attesa (per sede dell'operatrice) filtrate allo stesso modo.
+  Con una sede sola nella vista (filtro o membro di una sede) i turni (`windows`,
+  `shifts`, `capacity_min`) sono quelli di quella sede: righe di turno di un'altra sede
+  escluse, orari della sede (vedi §5 «Sedi»). Disponibilità e conferma di una visita usano
+  la sua sede allo stesso modo, anche la chiusura del centro per la posa finale.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
   {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.

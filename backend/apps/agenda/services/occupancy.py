@@ -2,7 +2,9 @@
 
 Le finestre lavorabili arrivano da `staff.services.shift_windows(operator, date)`
 -> list[tuple[int, int]] (minuti), già al netto di pause pranzo e assenze; le
-fasce di apertura da `staff.services.opening_windows(salon, date)`.
+fasce di apertura da `staff.services.opening_windows(salon, date)`. Con la sede
+della visita (o della ricerca) entrambe sono quelle di quella sede: i turni
+legati a un'altra sede non contano, e valgono gli orari della sede.
 """
 
 import datetime as dt
@@ -226,11 +228,12 @@ def _busy_maps(
     return busy, same_client_busy
 
 
-def _shift_windows_memo(day: dt.date):
+def _shift_windows_memo(day: dt.date, location=None):
     """`windows_of(operatrice)`: le sue finestre di turno del giorno, lette una volta sola.
 
     `shift_windows` si importa a ogni chiamata, come ovunque: i test la
-    sostituiscono in `apps.staff.services`.
+    sostituiscono in `apps.staff.services`. `location`: la sede della visita,
+    dove valgono solo i turni di lì (e quelli senza sede).
     """
     from apps.staff.services import shift_windows  # lazy
 
@@ -238,7 +241,9 @@ def _shift_windows_memo(day: dt.date):
 
     def windows_of(operator):
         if operator.id not in cache:
-            cache[operator.id] = shift_windows(operator, day)
+            cache[operator.id] = (
+                shift_windows(operator, day) if location is None else shift_windows(operator, day, location)
+            )
         return cache[operator.id]
 
     return windows_of
@@ -300,15 +305,16 @@ def _bookable_service(salon, service_id, *, keep_ids=(), location=None):
     return service
 
 
-def _opening_bands(salon, day: dt.date):
+def _opening_bands(salon, day: dt.date, location=None):
     """Fasce di apertura del giorno, fuse quando si toccano; None se non configurate.
 
     Due righe contigue (9–13 e 13–19) sono un'apertura sola: la cliente che
-    comincia alle 12:30 non esce alle 13.
+    comincia alle 12:30 non esce alle 13. `location`: gli orari di quella sede
+    (i suoi, o quelli del salone).
     """
     from apps.staff.services import opening_windows  # lazy
 
-    bounds = opening_windows(salon, day)
+    bounds = opening_windows(salon, day) if location is None else opening_windows(salon, day, location)
     if bounds is None:
         return None
     return merge_intervals(bounds)
@@ -351,6 +357,7 @@ def _ensure_within_opening(
     force: bool,
     start_min: int | None = None,
     windows=None,
+    location=None,
 ) -> None:
     """La catena, POSA COMPRESA, deve finire entro la chiusura del centro.
 
@@ -362,10 +369,11 @@ def _ensure_within_opening(
     `start_min` (inizio della catena) e `windows` (finestre delle sue
     operatrici) stringono il limite come in `_chain_deadline`: la fascia in cui
     si comincia, o il turno se il salone non ha orari. Chi non li passa ottiene
-    il controllo di prima, sull'ultima chiusura della giornata.
+    il controllo di prima, sull'ultima chiusura della giornata. `location`: la
+    chiusura è quella della sede della visita.
     """
     if force:
         return
-    deadline = _chain_deadline(_opening_bands(salon, day), start_min, windows)
+    deadline = _chain_deadline(_opening_bands(salon, day, location), start_min, windows)
     if deadline is not None and end_min > deadline[0]:
         raise HttpError(409, deadline[1])

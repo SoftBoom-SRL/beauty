@@ -243,7 +243,12 @@ def _search_context(
     )
     if plan is None:
         return None
-    windows = {op.id: shift_windows(op, day) for op in operators}
+    # Le finestre della sede in cui si cerca: un'operatrice che gira fra le
+    # sedi qui ha solo i turni di qui (e quelli senza sede), con gli orari di qui.
+    if location is None:
+        windows = {op.id: shift_windows(op, day) for op in operators}
+    else:
+        windows = {op.id: shift_windows(op, day, location) for op in operators}
     busy = _busy_map(salon, day, exclude_appointment_id=exclude_appointment_id)
     cabins = _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id, location=location)
     return plan, windows, busy, cabins
@@ -313,7 +318,7 @@ def get_free_slots(
     first_tick = ((grid_start + step - 1) // step) * step  # allinea alla griglia
 
     now = timezone.now()
-    bands = _opening_bands(salon, date)
+    bands = _opening_bands(salon, date, location)
     slots = []
     for tick in range(first_tick, grid_end, step):
         chain = _chain_at(plan, windows, busy, tick, bands, cabins)
@@ -359,7 +364,7 @@ def slot_assignment(
     if context is None:
         return None
     plan, windows, busy, cabins = context
-    chain = _chain_at(plan, windows, busy, minute, _opening_bands(salon, day), cabins)
+    chain = _chain_at(plan, windows, busy, minute, _opening_bands(salon, day, location), cabins)
     return chain[0] if chain else None
 
 

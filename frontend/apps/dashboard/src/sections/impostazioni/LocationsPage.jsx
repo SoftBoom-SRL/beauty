@@ -1,20 +1,32 @@
 // LocationsPage.jsx — sedi CRUD on /api/core/locations.
 // Reads: any staff. Writes: owner-only (lock state otherwise).
 // Deleting the only location → 400 from the API, surfaced as toast.
+// Con più sedi, ogni sede segue gli orari di apertura del salone o ha i suoi
+// (`opening_hours_week`, logica in locationHours.js).
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon, PhoneInput, toastApiError } from '@youty/shared';
 import DkModal from '../../ui/DkModal.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
+import DkSeg from '../../ui/DkSeg.jsx';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
+import { hoursTexts, locationHoursPayload, showLocationHours } from './locationHours.js';
+import { WEEKDAYS } from '../staff/lib.js';
 import { locationsApi } from '../../api/core.js';
 
 export default function LocationsPage({ onBack }) {
-  const { t, lang, session, reload, fireToast } = useDash();
+  const { t, lang, session, reload, fireToast, settings } = useDash();
   const isOwner = !!session?.is_owner;
   const [list, setList] = useState(null); // null = loading
-  const [edit, setEdit] = useState(null); // draft {id?, name, address, phone, is_default, bookable_online}
+  const [edit, setEdit] = useState(null); // draft {id?, name, address, phone, is_default, bookable_online, hoursMode, hoursTexts}
   const [saving, setSaving] = useState(false);
+  /* La bozza parte dagli orari della sede, o da quelli del salone da adattare. */
+  const startEdit = (loc) => setEdit({
+    ...loc,
+    hoursMode: loc.opening_hours_week ? 'own' : 'salon',
+    hoursTexts: hoursTexts(loc.opening_hours_week || settings?.opening_hours_week || {}),
+  });
+  const withHours = !!edit && showLocationHours(list, edit);
 
   const load = useCallback(async () => {
     try { setList(await locationsApi.list()); }
@@ -29,6 +41,11 @@ export default function LocationsPage({ onBack }) {
       bookable_online: !!edit.bookable_online,
     };
     if (!payload.name) return;
+    // gli orari si mandano solo se la scelta c'è: senza, restano com'erano
+    if (withHours) {
+      try { payload.opening_hours_week = locationHoursPayload(edit.hoursMode, edit.hoursTexts, t); }
+      catch (err) { fireToast({ msg: err.message, icon: 'alert' }); return; }
+    }
     setSaving(true);
     try {
       if (edit.id) await locationsApi.update(edit.id, payload);
@@ -67,7 +84,7 @@ export default function LocationsPage({ onBack }) {
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{t('Le sedi del salone. La sede predefinita è usata dove non specificato.', 'Your salon locations. The default one is used where not specified.')}</div>
         </div>
         {isOwner && (
-          <button className="dk-btn dk-btn--clay" onClick={() => setEdit({ name: '', address: '', phone: '', is_default: false, bookable_online: false })}>
+          <button className="dk-btn dk-btn--clay" onClick={() => startEdit({ name: '', address: '', phone: '', is_default: false, bookable_online: false, opening_hours_week: null })}>
             <Icon name="plus" size={16} color="#fff" />{t('Nuova sede', 'New location')}
           </button>
         )}
@@ -82,7 +99,7 @@ export default function LocationsPage({ onBack }) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {list.map((l) => (
-            <div key={l.id} className="dk-card dk-row" onClick={isOwner ? () => setEdit({ ...l }) : undefined}
+            <div key={l.id} className="dk-card dk-row" onClick={isOwner ? () => startEdit(l) : undefined}
               style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '15px 17px', boxShadow: 'none', border: '1px solid var(--hair)', cursor: isOwner ? 'pointer' : 'default' }}>
               <div style={{ width: 40, height: 40, borderRadius: 11, background: 'var(--clay-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="mapPin" size={18} color="var(--clay-ink)" /></div>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -90,6 +107,7 @@ export default function LocationsPage({ onBack }) {
                   <span style={{ fontWeight: 700, fontSize: 14.5 }}>{l.name}</span>
                   {l.is_default && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 8px', borderRadius: 99 }}>{t('predefinita', 'default')}</span>}
                   {!l.is_default && l.bookable_online && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', background: 'var(--surface-2)', padding: '1px 8px', borderRadius: 99 }}>{t('prenotabile in app', 'bookable in app')}</span>}
+                  {l.opening_hours_week && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', background: 'var(--surface-2)', padding: '1px 8px', borderRadius: 99 }}>{t('orari propri', 'own hours')}</span>}
                 </div>
                 <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {[l.address, l.phone].filter(Boolean).join(' · ') || t('Nessun dettaglio', 'No details')}
@@ -134,6 +152,35 @@ export default function LocationsPage({ onBack }) {
                 <span className="t-sm" style={{ color: 'var(--muted)' }}>{t('Le clienti potranno scegliere questa sede quando prenotano. La sede predefinita lo è sempre.', 'Clients will be able to pick this location when booking. The default location always is.')}</span>
               </span>
             </label>
+          )}
+          {/* Orari di apertura della sede: quelli del salone o i suoi (Mare
+            * aperta la domenica, il Centro no). Limitano prenotazioni e turni
+            * di questa sede come gli orari del salone. */}
+          {withHours && (
+            <div style={{ marginTop: 14 }}>
+              <div className="t-meta" style={{ marginBottom: 8 }}>{t('Orari di apertura', 'Opening hours')}</div>
+              <DkSeg value={edit.hoursMode} onChange={(v) => setEdit((d) => ({ ...d, hoursMode: v }))}
+                options={[{ value: 'salon', label: t('Come il salone', 'Same as the salon') }, { value: 'own', label: t('Propri', 'Its own') }]} />
+              {edit.hoursMode === 'own' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '46px 1fr', gap: '6px 10px', alignItems: 'center', marginTop: 10 }}>
+                  {WEEKDAYS.map((day, d) => (
+                    <React.Fragment key={d}>
+                      <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink-2)' }}>{t(...day)}</span>
+                      <input value={edit.hoursTexts[d]} aria-label={t('Orari', 'Hours') + ' · ' + t(...day)}
+                        onChange={(e) => setEdit((x) => ({ ...x, hoursTexts: x.hoursTexts.map((v, k) => (k === d ? e.target.value : v)) }))}
+                        placeholder={t('9–13, 14–19 o vuoto = chiuso', '9–13, 14–19 or empty = closed')} style={{ ...inputCss, width: '100%', boxSizing: 'border-box', padding: '7px 10px' }} />
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
+              <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 8 }}>
+                {edit.hoursMode === 'own'
+                  ? t('In questa sede si prenota solo in questi orari, anche con le operatrici in turno. Un giorno vuoto è chiuso.',
+                    'At this location bookings are only possible within these hours, even with stylists on shift. An empty day is closed.')
+                  : t('La sede segue gli orari di apertura del salone (Impostazioni → Orari di apertura).',
+                    'This location follows the salon opening hours (Settings → Opening hours).')}
+              </div>
+            </div>
           )}
         </DkModal>
       )}

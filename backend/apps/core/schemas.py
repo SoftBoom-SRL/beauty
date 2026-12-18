@@ -3,6 +3,9 @@ from decimal import Decimal
 from typing import Optional
 
 from ninja import Schema
+from pydantic import Field
+
+from .services import location_opening_week
 
 
 class LocationOut(Schema):
@@ -13,6 +16,17 @@ class LocationOut(Schema):
     is_default: bool
     # Prenotabile dalla web app delle clienti (la predefinita lo è sempre).
     bookable_online: bool = False
+    opening_hours_week: Optional[dict] = Field(
+        None,
+        description=(
+            "Orari di apertura propri della sede, nel formato di `opening_hours_week` "
+            "delle impostazioni; null = segue quelli del salone"
+        ),
+    )
+
+    @staticmethod
+    def resolve_opening_hours_week(obj):
+        return location_opening_week(obj) if hasattr(obj, "salon_id") else None
 
 
 class LocationIn(Schema):
@@ -22,6 +36,13 @@ class LocationIn(Schema):
     is_default: bool = False
     # Facoltativo: senza (la dashboard di prima) resta com'era.
     bookable_online: Optional[bool] = None
+    opening_hours_week: Optional[dict] = Field(
+        None,
+        description=(
+            "Orari propri della sede ({\"0\": [[\"09:00\",\"13:00\"]], …}); null o {} = come il "
+            "salone. Se manca restano com'erano"
+        ),
+    )
 
 
 class GiftCardBonusRule(Schema):

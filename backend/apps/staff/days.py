@@ -10,6 +10,10 @@ pattern.
 Le visite già prenotate fuori dal nuovo orario non si toccano mai: chi salva
 riceve un 409 che le elenca, e decide se confermare comunque (`force`) e
 spostarle a mano. Cancellarle o spostarle da sola sarebbe un danno alle clienti.
+
+Sedi: l'orario del giorno può valere in una sede sola (`ShiftOverride.location`),
+come le righe del pattern. Ogni visita si controlla sulle finestre della SUA
+sede: una visita al Centro non sta nell'orario di Mare.
 """
 
 from datetime import date as date_cls
@@ -18,11 +22,16 @@ from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
+from apps.core.models import Location
+from common.permissions import require_location
+from common.utils import salon_get
 
 from .models import Absence, Operator, ShiftOverride
 from .services import (
     _current_absence,
+    _week_index,
     _working_windows,
+    location_key,
     min_to_hm,
     opening_windows,
     out_of_team,
@@ -30,6 +39,10 @@ from .services import (
     partial_absences,
     shift_override_on,
 )
+
+# `set_day_override` senza sede detta: quella che l'orario del giorno ha già,
+# o quella che gli dà `default_day_location`.
+KEEP_LOCATION = object()
 
 # Gli stati che occupano ancora l'operatrice: una visita chiusa è già fatta, e
 # annullate e no-show non occupano niente.
@@ -106,16 +119,22 @@ def visits_of_day(operator: Operator, day: date_cls) -> list[dict]:
                     "start_min": start,
                     "end_min": end,
                     "client_name": appointment.client.full_name if appointment.client_id else "",
+                    "location_id": appointment.location_id,
                 }
             )
     return out
 
 
-def visits_outside(visits: list[dict], windows) -> list[dict]:
-    """Le voci che non stanno per intero dentro una finestra (una per visita)."""
+def visits_outside(visits: list[dict], windows, windows_at=None) -> list[dict]:
+    """Le voci che non stanno per intero dentro una finestra (una per visita).
+
+    `windows_at(sede)`, se c'è, dà le finestre della sede di ciascuna visita
+    (`location_id`, None = senza sede) al posto di `windows`.
+    """
     seen, out = set(), []
     for visit in visits:
-        inside = any(start <= visit["start_min"] and visit["end_min"] <= end for start, end in windows)
+        spans = windows if windows_at is None else windows_at(visit.get("location_id"))
+        inside = any(start <= visit["start_min"] and visit["end_min"] <= end for start, end in spans)
         if inside or visit["appointment_id"] in seen:
             continue
         seen.add(visit["appointment_id"])
@@ -136,29 +155,81 @@ def conflict_message(outside: list[dict]) -> str:
     )
 
 
-def day_schedule(operator: Operator, day: date_cls) -> dict:
+def _windows_by_location(operator: Operator, day: date_cls):
+    """`windows_at(sede)`: le finestre vere dell'operatrice in quella sede, lette una volta."""
+    cache: dict = {}
+
+    def windows_at(location_id):
+        if location_id not in cache:
+            cache[location_id] = _working_windows(operator, day, absences=True, location=location_id)
+        return cache[location_id]
+
+    return windows_at
+
+
+def uses_locations(operator: Operator) -> bool:
+    """Vero se l'operatrice ha turni (o orari del giorno) legati a una sede."""
+    return any(shift.location_id for shift in operator.shifts.all()) or any(
+        override.location_id for override in operator.shift_overrides.all()
+    )
+
+
+def default_day_location(operator: Operator, day: date_cls, location=None) -> int | None:
+    """La sede che prende l'orario di un giorno salvato senza dirla.
+
+    Senza turni legati a una sede nessuna: vale in tutte, come sempre. Con
+    turni legati a una sede, la sede in cui si guarda (`location`, quella
+    dell'agenda) o, senza, quella dei turni di quel giorno se sono di una sede
+    sola: cambiare dall'agenda di Mare l'orario di Anna (che il giovedì è a
+    Mare) non deve farla comparire anche al Centro.
+    """
+    if not uses_locations(operator):
+        return None
+    here = location_key(location)
+    if here is not None:
+        return here
+    week_index = _week_index(day, operator.cycle_weeks or 1)
+    places = {
+        shift.location_id
+        for shift in operator.shifts.all()
+        if shift.week_index == week_index and shift.weekday == day.weekday()
+    }
+    return places.pop() if len(places) == 1 else None
+
+
+def day_schedule(operator: Operator, day: date_cls, location=None) -> dict:
     """Che cosa vale per l'operatrice in quel giorno, per il pannello dell'agenda.
 
     `pattern_windows`: cosa direbbe il pattern settimanale (con gli orari del
     centro, senza assenze); `override`: l'orario del giorno se c'è;
     `windows`: le finestre che valgono davvero (`shift_windows`); l'assenza di
     giornata intera e quelle a ore; le visite fuori dalle finestre.
+
+    `location`: la sede della vista dell'agenda. Pattern, finestre e orari del
+    centro sono quelli di lì; `location_id` è la sede dell'orario del giorno (o
+    quella che prenderebbe salvandolo, `default_day_location`). Le visite fuori
+    orario si controllano ciascuna nella sua sede.
     """
-    windows = _working_windows(operator, day, absences=True)
-    pattern = _working_windows(operator, day, absences=False, use_override=False)
-    opening = opening_windows(operator.salon, day)
+    windows = _working_windows(operator, day, absences=True, location=location)
+    pattern = _working_windows(operator, day, absences=False, use_override=False, location=location)
+    # gli orari del centro: della sede della vista, o della sua sede se ne ha una
+    opening = opening_windows(operator.salon, day, location if location is not None else operator.location_id)
     visits = visits_of_day(operator, day)
+    override = shift_override_on(operator, day)
     return {
         "operator_id": operator.id,
         "date": day,
         "pattern_windows": _hm_pairs(pattern),
-        "override": override_out(shift_override_on(operator, day)),
+        "override": override_out(override),
         "windows": _hm_pairs(windows),
         "absence": _current_absence(operator, day),
         "partial_absences": partial_absences(operator, day),
         "out_of_team": out_of_team(operator, day),
         "opening": None if opening is None else _hm_pairs(opening),
-        "outside_visits": visits_outside(visits, windows),
+        "outside_visits": visits_outside(visits, windows, _windows_by_location(operator, day)),
+        "location_id": (
+            override.location_id if override is not None else default_day_location(operator, day, location)
+        ),
     }
 
 
@@ -172,12 +243,31 @@ def _reloaded(operator: Operator) -> Operator:
     )
 
 
-def set_day_override(operator: Operator, day: date_cls, windows, note: str = "", *, force: bool = False):
+def override_location(ctx, operator: Operator, location_id):
+    """La sede scelta per l'orario del giorno: del salone (404), fra quelle di
+    chi salva (403) e, per un'operatrice di una sede sola, la sua (400)."""
+    if location_id is None:
+        return None
+    require_location(ctx, location_id)
+    location = salon_get(Location, ctx, location_id)
+    if operator.location_id is not None and location.id != operator.location_id:
+        raise HttpError(400, f"{operator.first_name} lavora solo nella sua sede")
+    return location
+
+
+def set_day_override(
+    operator: Operator, day: date_cls, windows, note: str = "", *, force: bool = False, location=KEEP_LOCATION
+):
     """Scrive (o sostituisce) l'orario del giorno. Ritorna (override, visite fuori).
 
     Senza `force`, se restano visite da fare fuori dal nuovo orario risponde
     409 e non scrive niente. Il controllo guarda le finestre che varranno
-    davvero (assenze e orari del centro compresi), le stesse dell'agenda.
+    davvero (assenze e orari del centro compresi), le stesse dell'agenda,
+    ciascuna visita nella sua sede.
+
+    `location`: la sede in cui vale l'orario (una `Location`, o None = in tutte
+    le sue sedi). Non detta (la dashboard di prima), resta quella che l'orario
+    del giorno ha già, o per uno nuovo quella di `default_day_location`.
     """
     windows = clean_windows(windows)
     with transaction.atomic():
@@ -185,15 +275,22 @@ def set_day_override(operator: Operator, day: date_cls, windows, note: str = "",
         # salvano lo stesso giorno non creano due righe (il vincolo lo vieta, e
         # sarebbe un 500).
         Operator.objects.select_for_update().filter(pk=operator.pk).first()
-        override, _created = ShiftOverride.objects.get_or_create(
-            operator=operator, date=day, defaults={"windows": windows, "note": note or ""}
-        )
-        if not _created:
+        override = ShiftOverride.objects.filter(operator=operator, date=day).first()
+        if location is KEEP_LOCATION:
+            location_id = override.location_id if override is not None else default_day_location(operator, day)
+        else:
+            location_id = location_key(location)
+        if override is None:
+            override = ShiftOverride.objects.create(
+                operator=operator, date=day, windows=windows, note=note or "", location_id=location_id
+            )
+        else:
             override.windows = windows
             override.note = note or ""
-            override.save(update_fields=["windows", "note", "updated_at"])
+            override.location_id = location_id
+            override.save(update_fields=["windows", "note", "location", "updated_at"])
         fresh = _reloaded(operator)
-        outside = visits_outside(visits_of_day(fresh, day), _working_windows(fresh, day, absences=True))
+        outside = visits_outside(visits_of_day(fresh, day), [], _windows_by_location(fresh, day))
         if outside and not force:
             # L'eccezione dentro `atomic` annulla anche la riga appena scritta.
             raise HttpError(409, conflict_message(outside))

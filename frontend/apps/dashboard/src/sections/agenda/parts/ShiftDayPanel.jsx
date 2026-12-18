@@ -9,29 +9,38 @@
 // orario il server risponde 409, il pannello lo dice e «Salva comunque»
 // riprova con force; le visite restano da spostare a mano.
 // `at` = { opId, name, date, x, y }.
+// Sedi: `locationId` è la sede dell'agenda (turni e orari di lì); con più sedi,
+// per chi gira fra le sedi, si sceglie anche dove vale l'orario del giorno.
 import { useEffect, useState } from 'react';
 import { Icon, apiErrorText, timeLabel } from '@youty/shared';
 import { useEscLayer } from '../../../ui/layers.js';
 import { staffDaysApi } from '../../../api/staff.js';
-import { AVAIL_META, dayLong, dayStatus, dayTextFromWindows, dayWindowsFromText, inputCss } from '../../staff/lib.js';
+import {
+  AVAIL_META, dayLong, dayOverrideBody, dayStatus, dayTextFromWindows, dayViewParams, dayWindowsFromText, inputCss,
+  shiftLocationOptions, showShiftLocations,
+} from '../../staff/lib.js';
 import { isConflict } from '../lib/retry.js';
 
 const ABSENT_TYPES = ['vacation', 'sick', 'holiday', 'training', 'other', 'permit'];
 const W = 312;
 
-export default function ShiftDayPanel({ at, t, lang, fireToast, onClose, onChanged, onOpenStaff }) {
+export default function ShiftDayPanel({ at, t, lang, fireToast, onClose, onChanged, onOpenStaff, locationId = null, locations = [], operatorLocationId = null }) {
   const [day, setDay] = useState(null);         // GET /api/staff/{id}/days/{date}
   const [form, setForm] = useState({ hours: '', brk: '', note: '' });
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(null);   // { msg, retry }
   const [failed, setFailed] = useState(false);
+  const [place, setPlace] = useState(null);     // la sede in cui vale l'orario del giorno (null = tutte)
   useEscLayer(true, onClose);
+  const view = dayViewParams(locationId);
+  const withPlace = showShiftLocations(locations, operatorLocationId);
 
   useEffect(() => {
     let alive = true;
-    staffDaysApi.get(at.opId, at.date).then((d) => {
+    staffDaysApi.get(at.opId, at.date, view).then((d) => {
       if (!alive) return;
       setDay(d);
+      setPlace(d.location_id ?? null);
       // il modulo parte da quello che vale oggi; a riposo, da quello che prevede il pattern
       setForm({ ...dayTextFromWindows(d.windows.length ? d.windows : d.pattern_windows), note: d.override?.note || '' });
     }).catch((err) => { if (alive) { setFailed(true); fireToast({ msg: apiErrorText(err, t), icon: 'alert' }); } });
@@ -76,14 +85,14 @@ export default function ShiftDayPanel({ at, t, lang, fireToast, onClose, onChang
       fireToast({ msg, icon: 'alert' });
       return;
     }
-    run((force) => staffDaysApi.set(at.opId, at.date, { windows: parsed.windows, note: form.note.trim(), force }),
+    run((force) => staffDaysApi.set(at.opId, at.date, dayOverrideBody(parsed.windows, form.note.trim(), force, withPlace ? place : undefined), view),
       t('Orario salvato solo per questo giorno', 'Hours saved for this day only'));
   };
-  const rest = () => run((force) => staffDaysApi.set(at.opId, at.date, { windows: [], note: form.note.trim(), force }),
+  const rest = () => run((force) => staffDaysApi.set(at.opId, at.date, dayOverrideBody([], form.note.trim(), force, withPlace ? place : undefined), view),
     t('Riposo segnato per questo giorno', 'Day off set for this day'));
-  const absent = (type) => run((force) => staffDaysApi.absence(at.opId, at.date, { type, note: form.note.trim(), force }),
+  const absent = (type) => run((force) => staffDaysApi.absence(at.opId, at.date, { type, note: form.note.trim(), force }, view),
     t('Assenza segnata', 'Time off set'));
-  const restore = () => run(() => staffDaysApi.clear(at.opId, at.date), t('Turno ripristinato', 'Shift restored'));
+  const restore = () => run(() => staffDaysApi.clear(at.opId, at.date, view), t('Turno ripristinato', 'Shift restored'));
 
   const status = dayStatus(day, t, lang);
   const left = Math.max(8, Math.min(at.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - W - 12));
@@ -148,6 +157,14 @@ export default function ShiftDayPanel({ at, t, lang, fireToast, onClose, onChang
                   <input value={form.brk} onChange={(e) => setForm((f) => ({ ...f, brk: e.target.value }))} placeholder={t('pausa 13–14', 'break 13–14')} aria-label={t('Pausa', 'Break')} style={{ ...inputCss, fontSize: 13.5, padding: '8px 10px' }} />
                 </div>
                 <input value={form.note} maxLength={255} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder={t('Motivo (facoltativo)', 'Reason (optional)')} aria-label={t('Motivo', 'Reason')} style={{ ...inputCss, fontSize: 13, padding: '7px 10px', marginBottom: 8 }} />
+                {/* dove lavora quel giorno: lì è prenotabile, nelle altre sedi no */}
+                {withPlace && (
+                  <select value={place ?? ''} onChange={(e) => setPlace(e.target.value ? Number(e.target.value) : null)} aria-label={t('Sede di questo giorno', 'Location for this day')}
+                    style={{ ...inputCss, fontSize: 13, padding: '7px 10px', marginBottom: 8 }}>
+                    <option value="">{t('In tutte le sue sedi', 'At all her locations')}</option>
+                    {shiftLocationOptions(locations, operatorLocationId, place).map((l) => <option key={l.id} value={l.id}>{t('Solo a ', 'Only at ') + l.name}</option>)}
+                  </select>
+                )}
                 <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
                   <button type="button" className="dk-btn dk-btn--ghost" style={btn} onClick={rest} disabled={busy}><Icon name="moon" size={14} />{t('Riposo', 'Day off')}</button>
                   <button type="button" className="dk-btn dk-btn--clay" style={btn} onClick={saveHours} disabled={busy}><Icon name="check" size={14} color="#fff" />{t('Salva', 'Save')}</button>

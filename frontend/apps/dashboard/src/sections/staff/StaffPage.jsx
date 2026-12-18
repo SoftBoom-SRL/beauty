@@ -161,7 +161,8 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
                  'Shifts and availability feed automatic appointment planning. Set the recurring pattern and plan exceptions well ahead: the calendar offers slots only when the stylist is actually in.')}
             </span>
           </div>
-          <ShiftPattern weeks={weeks} setWeeks={setWeeks} onSave={saveShifts} saving={!!saving} canEdit={canTeam} t={t} />
+          <ShiftPattern weeks={weeks} setWeeks={setWeeks} onSave={saveShifts} saving={!!saving} canEdit={canTeam} t={t}
+            locations={locations} operatorLocationId={detail.location_id ?? null} />
           <div>
             <div className="t-meta" style={{ marginBottom: 12 }}>{t('Calendario · turni e assenze', 'Calendar · shifts and time off')}</div>
             {absences == null

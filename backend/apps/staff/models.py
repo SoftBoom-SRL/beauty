@@ -105,6 +105,19 @@ class WeeklyShift(models.Model):
     end_min = models.PositiveSmallIntegerField()
     break_start_min = models.PositiveSmallIntegerField(null=True, blank=True)
     break_end_min = models.PositiveSmallIntegerField(null=True, blank=True)
+    # La sede in cui vale la riga. Vuota = in tutte le sedi in cui lavora
+    # l'operatrice, come sempre. Un'operatrice «Tutte le sedi» che fa
+    # lunedì-mercoledì al Centro e giovedì-sabato a Mare era prenotabile in
+    # tutte e due tutti i giorni: con la sede sulla riga, in una sede valgono
+    # solo le sue righe e quelle senza sede (`services.shift_windows`).
+    # CASCADE: i turni di una sede eliminata non devono diventare «di tutte».
+    location = models.ForeignKey(
+        "core.Location",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="weekly_shifts",
+    )
 
     class Meta:
         ordering = ["week_index", "weekday", "start_min"]
@@ -176,6 +189,16 @@ class ShiftOverride(models.Model):
     date = models.DateField()
     windows = models.JSONField(default=list, blank=True)
     note = models.CharField(max_length=255, blank=True, default="")
+    # La sede in cui lavora quel giorno. Vuota = in tutte le sue sedi, come
+    # sempre; con la sede l'orario vale lì e nelle altre sedi quel giorno non
+    # c'è (l'orario del giorno prende il posto di tutto il pattern).
+    location = models.ForeignKey(
+        "core.Location",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="shift_overrides",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

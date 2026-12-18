@@ -222,6 +222,17 @@ export function weekGridRange(days, openingWeek, ghost = null) {
   return gridRange(base, extra);
 }
 
+/** Le impostazioni con gli orari di apertura che valgono nella sede della
+ *  vista: i suoi, se il titolare li ha dati (Impostazioni → Sedi), altrimenti
+ *  quelli del salone. Se Mare apre la domenica e il salone no, l'agenda di Mare
+ *  nascondeva la domenica come chiusa (e i suoi appuntamenti con lei). Senza
+ *  orari della sede restituisce `settings` così com'è. */
+export function withLocationHours(settings, location) {
+  const own = location?.opening_hours_week;
+  if (!own || !Object.keys(own).length) return settings;
+  return { ...settings, opening_hours_week: own };
+}
+
 /** Fasce del centro per il giorno "YYYY-MM-DD" (settings.opening_hours_week). */
 export function openingFor(settings, dateStr) {
   const week = settings?.opening_hours_week;
