@@ -384,8 +384,8 @@ lavoro del giorno, per HR e statistiche. Senza righe legate a una sede né orari
 il risultato è identico con e senza `location`, con le stesse query. La sede la passano
 disponibilità (web app, dashboard, assistente vocale), conferma e spostamento di una
 visita (la sua sede), viste giorno/settimana/mese dell'agenda con una sede sola,
-`/roster`, `/{id}/days/{date}`. Gli annunci dei posti liberi e Treatwell usano la firma
-senza sede.
+`/roster`, `/{id}/days/{date}` e gli annunci dei posti liberi (la sede della visita, la
+principale per una visita senza sede). Treatwell usa la firma senza sede.
 
 **Endpoint** (/api/staff)
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
@@ -569,8 +569,10 @@ senza sede.
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
   location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
   (mai quelle per un aggiuntivo). Si annuncia solo il tempo dentro l'orario dell'operatrice
-  quel giorno (`staff.services.shift_windows`: turni, orario del giorno, assenze, orari del
-  centro): una visita rimasta fuori turno dopo un «conferma comunque» non libera niente.
+  quel giorno nella sede della visita (`staff.services.shift_windows` con la sede: turni di
+  quella sede e senza sede, orario del giorno, assenze, orari della sede): una visita rimasta
+  fuori turno dopo un «conferma comunque», o messa in una sede dove quel giorno lei non
+  lavora, non libera niente.
   Un'operatrice senza nessun turno impostato resta com'era (tutta la visita).
 
 **Aggiuntivi** (`services/addons.py`; servizi `catalog.Service.is_addon`)

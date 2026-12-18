@@ -196,3 +196,61 @@ class WithoutConfigurationTests(LocationShiftsTestBase):
             }
             for row in placed:
                 self.assertEqual(row["windows"], plain[row["operator"]["id"]])
+
+
+class FreedSlotsWhereSheWorksTests(LocationShiftsTestBase):
+    """Turni per sede e lista d'attesa per sede insieme.
+
+    Anna il lunedì lavora al Centro. Una sua visita a Mare di lunedì (messa con
+    «conferma comunque») veniva annunciata, una volta annullata, a chi aspetta a
+    Mare: gli annunci guardavano tutti i suoi turni del giorno, e il lunedì al
+    Centro c'è; ma a Mare il lunedì non è prenotabile, e la cliente avvisata non
+    trovava il posto né nell'app né al telefono. Si annuncia il tempo dentro i
+    turni della sede della visita (la principale per una visita senza sede),
+    quella che l'annuncio dice e in cui la cliente prenota.
+    """
+
+    def setUp(self):
+        from ..models import WaitlistEntry
+
+        self.anna_t = self.anna_between_two_locations()
+        self.waiting = WaitlistEntry.objects.create(
+            salon=self.salon, client=self.bea, service=self.cut30, location=self.mare,
+        )
+
+    def _visit(self, day, location):
+        from ..services.appointments import create_appointment
+
+        return create_appointment(
+            self.salon, self.anna, [{"service_id": self.cut30.id, "operator_id": self.anna_t.id}],
+            aware(day, 11), via="dashboard", location=location, force=True,
+        )
+
+    def _freed(self):
+        from apps.core.models import OutboxEvent
+
+        return [
+            (e.payload["operator_id"], e.payload["location"]["id"], e.payload["matching_waitlist"])
+            for e in OutboxEvent.objects.filter(event_type="slot.freed").order_by("id")
+        ]
+
+    def test_a_visit_at_mare_on_monday_frees_nothing(self):
+        from ..services.transitions import cancel_appointment
+
+        cancel_appointment(self._visit(self.monday, self.mare))
+        self.assertEqual(self._freed(), [])
+
+    def test_a_visit_at_mare_on_thursday_is_offered_to_who_waits_there(self):
+        from ..services.transitions import cancel_appointment
+
+        cancel_appointment(self._visit(self.thursday, self.mare))
+        self.assertEqual(self._freed(), [(self.anna_t.id, self.mare.id, [self.waiting.id])])
+
+    def test_a_visit_without_location_counts_the_shifts_of_the_main_location(self):
+        """Senza sede la visita è della principale (l'annuncio dice Centro): il
+        giovedì Anna al Centro non c'è, il lunedì sì."""
+        from ..services.freed_slots import free_slot_event
+
+        self.assertIsNone(free_slot_event(self._visit(self.thursday, None)))
+        self.assertIsNotNone(free_slot_event(self._visit(self.monday, None)))
+        self.assertEqual([where for _, where, _ in self._freed()], [self.centro.id])

@@ -121,7 +121,7 @@ def _at_minute(day: dt.date, minutes: int) -> dt.datetime:
     return timezone.make_aware(dt.datetime.combine(day, dt.time.min) + dt.timedelta(minutes=minutes))
 
 
-def _within_shifts(pieces) -> list:
+def _within_shifts(pieces, location=None) -> list:
     """I pezzi liberati (operatrice, inizio, fine) ritagliati sul suo orario del giorno.
 
     Si annuncia solo il tempo in cui l'operatrice lavora davvero: turni,
@@ -131,6 +131,13 @@ def _within_shifts(pieces) -> list:
     in agenda visite fuori turno: spostandole partiva l'annuncio di un posto
     che app e assistente non fanno prenotare. Quello che resta sotto
     `MIN_FREED_SLOT_MINUTES` non si annuncia.
+
+    `location`: la sede della visita (`visit_location`), quella che l'annuncio
+    dice. Valgono i turni e gli orari di lì, come quando la cliente avvisata
+    cerca il posto: con tutti i turni del giorno, la visita a Mare di
+    un'operatrice che il lunedì lavora al Centro si annunciava a chi aspetta a
+    Mare, dove il lunedì non si prenota con lei. None (salone senza sedi): la
+    chiamata di sempre.
 
     Un'operatrice senza nessun turno impostato (né settimanale né del giorno)
     resta com'era: il salone che usa solo l'agenda, senza turni, non deve
@@ -155,7 +162,9 @@ def _within_shifts(pieces) -> list:
             out.append((op_id, start, end))
             continue
         if (op_id, day) not in windows:
-            windows[(op_id, day)] = shift_windows(operator, day)
+            windows[(op_id, day)] = (
+                shift_windows(operator, day) if location is None else shift_windows(operator, day, location)
+            )
         for first, last in windows[(op_id, day)]:
             begin, finish = max(start, _at_minute(day, first)), min(end, _at_minute(day, last))
             if finish - begin >= dt.timedelta(minutes=MIN_FREED_SLOT_MINUTES):
@@ -297,7 +306,7 @@ def _sync_freed_slots(
         for op, intervals in sorted(wanted.items())
         for start, end in intervals
         if end - max(start, now) >= dt.timedelta(minutes=MIN_FREED_SLOT_MINUTES)
-    ])
+    ], visit_location(appointment))
     kept = set()
     for piece in pieces:
         same = next((e for e in held if e.id not in kept and _slot_piece(e) == piece), None)
@@ -353,7 +362,7 @@ def free_slot_event(appointment: Appointment, *, start=None, operator_id=None):
         return None
     # Solo dentro l'orario dell'operatrice (rilievo #26); se ne restano più
     # pezzi (una pausa in mezzo) si annuncia il primo, come prima un pezzo solo.
-    pieces = _within_shifts([(operator_id, begin, end)])
+    pieces = _within_shifts([(operator_id, begin, end)], visit_location(appointment))
     if not pieces:
         return None
     return _emit_freed_slot(appointment, *pieces[0])
