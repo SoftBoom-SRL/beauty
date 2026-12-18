@@ -933,7 +933,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
 - GET `/{id}` → dettaglio con righe (anche `package_id`/`package_name`), pagamenti e
   `covered_appointment_ids` (conto unico); `online_order` {id, code, status} se la
   vendita nasce da un ordine del negozio online (§13d), che dalla cassa non si
-  annulla (`void_blocker`).
+  annulla (`void_blocker`). `refunds`: i rimborsi della vendita fatti in un giorno
+  successivo (come `/register`, dal primo; [] senza); una vendita rimborsata non si
+  annulla più (`void_blocker` «Già rimborsata il gg/mm/aaaa…»).
 - GET `/today-summary` (staff_auth) → {total, count, checkout_total, pos_total,
   gift_card_sold, package_sold, gift_card_redeemed, deposit_used, deposit_cashed,
   deposit_refunded, due_left, settled, written_off, cash_in} di oggi (il box dell'agenda): il

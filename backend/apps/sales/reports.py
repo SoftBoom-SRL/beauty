@@ -475,21 +475,6 @@ def method_totals(salon, start, end, location_ids=None) -> dict:
     }
 
 
-def refund_out(refund: SaleRefund) -> dict:
-    """Un rimborso di vendita come lo restituiscono le API (cassa del giorno)."""
-    sale = refund.sale
-    return {
-        "id": refund.id,
-        "sale_id": refund.sale_id,
-        "amount": refund.amount,
-        "method": refund.method,
-        "reason": refund.reason,
-        "client_name": sale.client.full_name if sale is not None and sale.client_id else "",
-        "location_id": refund.location_id,
-        "created_at": refund.created_at,
-    }
-
-
 def _register_refunds(salon, start, end, location_ids=None) -> dict:
     """La voce «Rimborsi» della cassa di un giorno: totale, totali per metodo, elenco."""
     zero = Decimal("0.00")
@@ -502,7 +487,7 @@ def _register_refunds(salon, start, end, location_ids=None) -> dict:
     return {
         "sale_refunded": sum((r.amount for r in refunds), zero).quantize(CENT),
         "sale_refunds_by_method": {k: v.quantize(CENT) for k, v in by_method.items()},
-        "refunds": [refund_out(r) for r in refunds],
+        "refunds": [serializers.refund_out(r) for r in refunds],
     }
 
 

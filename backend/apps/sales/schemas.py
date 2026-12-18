@@ -228,6 +228,9 @@ class SaleDetailOut(SaleOut):
     void_blocker: str = ""
     # La vendita di un ordine del negozio online (apps.shop): {id, code, status}.
     online_order: Optional[OnlineOrderRefOut] = None
+    # I rimborsi della vendita fatti in un giorno successivo (vedi SaleRefundOut),
+    # dal primo; senza rimborsi [].
+    refunds: list[SaleRefundOut] = []
 
 
 class VoidOut(Schema):

@@ -12,7 +12,7 @@ import {
   centsToApi, centsToEur, emptyPayments, inputCss, methodLabel, money, opName, paymentsError, resolvePayments,
   saleDateLabel, toCents,
 } from './lib.js';
-import { lineGrossCents, paidLater, saleLineLabel } from './history.js';
+import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from './history.js';
 import { salesApi } from '../../api/sales.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import VoidSale from './VoidSale.jsx';
@@ -328,6 +328,13 @@ export default function HistoryTab() {
                             <span className="t-sm" style={{ fontWeight: 700, color: 'var(--warn)' }}>{t('Rettificati', 'Corrected')}</span>
                           )}
                         </div>
+                        {/* rimborsata in un altro giorno: la vendita resta qui, il denaro è uscito quel giorno */}
+                        {saleRefunds(det).map((r) => (
+                          <div key={'r' + r.id} className="t-sm" style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '0 0 10px', color: 'var(--danger)', fontWeight: 700 }}>
+                            <span>{t('Rimborsata', 'Refunded')} · {saleDateLabel(r.created_at, lang)} · {methodLabel(r.method, t)}{r.reason ? ' · ' + r.reason : ''}</span>
+                            <span className="t-num">−{money(r.amount, lang)}</span>
+                          </div>
+                        ))}
                         {/* l'abbuono resta scritto: la differenza lasciata perdere chiudendo il conto */}
                         {Number(det.written_off) > 0 && (
                           <div className="t-sm" style={{ display: 'flex', justifyContent: 'space-between', padding: '0 0 10px', color: 'var(--ok)', fontWeight: 700 }}>

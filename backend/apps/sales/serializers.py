@@ -8,7 +8,7 @@ funzioni private, e lo storico della scheda cliente (clients) importava
 from decimal import Decimal
 
 from .corrections import correction_blocker
-from .models import Sale, SaleLine
+from .models import Sale, SaleLine, SaleRefund
 from .voiding import void_blocker
 
 
@@ -51,6 +51,21 @@ def payment_out(payment) -> dict:
     }
 
 
+def refund_out(refund: SaleRefund) -> dict:
+    """Un rimborso di vendita come lo restituiscono le API (cassa del giorno, dettaglio vendita)."""
+    sale = refund.sale
+    return {
+        "id": refund.id,
+        "sale_id": refund.sale_id,
+        "amount": refund.amount,
+        "method": refund.method,
+        "reason": refund.reason,
+        "client_name": sale.client.full_name if sale is not None and sale.client_id else "",
+        "location_id": refund.location_id,
+        "created_at": refund.created_at,
+    }
+
+
 def sale_out(sale: Sale) -> dict:
     return {
         "id": sale.id,
@@ -85,6 +100,13 @@ def sale_detail(sale: Sale) -> dict:
         ),
         "void_blocker": void_blocker(sale),
         "online_order": online_order_ref(sale),
+        # I rimborsi fatti in un giorno successivo (ordini online rimborsati
+        # dopo il pagamento): la vendita resta nel suo giorno e, senza questi,
+        # nello Storico sembrava ancora pagata e basta.
+        "refunds": [
+            refund_out(refund)
+            for refund in sale.refunds.select_related("sale__client").order_by("created_at", "id")
+        ],
     }
 
 

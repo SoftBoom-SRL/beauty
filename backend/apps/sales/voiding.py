@@ -19,6 +19,7 @@ riporterebbe indietro (Beauty Boutique, 12/2026).
 from decimal import Decimal
 
 from django.db import transaction
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
@@ -129,8 +130,26 @@ def _from_shop_order(sale: Sale) -> bool:
     return ShopOrder.objects.filter(sale_id=sale.id).exists()
 
 
+def _refunded_blocker(sale: Sale) -> str:
+    """Il motivo per una vendita già rimborsata in un giorno successivo; "" se non lo è.
+
+    Il rimborso è già uscito dalla cassa del suo giorno (`SaleRefund`): annullando
+    anche la vendita l'incasso sparirebbe una seconda volta. E per un ordine
+    online rimborsato lo Storico diceva «si annulla dal Negozio online», come se
+    il rimborso alla cliente fosse ancora da fare.
+    """
+    refund = sale.refunds.order_by("created_at", "id").first()
+    if refund is None:
+        return ""
+    day = timezone.localtime(refund.created_at).strftime("%d/%m/%Y")
+    return f"Già rimborsata il {day}: non c'è più niente da annullare"
+
+
 def void_blocker(sale: Sale) -> str:
     """Perché la vendita non si può annullare dalla cassa; "" se si può."""
+    refunded = _refunded_blocker(sale)
+    if refunded:
+        return refunded
     if _from_shop_order(sale):
         return SHOP_ORDER_BLOCKER
     return content_blocker(sale)

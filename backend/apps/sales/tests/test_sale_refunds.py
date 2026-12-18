@@ -85,3 +85,26 @@ class SaleRefundTests(HistoryTestBase):
         self.assertEqual(reg["sale_refunds_by_method"], {})
         self.assertEqual(reg["refunds"], [])
         self.assertEqual(Decimal(reg["cash_in"]), Decimal("30.00"))
+
+    def test_the_sale_detail_tells_the_refund(self, _loyalty):
+        """L'ordine pagato il 3 e rimborsato il 13: nel dettaglio dello Storico la
+        vendita del 3 sembrava ancora pagata e basta, e diceva «si annulla dal
+        Negozio online» per un ordine già rimborsato."""
+        sale = self._sale(location=self.north)
+        refund_sale(self.salon, sale.id, amount=Decimal("30.00"), method="card", key="k1", reason="Ordine annullato")
+        res = self.client.get(f"/api/sales/{sale.id}", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        detail = res.json()
+        self.assertEqual(
+            [(r["sale_id"], r["amount"], r["method"], r["reason"]) for r in detail["refunds"]],
+            [(sale.id, "30.00", "card", "Ordine annullato")],
+        )
+        self.assertIn("rimborsata", detail["void_blocker"])
+        day = timezone.localdate().strftime("%d/%m/%Y")
+        self.assertIn(day, detail["void_blocker"])
+
+    def test_a_sale_without_refunds_has_none(self, _loyalty):
+        sale = self._sale(days_ago=0)
+        detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
+        self.assertEqual(detail["refunds"], [])
+        self.assertEqual(detail["void_blocker"], "")
