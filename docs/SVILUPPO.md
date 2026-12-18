@@ -156,7 +156,7 @@ Le app, con i moduli di dominio principali:
 | `intervals.py` | `merge_intervals` (turni, aperture, occupazioni) |
 | `validation.py` | colore esadecimale, validazione delle categorie |
 | `phone.py` | normalizzazione dei telefoni in E.164, `phone_key` |
-| `media.py` | upload e URL firmati dei file |
+| `media.py` | upload e URL firmati dei file; `delete_files_with_rows` toglie dal disco i file di una riga cancellata (anche in cascata), dopo il commit |
 | `conditions.py` | valutatore delle condizioni E/O (regole caparra, automazioni) |
 | `utils.py` | `salon_get`, `human_code` |
 | `testing/` | aiuti comuni ai test (vedi §3.7) |

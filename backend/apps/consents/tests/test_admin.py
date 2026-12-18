@@ -35,6 +35,37 @@ class AdminTests(ConsentsTestCase):
         self.assertFalse(ConsentSignature.objects.exists())
         self.assertFalse(HealthProfile.objects.exists())
 
+    def test_erasing_the_client_removes_the_signature_images(self):
+        """Diritto all'oblio: le righe delle firme sparivano in cascata, ma i PNG
+        con la firma della cliente restavano su disco."""
+        import os
+
+        image = ConsentSignature.objects.get(client=self.client_obj).signature_image
+        self.assertTrue(image.name)
+        path = image.path
+        self.assertTrue(os.path.exists(path))
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"/admin/clients/client/{self.client_obj.id}/delete/", {"post": "yes"})
+        self.assertEqual(res.status_code, 302, res.content[:300])
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_signature_deleted_in_a_transaction_that_fails_keeps_its_image(self):
+        import os
+
+        from django.db import transaction
+
+        signature = ConsentSignature.objects.get(client=self.client_obj)
+        pk, path = signature.pk, signature.signature_image.path
+        with self.captureOnCommitCallbacks(execute=True):
+            try:
+                with transaction.atomic():
+                    signature.delete()
+                    raise RuntimeError("annullata")
+            except RuntimeError:
+                pass
+        self.assertTrue(ConsentSignature.objects.filter(pk=pk).exists())
+        self.assertTrue(os.path.exists(path))
+
     def test_a_test_salon_with_consent_rows_can_be_deleted(self):
         """Un salone di prova (senza listino: i servizi hanno vincoli loro) si pulisce dall'admin."""
         from ..preferences import record_event

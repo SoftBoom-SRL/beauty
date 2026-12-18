@@ -184,3 +184,46 @@ def serve_media(request, path: str):
         filename = posixpath.basename(canonical).replace('"', "").replace("\\", "")
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+
+# ---------------------------------------------------------------------------
+# File che se ne vanno con la loro riga
+# ---------------------------------------------------------------------------
+# Una riga cancellata in cascata (la cliente eliminata dall'admin per il
+# diritto all'oblio, il salone di prova) lasciava il suo file su disco: le
+# firme disegnate dei consensi restavano in MEDIA_ROOT anche senza più la
+# cliente. Il file si toglie solo DOPO il commit: se la transazione che
+# cancella la riga fallisce, riga e file restano insieme.
+
+
+def delete_file_after_commit(field_file) -> None:
+    """Toglie dal disco il file di `field_file` quando la transazione in corso va a buon fine.
+
+    Senza file (campo vuoto) non fa niente. `robust`: un errore dello storage
+    finisce nel log e non ferma gli altri lavori del commit.
+    """
+    from django.db import transaction  # lazy: questo modulo serve anche alle URL
+
+    name = getattr(field_file, "name", "") or ""
+    if not name:
+        return
+    storage = field_file.storage
+    transaction.on_commit(lambda: storage.delete(name), robust=True)
+
+
+def delete_files_with_rows(model, *fields: str) -> None:
+    """Collega a `model` un post_delete che toglie dal disco i file dei campi `fields`.
+
+    Vale per ogni cancellazione, anche in cascata: da chiamare nel `ready()`
+    dell'app del modello.
+    """
+    from django.db.models.signals import post_delete  # lazy, come sopra
+
+    def drop_files(sender, instance, **kwargs):
+        for field in fields:
+            delete_file_after_commit(getattr(instance, field))
+
+    post_delete.connect(
+        drop_files, sender=model, weak=False,
+        dispatch_uid=f"media-drop-files-{model._meta.label_lower}",
+    )
