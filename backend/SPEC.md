@@ -494,7 +494,10 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   log + emit `appointment.created` (payload: client nome/telefono/lang, servizi, start ISO, deposito).
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
   location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
-  (mai quelle per un aggiuntivo).
+  (mai quelle per un aggiuntivo). Si annuncia solo il tempo dentro l'orario dell'operatrice
+  quel giorno (`staff.services.shift_windows`: turni, orario del giorno, assenze, orari del
+  centro): una visita rimasta fuori turno dopo un «conferma comunque» non libera niente.
+  Un'operatrice senza nessun turno impostato resta com'era (tutta la visita).
 
 **Aggiuntivi** (`services/addons.py`; servizi `catalog.Service.is_addon`)
 - La voce (`AppointmentService`) di un aggiuntivo ha `duration_min = 0` e `soak_min = 0`:

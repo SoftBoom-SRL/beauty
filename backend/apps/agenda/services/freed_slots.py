@@ -116,6 +116,51 @@ def _slot_piece(event) -> tuple:
     )
 
 
+def _at_minute(day: dt.date, minutes: int) -> dt.datetime:
+    """L'istante del minuto `minutes` (da mezzanotte, ora del salone) di `day`."""
+    return timezone.make_aware(dt.datetime.combine(day, dt.time.min) + dt.timedelta(minutes=minutes))
+
+
+def _within_shifts(pieces) -> list:
+    """I pezzi liberati (operatrice, inizio, fine) ritagliati sul suo orario del giorno.
+
+    Si annuncia solo il tempo in cui l'operatrice lavora davvero: turni,
+    orario del giorno cambiato dall'agenda, assenze e orari del centro, cioè
+    `staff.services.shift_windows`, le stesse finestre della disponibilità
+    (rilievo #26). Un orario ridotto «conferma comunque», o un'assenza, lascia
+    in agenda visite fuori turno: spostandole partiva l'annuncio di un posto
+    che app e assistente non fanno prenotare. Quello che resta sotto
+    `MIN_FREED_SLOT_MINUTES` non si annuncia.
+
+    Un'operatrice senza nessun turno impostato (né settimanale né del giorno)
+    resta com'era: il salone che usa solo l'agenda, senza turni, non deve
+    smettere di avvisare la lista d'attesa.
+    """
+    from apps.staff.models import Operator
+    from apps.staff.services import shift_override_on, shift_windows  # lazy: i test le sostituiscono
+
+    operators = Operator.objects.filter(pk__in={op_id for op_id, _, _ in pieces})
+    operators = {
+        op.id: op
+        for op in operators.select_related("salon").prefetch_related("shifts", "shift_overrides", "absences")
+    }
+    windows: dict = {}
+    out = []
+    for op_id, start, end in pieces:
+        operator = operators.get(op_id)
+        day = timezone.localdate(start)
+        if operator is None or not (operator.shifts.all() or shift_override_on(operator, day)):
+            out.append((op_id, start, end))
+            continue
+        if (op_id, day) not in windows:
+            windows[(op_id, day)] = shift_windows(operator, day)
+        for first, last in windows[(op_id, day)]:
+            begin, finish = max(start, _at_minute(day, first)), min(end, _at_minute(day, last))
+            if finish - begin >= dt.timedelta(minutes=MIN_FREED_SLOT_MINUTES):
+                out.append((op_id, begin, finish))
+    return out
+
+
 def _next_minute():
     """Adesso, arrotondato al minuto successivo."""
     now = timezone.now()
@@ -245,12 +290,12 @@ def _sync_freed_slots(
     # Niente annunci per orari già finiti (un no-show segnato a metà mattina
     # proponeva alla lista d'attesa una visita già iniziata): si taglia su adesso.
     now = _next_minute()
-    pieces = [
+    pieces = _within_shifts([
         (op, max(start, now), end)
         for op, intervals in sorted(wanted.items())
         for start, end in intervals
         if end - max(start, now) >= dt.timedelta(minutes=MIN_FREED_SLOT_MINUTES)
-    ]
+    ])
     kept = set()
     for piece in pieces:
         same = next((e for e in held if e.id not in kept and _slot_piece(e) == piece), None)
@@ -304,4 +349,9 @@ def free_slot_event(appointment: Appointment, *, start=None, operator_id=None):
     begin = max(start, _next_minute())
     if end - begin < dt.timedelta(minutes=MIN_FREED_SLOT_MINUTES):
         return None
-    return _emit_freed_slot(appointment, operator_id, begin, end)
+    # Solo dentro l'orario dell'operatrice (rilievo #26); se ne restano più
+    # pezzi (una pausa in mezzo) si annuncia il primo, come prima un pezzo solo.
+    pieces = _within_shifts([(operator_id, begin, end)])
+    if not pieces:
+        return None
+    return _emit_freed_slot(appointment, *pieces[0])
