@@ -12,7 +12,7 @@ from typing import NamedTuple
 from ninja.errors import HttpError
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, is_timeless
+from .addons import addon_operator, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -34,6 +34,9 @@ class ChainStep(NamedTuple):
     `requested` è l'operatrice indicata, None = la prima libera fra `eligible`;
     la voce impegna `duration_min` di lavoro attivo, poi `soak_min` di posa prima
     della voce successiva. `addon`: un aggiuntivo, senza tempo (vedi `addons`).
+    `extends`: un aggiuntivo che allunga, col suo tempo, che senza operatrice
+    indicata va a chi fa il servizio a cui si appoggia
+    (`addons.extension_candidates`).
     """
 
     requested: object
@@ -42,6 +45,7 @@ class ChainStep(NamedTuple):
     soak_min: int
     addon: bool = False
     cabin_id: int | None = None
+    extends: bool = False
 
 
 class ResolvedItem(NamedTuple):
@@ -109,7 +113,7 @@ def _pick_operator(
 
 def _chain_step(
     service, requested, operators, operator_by_id, duration_min: int, soak_min: int, *,
-    previous=None, addon: bool = False, any_operator: bool = False,
+    previous=None, addon: bool = False, any_operator: bool = False, extends: bool = False,
 ) -> ChainStep:
     """La voce di `service` con l'operatrice indicata (`requested`) o le idonee; 400 se non si può.
 
@@ -134,11 +138,11 @@ def _chain_step(
             operator = operator or previous.operator
         elif operator is None or (operator.id not in eligible_ids and not any_operator):
             raise HttpError(400, "Operatrice non idonea per il servizio selezionato")
-        return ChainStep(operator, [], duration_min, soak_min, addon, service.cabin_id)
+        return ChainStep(operator, [], duration_min, soak_min, addon, service.cabin_id, extends)
     eligible = [op for op in operators if op.id in eligible_ids]
     if not eligible:
         raise HttpError(400, NO_ELIGIBLE_OPERATOR_MESSAGE)
-    return ChainStep(None, eligible, duration_min, soak_min, addon, service.cabin_id)
+    return ChainStep(None, eligible, duration_min, soak_min, addon, service.cabin_id, extends)
 
 
 def _assign_chain(
@@ -151,6 +155,7 @@ def _assign_chain(
     ignore_client_id: int | None,
     force: bool,
     allow_soak: bool,
+    location=None,
 ) -> list:
     """Chi fa ogni voce della catena che parte al minuto `first_min`: le operatrici, in ordine.
 
@@ -166,14 +171,20 @@ def _assign_chain(
     e la catena non avanza. Senza operatrice indicata lo fa chi fa il servizio
     a cui si appoggia, se lo sa fare (`addons.addon_operator`): la nail art
     durante la manicure di Giulia la fa Giulia, senza cercare una collega
-    libera a quell'ora.
+    libera a quell'ora. Un aggiuntivo che allunga (`step.extends`) ha il suo
+    tempo e si cerca libero come un servizio, ma senza operatrice indicata
+    solo fra `addons.extension_candidates`: chi fa il servizio a cui si
+    appoggia, se lo sa fare.
+
+    `location`: la sede della visita, per le cabine (`occupancy._cabin_load`).
     """
     busy, same_client_busy = _busy_maps(
         salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
     )
     cabins = (
         _cabin_load(
-            salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
+            salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
+            location=location,
         )
         if not force
         else None
@@ -191,8 +202,9 @@ def _assign_chain(
         # la cabina resta occupata anche durante la posa; forzando (staff) si incastra
         if cabins is not None and not cabins.free(step.cabin_id, cursor, end + step.soak_min):
             raise HttpError(409, "Orario non più disponibile: la cabina è occupata")
+        eligible = extension_candidates(step.eligible, parent) if step.extends else step.eligible
         chosen = _pick_operator(
-            step.requested, step.eligible, windows_of, busy, same_client_busy, cursor, end,
+            step.requested, eligible, windows_of, busy, same_client_busy, cursor, end,
             force=force, allow_soak=allow_soak,
         )
         if chosen is None:
@@ -241,8 +253,15 @@ def resolve_items(
 
     Ritorna le voci (`ResolvedItem`, col listino di oggi) nell'ordine richiesto.
     La voce di un aggiuntivo nasce senza tempo: durata e posa 0, non quelle
-    indicative del listino.
+    indicative del listino; quella di un aggiuntivo che allunga
+    (`addon_adds_time`) col suo tempo, in coda al servizio (vedi `addons`).
+
+    Il listino è quello della sede (`catalog.services.terms_for`): prezzo e
+    durata della voce sono quelli di `location`, o del salone se la sede non ne
+    ha di suoi; un servizio che in quella sede non si prenota è un 400.
     """
+    from apps.catalog.services import terms_for  # lazy
+
     if not items:
         raise HttpError(400, "Nessun servizio selezionato")
 
@@ -250,25 +269,27 @@ def resolve_items(
 
     operators = list(_operators_qs(salon, location))
     operator_by_id = {op.id: op for op in operators}
-    services, steps = [], []
+    services, prices, steps = [], [], []
     for raw in items:
-        service = _bookable_service(salon, raw.get("service_id"))
-        addon = service.is_addon
+        service = _bookable_service(salon, raw.get("service_id"), location=location)
+        terms = terms_for(service, location)
+        addon = service.is_addon and not service.addon_adds_time
         steps.append(_chain_step(
             service, raw.get("operator_id"), operators, operator_by_id,
-            0 if addon else service.duration_min, 0 if addon else service.soak_min or 0,
-            addon=addon, any_operator=any_operator,
+            0 if addon else terms.duration_min, 0 if addon else service.soak_min or 0,
+            addon=addon, any_operator=any_operator, extends=service.is_addon and not addon,
         ))
         services.append(service)
-    check_chain(step.addon for step in steps)
+        prices.append(terms.price)
+    check_chain(step.addon or step.extends for step in steps)
     chosen = _assign_chain(
         salon, day, first_min, steps,
         exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
-        force=force, allow_soak=allow_soak,
+        force=force, allow_soak=allow_soak, location=location,
     )
     return [
-        ResolvedItem(service, operator, step.duration_min, step.soak_min, service.price)
-        for service, step, operator in zip(services, steps, chosen)
+        ResolvedItem(service, operator, step.duration_min, step.soak_min, price)
+        for service, price, step, operator in zip(services, prices, steps, chosen)
     ]
 
 
@@ -308,6 +329,10 @@ def resolve_items_edit(
     in creazione. Allungare un servizio accanto a un altro della stessa seduta
     rispondeva 409 e, ritentato forzando, marcava la visita «forzata».
 
+    Le voci nuove prendono prezzo e durata dal listino della sede
+    (`catalog.services.terms_for`, come in creazione); un servizio nuovo che lì
+    non si prenota è un 400. Quelle esistenti tengono i loro.
+
     `keep_service_ids` sono i servizi GIÀ presenti sull'appuntamento: restano
     ammessi anche se nel frattempo sono stati tolti dal listino, altrimenti una
     visita vecchia non sarebbe più modificabile. Un servizio disattivato che non
@@ -330,9 +355,14 @@ def resolve_items_edit(
     voce già senza tempo sulla visita, resta a durata e posa 0 qualunque
     `duration_min`/`soak_min` arrivi; lo 0 su un altro servizio è un 422. Come
     in creazione, un aggiuntivo non può restare da solo né in testa (422).
+    Una voce nuova di un aggiuntivo che allunga (`addon_adds_time`) ha invece
+    il suo tempo: lo 0 che la dashboard manda per le righe degli aggiuntivi
+    vale «quella del listino».
 
     Ritorna le voci (`ResolvedItem`) nell'ordine richiesto.
     """
+    from apps.catalog.services import terms_for  # lazy
+
     keep = set(keep_service_ids or ())
 
     if not items:
@@ -346,7 +376,7 @@ def resolve_items_edit(
     known = existing_items or {}
     agreed, steps = [], []
     for raw in items:
-        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep)
+        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep, location=location)
         # la voce è quella già sulla visita solo se l'id combacia E il servizio è
         # lo stesso: altrimenti è un servizio nuovo che ha riciclato un id.
         previous = known.get(raw.get("id"))
@@ -359,10 +389,18 @@ def resolve_items_edit(
         addon = (
             is_timeless(previous.duration_min, previous.soak_min)
             if previous is not None
-            else service.is_addon
+            else service.is_addon and not service.addon_adds_time
         )
+        # Aggiuntivo che allunga, solo per le voci nuove: una volta sulla
+        # visita la sua voce ha tempo ed è una voce come le altre.
+        extends = previous is None and service.is_addon and service.addon_adds_time
+        terms = terms_for(service, location) if previous is None else None
         raw_duration = raw.get("duration_min")
         raw_soak = raw.get("soak_min")
+        if extends and raw_duration == 0 and not isinstance(raw_duration, bool):
+            # la riga di un aggiuntivo nella dashboard arriva a 0: qui vuol dire
+            # «il tempo del listino», non un servizio senza tempo
+            raw_duration = raw_soak = None
         if addon:
             # Durata e posa restano 0 qualunque cosa arrivi: il pannello che
             # rimanda la lista intera (allungando un altro servizio) non deve
@@ -375,7 +413,7 @@ def resolve_items_edit(
                 raise HttpError(422, "Durata non valida: un servizio dura almeno un minuto")
             # durata ATTIVA effettiva: override solo se int positivo, altrimenti lo
             # snapshot della visita e, per le voci nuove, il listino
-            default_duration = previous.duration_min if previous is not None else service.duration_min
+            default_duration = previous.duration_min if previous is not None else terms.duration_min
             duration_min = (
                 raw_duration
                 if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration > 0
@@ -391,13 +429,13 @@ def resolve_items_edit(
                 if isinstance(raw_soak, int) and not isinstance(raw_soak, bool) and raw_soak >= 0
                 else default_soak
             )
-        price = previous.price if previous is not None else service.price
+        price = previous.price if previous is not None else terms.price
         steps.append(_chain_step(
             service, raw.get("operator_id"), operators, operator_by_id, duration_min, soak,
-            previous=previous, addon=addon, any_operator=any_operator,
+            previous=previous, addon=addon, any_operator=any_operator, extends=extends,
         ))
         agreed.append((service, duration_min, soak, price))
-    check_chain(step.addon for step in steps)
+    check_chain(step.addon or step.extends for step in steps)
 
     # Operatrice indicata a mano: può sovrapporsi alla posa altrui (è un gesto
     # dello staff); in auto-assegnazione mai. Anche in modifica la cliente
@@ -407,7 +445,7 @@ def resolve_items_edit(
     chosen = _assign_chain(
         salon, day, first_min, steps,
         exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
-        force=force, allow_soak=True,
+        force=force, allow_soak=True, location=location,
     )
     return [
         ResolvedItem(service, operator, duration_min, soak, price)
@@ -423,6 +461,7 @@ def _validate_segments(
     exclude_appointment_id: int | None = None,
     ignore_client_id: int | None = None,
     cabin_ids: list | None = None,
+    location=None,
 ) -> None:
     """Valida una sequenza già assegnata: segments = [(active_min, soak_min, operator)].
 
@@ -440,12 +479,15 @@ def _validate_segments(
 
     `cabin_ids` (uno per segmento, None = nessuna cabina): la cabina del
     servizio deve essere libera per attivo + posa, come per l'operatrice.
+    `location` è la sede della visita: una cabina di un'altra sede non conta
+    (`occupancy._cabin_load`).
     """
     day, first_min = day_and_minute(start)
     cursor = first_min
     cabins = (
         _cabin_load(
-            salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id
+            salon, day, exclude_appointment_id=exclude_appointment_id, ignore_client_id=ignore_client_id,
+            location=location,
         )
         if cabin_ids
         else None

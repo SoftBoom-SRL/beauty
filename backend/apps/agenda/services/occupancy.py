@@ -91,7 +91,8 @@ class CabinLoad:
 
     Una cabina da `quantity` postazioni è libera in [start, end) finché, in ogni
     istante, le visite sovrapposte sono meno della capienza. Senza cabine nel
-    salone (il caso di sempre) è vuota e dice sempre «libera».
+    salone (il caso di sempre) è vuota e dice sempre «libera»; lo stesso per una
+    cabina di un'altra sede, che lì non c'è (vedi `_cabin_load`).
     """
 
     def __init__(self, quantity: dict[int, int], spans: dict[int, list[tuple[int, int]]]):
@@ -116,6 +117,7 @@ def _cabin_load(
     day: dt.date,
     exclude_appointment_id: int | None = None,
     ignore_client_id: int | None = None,
+    location=None,
 ) -> CabinLoad:
     """Le cabine del salone e le visite che le occupano in quel giorno.
 
@@ -123,12 +125,32 @@ def _cabin_load(
     anche mentre l'operatrice è libera. Si legge anche il giorno prima, come per
     le operatrici (`_busy_map`). `ignore_client_id`: i gesti dello staff
     ammettono due trattamenti della stessa cliente nella stessa cabina.
+
+    Cabine per sede (`Cabin.location`): una cabina senza sede vale ovunque e
+    la occupa ogni visita, come sempre. Una cabina con sede vincola solo le
+    prenotazioni in quella sede (`location`) e la occupano solo le visite di
+    quella sede: con una «Cabina laser» a Milano e una a Monza, la visita di
+    Milano rendeva occupato anche il laser di Monza. Una visita (o una ricerca)
+    senza sede conta per la sede predefinita, quella su cui prenota l'app.
     """
     from apps.catalog.models import Cabin  # lazy
 
-    quantity = dict(
-        Cabin.objects.filter(salon=salon, active=True).values_list("id", "quantity")
+    cabins = list(
+        Cabin.objects.filter(salon=salon, active=True).values_list("id", "quantity", "location_id")
     )
+    home = None
+    if any(cabin_location for _id, _qty, cabin_location in cabins):
+        # solo se qualche cabina ha una sede: il salone di sempre non paga la query
+        from apps.core.services import default_location  # lazy
+
+        fallback = default_location(salon)
+        home = fallback.id if fallback is not None else None
+    here = getattr(location, "pk", location) or home
+    # le cabine che ci sono dove si prenota: quelle di tutte le sedi e quelle di qui
+    quantity = {
+        cabin_id: qty for cabin_id, qty, cabin_location in cabins if cabin_location in (None, here)
+    }
+    cabin_location_of = {cabin_id: cabin_location for cabin_id, _qty, cabin_location in cabins}
     if not quantity:
         return CabinLoad({}, {})
     spans: dict[int, list[tuple[int, int]]] = defaultdict(list)
@@ -148,10 +170,12 @@ def _cabin_load(
         start_day, offset = day_and_minute(appointment.start)
         if start_day != day:
             offset -= 1440
+        visit_location = appointment.location_id or home
         for item in appointment.items.all():
             length = item.duration_min + item.soak_min
             cabin_id = item.service.cabin_id
-            if cabin_id in quantity and length and offset + length > 0:
+            counts = cabin_id in quantity and cabin_location_of[cabin_id] in (None, visit_location)
+            if counts and length and offset + length > 0:
                 spans[cabin_id].append((offset, offset + length))
             offset += length
     return CabinLoad(quantity, spans)
@@ -224,20 +248,35 @@ def bookable_operator_ids(salon, location=None) -> set[int]:
     return set(_operators_qs(salon, location).values_list("id", flat=True))
 
 
-def _bookable_service(salon, service_id, *, keep_ids=()):
+UNAVAILABLE_AT_LOCATION_MESSAGE = "Servizio non disponibile in questa sede"
+
+
+def _bookable_service(salon, service_id, *, keep_ids=(), location=None):
     """Servizio del salone, attivo. 404 se non esiste o è stato disattivato.
 
     `keep_ids` elenca i servizi già presenti su una visita esistente: quelli
     restano validi anche se il listino li ha ritirati, altrimenti spostare un
     appuntamento diventerebbe impossibile il giorno in cui si toglie un servizio.
+
+    Con una sede (`location`) il servizio porta con sé il listino di quella sede
+    (`catalog.services.terms_for` lo legge senza altre query), e se lì non si
+    prenota è un 400 — salvo, come sopra, per i servizi già sulla visita. Senza
+    sede il listino del salone, come sempre.
     """
     from apps.catalog.models import Service  # lazy
+    from apps.catalog.services import available_at, overrides_for_location  # lazy
 
-    service = Service.objects.filter(id=service_id, salon=salon).first()
+    services = Service.objects.filter(id=service_id, salon=salon)
+    if location is not None:
+        services = services.prefetch_related(overrides_for_location(location))
+    service = services.first()
     if service is None:
         raise HttpError(404, "Servizio non trovato")
-    if not service.active and service.id not in set(keep_ids or ()):
+    keep = set(keep_ids or ())
+    if not service.active and service.id not in keep:
         raise HttpError(404, "Servizio non più disponibile")
+    if location is not None and service.id not in keep and not available_at(service, location):
+        raise HttpError(400, UNAVAILABLE_AT_LOCATION_MESSAGE)
     return service
 
 
