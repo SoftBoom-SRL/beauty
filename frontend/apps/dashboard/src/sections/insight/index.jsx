@@ -64,6 +64,9 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
   const activeLocId = multiLocation && locations.some((l) => l.id === locId) ? locId : null;
   const [compare, setCompare] = useState(null);
   const [compareLoading, setCompareLoading] = useState(false);
+  // l'errore del confronto (testo) e il «Riprova», che rilegge
+  const [compareError, setCompareError] = useState(null);
+  const [compareTry, setCompareTry] = useState(0);
   /* Il confronto si apre a richiesta: comparso da solo in cima, spingeva in
    * basso i KPI di sempre e, con le vendite al banco storiche senza sede
    * contate in ogni riga, faceva sembrare uguali due sedi diverse. */
@@ -151,15 +154,16 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
   /* Confronto sedi: stesso periodo, tutte le sedi che si vedono, a prescindere
    * dal filtro (è il confronto). Un errore qui non copre il resto della pagina. */
   useEffect(() => {
-    if (!multiLocation || !compareOpen || (mode === 'custom' && !applied)) { setCompare(null); return undefined; }
+    if (!multiLocation || !compareOpen || (mode === 'custom' && !applied)) { setCompare(null); setCompareError(null); return undefined; }
     let alive = true;
     setCompareLoading(true);
+    setCompareError(null);
     insightsApi.byLocation(isCustom ? { date_from: applied.from, date_to: applied.to } : { period })
       .then((data) => { if (alive) setCompare(data); })
-      .catch(() => { if (alive) setCompare(null); })
+      .catch((err) => { if (alive) { setCompare(null); setCompareError(apiErrorText(err, t)); } })
       .finally(() => { if (alive) setCompareLoading(false); });
     return () => { alive = false; };
-  }, [multiLocation, compareOpen, period, mode, applied, isCustom]);
+  }, [multiLocation, compareOpen, period, mode, applied, isCustom, compareTry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // fmtEur(0) says "Gratis" (price convention) — for KPI money we want "€0".
   // Niente arrotondamento all'euro prima di formattare: con i centesimi a
@@ -260,8 +264,9 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
         )}
       </div>
 
-      {multiLocation && compareOpen && (compareLoading || compare) && (
-        <LocationCompare data={compare} loading={compareLoading && !compare} eur={eur} t={t} onPick={setLocId} />
+      {multiLocation && compareOpen && (compareLoading || compare || compareError) && (
+        <LocationCompare data={compare} loading={compareLoading} error={compareError}
+          onRetry={() => setCompareTry((n) => n + 1)} eur={eur} t={t} onPick={setLocId} />
       )}
 
       {loading ? <InsightSkeleton /> : loadError ? (

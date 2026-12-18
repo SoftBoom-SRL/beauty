@@ -44,3 +44,14 @@ export function unassignedNote(unassigned, eur, t) {
     `Without a location (counted in every row): ${parts.join(' and ')}.`,
   );
 }
+
+/** Che cosa disegna il riquadro del confronto, aperto: 'loading' (scheletro),
+ *  'error' (messaggio e «Riprova»), 'data' (la tabella) o 'none' (niente da
+ *  mostrare). Prima un errore del server lasciava il riquadro vuoto: il
+ *  pulsante diceva «Chiudi confronto» e non compariva niente (rilievo 39). */
+export function compareView({ loading, data, error }) {
+  if (loading && !data) return 'loading';
+  if (error) return 'error';
+  if (data) return 'data';
+  return 'none';
+}

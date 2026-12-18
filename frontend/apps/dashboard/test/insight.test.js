@@ -134,3 +134,13 @@ test('rilievi 6 e 10: servizi svolti per operatrice e per servizio', async () =>
   assert.equal(servicesCountLabel(1, t), '1 servizio');
   assert.equal(servicesCountLabel(4, t), '4 servizi');
 });
+
+test('rilievo 39: un errore del confronto sedi si vede (con «Riprova»), non lascia il riquadro vuoto', async () => {
+  const { compareView } = await import('../src/sections/insight/locationCompare.js');
+  assert.equal(compareView({ loading: true, data: null, error: null }), 'loading');
+  assert.equal(compareView({ loading: false, data: null, error: 'Errore di rete' }), 'error');
+  assert.equal(compareView({ loading: true, data: null, error: 'Errore di rete' }), 'loading'); // «Riprova» in corso
+  assert.equal(compareView({ loading: false, data: { locations: [] }, error: null }), 'data');
+  assert.equal(compareView({ loading: true, data: { locations: [] }, error: null }), 'data');
+  assert.equal(compareView({ loading: false, data: null, error: null }), 'none');
+});

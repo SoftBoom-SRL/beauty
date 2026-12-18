@@ -2,10 +2,25 @@
 // una riga per sede (GET /api/insights/by-location). Si mostra solo con più di
 // una sede; i conti stanno in locationCompare.js.
 import { Icon } from '@youty/shared';
-import { compareRows, unassignedNote } from './locationCompare.js';
+import { compareRows, compareView, unassignedNote } from './locationCompare.js';
 
-export default function LocationCompare({ data, loading, eur, t, onPick }) {
-  if (loading) return <div className="skel" style={{ height: 150, borderRadius: 16, marginBottom: 16 }} />;
+export default function LocationCompare({ data, loading, error, onRetry, eur, t, onPick }) {
+  const view = compareView({ loading, data, error });
+  if (view === 'loading') return <div className="skel" style={{ height: 150, borderRadius: 16, marginBottom: 16 }} />;
+  if (view === 'error') {
+    return (
+      <div data-location-compare data-compare-error className="dk-card" style={{ padding: 22, marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <Icon name="alert" size={18} color="var(--danger)" />
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{t('Confronto sedi non disponibile', 'Location comparison not available')}</div>
+          <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{error}</div>
+        </div>
+        <button type="button" className="dk-btn dk-btn--ghost" onClick={onRetry} disabled={loading} style={{ padding: '6px 12px', fontSize: 12.5 }}>
+          <Icon name="refresh" size={14} />{t('Riprova', 'Retry')}
+        </button>
+      </div>
+    );
+  }
   const rows = compareRows(data);
   if (!rows.length) return null;
   const note = unassignedNote(data?.unassigned, eur, t);
