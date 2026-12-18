@@ -5,10 +5,11 @@ stesso percorso risponderebbero 405 al secondo metodo.
 """
 
 from ninja import Router
+from ninja.errors import HttpError
 
 from apps.core.services import log_activity
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import allowed_location_ids, can_see_location, require_scope
 from common.utils import salon_get
 
 from ..models import Appointment
@@ -35,7 +36,7 @@ from ..schemas import (
 # col suffisso, come negli altri moduli delle rotte.
 from ..services import appointments as appointment_services
 from ..services import deposit_holds, deposits, importer, margin, refunds, search, stay, transitions
-from .params import _get_location
+from .params import _get_appointment, _get_location, _get_operator
 
 router = Router()
 
@@ -113,7 +114,10 @@ def _move_operators(ctx, appointment, data):
         return None, None
     from apps.staff.models import Operator  # lazy
 
-    operator = salon_get(Operator, ctx, data.operator_id, active=True)
+    # La colonna d'arrivo deve essere di una sede che chi sposta vede; quella di
+    # partenza no: è la colonna «orfana» di una collega di un'altra sede, che
+    # l'agenda mostra apposta per riassegnarne le visite.
+    operator = _get_operator(ctx, data.operator_id, active=True)
     from_operator = salon_get(Operator, ctx, data.from_operator_id) if data.from_operator_id else None
     return operator, from_operator
 
@@ -122,7 +126,7 @@ def _move_operators(ctx, appointment, data):
 def move_appointment(request, appointment_id: int, data: MoveIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     operator, from_operator = _move_operators(ctx, appointment, data)
     appointment = appointment_services.move_appointment(
         appointment, data.start, operator=operator, from_operator=from_operator,
@@ -142,7 +146,14 @@ def move_appointment_stay(request, appointment_id: int, data: MoveStayIn):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
+    # La permanenza può passare da una sede all'altra (la cliente fa il colore
+    # in centro e il taglio a Nord): chi vede una sede sola non sposta le
+    # visite dell'altra.
+    if allowed_location_ids(ctx) is not None and any(
+        not can_see_location(ctx, mate.location_id) for mate in stay.stay_of(appointment)
+    ):
+        raise HttpError(403, "La permanenza comprende visite di una sede a cui non hai accesso")
     operator, from_operator = _move_operators(ctx, appointment, data)
     appointment, mates = stay.move_stay(
         appointment, data.start, operator=operator, from_operator=from_operator,
@@ -160,12 +171,10 @@ def split_appointment(request, appointment_id: int, data: SplitIn):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     operator = None
     if data.operator_id:
-        from apps.staff.models import Operator  # lazy
-
-        operator = salon_get(Operator, ctx, data.operator_id, active=True)
+        operator = _get_operator(ctx, data.operator_id, active=True)
     original, created = appointment_services.split_appointment(
         appointment, data.item_id, data.start, operator=operator, actor=ctx.user, force=data.force,
         client_overlap_ok=True, item_ids=data.item_ids, any_operator=True,
@@ -181,7 +190,7 @@ def restore_appointment(request, appointment_id: int, data: RestoreIn):
     """Rimette in agenda un appuntamento liberato per caparra non pagata."""
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     appointment = deposit_holds.restore_released(appointment, actor=ctx.user, force=data.force)
     deposits.send_deposit_link(appointment)
     return _appointment_out(appointment, viewer=ctx)
@@ -199,7 +208,7 @@ def check_in_appointment(request, appointment_id: int, start: bool = False):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(transitions.check_in(appointment, actor=ctx.user, start=start), viewer=ctx)
 
 
@@ -207,7 +216,7 @@ def check_in_appointment(request, appointment_id: int, start: bool = False):
 def start_appointment(request, appointment_id: int):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(transitions.start_appointment(appointment, actor=ctx.user), viewer=ctx)
 
 
@@ -215,7 +224,7 @@ def start_appointment(request, appointment_id: int):
 def no_show_appointment(request, appointment_id: int, data: ReasonIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(
         transitions.mark_no_show(appointment, reason=data.reason, actor=ctx.user), viewer=ctx
     )
@@ -225,7 +234,7 @@ def no_show_appointment(request, appointment_id: int, data: ReasonIn):
 def cancel_appointment(request, appointment_id: int, data: CancelIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     # Di norma annulla il salone: nessuna penale, la caparra torna indietro.
     # Con `by_client` la reception registra la disdetta della cliente, con le
     # regole dell'app; resta un gesto della postazione, quindi si può disfare.
@@ -252,7 +261,7 @@ def remove_from_agenda(request, appointment_id: int, data: ReasonIn):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(
         transitions.remove_from_agenda(appointment, reason=data.reason, actor=ctx.user), viewer=ctx
     )
@@ -287,7 +296,7 @@ def update_appointment(request, appointment_id: int, data: AppointmentUpdateIn):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     appointment = appointment_services.edit_appointment(
         appointment,
         items=[item.dict() for item in data.items] if data.items is not None else None,
@@ -312,7 +321,7 @@ def deposit_cashed(request, appointment_id: int, data: DepositCashedIn):
     """
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(
         deposit_holds.mark_deposit_cashed(appointment, method=data.method, amount=data.amount, actor=ctx.user),
         viewer=ctx,
@@ -324,7 +333,7 @@ def deposit_refunded(request, appointment_id: int):
     """Lo staff conferma di aver restituito una caparra «da rimborsare» (rimborso manuale)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(refunds.mark_deposit_refunded(appointment, actor=ctx.user), viewer=ctx)
 
 
@@ -350,6 +359,9 @@ def search_appointments(request, q: str = ""):
             "services": [it.service.name_it for it in a.items.all()],
         }
         for a in search.search_appointments(ctx.salon, q)
+        # le clienti sono di tutto il salone, le visite di una sede: chi ne vede
+        # solo alcune trova solo le visite di quelle (e quelle senza sede)
+        if can_see_location(ctx, a.location_id)
     ]
 
 
@@ -362,7 +374,7 @@ def appointment_stay(request, appointment_id: int):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return [
         {
             "id": a.id,
@@ -378,6 +390,7 @@ def appointment_stay(request, appointment_id: int):
             ],
         }
         for a in stay.stay_of(appointment)
+        if can_see_location(ctx, a.location_id)
     ]
 
 
@@ -386,7 +399,7 @@ def appointment_margin(request, appointment_id: int):
     """Stima margine: ricavi meno costi fornitore/prodotto (listino corrente) e manodopera."""
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return margin.appointment_margin(appointment)
 
 
@@ -397,5 +410,5 @@ def appointment_margin(request, appointment_id: int):
 def get_appointment(request, appointment_id: int):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = _get_appointment(ctx, appointment_id)
     return _appointment_out(appointment, viewer=ctx)

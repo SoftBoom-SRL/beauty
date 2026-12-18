@@ -16,7 +16,15 @@ from django.conf import settings as django_settings
 from django.utils import timezone
 
 from common.auth import client_auth, staff_auth
-from common.permissions import require_owner, require_scope
+from common.permissions import (
+    allowed_location_ids,
+    can_see_location,
+    location_scope,
+    require_location,
+    require_owner,
+    require_scope,
+    visible_or_404,
+)
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -67,7 +75,11 @@ def checkout(request, appointment_id: int, data: CheckoutIn):
     `write_off` la differenza è abbuonata e il conto si chiude."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    salon_get(Appointment, ctx, appointment_id)  # 404 fuori dal salone
+    # 404 fuori dal salone, o in una sede che chi chiama non vede (anche per le
+    # visite aggiunte al conto unico)
+    visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+    for extra_id in data.extra_appointment_ids:
+        visible_or_404(ctx, salon_get(Appointment, ctx, extra_id))
     payload = data.dict()
     sale = checkout_appointment(ctx.salon, appointment_id, payload, actor=ctx.user)
     return {"sale": serializers.sale_detail(sale), "breakdown": serializers.operator_breakdown(sale)}
@@ -81,8 +93,11 @@ def checkout_other_visits(request, appointment_id: int):
 
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
-    visits = list(other_visits_to_cash(ctx.salon, appointment))
+    appointment = visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+    visits = [
+        visit for visit in other_visits_to_cash(ctx.salon, appointment)
+        if can_see_location(ctx, visit.location_id)
+    ]
     gifts = gift_index(ctx.salon, [appointment.client_id])
     return [_appointment_out(visit, gifts, viewer=ctx) for visit in visits]
 
@@ -94,10 +109,17 @@ def pos_sale(request, data: PosIn):
     client = None
     if data.client_id:
         client = salon_get(Client, ctx, data.client_id)
+    location = None
+    if data.location_id:
+        from apps.core.models import Location  # lazy
+
+        location = salon_get(Location, ctx, data.location_id)
+        require_location(ctx, location.id)
     payload = data.dict()
     sale = finalize_sale(
         ctx.salon,
         kind=Sale.Kind.POS,
+        location=location,
         blocks=payload["blocks"],
         payments=payload["payments"],
         client=client,
@@ -152,7 +174,7 @@ def settle(request, sale_id: int, data: SettleIn):
     hanno la data di adesso, ed è oggi che la cassa li conta."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    salon_get(Sale, ctx, sale_id)  # 404 fuori dal salone
+    visible_or_404(ctx, salon_get(Sale, ctx, sale_id))  # 404 fuori dal salone o dalle sue sedi
     sale = settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user)
     return serializers.sale_detail(sale)
 
@@ -172,7 +194,7 @@ def void(request, sale_id: int):
     ctx = request.auth
     require_scope(ctx, "sales")
     require_owner(ctx)
-    salon_get(Sale, ctx, sale_id)  # 404 fuori dal salone
+    visible_or_404(ctx, salon_get(Sale, ctx, sale_id))  # 404 fuori dal salone o dalle sue sedi
     return void_sale(ctx.salon, sale_id, actor=ctx.user)
 
 
@@ -208,10 +230,13 @@ def list_sales(
     offset: int = Query(0, ge=0),
     due: bool = False,
     receipt: Optional[bool] = None,
+    location_id: Optional[int] = None,
 ):
     """Storico vendite con KPI {revenue, count, items_count, due_total} sul filtro corrente.
     `due=1`: solo i conti con qualcosa ancora da saldare. `receipt=1|0`: solo
-    le vendite con o senza scontrino."""
+    le vendite con o senza scontrino. `location_id`: solo le vendite di quella
+    sede e quelle senza sede (403 se non è fra le sedi di chi chiama); senza,
+    chi è limitato ad alcune sedi vede le loro."""
     ctx = request.auth
     require_scope(ctx, "sales")
     return reports.sales_history(
@@ -226,17 +251,19 @@ def list_sales(
         offset=offset,
         due=due,
         receipt=receipt,
+        location_ids=location_scope(ctx, location_id),
     )
 
 
 @router.get("/register", auth=staff_auth, response=DayRegisterOut)
-def day_register(request, date: str = ""):
+def day_register(request, date: str = "", location_id: Optional[int] = None):
     """La cassa di un giorno (`date` YYYY-MM-DD, vuoto = oggi): ogni pagamento
-    arrivato, i totali per metodo e la divisione con/senza scontrino."""
+    arrivato, i totali per metodo e la divisione con/senza scontrino.
+    `location_id` come nello storico: la sede e le vendite senza sede."""
     ctx = request.auth
     require_scope(ctx, "sales")
     day = reports._filter_day(date) or timezone.localdate()
-    return reports.day_register(ctx.salon, day)
+    return reports.day_register(ctx.salon, day, location_scope(ctx, location_id))
 
 
 @router.get("/today-summary", auth=staff_auth, response=TodaySummaryOut)
@@ -244,7 +271,9 @@ def get_today_summary(request):
     # Senza `require_scope`: è il riquadro incassi dell'agenda, che ogni
     # operatrice vede aprendo la sua giornata. Sono totali di giornata, non lo
     # scontrino di una cliente: il dettaglio, quello sì, chiede il permesso.
-    return reports.today_summary(request.auth.salon)
+    # Chi vede solo alcune sedi ha i totali di quelle (e delle vendite senza sede).
+    ctx = request.auth
+    return reports.today_summary(ctx.salon, allowed_location_ids(ctx))
 
 
 @router.get("/{int:sale_id}", auth=staff_auth, response=SaleDetailOut)
@@ -252,7 +281,7 @@ def sale_detail(request, sale_id: int):
     # L'elenco chiede il permesso «vendite» e il dettaglio no: un'operatrice
     # senza quel permesso si leggeva lo scontrino intero conoscendone l'id.
     require_scope(request.auth, "sales")
-    sale = salon_get(Sale, request.auth, sale_id)
+    sale = visible_or_404(request.auth, salon_get(Sale, request.auth, sale_id))
     return serializers.sale_detail(sale)
 
 
@@ -267,7 +296,7 @@ def sale_detail(request, sale_id: int):
 def charge_no_show(request, appointment_id: int):
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
     # L'importo torna dal servizio: è quello davvero chiesto a Stripe. Prima si
     # ricalcolava qui il totale della visita, e con una caparra trattenuta la
     # carta veniva addebitata di 70 mentre risposta e registro dicevano 100.
@@ -308,7 +337,7 @@ def deposit_link(request, appointment_id: int, resend: bool = True):
     """Crea (o rimanda) il link di pagamento della caparra alla cliente."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
     if appointment.deposit_status != "required":
         raise HttpError(400, "La caparra di questo appuntamento non è in attesa di pagamento")
     if appointment.status not in stripe_service.OPEN_APPOINTMENT_STATUSES:

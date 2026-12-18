@@ -4,6 +4,7 @@ Il titolare (Membership.is_owner) bypassa ogni controllo.
 """
 
 from django.db.models import Q
+from django.http import Http404
 from ninja.errors import HttpError
 
 from common.auth import LOCATIONS_UNREAD
@@ -85,6 +86,18 @@ def require_location(ctx, location_id) -> None:
     """403 se la sede chiesta non è fra quelle di chi chiama (None = nessuna sede: passa)."""
     if not can_see_location(ctx, location_id):
         raise HttpError(403, "Non hai accesso a questa sede")
+
+
+def visible_or_404(ctx, obj, field: str = "location_id"):
+    """`obj` se chi chiama ne vede la sede, altrimenti 404 come se non esistesse.
+
+    È il gemello di `salon_get` per le sedi: la visita, la vendita o
+    l'operatrice di una sede che non è tua non si legge e non si tocca, e la
+    risposta non dice nemmeno che c'è.
+    """
+    if not can_see_location(ctx, getattr(obj, field)):
+        raise Http404
+    return obj
 
 
 def location_scope(ctx, location_id=None):

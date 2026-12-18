@@ -4,7 +4,7 @@ from django.utils import timezone
 from ninja import Router
 
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import allowed_location_ids, location_q, require_scope, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -12,9 +12,16 @@ from ..models import Pause
 from ..presenters import _pause_out
 from ..schemas import PauseIn, PauseOut
 from ..services import pauses as pause_services  # «pauses» è anche il nome dei queryset
-from .params import _parse_day
+from .params import _get_operator, _parse_day
 
 router = Router()
+
+
+def _get_pause(ctx, pause_id) -> Pause:
+    """La pausa del salone, se è di un'operatrice di una sede che chi chiama vede."""
+    pause = salon_get(Pause, ctx, pause_id)
+    visible_or_404(ctx, pause.operator)
+    return pause
 
 
 @router.get("/pauses", auth=staff_auth, response=list[PauseOut])
@@ -25,7 +32,12 @@ def list_pauses(request, date: str = "", operator_id: int = None):
     ctx = request.auth
     require_scope(ctx, "agenda")
     day = _parse_day(date) if date else timezone.localdate()
-    pauses = Pause.objects.filter(salon=ctx.salon, start__date=day).select_related("operator")
+    pauses = (
+        Pause.objects.filter(salon=ctx.salon, start__date=day)
+        # le pause delle operatrici delle sedi di chi chiama (e di quelle senza sede)
+        .filter(location_q(allowed_location_ids(ctx), "operator__location"))
+        .select_related("operator")
+    )
     if operator_id:
         pauses = pauses.filter(operator_id=operator_id)
     return [_pause_out(p) for p in pauses.order_by("start")]
@@ -36,9 +48,7 @@ def create_pause(request, data: PauseIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
 
-    from apps.staff.models import Operator  # lazy
-
-    operator = salon_get(Operator, ctx, data.operator_id)
+    operator = _get_operator(ctx, data.operator_id)
     pause = pause_services.create_pause(
         ctx.salon, operator,
         start=data.start, duration_min=data.duration_min, note=data.note, actor=ctx.user,
@@ -50,11 +60,8 @@ def create_pause(request, data: PauseIn):
 def update_pause(request, pause_id: int, data: PauseIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    pause = salon_get(Pause, ctx, pause_id)
-
-    from apps.staff.models import Operator  # lazy
-
-    operator = salon_get(Operator, ctx, data.operator_id)
+    pause = _get_pause(ctx, pause_id)
+    operator = _get_operator(ctx, data.operator_id)
     pause = pause_services.update_pause(
         ctx.salon, pause, operator,
         start=data.start, duration_min=data.duration_min, note=data.note, actor=ctx.user,
@@ -66,6 +73,6 @@ def update_pause(request, pause_id: int, data: PauseIn):
 def delete_pause(request, pause_id: int):
     ctx = request.auth
     require_scope(ctx, "agenda")
-    pause = salon_get(Pause, ctx, pause_id)
+    pause = _get_pause(ctx, pause_id)
     pause_services.delete_pause(ctx.salon, pause, actor=ctx.user)
     return OkOut()

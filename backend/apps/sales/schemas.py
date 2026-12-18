@@ -78,6 +78,9 @@ class CheckoutIn(SaleIn):
 
 class PosIn(SaleIn):
     client_id: Optional[int] = None
+    # La sede in cui si vende (facoltativa): senza, la vendita resta senza sede,
+    # com'era, e la vedono tutte le sedi.
+    location_id: Optional[int] = None
 
 
 class SettleIn(Schema):
