@@ -143,8 +143,12 @@ def get_services_done(
     date_to: str | None = None, location_id: int | None = None,
 ):
     """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso) per
-    operatrice e per servizio, con il venduto delle righe servizio. Mese, trimestre,
-    anno o intervallo (`date_from`/`date_to`); `location_id` per una sede."""
+    operatrice e per servizio, con il venduto delle righe servizio.
+
+    `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
+    403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo
+    alcune sedi: le sue). Periodo: `period` (month, quarter, year) con `date`, o
+    l'intervallo `date_from`–`date_to`; 400 per una data non valida."""
     ctx = request.auth
     require_scope(ctx, "insights")
     return services_done(
@@ -160,8 +164,12 @@ def get_payment_methods(
 ):
     """Incassi del periodo per metodo di pagamento (contanti, carta, bonifico, gift card,
     altro): pagamenti arrivati, rettifiche del titolare e rimborsi, metodo per metodo,
-    con la regola della Cassa del giorno (`cash_in` è lo stesso «Incassato»). Mese,
-    trimestre, anno o intervallo (`date_from`/`date_to`); `location_id` per una sede."""
+    con la regola della Cassa del giorno (`cash_in` è lo stesso «Incassato»).
+
+    `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
+    403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo
+    alcune sedi: le sue). Periodo: `period` (month, quarter, year) con `date`, o
+    l'intervallo `date_from`–`date_to`; 400 per una data non valida."""
     ctx = request.auth
     require_scope(ctx, "insights")
     return payment_methods(

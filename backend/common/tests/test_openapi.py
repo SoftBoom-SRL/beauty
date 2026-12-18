@@ -49,7 +49,18 @@ class EndpointDescriptionTests(SimpleTestCase):
         ("/api/insights/revenue-series", "get"),
         ("/api/insights/revenue-by-category", "get"),
         ("/api/insights/occupancy-by-weekday", "get"),
+        ("/api/insights/services", "get"),
+        ("/api/insights/payment-methods", "get"),
     ]
+
+    # Le analisi con il filtro `location_id`. Anche le due nate dopo (servizi
+    # svolti e incassi per metodo) dicevano solo «`location_id` per una sede»:
+    # né il 403 su una sede non propria né i dati senza sede compresi.
+    WITH_LOCATION = (
+        "/api/insights/kpis", "/api/insights/revenue-series",
+        "/api/insights/revenue-by-category", "/api/insights/occupancy-by-weekday",
+        "/api/insights/services", "/api/insights/payment-methods",
+    )
 
     def test_the_new_endpoints_say_what_they_do(self):
         schema = api.get_openapi_schema()
@@ -59,14 +70,12 @@ class EndpointDescriptionTests(SimpleTestCase):
 
     def test_the_insights_say_what_location_id_does(self):
         schema = api.get_openapi_schema()
-        for path in (
-            "/api/insights/kpis", "/api/insights/revenue-series",
-            "/api/insights/revenue-by-category", "/api/insights/occupancy-by-weekday",
-        ):
+        for path in self.WITH_LOCATION:
             with self.subTest(path=path):
                 description = _operation(schema, path, "get")["description"]
                 self.assertIn("location_id", description)
                 self.assertIn("403", description)
+                self.assertIn("senza sede", description)
 
 
 class ShopSchemaNamesTests(SimpleTestCase):
