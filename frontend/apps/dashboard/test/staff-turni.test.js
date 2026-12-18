@@ -262,3 +262,49 @@ test('nella scheda si passa all\'operatrice dopo sulla stessa linguetta, ma non 
   assert.equal(onSwitch.calls.length, 1);
   assert.match(fireToast.calls.at(-1)[0].msg, /modifiche non salvate/);
 });
+
+/* ---- profili sede: la scheda di chi gira su tutte le sedi (rilievo 17) ---- */
+
+async function profilePage(session, locationId) {
+  installDom();
+  const detail = { id: 8, first_name: 'Lia', last_name: 'G', initials: 'LG', color: '#1A237E', role_title: '', location_id: locationId, user_id: null, service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts: [] };
+  globalThis.__api = {
+    get: (url) => Promise.resolve(url === '/api/staff/8' ? detail : []),
+    post: spy(), put: spy(), del: spy(), patch: spy(),
+  };
+  globalThis.__dash = {
+    t, lang: 'it', services: [], serviceCategories: [], locations: [{ id: 2, name: 'Nord' }, { id: 3, name: 'Sud' }], fireToast: spy(),
+    hasScope: () => true, showRevenue: true, setSelClient: spy(), setTab: spy(), opPalette: [], reload: { operators: () => Promise.resolve() },
+    operators: [], session,
+  };
+  const m = mount(StaffPage, { id: 8, onBack: spy() });
+  mounted.push(m);
+  await tick();
+  m.render();
+  return { m, profile: () => find(m.tree, (el) => el.type?.name === 'ProfileTab').props };
+}
+
+test('scheda: chi vede solo Nord non modifica chi gira su tutte le sedi, e non le dà «Tutte le sedi»', async () => {
+  const limited = { is_owner: false, location_ids: [2], scopes: ['team'] };
+  const { m, profile } = await profilePage(limited, null);
+  assert.equal(profile().canTeam, false);
+  assert.equal(profile().lockedNote, true);
+  assert.equal(profile().onDelete, null);
+  assert.equal(profile().allLocationsChoice, false);
+  profile().toggleSvc(5);
+  m.render();
+  assert.deepEqual(profile().form.service_ids, [], 'i servizi non cambiano');
+  // un'operatrice di Nord invece è sua
+  const own = await profilePage(limited, 2);
+  assert.equal(own.profile().canTeam, true);
+  assert.equal(own.profile().lockedNote, false);
+  assert.equal(own.profile().allLocationsChoice, false);
+});
+
+test('scheda: chi vede tutte le sedi la modifica come prima', async () => {
+  const { profile } = await profilePage({ is_owner: true }, null);
+  assert.equal(profile().canTeam, true);
+  assert.equal(profile().lockedNote, false);
+  assert.equal(profile().allLocationsChoice, true);
+  assert.equal(typeof profile().onDelete, 'function');
+});

@@ -38,7 +38,7 @@ in cui vivono le funzioni principali.
   (un oggetto di una sede non consentita è un 404, come uno di un altro salone). Le clienti
   restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
   DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
-  membro, quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
+  membro (o di un invito in attesa), quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
   «tutte le sedi» in silenzio.
 - **Soldi**: `DecimalField(max_digits=10, decimal_places=2)`. Durate: minuti `int`.
   Orari dei turni: minuti da mezzanotte (`start_min`). Datetime: timezone-aware.
@@ -121,7 +121,8 @@ in cui vivono le funzioni principali.
   is_owner bool default False. unique (user, salon).
   `locations` M2M "core.Location" blank: vuoto = tutte le sedi; ignorato per il titolare.
 - `Invitation`: salon FK, email, role FK, token UUID auto, status pending/accepted/expired,
-  expires_at (default: +7 giorni), created_at.
+  expires_at (default: +7 giorni), created_at. `locations` M2M "core.Location" blank: le sedi
+  che vedrà chi accetta; vuoto = tutte (come ogni invito di prima).
 - `ClientOTP`: client FK ("clients.Client"), code (6 cifre), expires_at (+10 min), used bool.
 
 **Service** `ensure_default_roles(salon)` → crea (se assenti) ruoli is_system:
@@ -139,11 +140,14 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - GET `/me` (staff_auth) → utente + salone + scopes + is_owner.
 - Login, refresh, /me, accettazione invito e cambio salone portano anche `location_ids` (le sedi
   di cui si vedono i dati operativi, null = tutte) e `salons_count` (in quanti saloni entra
-  l'utente). Il login sceglie con `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
+  l'utente: dove è titolare o ha un ruolo, più quello della sessione). Il login sceglie con
+  `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
 - GET `/staff/salons` (staff_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
-  nell'ordine della scelta al login (profilo Master).
+  dove è titolare o ha un ruolo (più quello della sessione), nell'ordine della scelta al login
+  (profilo Master).
 - POST `/staff/switch-salon` (staff_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
-  salone; 404 se non ne fa parte (membership viva, utente attivo). Con `refresh` la sessione di
+  salone; 404 se non ne fa parte (membership viva, utente attivo) o se lì non ha ruolo né
+  titolarità («Nessun ruolo» non apre il salone). Con `refresh` la sessione di
   partenza si chiude come in un rinnovo (rotated, pochi secondi di tolleranza).
 - GET `/members` (scope team) → membri con ruolo. POST `/members/{id}/role` {role_id} (scope team).
   DELETE `/members/{id}` (scope team; vietato rimuovere l'owner → 400).
@@ -151,12 +155,20 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   ([] = tutte). Titolare → 400; sede di un altro salone → 400; chi non è titolare non tocca le
   proprie sedi né quelle di chi ha un ruolo più potente, e se è limitato ad alcune sedi assegna
   solo quelle (mai «tutte») → 403. Log `team.locations_assigned`. MemberOut porta `location_ids`.
+  Chi è limitato ad alcune sedi non cambia il ruolo, le sedi né rimuove chi vede anche altre sedi
+  (o tutte, o il titolare) → 403; non modifica né elimina un ruolo che ha chi vede altre sedi
+  (membri o inviti in attesa) → 403; e gestisce (codice, link, rimando, annullo) solo gli
+  inviti che stanno nelle sue sedi (`common.permissions.within_my_locations`).
 - CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400).
-- POST `/invitations` {email, role_id, operator_id?} (scope team) → crea invito (annulla
+- POST `/invitations` {email, role_id, operator_id?, location_ids?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
   se la posta è configurata (API Mailgun con `MAILGUN_API_KEY`/`MAILGUN_DOMAIN`, o SMTP con `EMAIL_HOST`), `emit_event(salon,"team.invitation",{…, accept_url, email_sent})`
-  + log. Risponde col link e `email_sent`. Chi è limitato ad alcune sedi → 403 (chi entra con
-  l'invito non ha sedi, cioè le vede tutte); `operator_id` di una sede che non vede → 404.
+  + log. Risponde col link e `email_sent`. `location_ids` (assente o vuota = tutte, com'era): le
+  sedi che vedrà chi accetta, scritte sulla sua Membership all'accettazione (sede di un altro
+  salone → 400). Chi è limitato ad alcune sedi invita solo dentro le sue e con almeno una sede
+  (403 altrimenti); `operator_id` di una sede che non vede → 404, e chi è limitato collega solo
+  operatrici delle sue sedi (una senza sede → 403, come PUT `/api/staff/{id}`). InvitationOut porta
+  `location_ids` ([] = tutte).
   GET `/invitations` (scope team): codice e link solo a chi
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
   DELETE `/invitations/{id}` (annulla).
@@ -164,7 +176,7 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   `has_account`/`has_password`.
 - POST `/invitations/accept` {token, password, first_name?, last_name?} (no auth) → account
   nuovo (nome e password) o esistente con quell'email (la sua password) + Membership con
-  il ruolo dell'invito, scheda Staff collegata se l'invito la porta → token di login.
+  il ruolo e le sedi dell'invito, scheda Staff collegata se l'invito la porta → token di login.
 - POST `/invitations/accept-session` {token} (staff auth, email dell'account = email
   dell'invito): per chi entra con Yourang → sessione nel salone dell'invito.
 
@@ -346,7 +358,8 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 
 **Endpoint** (/api/staff)
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
-  absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese),
+  absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese; per chi è limitato
+  ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
   today_clients (n. appuntamenti di oggi): i KPI stanno in `staff/stats.py`.
 - CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?}]} → sostituzione integrale del pattern (scope team).
 - CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
@@ -375,8 +388,11 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 - GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern).
 - Sedi: elenco, `/roster` e schede seguono le sedi del membro (operatrici delle sue sedi e senza
   sede; la scheda di un'operatrice di un'altra sede è un 404, anche da orario del giorno,
-  riepilogo HR, monte ferie e contratti; creare o spostare un'operatrice in una sede non sua
-  è un 403).
+  riepilogo HR, monte ferie e contratti). Chi è limitato ad alcune sedi crea operatrici solo in
+  una sua sede (senza sede o in una non sua → 403), e PUT e DELETE `/{id}` toccano solo le
+  operatrici delle sue sedi: quelle senza sede girano su tutte e le modifica chi le vede tutte
+  (403; resta libero il solo `cycle_weeks`, che va con i turni). Spostarle fuori dalle sue sedi,
+  anche in «tutte», → 403.
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
 - Pubblico (no auth, tetto per IP): GET `/public/operators?salon=slug&location_id=` →
   operatrici prenotabili dall'app nella sede (`location_id` facoltativo: senza, la
@@ -543,6 +559,11 @@ risposte in `presenters.py`.
   (tutte se non ne ha), con `location_id` quella sede (403 se non è sua); visite e operatrici
   senza sede restano visibili. Una visita, una pausa o un'operatrice di un'altra sede è un 404
   (dettaglio, sposta, incassa, stati…); prenotare/importare in una sede non sua è un 403.
+  Senza `location_id`, chi è limitato prenota, importa e cerca gli orari liberi
+  (`/availability` per una visita nuova) nella sua sede se ne ha una sola, altrimenti 400 «Scegli
+  la sede della visita»: una visita senza sede comparirebbe in ogni sede. Un'operatrice indicata
+  in una prenotazione di una sede che non vede → 404; nell'import la riga finisce fra gli errori.
+  Chi vede tutte le sedi prenota senza sede come prima.
   Ricerca, «da richiamare», pause e lista d'attesa (per sede dell'operatrice) filtrate allo stesso modo.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
   {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
@@ -826,6 +847,10 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `by_method`, che resta dei soli pagamenti). Senza movimenti 0, {} e [].
   Sedi: come i pagamenti, la cassa di chi è limitato ad alcune sedi (e quella filtrata
   con `location_id`) conta i movimenti di quelle sedi e quelli senza sede.
+- Note di vendita (scope sales): GET `/notes?month=AAAA-MM`, POST `/notes` {operator_id?, amount,
+  sold_on?, label?}, DELETE `/notes/{id}`. Chi è limitato ad alcune sedi vede, scrive e cancella
+  le note delle operatrici delle sue sedi, di quelle senza sede e quelle senza operatrice
+  (un'operatrice o una nota di un'altra sede → 404); totali calcolati sulle note che vede.
 
 **Tests**: finalize_sale ok e mismatch pagamenti → errore; sconto/omaggio amounts;
 deposito detratto; today-summary; conti da saldare e saldi (`test_dues`); conto

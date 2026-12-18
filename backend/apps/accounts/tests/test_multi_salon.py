@@ -110,3 +110,54 @@ class MultiSalonTests(TestCase):
         )
         renewed = post_json(self.client, "/api/auth/staff/refresh", {"refresh": theirs["refresh"]})
         self.assertEqual(renewed.status_code, 200)
+
+
+class RolelessMembershipTests(TestCase):
+    """Una membership senza ruolo né titolarità non si raggiunge col selettore (rilievo 46).
+
+    La collaboratrice che ha lasciato il salone A resta nel team con «Nessun
+    ruolo». Il login la porta sempre nel suo salone B, e prima del selettore A
+    le era irraggiungibile; con il selettore rientrava in A e leggeva le
+    clienti (GET /api/clients/ non chiede permessi).
+    """
+
+    def setUp(self):
+        self.own = Salon.objects.create(name="Suo", slug="suo")
+        self.left = Salon.objects.create(name="Lasciato", slug="lasciato")
+        self.user = User.objects.create_user(email="ex@parlour.it", password="Password-Ex-1")
+        Membership.objects.create(user=self.user, salon=self.own, is_owner=True)
+        Membership.objects.create(user=self.user, salon=self.left, role=None)
+
+    def test_it_is_not_counted_nor_listed(self):
+        session = post_json(
+            self.client, "/api/auth/staff/login", {"email": "ex@parlour.it", "password": "Password-Ex-1"}
+        ).json()
+        self.assertEqual(session["salon"]["slug"], "suo")
+        self.assertEqual(session["salons_count"], 1)
+        rows = self.client.get("/api/auth/staff/salons", **bearer(self.user, self.own)).json()
+        self.assertEqual([r["slug"] for r in rows], ["suo"])
+
+    def test_it_cannot_be_entered(self):
+        res = post_json(
+            self.client, "/api/auth/staff/switch-salon", {"salon_id": self.left.id},
+            **bearer(self.user, self.own),
+        )
+        self.assertEqual(res.status_code, 404)
+
+    def test_with_a_role_again_it_comes_back(self):
+        role = Role.objects.create(salon=self.left, name="Banco di ritorno", scopes=["agenda"])
+        Membership.objects.filter(user=self.user, salon=self.left).update(role=role)
+        rows = self.client.get("/api/auth/staff/salons", **bearer(self.user, self.own)).json()
+        self.assertEqual([r["slug"] for r in rows], ["suo", "lasciato"])
+        res = post_json(
+            self.client, "/api/auth/staff/switch-salon", {"salon_id": self.left.id},
+            **bearer(self.user, self.own),
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_the_salon_of_the_session_stays_listed_even_without_a_role(self):
+        """Chi è già dentro il salone senza ruolo (era il suo unico) lo vede come quello attuale."""
+        rows = self.client.get("/api/auth/staff/salons", **bearer(self.user, self.left)).json()
+        self.assertEqual([(r["slug"], r["current"]) for r in rows], [("suo", False), ("lasciato", True)])
+        me = self.client.get("/api/auth/me", **bearer(self.user, self.left)).json()
+        self.assertEqual(me["salons_count"], 2)

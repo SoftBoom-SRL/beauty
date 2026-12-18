@@ -9,6 +9,7 @@ import { useDash } from '../../ctx.jsx';
 import { HIDDEN, eur, opName } from './lib.js';
 import { useOperatorEditor } from './useOperatorEditor.js';
 import { staffApi } from '../../api/staff.js';
+import { canEditOperator } from '../../app/locationAccess.js';
 import ProfileTab from './ProfileTab.jsx';
 import ShiftPattern from './ShiftPattern.jsx';
 import AbsenceCalendar from './AbsenceCalendar.jsx';
@@ -20,7 +21,7 @@ import SubTabs from '../../ui/SubTabs.jsx';
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
  *  `onSwitch(id)`: passa a un'altra operatrice restando sulla stessa linguetta. */
 export default function StaffPage({ id, onBack, initialTab = null, onSwitch = null }) {
-  const { t, lang, services, serviceCategories, locations, fireToast, hasScope, showRevenue, setSelClient, setTab, opPalette, operators } = useDash();
+  const { t, lang, services, serviceCategories, locations, fireToast, hasScope, showRevenue, setSelClient, setTab, opPalette, operators, session } = useDash();
   const canTeam = hasScope('team');
   const canPricing = hasScope('pricing'); // creare servizi dal profilo operatrice
   // null = importo non mandato dal server a chi non ha il permesso (C6)
@@ -29,6 +30,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
   const {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
+    canEditProfile,
   } = useOperatorEditor({ id, onBack, canTeam });
   const [staffTab, setStaffTab] = useState(initialTab || 'anagrafica');
   /* Le operatrici attive in fila, per passare dall'una all'altra senza tornare
@@ -137,12 +139,14 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
       {/* ── ANAGRAFICA ── */}
       {staffTab === 'anagrafica' && (
         <ProfileTab
-          form={form} setForm={setForm} canTeam={canTeam} canPricing={canPricing}
+          form={form} setForm={setForm} canTeam={canEditProfile} canPricing={canPricing}
+          lockedNote={canTeam && !canEditProfile}
+          allLocationsChoice={canEditOperator(session, { location_id: null })}
           locations={locations} initials={initials} color={color} opPalette={opPalette}
           services={services} serviceCategories={serviceCategories}
           toggleSvc={toggleSvc} onServiceCreated={onServiceCreated}
           firstWorkDay={detail.first_work_day || null}
-          operator={detail} onDelete={canTeam ? removeOperator : null}
+          operator={detail} onDelete={canEditProfile ? removeOperator : null}
           t={t} lang={lang} fireToast={fireToast}
         />
       )}

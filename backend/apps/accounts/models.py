@@ -189,6 +189,12 @@ class Invitation(models.Model):
     invited_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # Le sedi che vedrà chi accetta (`Membership.locations`). VUOTO = tutte, ed
+    # è il valore di ogni invito nato prima: chi accetta vede quello che vedeva
+    # chi entrava con un invito fino a oggi. Senza, la receptionist invitata per
+    # Monza vedeva agenda e cassa di Milano finché il titolare non la limitava a
+    # mano, e una manager limitata non poteva invitare nessuno.
+    locations = models.ManyToManyField("core.Location", blank=True, related_name="+")
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     expires_at = models.DateTimeField(default=default_invitation_expiry)

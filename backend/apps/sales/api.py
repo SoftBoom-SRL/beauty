@@ -145,30 +145,37 @@ def pos_sale(request, data: PosIn):
 @router.get("/notes", auth=staff_auth, response=SalesNotesOut)
 def list_sales_notes(request, month: str = ""):
     """Le note di vendita di un mese (`month` = AAAA-MM, default il mese in
-    corso nel fuso del salone) con il totale e i totali per operatrice."""
+    corso nel fuso del salone) con il totale e i totali per operatrice. Chi è
+    limitato ad alcune sedi vede le note delle operatrici delle sue sedi, di
+    quelle senza sede e quelle senza operatrice."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    return notes.list_notes(ctx.salon, month or timezone.localdate().strftime("%Y-%m"))
+    return notes.list_notes(
+        ctx.salon, month or timezone.localdate().strftime("%Y-%m"), allowed_location_ids(ctx)
+    )
 
 
 @router.post("/notes", auth=staff_auth, response=SalesNoteOut)
 def create_sales_note(request, data: SalesNoteIn):
     """Annota una vendita (operatrice, importo, giorno). Non è una vendita di
-    cassa: non entra in cassa né nei report."""
+    cassa: non entra in cassa né nei report. L'operatrice di una sede che chi
+    chiama non vede è un 404."""
     ctx = request.auth
     require_scope(ctx, "sales")
     return notes.create_note(
         ctx.salon, amount=data.amount, sold_on=data.sold_on or timezone.localdate(),
         operator_id=data.operator_id, label=data.label, actor=ctx.user,
+        location_ids=allowed_location_ids(ctx),
     )
 
 
 @router.delete("/notes/{int:note_id}", auth=staff_auth, response=OkOut)
 def delete_sales_note(request, note_id: int):
-    """Elimina una nota di vendita."""
+    """Elimina una nota di vendita (404 per quella di un'operatrice di una sede
+    che chi chiama non vede)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    notes.delete_note(ctx.salon, note_id, actor=ctx.user)
+    notes.delete_note(ctx.salon, note_id, actor=ctx.user, location_ids=allowed_location_ids(ctx))
     return {"ok": True}
 
 

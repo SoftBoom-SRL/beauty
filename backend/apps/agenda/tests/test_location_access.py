@@ -110,6 +110,88 @@ class LocationAccessTests(RealShiftsTestBase):
         res = self.post("/api/agenda/appointments", {**body, "location_id": self.centro.id}, self.limited)
         self.assertEqual(res.status_code, 200, res.content)
 
+    # ---- rilievo 18: niente visite senza sede da chi è limitato ---------------
+
+    def _booking(self, operator, **extra):
+        return {
+            "client_id": self.bea.id,
+            "start": _aware(self.day, 16).isoformat(),
+            "items": [{"service_id": self.cut30.id, "operator_id": operator.id}],
+            **extra,
+        }
+
+    def test_a_booking_without_location_goes_to_her_only_location(self):
+        from ..models import Appointment
+
+        res = self.post("/api/agenda/appointments", self._booking(self.giulia), self.limited)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(Appointment.objects.get(id=res.json()["id"]).location_id, self.centro.id)
+
+    def test_a_booking_without_location_on_a_stylist_of_the_other_location_is_refused(self):
+        from ..models import Appointment
+
+        before = Appointment.objects.count()
+        res = self.post("/api/agenda/appointments", self._booking(self.marta), self.limited)
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(Appointment.objects.count(), before)
+
+    def test_with_several_locations_she_has_to_choose_one(self):
+        from apps.accounts.models import Membership
+
+        Membership.objects.get(user__email="centro@caccia22.it").locations.set([self.centro, self.nord])
+        res = self.post("/api/agenda/appointments", self._booking(self.giulia), self.limited)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("sede", res.json()["detail"])
+        res = self.client.get(
+            "/api/agenda/availability",
+            {"date": self.day.isoformat(), "items": '[{"service_id": %d}]' % self.cut30.id}, **self.limited,
+        )
+        self.assertEqual(res.status_code, 400)
+
+    def _search(self, auth, operator):
+        items = '[{"service_id": %d, "operator_id": %d}]' % (self.cut30.id, operator.id)
+        return self.client.get("/api/agenda/availability", {"date": self.day.isoformat(), "items": items}, **auth)
+
+    def test_the_search_without_location_looks_only_at_her_location(self):
+        res = self._search(self.limited, self.giulia)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json())
+        # Marta è di Nord: senza sede la ricerca proponeva anche i suoi orari
+        res = self._search(self.limited, self.marta)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json(), [])
+
+    def test_the_import_without_location_goes_to_her_location_and_refuses_the_other_stylists(self):
+        from ..models import Appointment
+
+        def visit(hour, operator):
+            return {
+                "first_name": "Anna", "last_name": "R", "phone": self.anna.phone, "email": "",
+                "start": _aware(self.day, hour).isoformat(), "note": "",
+                "items": [{"service_id": self.cut30.id, "operator_id": operator.id, "duration_min": 30, "price": None}],
+            }
+
+        res = self.post(
+            "/api/agenda/appointments/import", {"visits": [visit(17, self.giulia), visit(17, self.marta)]}, self.limited
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        out = res.json()
+        self.assertEqual(out["created"], 1)
+        self.assertEqual([e["row"] for e in out["errors"]], [1])
+        imported = Appointment.objects.filter(operator=self.giulia, start=_aware(self.day, 17)).get()
+        self.assertEqual(imported.location_id, self.centro.id)
+        self.assertFalse(Appointment.objects.filter(operator=self.marta, start=_aware(self.day, 17)).exists())
+
+    def test_without_locations_a_booking_without_location_is_as_before(self):
+        from ..models import Appointment
+
+        res = self.post("/api/agenda/appointments", self._booking(self.marta), self.everywhere)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(Appointment.objects.get(id=res.json()["id"]).location_id)
+        res = self._search(self.everywhere, self.marta)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json())
+
     def test_moving_onto_a_stylist_of_the_other_location_is_refused(self):
         url = f"/api/agenda/appointments/{self.in_centro.id}/move"
         body = {"start": _aware(self.day, 12).isoformat(), "operator_id": self.marta.id}

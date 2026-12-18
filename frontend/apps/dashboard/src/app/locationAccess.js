@@ -22,6 +22,17 @@ export function hasManySalons(session) {
   return Number(session?.salons_count || 1) > 1;
 }
 
+/** La chiave con cui la dashboard si monta: cambia quando cambia la persona
+ *  O il salone. Era il solo id dell'utente: la titolare di due saloni che
+ *  passava a «Mare» in una scheda si ritrovava nelle altre la sessione (e i
+ *  token) di Mare con davanti salone, sedi, operatrici e listino di «Centro»,
+ *  e quello che salvava lì (impostazioni, clienti, coupon) finiva in Mare.
+ *  Con il salone nella chiave ogni scheda riparte da capo sul salone nuovo;
+ *  un rinnovo dei token (stessa persona, stesso salone) non la tocca. */
+export function dashboardKey(session) {
+  return `${session?.user?.id ?? ''}:${session?.salon?.id ?? ''}`;
+}
+
 /** Il corpo del passaggio a un altro salone: col refresh di adesso, che il
  *  server chiude (come in un rinnovo) invece di lasciarlo vivo trenta giorni. */
 export function switchSalonBody(session, salonId) {
@@ -66,4 +77,45 @@ export function locationParams(locationId) {
  *  serve a niente e non cambia i dati di chi non ha scelto le sedi. */
 export function posLocationParams(salon, locationId) {
   return (salon?.locations?.length || 0) > 1 && locationId ? { location_id: locationId } : {};
+}
+
+/** Vero se la persona vede solo alcune sedi (profilo sede); il titolare mai. */
+export function isLocationLimited(session) {
+  return !session?.is_owner && Array.isArray(session?.location_ids);
+}
+
+/** Vero se la persona può toccare qualcosa che vede le sedi `ids` (vuoto o
+ *  null = tutte): un membro, un invito, un'operatrice. Chi vede tutte le sedi
+ *  tocca tutto, come prima; chi è limitata solo ciò che sta per intero nelle
+ *  sue, e «tutte» non è mai dentro. È la regola del server
+ *  (`within_my_locations`): qui si spegne prima quello che risponderebbe 403. */
+export function withinMyLocations(session, ids) {
+  if (!isLocationLimited(session)) return true;
+  const list = ids || [];
+  const mine = new Set(session.location_ids);
+  return list.length > 0 && list.every((id) => mine.has(id));
+}
+
+/** La scheda dell'operatrice si modifica se è di una sede della persona: chi
+ *  gira su tutte le sedi (senza sede) la gestisce chi le vede tutte. */
+export function canEditOperator(session, operator) {
+  return withinMyLocations(session, operator?.location_id ? [operator.location_id] : []);
+}
+
+/** Le sedi di partenza di un invito (vuoto = tutte, com'era). Con l'operatrice
+ *  collegata e la sua sede fra quelle visibili, quella sede: la receptionist
+ *  invitata dalla scheda di Monza vede Monza. Chi è limitata invita solo
+ *  dentro le sue sedi: di partenza tutte le sue. */
+export function defaultInviteLocations(session, operator, locations) {
+  const visible = new Set((locations || []).map((l) => l.id));
+  const own = operator?.location_id;
+  if (own && visible.has(own) && withinMyLocations(session, [own])) return [own];
+  if (isLocationLimited(session)) return [...session.location_ids].sort((a, b) => a - b);
+  return [];
+}
+
+/** Il pezzo `location_ids` del corpo di un invito: solo con sedi scelte, così
+ *  senza scelta il corpo è quello di prima (tutte le sedi). */
+export function inviteLocationBody(ids) {
+  return ids && ids.length ? { location_ids: ids } : {};
 }

@@ -37,7 +37,7 @@ from ..schemas import (
 # col suffisso, come negli altri moduli delle rotte.
 from ..services import appointments as appointment_services
 from ..services import deposit_holds, deposits, history, importer, margin, refunds, search, stay, transitions
-from .params import _get_appointment, _get_location, _get_operator
+from .params import _get_appointment, _get_operator, _get_visit_location
 
 router = Router()
 
@@ -53,6 +53,13 @@ def create_appointment(request, data: AppointmentCreateIn):
     from apps.clients.models import Client  # lazy
 
     client = salon_get(Client, ctx, data.client_id, is_active=True)
+    location = _get_visit_location(ctx, data.location_id)
+    if allowed_location_ids(ctx) is not None:
+        # Le operatrici indicate devono essere di una sede che chi prenota vede
+        # (o senza sede): 404 come per lo spostamento (`_move_operators`).
+        for item in data.items:
+            if item.operator_id:
+                _get_operator(ctx, item.operator_id)
     appointment = appointment_services.create_appointment(
         ctx.salon,
         client,
@@ -62,7 +69,7 @@ def create_appointment(request, data: AppointmentCreateIn):
         actor=ctx.user,
         flexible=data.flexible,
         note=data.note,
-        location=_get_location(ctx, data.location_id),
+        location=location,
         force=data.force,
         client_overlap_ok=True,
         deposit_paid=data.deposit_paid,
@@ -84,7 +91,9 @@ def import_appointments(request, data: AppointmentImportIn):
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
-    location = _get_location(ctx, data.location_id)
+    # Per chi è limitato la sede c'è sempre (la sua, o 400): così le voci con
+    # un'operatrice di un'altra sede finiscono fra gli errori, riga per riga.
+    location = _get_visit_location(ctx, data.location_id)
     result = importer.import_visits(
         ctx.salon, [visit.dict() for visit in data.visits], location=location
     )

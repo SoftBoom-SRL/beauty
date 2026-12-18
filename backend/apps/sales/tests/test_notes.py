@@ -65,3 +65,59 @@ class SalesNotesTests(TestCase):
         self.assertEqual(self.client.delete(f"/api/sales/notes/{note.id}", **self.auth).status_code, 200)
         self.assertFalse(SalesNote.objects.filter(pk=note.id).exists())
         self.assertTrue(SalesNote.objects.filter(pk=foreign.id).exists())
+
+
+class SalesNotesLocationTests(TestCase):
+    """Rilievo 21: la cassiera limitata a Nord leggeva e cancellava le note delle operatrici di Sud."""
+
+    def setUp(self):
+        from apps.core.models import Location
+
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.nord = Location.objects.create(salon=self.salon, name="Nord", is_default=True)
+        self.sud = Location.objects.create(salon=self.salon, name="Sud")
+        self.marta = Operator.objects.create(salon=self.salon, first_name="Marta", last_name="N", location=self.nord)
+        self.sara = Operator.objects.create(salon=self.salon, first_name="Sara", last_name="S", location=self.sud)
+        self.lia = Operator.objects.create(salon=self.salon, first_name="Lia", last_name="G")
+        day = dt.date(2026, 12, 3)
+        self.of_nord = SalesNote.objects.create(salon=self.salon, operator=self.marta, operator_name="Marta N", amount=Decimal("20"), sold_on=day)
+        self.of_sud = SalesNote.objects.create(salon=self.salon, operator=self.sara, operator_name="Sara S", amount=Decimal("100"), sold_on=day)
+        self.floating = SalesNote.objects.create(salon=self.salon, operator=self.lia, operator_name="Lia G", amount=Decimal("5"), sold_on=day)
+        self.nobody = SalesNote.objects.create(salon=self.salon, amount=Decimal("1"), sold_on=day)
+        self.everywhere = self._login("tutte@x.it")
+        self.limited = self._login("nord@x.it")
+        Membership.objects.get(user__email="nord@x.it").locations.set([self.nord])
+
+    def _login(self, email):
+        user = User.objects.create_user(email=email, password="x" * 10)
+        role = Role.objects.create(salon=self.salon, name="Ruolo prova " + email, scopes=["sales"])
+        Membership.objects.create(user=user, salon=self.salon, role=role)
+        return {"HTTP_AUTHORIZATION": f"Bearer {create_staff_tokens(user, self.salon)['access']}"}
+
+    def _list(self, auth):
+        return self.client.get("/api/sales/notes?month=2026-12", **auth).json()
+
+    def test_she_reads_only_the_notes_of_her_location_and_the_shared_ones(self):
+        data = self._list(self.limited)
+        self.assertEqual({n["id"] for n in data["items"]}, {self.of_nord.id, self.floating.id, self.nobody.id})
+        self.assertEqual(Decimal(data["total"]), Decimal("26.00"))
+        self.assertNotIn("Sara S", {r["name"] for r in data["by_operator"]})
+
+    def test_she_cannot_delete_nor_write_the_notes_of_the_other_location(self):
+        self.assertEqual(self.client.delete(f"/api/sales/notes/{self.of_sud.id}", **self.limited).status_code, 404)
+        self.assertTrue(SalesNote.objects.filter(pk=self.of_sud.id).exists())
+        res = self.client.post(
+            "/api/sales/notes", {"operator_id": self.sara.id, "amount": "10"}, content_type="application/json", **self.limited
+        )
+        self.assertEqual(res.status_code, 404)
+        res = self.client.post(
+            "/api/sales/notes", {"operator_id": self.marta.id, "amount": "10"}, content_type="application/json", **self.limited
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.client.delete(f"/api/sales/notes/{self.of_nord.id}", **self.limited).status_code, 200)
+
+    def test_without_locations_every_note_is_there_as_before(self):
+        data = self._list(self.everywhere)
+        self.assertEqual(len(data["items"]), 4)
+        self.assertEqual(Decimal(data["total"]), Decimal("126.00"))
+        self.assertEqual(self.client.delete(f"/api/sales/notes/{self.of_sud.id}", **self.everywhere).status_code, 200)

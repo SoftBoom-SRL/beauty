@@ -11,9 +11,10 @@ import {
   formFromDetail, changedOperatorFields, sameOperatorField, sameWeeks,
 } from './lib.js';
 import { absencesApi, staffApi } from '../../api/staff.js';
+import { canEditOperator } from '../../app/locationAccess.js';
 
 export function useOperatorEditor({ id, onBack, canTeam }) {
-  const { t, reload, fireToast } = useDash();
+  const { t, reload, fireToast, session } = useDash();
 
   /* ---- state ---- */
   const [detail, setDetail] = useState(null);       // OperatorDetailOut
@@ -171,8 +172,13 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
     if (mine.some((e) => /^operator\.absence_/.test(e.type))) reloadAbsences().catch(() => {});
   });
 
+  /* La scheda (anagrafica e servizi) di chi gira su tutte le sedi la
+   * modifica chi le vede tutte: per chi è limitata il server risponde 403.
+   * Turni e assenze restano suoi (vedi StaffPage). */
+  const canEditProfile = canTeam && !!detail && canEditOperator(session, detail);
+
   const toggleSvc = (sid) => {
-    if (!canTeam) return;
+    if (!canEditProfile) return;
     setForm((f) => ({
       ...f,
       service_ids: f.service_ids.includes(sid) ? f.service_ids.filter((x) => x !== sid) : [...f.service_ids, sid],
@@ -187,7 +193,7 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
      * «creato e abilitato» anche a chi poi usciva senza salvare.
      * Si scrive subito il solo elenco dei servizi (PUT parziale),
      * partendo da quello del server. */
-    if (!canTeam) return 'created';
+    if (!canEditProfile) return 'created';
     const addTo = (ids) => [...new Set([...(ids || []), svc.id])];
     setForm((f) => ({ ...f, service_ids: addTo(f.service_ids) }));
     try {
@@ -201,5 +207,6 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
   return {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
+    canEditProfile,
   };
 }

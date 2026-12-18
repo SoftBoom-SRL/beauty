@@ -8,7 +8,7 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.core.models import Location
-from common.permissions import require_location, visible_or_404
+from common.permissions import allowed_location_ids, require_location, visible_or_404
 from common.utils import salon_get
 
 from ..models import Appointment
@@ -74,6 +74,26 @@ def _get_location(ctx, location_id) -> Location | None:
     location = salon_get(Location, ctx, location_id)
     require_location(ctx, location.id)
     return location
+
+
+def _get_visit_location(ctx, location_id) -> Location | None:
+    """La sede di una visita nuova (prenotazione, import, ricerca degli orari).
+
+    Con `location_id` è `_get_location`. Senza, per chi vede tutte le sedi resta
+    None, come prima; per chi è limitato ad alcune sedi è la sua, se ne ha una
+    sola, altrimenti 400. Una visita senza sede compare in ogni sede e la
+    ricerca senza sede guarda le operatrici di tutte: con una chiamata fatta a
+    mano la receptionist di Nord prenotava (o importava) su un'operatrice di
+    Sud una visita che poi vedeva e gestiva da Nord (rilievo 18).
+    """
+    if location_id:
+        return _get_location(ctx, location_id)
+    mine = allowed_location_ids(ctx)
+    if mine is None:
+        return None
+    if len(mine) == 1:
+        return salon_get(Location, ctx, next(iter(mine)))
+    raise HttpError(400, "Scegli la sede della visita")
 
 
 def _get_appointment(ctx, appointment_id) -> Appointment:

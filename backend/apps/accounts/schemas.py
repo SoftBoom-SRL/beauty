@@ -126,6 +126,11 @@ class InvitationIn(Schema):
     role_id: int
     # la scheda Staff da collegare a chi accetta (facoltativa)
     operator_id: Optional[int] = None
+    location_ids: Optional[list[int]] = Field(
+        None,
+        description="Le sedi che vedrà chi accetta; assente o vuota = tutte (com'era). Chi è "
+        "limitato ad alcune sedi deve indicarne almeno una, fra le sue.",
+    )
 
 
 class InvitationOut(Schema):
@@ -133,6 +138,7 @@ class InvitationOut(Schema):
     email: str
     role: RoleOut
     operator: Optional[OperatorBriefOut] = None
+    location_ids: list[int] = Field([], description="Le sedi che vedrà chi accetta; vuota = tutte")
     # None per chi non potrebbe concedere il ruolo dell'invito (e per gli inviti
     # non più accettabili): il codice È l'account, vedi `list_invitations`.
     token: Optional[UUID] = None

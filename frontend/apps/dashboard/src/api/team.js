@@ -21,7 +21,8 @@ export const rolesApi = {
 
 export const invitationsApi = {
   list: () => api.get('/api/auth/invitations'),
-  // { email, role_id, operator_id? } → l'invito col link e `email_sent`
+  // { email, role_id, operator_id?, location_ids? } → l'invito col link e `email_sent`
+  // (location_ids: le sedi che vedrà chi accetta; assente = tutte)
   create: (body) => api.post('/api/auth/invitations', body),
   resend: (id) => api.post(`/api/auth/invitations/${id}/resend`),
   revoke: (id) => api.del(`/api/auth/invitations/${id}`),
