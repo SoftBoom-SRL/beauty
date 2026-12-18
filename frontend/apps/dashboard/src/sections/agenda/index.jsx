@@ -42,6 +42,7 @@ import PickBanner from './parts/PickBanner.jsx';
 import RailPanel from './parts/RailPanel.jsx';
 import SlotMenu from './parts/SlotMenu.jsx';
 import ShiftDayPanel from './parts/ShiftDayPanel.jsx';
+import { withLocationHours } from './lib/grid.js';
 import { staffShiftsLink } from '../staff/lib.js';
 import WeekView from './WeekView.jsx';
 import MonthView from './MonthView.jsx';
@@ -60,7 +61,7 @@ export default function AgendaSection() {
     t, lang, operators, services, serviceCategories, hasScope,
     openModal, modal, fireToast, opColors, setOpColor, opPalette,
     setTab, deepLink, setDeepLink, showRevenue, live, setAgendaPick, setAgendaDate, settings, session, locationId,
-    toastProps,
+    toastProps, locations, location,
   } = useDash();
   const canWrite = hasScope('agenda');
   const noWrite = useCallback(() => fireToast({ msg: t('Il tuo ruolo non ha il permesso “agenda”: puoi solo consultare', 'Your role lacks the “agenda” permission: read only'), icon: 'lock' }), [fireToast, t]);
@@ -328,7 +329,7 @@ export default function AgendaSection() {
               : <JumpTitle label={periodLabel(calView, date, weekDays, MONTHS)} short={periodLabel(calView, date, weekDays, MONTHS.map((m) => m.slice(0, 3)))} {...jumpProps} />}
           </div>
           {calView === 'day' && <DayStrip weekDays={weekDays} date={date} setDate={setDate} dragOn={dragOn} t={t} />}
-          <SalonHoursChip settings={settings} date={date} t={t} isOwner={!!session?.is_owner} onOpen={() => { setDeepLink && setDeepLink('hours'); setTab('impostazioni'); }} />
+          <SalonHoursChip settings={withLocationHours(settings, location)} date={date} t={t} isOwner={!!session?.is_owner} onOpen={() => { setDeepLink && setDeepLink('hours'); setTab('impostazioni'); }} />
           <div className="dk-agbar__spacer" />
           <div className="dk-agbar__group">
             {/* In giorno e in settimana (nel mese c'è il suo filtro). «Solo chi
@@ -450,7 +451,9 @@ export default function AgendaSection() {
       {/* orario di questo giorno: dalla testata dell'operatrice (permesso team) */}
       {shiftDay && (
         <ShiftDayPanel at={shiftDay} t={t} lang={lang} fireToast={fireToast} onClose={() => setShiftDay(null)}
-          onChanged={refetchAll} onOpenStaff={openStaffShifts} />
+          onChanged={refetchAll} onOpenStaff={openStaffShifts}
+          locationId={locationId} locations={locations}
+          operatorLocationId={(operators || []).find((o) => o.id === shiftDay.opId)?.location_id ?? null} />
       )}
 
       {/* #6 — prenotazione di gruppo: drawer con l'agenda visibile per scaglionare gli slot */}

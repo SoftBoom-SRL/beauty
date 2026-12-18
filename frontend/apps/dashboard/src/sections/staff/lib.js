@@ -119,11 +119,14 @@ export function parseRange(str) {
 export function fmtRange(a, b) { return `${minCompact(a)}–${minCompact(b)}`; }
 
 /* ---- weekly pattern ↔ editor rows ----
- * Editor model: weeks = [{ days: [{ hours: "9–19"|"", brk: "13–14"|"" } × 7] }]
- * API model:    shifts = [{ week_index, weekday, start_min, end_min, break_start_min?, break_end_min? }]
+ * Editor model: weeks = [{ days: [{ hours: "9–19"|"", brk: "13–14"|"", loc: id|null } × 7] }]
+ * API model:    shifts = [{ week_index, weekday, start_min, end_min, break_start_min?, break_end_min?, location_id? }]
+ * `loc`: la sede in cui vale il turno di quel giorno (null = in tutte le sue
+ * sedi, com'era sempre). Anna lunedì-mercoledì al Centro e giovedì-sabato a
+ * Mare: senza, risultava prenotabile in tutte e due tutti i giorni.
  */
 
-const emptyDay = () => ({ hours: '', brk: '' });
+const emptyDay = () => ({ hours: '', brk: '', loc: null });
 export const emptyWeek = () => ({ days: Array.from({ length: 7 }, emptyDay) });
 
 /** WeeklyShiftOut[] + cycle_weeks → editor weeks. Multiple rows on the same
@@ -140,6 +143,7 @@ export function weeksFromShifts(shifts, cycleWeeks) {
     const [wi, di] = key.split(':').map(Number);
     rows.sort((a, b) => a.start_min - b.start_min);
     const day = weeks[wi].days[di];
+    day.loc = rows[0].location_id ?? null;
     if (rows.length === 1) {
       const r = rows[0];
       day.hours = fmtRange(r.start_min, r.end_min);
@@ -182,10 +186,42 @@ export function shiftsFromWeeks(weeks, t) {
         end_min: end,
         break_start_min: brk ? brk[0] : null,
         break_end_min: brk ? brk[1] : null,
+        location_id: d.loc ?? null,
       });
     });
   });
   return rows;
+}
+
+/** La scelta della sede per giorno nell'editor dei turni serve solo con più
+ *  sedi e per chi gira fra le sedi (scheda «Tutte le sedi»); resta visibile
+ *  anche se qualche giorno ha già una sede, per poterla togliere. */
+export function showShiftLocations(locations, operatorLocationId, weeks) {
+  if ((locations || []).length < 2) return false;
+  if (operatorLocationId == null) return true;
+  return (weeks || []).some((w) => (w.days || []).some((d) => d.loc != null));
+}
+
+/** I parametri delle chiamate dell'orario di un giorno dall'agenda: la sede
+ *  della vista, se c'è (senza, la chiamata di sempre). */
+export function dayViewParams(locationId) {
+  return locationId ? { location_id: locationId } : undefined;
+}
+
+/** Il corpo del PUT dell'orario di un giorno: la sede solo se il pannello la fa
+ *  scegliere; senza, il server tiene quella che c'era (o quella dei turni). */
+export function dayOverrideBody(windows, note, force, place) {
+  const body = { windows, note, force };
+  if (place !== undefined) body.location_id = place;
+  return body;
+}
+
+/** Le sedi che si possono scegliere per un giorno: tutte per chi gira, la sua
+ *  per chi è di una sede (più quella già scritta, se diversa). */
+export function shiftLocationOptions(locations, operatorLocationId, current = null) {
+  const all = locations || [];
+  if (operatorLocationId == null) return all;
+  return all.filter((l) => l.id === operatorLocationId || l.id === current);
 }
 
 /* ---- quale settimana del ciclo è quella in corso ----
