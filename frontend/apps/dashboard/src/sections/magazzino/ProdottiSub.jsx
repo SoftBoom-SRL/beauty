@@ -10,6 +10,9 @@ import SearchToolbar from '../../ui/SearchToolbar.jsx';
 import { MiniMetric, Pager, SkelRows } from './bits.jsx';
 import ProductDrawer from './ProductDrawer.jsx';
 import AdjModal from './AdjModal.jsx';
+import LowStockBanner from './LowStockBanner.jsx';
+import StockAlertsModal from './StockAlertsModal.jsx';
+import { lowStockList } from './alerts.js';
 import RestockModal from './RestockModal.jsx';
 import ScaricoManualeModal from './ScaricoManualeModal.jsx';
 import { productCategoriesApi, productsApi } from '../../api/inventory.js';
@@ -19,7 +22,8 @@ import { useResource } from '../../hooks/useResource.js';
 const PAGE = 30;
 
 export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, canWrite, refreshShared, liveTick }) {
-  const { t, lang, fireToast } = useDash();
+  const { t, lang, fireToast, session, setSubTab } = useDash();
+  const isOwner = !!session?.is_owner;
 
   /* ---- server-side filters ---- */
   const [q, setQ] = useState('');
@@ -58,6 +62,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
   const active = useMemo(() => (allProds || []).filter((p) => p.active), [allProds]);
   const totalValue = active.reduce((s, p) => s + num(p.stock_qty) * unitCost(p), 0);
   const lowCount = active.filter((p) => p.stock_state === 'low').length;
+  const lowList = useMemo(() => lowStockList(allProds), [allProds]);
   const brands = useMemo(() => [...new Set(active.map((p) => p.brand).filter(Boolean))].sort(), [active]);
 
   const clearFilters = () => { setCatF('all'); setSupF('all'); setBrandF('all'); setUsageF('all'); setStockF('all'); setActiveF('all'); setOffset(0); };
@@ -78,6 +83,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
   const [adj, setAdj] = useState(null);           // { prod, type }
   const [restock, setRestock] = useState(false);
   const [scaricoOpen, setScaricoOpen] = useState(false); // scarico manuale multi-prodotto
+  const [alertsOpen, setAlertsOpen] = useState(false);   // avvisi di sotto scorta (titolare)
 
   /* #1 — colore della categoria configurabile dalla scheda prodotto (resta un attributo della categoria) */
   const setCatColor = async (catId, color) => {
@@ -117,13 +123,8 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
         </div>
       )}
 
-      {/* low-stock banner */}
-      {lowCount > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '12px 16px', background: 'var(--warn-tint)', borderRadius: 12, marginBottom: 16 }}>
-          <Icon name="alert" size={18} color="var(--warn)" />
-          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-2)' }}>{lowCount} {t('prodotti sotto la scorta minima · ricordati di riordinare', 'products below minimum · remember to reorder')}</span>
-        </div>
-      )}
+      {/* sotto scorta: quali, e la strada per vederli o riordinarli */}
+      <LowStockBanner low={lowList} t={t} onShow={() => { clearFilters(); setStockF('low'); }} onReorder={() => setSubTab('ordini')} />
 
       <SearchToolbar q={q} setQ={resetPage(setQ)} placeholder={t('Cerca prodotto, brand o SKU…', 'Search product, brand or SKU…')}
         onAdd={canWrite ? () => setSelProd({ _new: true }) : undefined} addLabel={t('Nuovo prodotto', 'New product')}
@@ -131,6 +132,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
           <GroupedFilterMenu t={t} groups={filterGroups} />
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setScaricoOpen(true)} style={{ flexShrink: 0 }}><Icon name="arrowDn" size={16} />{t('Scarico manuale', 'Manual issue')}</button>}
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setRestock(true)} style={{ flexShrink: 0 }}><Icon name="box" size={16} />{t('Carico merce', 'Receive stock')}</button>}
+          {isOwner && <button className="dk-btn dk-btn--ghost" onClick={() => setAlertsOpen(true)} style={{ flexShrink: 0 }} title={t('Avvisi di sotto scorta', 'Low-stock alerts')}><Icon name="bell" size={16} />{t('Avvisi', 'Alerts')}</button>}
         </React.Fragment>} />
 
       {/* table */}
@@ -194,6 +196,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
       {adj && <AdjModal prod={adj.prod} type={adj.type} onClose={() => setAdj(null)} onDone={afterMovement} />}
       {restock && <RestockModal allProds={allProds} suppliers={suppliers} onClose={() => setRestock(false)} onDone={refresh} />}
       {scaricoOpen && <ScaricoManualeModal products={allProds} onClose={() => setScaricoOpen(false)} onDone={refresh} />}
+      {alertsOpen && <StockAlertsModal onClose={() => setAlertsOpen(false)} fireToast={fireToast} t={t} />}
     </React.Fragment>
   );
 }

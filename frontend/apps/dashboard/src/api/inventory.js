@@ -18,6 +18,9 @@ export const productsApi = {
   unload: (id, body) => api.post(`/api/inventory/products/${id}/unload`, body),
   /* carico da CSV o da elenco incollato, righe `CsvRowIn` (contratto C7) */
   loadCsv: (body) => api.post('/api/inventory/load-csv', body),
+  /* avvisi di sotto scorta (solo il titolare): email accesa/spenta e destinatari */
+  alertSettings: () => api.get('/api/inventory/alert-settings'),
+  saveAlertSettings: (body) => api.put('/api/inventory/alert-settings', body),
   /* Tutto il catalogo, anche i prodotti disattivati, a pagine da 500.
    * Lo snapshot alimenta valore di magazzino, conteggio sottoscorta, elenco
    * brand, picker dello scarico manuale e i prezzi delle righe d'ordine: una
