@@ -60,8 +60,9 @@ Le app, con i moduli di dominio principali:
   (storico unificato), `hook.py` (form pubblico dei contatti).
 - **staff** — operatrici. `services.py` (disponibilità: `shift_windows`,
   `opening_windows`), `operators.py` (scheda, turni, assenze), `stats.py` (KPI).
-- **catalog** — servizi, categorie, pacchetti; `services.py` (righe dei
-  pacchetti, ordine delle categorie, listino pubblico).
+- **catalog** — servizi, categorie, pacchetti, cabine; `services.py` (righe dei
+  pacchetti, ordine delle categorie, listino per sede con l'aiuto unico
+  `terms_for` / `price_for` / `duration_for`, listino pubblico).
 - **agenda** — appuntamenti, disponibilità, pause, lista d'attesa, caparre,
   «torna indietro». `services/` è un package, un modulo per argomento:
   `timegrid` (minuti e istanti), `locking` (lock salone → riga),
