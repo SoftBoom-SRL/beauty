@@ -182,6 +182,21 @@ class VoiceAvailabilityTests(VoiceTestBase):
         names = {row["name"] for row in self.services().json()}
         self.assertEqual(names, {"Taglio", "Colore", "Manicure"})
 
+    def test_services_carry_the_price_list_of_the_location(self):
+        """Listino per sede: l'agente dice il prezzo della sede di cui parla."""
+        from apps.catalog.models import ServiceLocationOverride
+        from apps.core.models import Location
+
+        Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        location = Location.objects.create(salon=self.salon, name="Periferia")
+        ServiceLocationOverride.objects.create(service=self.cut30, location=location, price=Decimal("25.00"))
+        ServiceLocationOverride.objects.create(service=self.man60, location=location, available=False)
+        rows = {row["name"]: row for row in voice.services_reply(self.salon, location)}
+        self.assertEqual(rows["Taglio"]["price"], "25.00")
+        self.assertNotIn("Manicure", rows)
+        # senza sede: quella predefinita, su cui l'assistente prenota, che non ha righe
+        self.assertEqual({row["name"]: row["price"] for row in voice.services_reply(self.salon)}["Taglio"], "30.00")
+
     def test_times_skip_the_slot_where_both_operators_are_busy(self):
         for op, client in ((self.giulia, self.anna), (self.marta, self.bea)):
             self.book(client, op, aware(self.day, 10), [(self.cut30, 30, 0)])

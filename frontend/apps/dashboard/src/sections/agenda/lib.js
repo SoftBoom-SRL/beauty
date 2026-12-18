@@ -47,7 +47,7 @@ export { wantsLightText, inkOn, opColumnTint, isDone, blockLook } from './lib/co
 // Aggiuntivi (nail art durante la manicure): voci senza tempo, etichetta del
 // servizio a cui si appoggiano (vedi lib/addons.js).
 export {
-  isAddonItem, isAddonService, isAddonRow, timedItems, addonGroups, insertAddonRow, removeRowWithAddons,
+  isAddonItem, isAddonService, isAddonRow, addsTime, addonMinutes, timedItems, addonGroups, insertAddonRow, removeRowWithAddons,
   setRowOperator, prevTimedIndex, nextTimedIndex, bookingRows,
 } from './lib/addons.js';
 

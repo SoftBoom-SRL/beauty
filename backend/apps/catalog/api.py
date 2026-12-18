@@ -12,6 +12,7 @@ from django.db.models.deletion import ProtectedError
 from ninja import Router
 from ninja.errors import HttpError
 
+from apps.core.models import Location
 from apps.core.services import get_salon_by_slug, log_activity
 from common import ratelimit
 from common.auth import staff_auth
@@ -35,10 +36,13 @@ from .schemas import (
     ServiceOut,
 )
 from .services import (
+    clean_location_prices,
     package_out,
+    public_location,
     public_package_list,
     public_price_list,
     set_category_order,
+    set_location_prices,
     set_service_archived,
     sync_package_items,
 )
@@ -58,6 +62,11 @@ PUBLIC_CATALOG_WINDOW_SECONDS = 300
 # ---- Cabine --------------------------------------------------------------------
 
 
+def _cabin_location(ctx, location_id):
+    """La sede del salone con quell'id (404 se è di un altro salone), None = tutte le sedi."""
+    return salon_get(Location, ctx, location_id) if location_id is not None else None
+
+
 @router.get("/cabins", auth=staff_auth, response=list[CabinOut])
 def list_cabins(request):
     """Le cabine del salone (cabina piedi, laser, solarium…) con le loro postazioni."""
@@ -73,6 +82,7 @@ def create_cabin(request, data: CabinIn):
     if not name:
         raise HttpError(400, "Dai un nome alla cabina")
     payload = {**data.dict(), "name": name}
+    payload["location"] = _cabin_location(ctx, payload.pop("location_id"))
     cabin = Cabin.objects.create(salon=ctx.salon, **payload)
     log_activity(
         ctx.salon, "cabin.created", f"Cabina creata: {cabin.name}",
@@ -90,7 +100,11 @@ def update_cabin(request, cabin_id: int, data: CabinIn):
     name = data.name.strip()
     if not name:
         raise HttpError(400, "Dai un nome alla cabina")
-    for field, value in {**data.dict(), "name": name}.items():
+    payload = {**data.dict(), "name": name}
+    location_id = payload.pop("location_id")
+    if "location_id" in data.model_fields_set:  # assente = resta la sede di prima
+        payload["location"] = _cabin_location(ctx, location_id)
+    for field, value in payload.items():
         setattr(cabin, field, value)
     cabin.save()
     log_activity(
@@ -234,7 +248,8 @@ def list_services(request, category_id: Optional[int] = None, active: Optional[b
         qs = qs.filter(category_id=category_id)
     if active is not None:
         qs = qs.filter(active=active)
-    return qs.order_by("category__order", "order", "id")
+    # il listino per sede di ogni servizio, in una query sola
+    return qs.prefetch_related("location_overrides").order_by("category__order", "order", "id")
 
 
 @router.post("/services", auth=staff_auth, response=ServiceOut)
@@ -245,8 +260,15 @@ def create_service(request, data: ServiceIn):
     category = salon_get(ServiceCategory, ctx, payload.pop("category_id"))
     payload["color"] = _service_color(payload["color"])
     payload["is_addon"] = bool(payload["is_addon"])  # assente = un servizio normale
+    payload["addon_adds_time"] = bool(payload["addon_adds_time"])
     payload["cabin"] = _service_cabin(ctx, payload.pop("cabin_id"))
-    service = Service.objects.create(salon=ctx.salon, category=category, **payload)
+    # validato prima di creare: una sede sbagliata non lascia un servizio a metà
+    location_prices = payload.pop("location_prices")
+    location_rows = clean_location_prices(ctx, location_prices) if location_prices else []
+    with transaction.atomic():
+        service = Service.objects.create(salon=ctx.salon, category=category, **payload)
+        if location_rows:
+            set_location_prices(service, location_rows)
     log_activity(
         ctx.salon,
         "service.created",
@@ -265,6 +287,10 @@ def update_service(request, service_id: int, data: ServiceIn):
     old_price = service.price
     payload = data.dict()
     service.category = salon_get(ServiceCategory, ctx, payload.pop("category_id"))
+    # Assente = listino per sede invariato. Si valida prima di scrivere: una
+    # sede di un altro salone non deve lasciare il servizio salvato a metà.
+    location_prices = payload.pop("location_prices")
+    location_rows = clean_location_prices(ctx, location_prices) if location_prices is not None else None
     cabin_id = payload.pop("cabin_id")
     if "cabin_id" in data.model_fields_set:  # assente = resta la cabina di prima
         payload["cabin"] = _service_cabin(ctx, cabin_id)
@@ -276,6 +302,8 @@ def update_service(request, service_id: int, data: ServiceIn):
         # Assente: resta com'era. Le visite già in agenda non cambiano in
         # nessuno dei due versi: le loro voci tengono il tempo concordato.
         del payload["is_addon"]
+    if payload["addon_adds_time"] is None:
+        del payload["addon_adds_time"]  # assente: resta com'era, come `is_addon`
     for name, value in payload.items():
         setattr(service, name, value)
     fields = [*payload.keys(), "category"]
@@ -288,7 +316,9 @@ def update_service(request, service_id: int, data: ServiceIn):
     # `yourang_item_id` con il valore letto a inizio richiesta, e la voce
     # collegata dalla sincronizzazione nel frattempo tornava vuota — al giro
     # dopo la sync ne creava una seconda su Yourang (18-07).
-    service.save(update_fields=fields)
+    with transaction.atomic():
+        service.save(update_fields=fields)
+        location_changed = location_rows is not None and set_location_prices(service, location_rows)
     log_activity(
         ctx.salon,
         "service.updated",
@@ -296,6 +326,14 @@ def update_service(request, service_id: int, data: ServiceIn):
         actor=ctx.user,
         payload={"service_id": service.id},
     )
+    if location_changed:
+        log_activity(
+            ctx.salon,
+            "service.location_prices_changed",
+            f"Prezzi per sede aggiornati: {service.name_it}",
+            actor=ctx.user,
+            payload={"service_id": service.id},
+        )
     if service.price != old_price:
         log_activity(
             ctx.salon,
@@ -449,13 +487,17 @@ def delete_package(request, package_id: int):
 
 
 @router.get("/public/services", response=list[PublicCategoryOut])
-def public_services(request, salon: str):
-    """Listino pubblico raggruppato per categoria (ordinata), solo servizi attivi."""
+def public_services(request, salon: str, location_id: Optional[int] = None):
+    """Listino pubblico raggruppato per categoria (ordinata), solo servizi attivi.
+
+    Prezzi e durate sono quelli della sede `location_id`, senza i servizi che lì non
+    si prenotano; senza `location_id`, quelli della sede su cui prenota l'app (la
+    predefinita). Un salone senza listino per sede ha ovunque il suo listino."""
     s = get_salon_by_slug(salon)
     ratelimit.enforce_public(
         request, s, "services", PUBLIC_CATALOG_MAX_PER_WINDOW, PUBLIC_CATALOG_WINDOW_SECONDS
     )
-    return public_price_list(s)
+    return public_price_list(s, public_location(s, location_id))
 
 
 @router.get("/public/packages", response=list[PublicPackageOut])

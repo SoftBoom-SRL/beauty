@@ -7,7 +7,7 @@
 // i comandi sulle righe.
 import React from 'react';
 import { Avatar, Icon, NumInput, fmtEur, nameIn } from '@youty/shared';
-import { addonGroups, fmtMoney, initialsOf, isAddonRow, nextTimedIndex, timedItems } from '../../lib.js';
+import { addonGroups, addonMinutes, fmtMoney, initialsOf, isAddonRow, nextTimedIndex, timedItems } from '../../lib.js';
 import { MAX_ITEM_MIN } from '../rules.js';
 import { creditIcon, creditTitle } from '../../../fedelta/credits.js';
 import { pillVars } from '../../../../ui/colorTools.js';
@@ -202,6 +202,10 @@ export default function ServicesEditor({
                   <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                     title={t('Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during the service, adds the price and not the time')}>
                     + {svcDisplayName(x)}
+                    {/* un aggiuntivo che allunga: il suo tempo lo scrive il server salvando */}
+                    {addonMinutes(svcOf(x.service_id)) > 0 && (
+                      <span data-addon-time style={{ marginLeft: 6, color: 'var(--muted)', fontWeight: 600 }}>+{addonMinutes(svcOf(x.service_id))} min</span>
+                    )}
                     {creditMark(x.service_id, 11)}
                     {x.operator_id != null && x.operator_id !== it.operator_id && opName(x.operator_id) && (
                       <span className="t-sm" style={{ marginLeft: 6, color: 'var(--muted)', fontWeight: 500 }}>{t('con', 'by')} {opName(x.operator_id)}</span>
@@ -228,7 +232,9 @@ export default function ServicesEditor({
                       {addonServices.map((a) => (
                         <button key={a.id} type="button" onClick={() => { addAddonItem(it.key, a.id); setAddonFor(null); }}
                           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 9px', borderRadius: 99, fontSize: 12, fontWeight: 600, cursor: 'pointer', border: `1.5px solid color-mix(in srgb, ${svcColor(a)} 50%, transparent)`, background: `color-mix(in srgb, ${svcColor(a)} 20%, var(--surface))`, color: 'var(--ink)' }}>
-                          + {nameIn(a, lang)}<span className="t-num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{fmtEur(Number(a.price), lang)}</span>
+                          + {nameIn(a, lang)}
+                          {addonMinutes(a) > 0 && <span style={{ color: 'var(--muted)', fontWeight: 600 }}>+{addonMinutes(a)} min</span>}
+                          <span className="t-num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{fmtEur(Number(a.price), lang)}</span>
                         </button>
                       ))}
                     </div>

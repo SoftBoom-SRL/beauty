@@ -24,7 +24,7 @@ const SMALL_BTN = { height: 30, padding: '0 10px', fontSize: 12.5, gap: 5 };
 
 export const isArchived = (s) => !!s?.archived_at;
 
-export default function ServiziSub({ services, loading, categories, operators, canEdit, onCats, onEdit, onNew, onToggleActive, onArchive, onRestore, t, lang }) {
+export default function ServiziSub({ services, loading, categories, operators, canEdit, onCats, onCabins = null, onEdit, onNew, onToggleActive, onArchive, onRestore, t, lang }) {
   const [q, setQ] = useState('');
   const [catF, setCatF] = useState('all');
   const [statusF, setStatusF] = useState('all');
@@ -88,6 +88,12 @@ export default function ServiziSub({ services, loading, categories, operators, c
             <button className="dk-btn dk-btn--ghost" onClick={onCats} style={{ flexShrink: 0 }}>
               <Icon name="tag" size={16} />{t('Categorie', 'Categories')}
             </button>
+            {/* le cabine (cabina piedi, laser…) che i servizi occupano */}
+            {onCabins && (
+              <button data-cabins className="dk-btn dk-btn--ghost" onClick={onCabins} style={{ flexShrink: 0 }}>
+                <Icon name="grid" size={16} />{t('Cabine', 'Cabins')}
+              </button>
+            )}
           </React.Fragment>
         )}
       />
@@ -150,6 +156,8 @@ export default function ServiziSub({ services, loading, categories, operators, c
                   const alt = svcNameAlt(s, lang);
                   const ops = opsFor(s.id);
                   const arch = isArchived(s);
+                  // un aggiuntivo che allunga la visita ha un tempo vero, non indicativo
+                  const timeless = s.is_addon && !s.addon_adds_time;
                   return (
                     <div
                       key={s.id} data-svc={s.id} className={canEdit ? 'dk-row' : ''} role={canEdit ? 'button' : undefined} tabIndex={canEdit ? 0 : undefined}
@@ -165,16 +173,18 @@ export default function ServiziSub({ services, loading, categories, operators, c
                         <span style={{ fontWeight: 600, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{svcName(s, lang)}</span>
                         {/* si fa durante un altro servizio: in agenda aggiunge il prezzo, non il tempo */}
                         {s.is_addon && (
-                          <span title={t('Aggiuntivo: si fa durante un altro servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during another service, adds the price and not the time')}
+                          <span title={timeless
+                            ? t('Aggiuntivo: si fa durante un altro servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during another service, adds the price and not the time')
+                            : t('Aggiuntivo: allunga la visita del suo tempo, subito dopo il servizio', 'Add-on: makes the visit longer by its time, right after the service')}
                             style={{ alignSelf: 'center', flexShrink: 0, fontSize: 11, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', borderRadius: 99, padding: '1px 7px', whiteSpace: 'nowrap' }}>
                             + {t('aggiuntivo', 'add-on')}
                           </span>
                         )}
                         {alt && <span className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{alt}</span>}
                       </div>
-                      <span className="t-sm tabnum" style={{ color: s.is_addon ? 'var(--muted-2)' : 'var(--ink-2)', whiteSpace: 'nowrap' }}
-                        title={s.is_addon ? t('Durata indicativa: in agenda l’aggiuntivo non occupa tempo', 'Indicative duration: in the agenda the add-on takes no time') : undefined}>
-                        {fmtDur(s.duration_min, lang)}
+                      <span className="t-sm tabnum" style={{ color: timeless ? 'var(--muted-2)' : 'var(--ink-2)', whiteSpace: 'nowrap' }}
+                        title={timeless ? t('Durata indicativa: in agenda l’aggiuntivo non occupa tempo', 'Indicative duration: in the agenda the add-on takes no time') : undefined}>
+                        {s.is_addon && !timeless ? '+' : ''}{fmtDur(s.duration_min, lang)}
                         {!s.is_addon && s.soak_min > 0 && <span style={{ color: 'var(--muted-2)' }}> +{s.soak_min} {t('posa', 'soak')}</span>}
                       </span>
                       <span className="t-num" style={{ fontSize: 15, textAlign: 'right', fontWeight: 600 }}>{fmtEur(Number(s.price), lang)}</span>

@@ -377,6 +377,21 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   `is_addon` = aggiuntivo: si fa DURANTE un altro servizio (nail art durante la manicure,
   massaggio ai piedi durante la pedicure). In agenda aggiunge il prezzo, non il tempo
   (vedi §7, «Aggiuntivi»); `duration_min` resta la durata indicativa di listino (≥ 1).
+  `addon_adds_time` bool default False (db_default): solo per un aggiuntivo, vero = la sua
+  voce ALLUNGA la visita della sua durata (la variante «Capelli lunghi +15'»), vedi §7.
+  `cabin` FK `Cabin` null (cabina occupata per attivo + posa).
+- `Cabin`: salon FK, name, quantity (postazioni, default 1), active, order, location FK
+  "core.Location" null (SET_NULL). Senza sede vale per tutte le sedi (ogni visita del salone
+  la occupa, com'era); con una sede la occupano solo le visite di quella sede e vincola solo
+  le prenotazioni lì (una visita senza sede conta per la sede predefinita).
+- `ServiceLocationOverride` (listino per sede): service FK related_name="location_overrides",
+  location FK "core.Location" (CASCADE), price Decimal null, duration_min int null,
+  available bool default True; unico per (service, location). Nessuna riga = listino del
+  salone; prezzo/durata null = quelli del listino; `available` falso = in quella sede il
+  servizio non si prenota. Lo legge l'aiuto unico `services.terms_for(service, location)`
+  (`price_for`, `duration_for`, `available_at`): prenotazione (snapshot sulla voce),
+  ricerca degli orari (durata), listino pubblico, assistente vocale. La cassa prende il
+  prezzo dalla voce della visita, già fissato alla prenotazione.
 - `Package`: salon FK, name, description blank, price Decimal, active bool default True,
   validity_days int null (giorni per usare le sedute dalla vendita; null = senza scadenza).
 - `PackageItem`: package FK related_name="items", service FK, qty int default 1
@@ -386,13 +401,23 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
 - GET `/categories` + CRUD (scope pricing) + POST `/categories/reorder` {ids:[...]}.
 - GET `/services?category_id=&active=` + CRUD (scope pricing).
   Su cambio prezzo → log `service.price_changed` con {old, new}. `is_addon` nel PUT:
-  assente = invariato (come `color`), nel POST assente = falso.
+  assente = invariato (come `color`), nel POST assente = falso. Lo stesso per
+  `addon_adds_time`. Ogni servizio porta `location_prices: [{location_id, price|null,
+  duration_min|null, available}]` (solo le sedi con un listino diverso); nel POST/PUT
+  `location_prices` facoltativo: la lista completa sostituisce quella di prima (una sede
+  assente torna al listino del salone, una riga che non cambia niente non si salva),
+  assente = invariato. Sede di un altro salone → 404 prima di salvare il servizio; sede
+  ripetuta → 400. Cambiando le righe → log `service.location_prices_changed`.
+- GET `/cabins` + POST/PUT/DELETE `/cabins/{id}` (scope pricing): {name, quantity 1–50,
+  active, order, location_id}. `location_id` null = tutte le sedi; nel PUT assente = invariato.
 - GET `/packages` + CRUD (scope pricing) — items nested nel payload
   {items:[{service_id, qty}]}, ricreati a ogni update; `validity_days` 1–3650 o null.
   Nel PUT `items` e `validity_days` assenti = invariati (null = senza scadenza).
-- Pubblici (no auth, per la web app prima del login): GET `/public/services?salon=slug`
+- Pubblici (no auth, per la web app prima del login): GET `/public/services?salon=slug&location_id=`
   → categorie ordinate con servizi attivi {id, name_it, name_en, duration_min, soak_min,
-  price, is_addon}; GET `/public/packages?salon=slug` → {id, name, description, price,
+  price, is_addon, addon_adds_time}. Prezzo e durata della sede `location_id` (facoltativo; 404
+  se non è del salone), senza i servizi che lì non si prenotano; senza `location_id` quelli
+  della sede su cui prenota l'app (la predefinita). GET `/public/packages?salon=slug` → {id, name, description, price,
   validity_days, items:[{service_id, name_it, name_en, soak_min, qty}]}. L'app cliente
   non prenota un aggiuntivo da solo: lo offre come «Aggiungi» dopo il servizio principale.
 - Un pacchetto venduto in cassa diventa una gift card a sedute per servizio
@@ -471,6 +496,24 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   tutta la visita → 400 «usa Sposta». Il tempo lasciato in mezzo diventa attesa dopo
   l'ultimo servizio CON tempo prima del pezzo staccato.
 - Messaggi a Yourang: l'aggiuntivo compare fra i `services` con `duration_min: 0`.
+- Aggiuntivi che allungano (`addon_adds_time`): stesse regole di catena (mai da soli né in
+  testa, 422), ma la voce NUOVA ha la durata del listino (della sede) e la visita si allunga.
+  Senza operatrice indicata la fa chi fa il servizio a cui si appoggia, se lo sa fare
+  (altrimenti un'idonea libera), cercata LIBERA per quel tempo: se è occupata subito dopo,
+  l'orario non c'è (409 alla conferma). Ricerca e conferma scelgono allo stesso modo. In
+  modifica lo 0 che la dashboard manda per le righe degli aggiuntivi vale «tempo del
+  listino». Sulla visita la voce ha tempo ed è una voce come le altre (spostamento, stacco).
+
+**Listino e cabine per sede** (`catalog.services.terms_for`, `occupancy._cabin_load`)
+- Creazione e modifica (voci nuove): prezzo e durata della voce dalla sede della visita
+  (`location`); senza sede, o senza riga per quella sede, il listino del salone. Le voci già
+  sulla visita tengono prezzo e durata concordati.
+- Un servizio `available` falso in quella sede: 400 «Servizio non disponibile in questa
+  sede» in creazione, modifica (voci nuove) e ricerca degli orari; i servizi già sulla
+  visita restano modificabili e spostabili.
+- Ricerca degli orari (`availability.get_free_slots(..., location)`): durata della sede.
+- Cabine: una cabina con sede conta solo le visite di quella sede e vincola solo le
+  prenotazioni, gli spostamenti e gli stacchi lì; senza sede, come sempre, tutte.
 
 Gli endpoint stanno in `api/`, un modulo per risorsa (`agenda_views`, `appointments`,
 `undo_routes`, `pauses`, `waitlist`, `availability`, `client_app`); la forma delle

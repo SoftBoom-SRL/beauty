@@ -402,6 +402,7 @@ def move_appointment(
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
             cabin_ids=[item.service.cabin_id for item in items],
+            location=appointment.location,
         )
         if not allow_past:
             # Dall'app cliente la posa di un'altra cliente resta intoccabile:
@@ -657,6 +658,7 @@ def split_appointment(
             # staccato in un altro orario, la cabina del servizio deve essere
             # libera come per uno spostamento: senza, lo stacco la doppiava
             cabin_ids=[row.service.cabin_id for row in leaving],
+            location=created.location,
         )
 
     client_name = appointment.client.full_name

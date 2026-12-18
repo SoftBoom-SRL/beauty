@@ -14,6 +14,7 @@ import DkConfirm from '../../../ui/DkConfirm.jsx';
 import FlowSteps from '../FlowSteps.jsx';
 import { useDash } from '../../../ctx.jsx';
 import { serviceColor } from '../../../ui/palette.js';
+import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
   isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
@@ -180,11 +181,16 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     if (!Number.isFinite(m) || m === startMin) return;
     applyMove({ startMin: Math.max(0, Math.min(LAST_START_MIN, m)) });
   };
-  const svcOf = (id) => (services || []).find((s) => s.id === id);
+  // Il listino della sede della visita (app/locationPrices.js): una voce
+  // aggiunta prende prezzo e durata della sede, come la scrive il server. Il
+  // pannello manda la durata che mostra: col listino del salone, il servizio
+  // aggiunto in una sede con una durata sua sarebbe nato con l'altra.
+  const visitServices = servicesAt(services, appt.location_id ?? null);
+  const svcOf = (id) => visitServices.find((s) => s.id === id);
   // «Aggiungi servizio» offre i servizi veri; gli aggiuntivi (nail art) si
   // aggiungono col «+» sotto il servizio durante il quale si fanno
-  const activeServices = (services || []).filter((s) => s.active !== false && !isAddonService(s));
-  const addonServices = (services || []).filter((s) => s.active !== false && isAddonService(s));
+  const activeServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && !isAddonService(s));
+  const addonServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
   const eligibleOps = (serviceId) => operators.filter((op) => (op.service_ids || []).includes(serviceId));

@@ -17,7 +17,7 @@ from apps.core.services import default_location
 from common.intervals import merge_intervals
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, is_timeless
+from .addons import addon_operator, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -37,7 +37,9 @@ class PlanStep(NamedTuple):
     `soak_min` il lavoro attivo e la posa della voce; `group` (spostamento di
     una visita) è l'id dell'operatrice non più prenotabile le cui righe passano
     tutte a UNA sola collega, None altrimenti. `addon`: un aggiuntivo, senza
-    tempo, che non si cerca libero (vedi `addons`).
+    tempo, che non si cerca libero (vedi `addons`). `extends`: un aggiuntivo
+    che allunga, col suo tempo, cercato prima di tutto su chi fa il servizio
+    a cui si appoggia (`addons.extension_candidates`).
     """
 
     service: object
@@ -46,9 +48,13 @@ class PlanStep(NamedTuple):
     soak_min: int
     group: int | None
     addon: bool = False
+    extends: bool = False
 
 
-def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_service_ids=(), any_operator: bool = False):
+def _slot_plan(
+    salon, items: list[dict], operators, *, moving: bool, keep_service_ids=(), any_operator: bool = False,
+    location=None,
+):
     """Piano della ricerca: per ogni voce un `PlanStep` (servizio, candidate, attivo, posa, gruppo).
 
     None se una voce non ha nessuna operatrice possibile: allora non c'è orario.
@@ -76,13 +82,20 @@ def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_servic
     `any_operator` (ricerca del banco): l'operatrice indicata a mano si cerca
     anche se il servizio non è fra le sue competenze, come la conferma
     (`resolution._chain_step`) gliel'assegna.
+
+    `location`: la durata di una voce nuova è quella del listino della sede
+    (`catalog.services.terms_for`), come alla conferma; un servizio che lì non
+    si prenota è un 400. Gli aggiuntivi che allungano (`addon_adds_time`) hanno
+    il loro tempo e restano in coda al servizio (`extends`).
     """
+    from apps.catalog.services import duration_for  # lazy
+
     operator_by_id = {op.id: op for op in operators}
     keep = set(keep_service_ids or ())
     plan: list[PlanStep] = []
     unavailable = False
     for raw in items:
-        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep)
+        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep, location=location)
         eligible_ids = set(service.operators.values_list("id", flat=True))
         requested = raw.get("operator_id")
         eligible = [op for op in operators if op.id in eligible_ids]
@@ -110,23 +123,25 @@ def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_servic
         if not candidates:
             unavailable = True  # nessuna operatrice idonea: mai disponibile
         raw_duration = raw.get("duration_min")
+        extends = False
         if raw_duration is not None:
             # Le righe di una visita da spostare: durata e posa scritte, anche
             # 0. Con `durata or listino` lo 0 di un aggiuntivo tornava la sua
             # durata indicativa, e la nail art occupava di nuovo un quarto d'ora.
             duration, soak = int(raw_duration), int(raw.get("soak_min") or 0)
             addon = is_timeless(duration, soak)
-        elif service.is_addon:
+        elif service.is_addon and not service.addon_adds_time:
             addon, duration, soak = True, 0, 0
         else:
-            addon, duration = False, int(service.duration_min)
+            addon, duration = False, int(duration_for(service, location))
+            extends = service.is_addon  # un aggiuntivo che allunga: col suo tempo
             soak = raw.get("soak_min")
             soak = int(service.soak_min or 0) if soak is None else int(soak)
-        plan.append(PlanStep(service, candidates, duration, soak, group, addon))
+        plan.append(PlanStep(service, candidates, duration, soak, group, addon, extends))
     if not moving:
         # Prima dell'esito «nessun orario»: chi chiede la sola nail art deve
         # sapere perché, non vedere una giornata vuota.
-        check_chain(step.addon for step in plan)
+        check_chain(step.addon or step.extends for step in plan)
     return None if unavailable else plan
 
 
@@ -181,7 +196,8 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
         elif step.addon:
             chosen = addon_operator(step.candidates, parent)
         else:
-            chosen = next((op for op in step.candidates if free(op, index)), None)
+            candidates = extension_candidates(step.candidates, parent) if step.extends else step.candidates
+            chosen = next((op for op in candidates if free(op, index)), None)
         if chosen is None:
             return None
         assignment.append({"service_id": step.service.id, "operator_id": chosen.id})
@@ -216,13 +232,14 @@ def _search_context(
     plan = _slot_plan(
         salon, items, operators,
         moving=exclude_appointment_id is not None, keep_service_ids=keep_service_ids,
-        any_operator=any_operator,
+        any_operator=any_operator, location=location,
     )
     if plan is None:
         return None
     windows = {op.id: shift_windows(op, day) for op in operators}
     busy = _busy_map(salon, day, exclude_appointment_id=exclude_appointment_id)
-    return plan, windows, busy, _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id)
+    cabins = _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id, location=location)
+    return plan, windows, busy, cabins
 
 
 def get_free_slots(

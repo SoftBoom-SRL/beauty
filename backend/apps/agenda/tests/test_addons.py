@@ -482,3 +482,88 @@ class AddonWaitlistTests(AddonTestBase):
         freed = OutboxEvent.objects.filter(salon=self.salon, event_type="slot.freed").latest("id")
         self.assertIn(wanted.id, freed.payload["matching_waitlist"])
         self.assertNotIn(legacy.id, freed.payload["matching_waitlist"])
+
+
+class AddonThatAddsTimeTests(AddonTestBase):
+    """Aggiuntivi che allungano (`Service.addon_adds_time`): la variante «Capelli
+    lunghi +15'» di un servizio. Prima c'erano solo aggiuntivi senza tempo, e la
+    variante o non allungava la visita (e la colonna risultava libera un quarto
+    d'ora di troppo) o andava prenotata come un servizio a sé, assegnabile a
+    chiunque fosse libera."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.long_hair = Service.objects.create(
+            salon=cls.salon, category=cls.cat, name_it="Capelli lunghi", duration_min=15,
+            price=Decimal("8.00"), is_addon=True, addon_adds_time=True,
+        )
+        cls.giulia.services.add(cls.long_hair)
+        cls.marta.services.add(cls.long_hair)
+
+    def test_the_variant_lengthens_the_visit_with_the_same_operator(self):
+        body = self.visit([item(self.man60, self.marta), item(self.long_hair)])
+        self.assertEqual(self.rows(body["id"]), [(self.man60.id, 60, 0), (self.long_hair.id, 15, 0)])
+        self.assertEqual([i["operator_id"] for i in body["items"]], [self.marta.id, self.marta.id])
+        self.assertEqual(body["total_duration_min"], 75)
+        self.assertEqual(parse_datetime(body["end"]), aware(self.day, 11, 15))
+        self.assertEqual(Decimal(body["total_price"]), Decimal("48.00"))
+
+    def test_without_the_switch_an_addon_still_takes_no_time(self):
+        """Il caso di sempre: `addon_adds_time` falso di serie, la nail art resta a 0."""
+        self.assertFalse(Service.objects.get(id=self.nail_art.id).addon_adds_time)
+        body = self.visit([item(self.man60, self.giulia), item(self.nail_art)])
+        self.assertEqual(body["total_duration_min"], 60)
+
+    def test_it_stays_with_the_operator_of_the_service_even_if_she_is_busy_after(self):
+        # Giulia ha Bea alle 11: i 15' in più non passano in silenzio a Marta
+        self.book(self.bea, self.giulia, aware(self.day, 11), [(self.cut30, 30, 0)])
+        res = self.create([item(self.man60, self.giulia), item(self.long_hair)])
+        self.assertEqual(res.status_code, 409, res.content)
+        starts = [hm(s["start"]) for s in self.slots([item(self.man60, self.giulia), item(self.long_hair)])]
+        self.assertIn("09:45", starts)
+        self.assertNotIn("10:00", starts)
+
+    def test_search_and_booking_agree_on_who_does_it(self):
+        self.book(self.bea, self.giulia, aware(self.day, 10), [(self.man60, 60, 0)])
+        slots = {hm(s["start"]): s for s in self.slots([item(self.man60), item(self.long_hair)])}
+        self.assertEqual([a["operator_id"] for a in slots["10:00"]["assignment"]], [self.marta.id, self.marta.id])
+        body = self.visit([item(self.man60), item(self.long_hair)])
+        self.assertEqual([i["operator_id"] for i in body["items"]], [self.marta.id, self.marta.id])
+
+    def test_who_cannot_do_it_hands_it_to_a_free_colleague(self):
+        self.marta.services.remove(self.long_hair)
+        body = self.visit([item(self.man60, self.marta), item(self.long_hair)])
+        self.assertEqual([i["operator_id"] for i in body["items"]], [self.marta.id, self.giulia.id])
+
+    def test_alone_or_first_is_refused(self):
+        for items, message in (
+            ([item(self.long_hair)], ADDON_ALONE_MESSAGE),
+            ([item(self.long_hair), item(self.man60)], ADDON_FIRST_MESSAGE),
+        ):
+            res = self.create(items, force=True)
+            self.assertEqual(res.status_code, 422, res.content)
+            self.assertEqual(res.json()["detail"], message)
+
+    def test_adding_it_in_the_panel_takes_the_listed_time(self):
+        """Il pannello manda le righe degli aggiuntivi a 0 minuti."""
+        visit = self.visit([item(self.man60, self.giulia)])
+        main = visit["items"][0]
+        res = self.put_items(visit, [
+            {"id": main["id"], **item(self.man60, self.giulia)},
+            item(self.long_hair, None, duration_min=0, soak_min=0),
+        ])
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual([(i["duration_min"], i["operator_id"]) for i in body["items"]], [(60, self.giulia.id), (15, self.giulia.id)])
+        self.assertEqual(body["total_duration_min"], 75)
+
+    def test_the_duration_of_the_location_applies(self):
+        from apps.catalog.models import ServiceLocationOverride
+        from apps.core.models import Location
+
+        location = Location.objects.create(salon=self.salon, name="Periferia")
+        ServiceLocationOverride.objects.create(service=self.long_hair, location=location, duration_min=20)
+        res = self.create([item(self.man60, self.giulia), item(self.long_hair)], location_id=location.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.rows(res.json()["id"]), [(self.man60.id, 60, 0), (self.long_hair.id, 20, 0)])

@@ -16,6 +16,16 @@ export const isAddonItem = (it) => !!it && it.duration_min === 0 && !(Number(it.
 /** Un servizio del listino che è un aggiuntivo. */
 export const isAddonService = (s) => !!s?.is_addon;
 
+/** Un aggiuntivo che ALLUNGA la visita (`addon_adds_time`): la variante
+ *  «Capelli lunghi +15'». Si aggiunge col «+» come gli altri, ma il server ne
+ *  scrive la voce col suo tempo, in coda al servizio e alla stessa operatrice;
+ *  sulla visita è poi una voce con tempo come le altre. */
+export const addsTime = (s) => !!s?.is_addon && !!s?.addon_adds_time;
+
+/** I minuti che un aggiuntivo del listino aggiunge alla visita: 0 per gli
+ *  aggiuntivi di sempre, che si fanno dentro il tempo del servizio. */
+export const addonMinutes = (s) => (addsTime(s) ? (Number(s.duration_min) || 0) + (Number(s.soak_min) || 0) : 0);
+
 /** Una riga di una bozza (pannello di dettaglio, nuova prenotazione): conta
  *  il segno `addon` messo quando la riga nasce. Dedotto dalla durata, un
  *  servizio di cui si riscrive la durata («0» battuto per sbaglio) diventerebbe

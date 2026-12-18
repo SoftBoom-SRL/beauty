@@ -40,6 +40,15 @@ class Cabin(models.Model):
     quantity = models.PositiveSmallIntegerField(default=1, db_default=1)
     active = models.BooleanField(default=True, db_default=True)
     order = models.PositiveIntegerField(default=0)
+    # Sede in cui sta la cabina. Vuota = vale per tutte le sedi, com'erano le
+    # cabine prima delle sedi: ogni visita del salone la occupa. Con una sede,
+    # la cabina conta solo le visite di quella sede e vincola solo le
+    # prenotazioni lì: con due sedi e una «Cabina laser» per sede, una visita a
+    # Milano rendeva occupato il laser di Monza. Eliminata la sede, la cabina
+    # torna di tutte (come le operatrici di quella sede).
+    location = models.ForeignKey(
+        "core.Location", null=True, blank=True, on_delete=models.SET_NULL, related_name="cabins"
+    )
 
     class Meta:
         ordering = ["order", "id"]
@@ -76,6 +85,12 @@ class Service(models.Model):
     # non il tempo: la sua voce ha durata 0 e si appoggia al servizio prima.
     # `duration_min` resta quella indicativa del listino.
     is_addon = models.BooleanField(default=False, db_default=False)
+    # Aggiuntivo che ALLUNGA la visita del suo tempo: la variante «Capelli
+    # lunghi +15'» della piega, che la stessa operatrice fa subito dopo. Vale
+    # solo con `is_addon`: come ogni aggiuntivo si appoggia al servizio prima
+    # di lui (mai da solo né in testa), ma la sua voce ha la durata del
+    # listino invece di 0. Falso (di serie) = l'aggiuntivo di sempre, senza tempo.
+    addon_adds_time = models.BooleanField(default=False, db_default=False)
     # Cabina che il servizio occupa (attivo + posa) per tutta la sua durata.
     # Vuoto = nessuna cabina: il servizio dipende solo dall'operatrice.
     cabin = models.ForeignKey(
@@ -101,6 +116,39 @@ class Service(models.Model):
 
     def __str__(self):
         return self.name_it
+
+
+class ServiceLocationOverride(models.Model):
+    """Il listino di un servizio in UNA sede: prezzo, durata, se lì si prenota.
+
+    Nessuna riga = in quella sede vale il listino del salone (`Service`), il
+    caso di sempre. Prezzo o durata vuoti = quelli del listino; `available`
+    falso = in quella sede il servizio non si prenota. Scenario: due sedi con
+    prezzi diversi per lo stesso taglio, e un laser che c'è solo in una; prima
+    l'unico listino valeva ovunque. Lo legge `services.terms_for`, l'aiuto
+    unico usato da prenotazione, ricerca degli orari e listino pubblico.
+    """
+
+    service = models.ForeignKey(Service, on_delete=models.CASCADE, related_name="location_overrides")
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.CASCADE, related_name="service_overrides"
+    )
+    price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    duration_min = models.PositiveIntegerField(null=True, blank=True)
+    available = models.BooleanField(default=True, db_default=True)
+
+    class Meta:
+        ordering = ["location_id", "id"]
+        verbose_name = "listino di sede"
+        verbose_name_plural = "listini di sede"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["service", "location"], name="catalog_service_location_unique"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.service_id} @ {self.location_id}"
 
 
 class Package(models.Model):

@@ -5,7 +5,8 @@
 // pagato in anticipo, seduta di un pacchetto) e i suoi aggiuntivi (la nail art
 // durante la manicure: col prezzo, senza tempo), che si aggiungono col «+»
 // sotto il servizio. Gli aggiuntivi non sono fra le pillole: da soli non si
-// prenotano.
+// prenotano. Quelli che allungano la visita («Capelli lunghi») dicono di
+// quanto: «+15 min».
 // Con `categories` (e almeno due categorie usate), i servizi stanno in cartelle, una
 // per categoria, come nel vecchio gestionale del salone: si apre la cartella e
 // si sceglie; cercando col filtro si vede di nuovo l'elenco intero. La
@@ -15,7 +16,7 @@
 // a mano (il server lo accetta solo dallo staff).
 // `stepRef` è la ref del passo (la checklist del piede ci porta).
 import { Avatar, Icon, fmtDur, fmtEur } from '@youty/shared';
-import { addonGroups, firstName, isAddonRow } from '../../lib.js';
+import { addonGroups, addonMinutes, firstName, isAddonRow } from '../../lib.js';
 import { creditIcon, creditLabel, creditTitle } from '../../../fedelta/credits.js';
 import StepLabel from './StepLabel.jsx';
 import { inkOn, pillVars } from '../../../../ui/colorTools.js';
@@ -184,11 +185,15 @@ export default function ServiceStep({
                       const a = svcOf(x.service_id);
                       // già pagato anche lui: l'icona del suo tipo e il prezzo barrato, come il servizio
                       const covered = giftFor(x.service_id);
+                      const extra = addonMinutes(a);
                       return (
                         <div key={x.key} data-addon-row={x.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span title={t('Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during the service, adds the price and not the time')}
+                          <span title={extra
+                            ? t(`Aggiuntivo: allunga la visita di ${extra} min, subito dopo il servizio`, `Add-on: makes the visit ${extra} min longer, right after the service`)
+                            : t('Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo', 'Add-on: done during the service, adds the price and not the time')}
                             style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             + {a ? svcName(a, lang) : ''}
+                            {extra > 0 && <span data-addon-time style={{ marginLeft: 6, color: 'var(--muted)', fontWeight: 600 }}>+{extra} min</span>}
                             {covered && <span title={creditTitle(covered, t, lang)} style={{ display: 'inline-flex', marginLeft: 5, verticalAlign: '-2px' }}><Icon name={creditIcon(covered)} size={11} color="var(--clay-ink)" /></span>}
                           </span>
                           <span className="t-num" style={{ fontSize: 12.5, fontWeight: 700, flexShrink: 0, textDecoration: covered ? 'line-through' : 'none', color: covered ? 'var(--muted-2)' : undefined }}>{fmtEur(Number(a?.price || 0), lang)}</span>
@@ -201,7 +206,9 @@ export default function ServiceStep({
                         {addonServices.map((a) => (
                           <button key={a.id} type="button" onClick={() => { addAddon(it.key, a.id); setAddonFor(null); }} className="dk-pill"
                             style={{ padding: '3px 9px', fontSize: 12, borderWidth: 1.5, borderColor: `color-mix(in srgb, ${svcColor(a)} 50%, transparent)`, background: `color-mix(in srgb, ${svcColor(a)} 20%, var(--surface))`, color: 'var(--ink)' }}>
-                            + {svcName(a, lang)}<span className="t-num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{fmtEur(Number(a.price), lang)}</span>
+                            + {svcName(a, lang)}
+                            {addonMinutes(a) > 0 && <span style={{ color: 'var(--muted)', fontWeight: 600 }}>+{addonMinutes(a)} min</span>}
+                            <span className="t-num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{fmtEur(Number(a.price), lang)}</span>
                           </button>
                         ))}
                         <button type="button" className="dk-iconbtn" style={{ width: 22, height: 22, borderRadius: 7 }} onClick={() => setAddonFor(null)} aria-label={t('Chiudi', 'Close')}><Icon name="x" size={11} /></button>

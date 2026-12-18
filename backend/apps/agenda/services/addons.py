@@ -26,6 +26,16 @@ spostamento, stacco e «torna indietro»:
   verificare né turno da rispettare;
 - si stacca insieme al suo servizio, mai da solo (`with_addons` e
   `appointments.split_appointment`).
+
+Aggiuntivi che allungano (`Service.addon_adds_time`): le varianti come
+«Capelli lunghi +15'» della piega. Si appoggiano al servizio prima di loro con
+le stesse regole della catena (mai da soli né in testa), ma la loro voce NUOVA
+ha la durata del listino (della sede) e la visita si allunga: la fa, subito
+dopo, chi fa il servizio a cui si appoggia, se lo sa fare
+(`extension_candidates`), e ricerca e conferma la cercano libera per quel
+tempo. Una volta sulla visita la voce ha tempo, e da lì in poi è una voce come
+le altre (spostamento, stacco, modifica). Gli aggiuntivi di sempre (falso, di
+serie) non cambiano.
 """
 
 from ninja.errors import HttpError
@@ -67,6 +77,23 @@ def addon_operator(eligible, parent):
         if same is not None:
             return same
     return eligible[0] if eligible else None
+
+
+def extension_candidates(eligible, parent) -> list:
+    """Fra chi cercare un aggiuntivo che allunga (`addon_adds_time`) senza operatrice indicata.
+
+    Solo chi fa il servizio a cui si appoggia (`parent`), se fra le idonee: i
+    quindici minuti in più dei capelli lunghi sono la stessa piega, e
+    assegnarli alla prima collega libera avrebbe spezzato il lavoro su due
+    persone. Se non lo sa fare, le idonee come per ogni servizio. Ricerca e
+    conferma usano questa stessa lista: l'orario proposto è quello che la
+    conferma applica.
+    """
+    if parent is not None:
+        same = [op for op in eligible if op.id == parent.id]
+        if same:
+            return same
+    return list(eligible)
 
 
 def with_addons(items: list, item) -> list:

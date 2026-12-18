@@ -13,7 +13,9 @@ import { serviceColor } from '../../../ui/palette.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import {
   firstName, isoAtMin, hmToMin, slotStep, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, bookingRows,
+  addonMinutes,
 } from '../lib.js';
+import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import ClientPicker from '../ClientPicker.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import { clientBlacklisted } from '../lib/marks.js';
@@ -37,7 +39,11 @@ import { depositIssue, depositToApi, halfDeposit } from '../lib/deposit.js';
 const svcName = (s, lang) => (lang === 'en' && s?.name_en ? s.name_en : s?.name_it || '');
 
 export default function NewApptModal({ prefill, onClose, onCreated }) {
-  const { t, lang, services, serviceCategories, operators, fireToast, hasScope, settings, agendaPick, setAgendaPick, setTab, locationId } = useDash();
+  const { t, lang, services: catalog, serviceCategories, operators, fireToast, hasScope, settings, agendaPick, setAgendaPick, setTab, locationId } = useDash();
+  // Il listino della sede in cui si prenota (app/locationPrices.js): prezzo e
+  // durata della sede, come li scrive il server sulla visita. Senza listino
+  // per sede è il listino di sempre.
+  const services = useMemo(() => servicesAt(catalog, locationId), [catalog, locationId]);
   const pf = prefill || {};
   const canWrite = hasScope('agenda');
   const step = slotStep(settings);
@@ -92,8 +98,9 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   const [addonFor, setAddonFor] = useState(null);   // servizio con la scelta degli aggiuntivi aperta
   const [svcFolder, setSvcFolder] = useState(null); // cartella (categoria) aperta fra i servizi
   const [othersFor, setOthersFor] = useState(null); // servizio con «Altre…» operatrici aperto
-  const activeServices = (services || []).filter((s) => s.active !== false && !isAddonService(s));
-  const addonServices = (services || []).filter((s) => s.active !== false && isAddonService(s));
+  // fra le scelte solo ciò che in questa sede si prenota
+  const activeServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && !isAddonService(s));
+  const addonServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
   const mainItems = items.filter((x) => !isAddonRow(x));
@@ -119,8 +126,12 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   const setItemOp = (key, opId) => setItems((l) => setRowOperator(l, key, opId, isEligible));
   const removeItem = (key) => setItems((l) => removeRowWithAddons(l, key));
   const totalPrice = items.reduce((s, it) => s + Number(svcOf(it.service_id)?.price || 0), 0);
-  // la durata è quella dei servizi: un aggiuntivo si fa durante il suo
-  const totalDur = mainItems.reduce((s, it) => { const sv = svcOf(it.service_id); return s + (sv?.duration_min || 0) + (sv?.soak_min || 0); }, 0);
+  // la durata è quella dei servizi: un aggiuntivo si fa durante il suo, salvo
+  // quelli che allungano la visita («Capelli lunghi +15'», lib/addons.js)
+  const totalDur = items.reduce((s, it) => {
+    const sv = svcOf(it.service_id);
+    return s + (isAddonRow(it) ? addonMinutes(sv) : (sv?.duration_min || 0) + (sv?.soak_min || 0));
+  }, 0);
 
   /* ---- slot scelto in agenda mentre il drawer è aperto ---- */
   useEffect(() => {
