@@ -119,7 +119,8 @@ def _sees_hourly_cost(ctx) -> bool:
 def _hr_operator(ctx, operator_id: int) -> Operator:
     """L'operatrice del salone con turni, assenze, orari del giorno e impostazioni
     del salone già letti: riepiloghi e occupazione guardano centinaia di giorni,
-    e senza prefetch sarebbero tre query per giorno."""
+    e senza prefetch sarebbero tre query per giorno. Come `_operator`, 404 per
+    un'operatrice di una sede che chi chiama non vede."""
     operator = (
         Operator.objects.filter(salon=ctx.salon, pk=operator_id)
         .select_related("salon", "salon__settings")
@@ -128,7 +129,7 @@ def _hr_operator(ctx, operator_id: int) -> Operator:
     )
     if operator is None:
         raise HttpError(404, "Operatrice non trovata")
-    return operator
+    return visible_or_404(ctx, operator)
 
 
 def _parse_date(raw: str) -> date_cls:
@@ -485,7 +486,7 @@ def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn):
     ctx = request.auth
     require_scope(ctx, "team")
     on = _parse_date(day)
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     override, outside = day_rules.set_day_override(
         operator, on, data.windows, data.note.strip(), force=data.force
     )
@@ -510,7 +511,7 @@ def clear_day(request, operator_id: int, day: str):
     ctx = request.auth
     require_scope(ctx, "team")
     on = _parse_date(day)
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     if day_rules.clear_day_override(operator, on):
         log_activity(
             ctx.salon,
@@ -531,7 +532,7 @@ def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn):
     ctx = request.auth
     require_scope(ctx, "team")
     on = _parse_date(day)
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     absence, _outside = day_rules.mark_day_absent(
         operator, on, data.type, data.note.strip(), force=data.force
     )
@@ -568,7 +569,7 @@ def set_leave_allowance(request, operator_id: int, year: int, data: LeaveAllowan
     gestito. Permesso «team»."""
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     row = hr.save_allowance(operator, year, data.vacation_days, data.permit_hours)
     log_activity(
         ctx.salon,
@@ -585,7 +586,7 @@ def list_contracts(request, operator_id: int):
     """Lo storico dei contratti, dal più recente. Permesso «team»."""
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     return [hr.contract_out(c) for c in operator.contracts.all()]
 
 
@@ -605,7 +606,7 @@ def _log_contract(ctx, operator, contract, what: str, kind: str):
 def create_contract(request, operator_id: int, data: ContractIn):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     contract = hr.save_contract(OperatorContract(operator=operator), data.dict())
     _log_contract(ctx, operator, contract, "Contratto registrato", "created")
     return hr.contract_out(contract)
@@ -617,7 +618,7 @@ def update_contract(request, operator_id: int, contract_id: int, data: ContractP
     accettano null)."""
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     contract = hr.contract_or_404(operator, contract_id)
     payload = data.dict(exclude_unset=True)
     for name in ("kind", "start_date"):
@@ -632,7 +633,7 @@ def update_contract(request, operator_id: int, contract_id: int, data: ContractP
 def delete_contract(request, operator_id: int, contract_id: int):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     contract = hr.contract_or_404(operator, contract_id)
     log_id = contract.id
     hr.delete_contract(contract)
@@ -652,7 +653,7 @@ def upload_contract_document(request, operator_id: int, contract_id: int, file: 
     prima. Si scarica solo dall'URL firmato della risposta. Permesso «team»."""
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     contract = hr.attach_contract_document(hr.contract_or_404(operator, contract_id), file)
     _log_contract(ctx, operator, contract, "Documento del contratto caricato", "document")
     return hr.contract_out(contract)
@@ -662,7 +663,7 @@ def upload_contract_document(request, operator_id: int, contract_id: int, file: 
 def delete_contract_document(request, operator_id: int, contract_id: int):
     ctx = request.auth
     require_scope(ctx, "team")
-    operator = salon_get(Operator, ctx, operator_id)
+    operator = _operator(ctx, operator_id)
     contract = hr.remove_contract_document(hr.contract_or_404(operator, contract_id))
     _log_contract(ctx, operator, contract, "Documento del contratto tolto", "document")
     return hr.contract_out(contract)

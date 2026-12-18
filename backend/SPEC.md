@@ -338,8 +338,9 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   (multipart `file`: PDF, Word, JPEG/PNG).
 - GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern).
 - Sedi: elenco, `/roster` e schede seguono le sedi del membro (operatrici delle sue sedi e senza
-  sede; la scheda di un'operatrice di un'altra sede è un 404; creare o spostare un'operatrice in
-  una sede non sua è un 403).
+  sede; la scheda di un'operatrice di un'altra sede è un 404, anche da orario del giorno,
+  riepilogo HR, monte ferie e contratti; creare o spostare un'operatrice in una sede non sua
+  è un 403).
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
 
 **Tests**: shift_windows (turno normale, pausa, assenza, cycle_weeks=2).
