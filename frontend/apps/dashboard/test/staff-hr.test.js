@@ -62,9 +62,12 @@ test('malattia e formazione hanno colore e parola, in staff e in agenda', () => 
 });
 
 test('«Permesso» è un tipo a sé, in coda; «Festività» resta festività', () => {
-  // I pulsanti di sempre restano al loro posto; il permesso (che scala il monte
-  // ore del riepilogo HR) si aggiunge dopo, con colore e parola sua.
-  assert.deepEqual(ABSENCE_TYPES, ['vacation', 'holiday', 'sick', 'training', 'other', 'permit']);
+  // I tre pulsanti di sempre (Ferie, Festività, Altro) restano al loro posto:
+  // con «Malattia» al terzo posto la reception, abituata a toccare il terzo
+  // per «Altro», registrava come malattia un'assenza qualunque. I nuovi tipi
+  // (malattia, formazione, permesso) si aggiungono dopo.
+  assert.deepEqual(ABSENCE_TYPES.slice(0, 3), ['vacation', 'holiday', 'other']);
+  assert.deepEqual(ABSENCE_TYPES, ['vacation', 'holiday', 'other', 'sick', 'training', 'permit']);
   assert.equal(AVAIL_META.permit.it, 'Permesso');
   assert.equal(AVAIL_META.holiday.it, 'Festività');
   assert.equal(offLabel({ absence: 'permit' }, t), 'Permesso');

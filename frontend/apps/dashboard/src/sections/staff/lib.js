@@ -51,8 +51,10 @@ export function dayLong(dateStr, lang) {
   const s = new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
-// «Permesso» in coda: i pulsanti di sempre restano al loro posto.
-export const ABSENCE_TYPES = ['vacation', 'holiday', 'sick', 'training', 'other', 'permit'];
+// I tre pulsanti di sempre (Ferie, Festività, Altro) restano al loro posto, i
+// nuovi in coda: con «Malattia» al terzo posto la reception, abituata a
+// toccare il terzo per «Altro», registrava come malattia un'assenza qualunque.
+export const ABSENCE_TYPES = ['vacation', 'holiday', 'other', 'sick', 'training', 'permit'];
 
 /* ---- weekday / month labels (weekday 0 = Monday, as the API) ----
  * Le tabelle sono quelle di @youty/shared: qui le coppie [it, en] dei giorni
