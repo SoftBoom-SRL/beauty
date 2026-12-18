@@ -13,7 +13,7 @@ from apps.core.models import ActivityLog, Salon
 from apps.inventory.models import Product, Supplier
 from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
 from apps.staff.models import Operator
-from common.testing import bearer, post_json
+from common.testing import bearer, post_json, postgres_row_locks
 
 from ..models import Payment, Sale
 
@@ -95,6 +95,17 @@ class VoidSaleTests(TestCase):
         # e il conto si rifà da capo, giusto stavolta
         again = self._checkout(payments=[{"method": "card", "amount": "50.00"}])
         self.assertEqual(again.payments.get().method, "card")
+
+    def test_su_postgresql_il_lock_della_vendita_non_va_in_errore(self):
+        """Il cliente della vendita può mancare (LEFT OUTER JOIN): con FOR UPDATE su tutta
+        la query PostgreSQL rifiutava l'annullo con un 500, per qualunque vendita."""
+        sale = self._checkout()
+        with postgres_row_locks():
+            res = self._void(sale)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(Sale.objects.filter(pk=sale.id).exists())
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.status, Appointment.Status.IN_PROGRESS)
 
     def test_la_visita_tolta_dall_agenda_torna_visibile(self):
         sale = self._checkout()
