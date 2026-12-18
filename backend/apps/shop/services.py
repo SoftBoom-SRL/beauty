@@ -235,20 +235,43 @@ def reserved_qty(salon, *, now=None) -> dict[int, int]:
     return {row["product_id"]: int(row["qty"] or 0) for row in rows}
 
 
+# La giacenza che vende il negozio, messa da `public_listings` sui prodotti
+# della vetrina: una query per tutta la vetrina invece di una per prodotto.
+_SHOP_STOCK = "_shop_stock_qty"
+
+
 def available_qty(product: Product, reserved: dict[int, int]) -> int:
-    """Pezzi interi che si possono ancora ordinare online (mai negativo)."""
-    stock = int(Decimal(product.stock_qty or 0))  # le confezioni sono pezzi interi
+    """Pezzi interi che si possono ancora ordinare online (mai negativo).
+
+    La giacenza è quella che vende il negozio: il totale del salone, oppure,
+    con le giacenze per sede accese, quella della sede di ritiro (la
+    predefinita), da cui la vendita dell'ordine scaricherà
+    (`inventory.locations.shop_stock_qty`).
+    """
+    stock = getattr(product, _SHOP_STOCK, None)
+    if stock is None:
+        from apps.inventory.locations import shop_stock_qty  # lazy
+
+        stock = shop_stock_qty(product)
+    stock = int(Decimal(stock or 0))  # le confezioni sono pezzi interi
     return max(0, stock - reserved.get(product.id, 0))
 
 
 def public_listings(salon) -> list[ShopListing]:
     """I prodotti in vetrina che una cliente può vedere: attivi, del magazzino attivo, non a uso interno."""
-    return list(
+    from apps.inventory.locations import shop_stock_map  # lazy
+
+    listings = list(
         ShopListing.objects.filter(salon=salon, active=True, product__active=True)
         .exclude(product__usage=Product.Usage.INTERNAL)
         .select_related("product")
         .order_by("order", "id")
     )
+    stock = shop_stock_map(salon, [listing.product_id for listing in listings])
+    for listing in listings:
+        product = listing.product
+        setattr(product, _SHOP_STOCK, product.stock_qty if stock is None else stock[product.id])
+    return listings
 
 
 def showcase_product_ids(salon) -> list[int]:

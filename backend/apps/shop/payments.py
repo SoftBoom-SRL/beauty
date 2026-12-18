@@ -137,14 +137,20 @@ def _sale_blocks(order: ShopOrder) -> list[dict]:
 
 
 def _short_lines(order: ShopOrder) -> list[str]:
-    """I prodotti dell'ordine che il magazzino non ha più (letti sotto lock, in ordine di id)."""
+    """I prodotti dell'ordine che il magazzino non ha più (letti sotto lock, in ordine di id).
+
+    Con le giacenze per sede conta la merce della sede dell'ordine, da cui la
+    vendita scarica (`inventory.locations.shop_stock_qty`).
+    """
+    from apps.inventory.locations import shop_stock_qty  # lazy
+
     lines = list(order.lines.all())
     ids = sorted({line.product_id for line in lines if line.product_id})
     products = {p.id: p for p in Product.objects.select_for_update().filter(id__in=ids).order_by("id")}
     short = []
     for line in lines:
         product = products.get(line.product_id)
-        if product is None or Decimal(product.stock_qty) < line.qty:
+        if product is None or Decimal(shop_stock_qty(product, order.location)) < line.qty:
             short.append(line.name)
     return short
 
