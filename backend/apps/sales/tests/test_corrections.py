@@ -281,6 +281,39 @@ class CorrectionBlockerTests(CorrectionTestBase):
         self.assertIn("no-show", res.json()["detail"])
 
 
+class ShopOrderCorrectionTests(CorrectionTestBase):
+    """La vendita di un ordine del negozio online è pagata con carta su Stripe:
+    dalla cassa non diventa contanti, come non si annulla (`void_blocker`)."""
+
+    def _shop_sale(self):
+        from apps.shop.models import ShopOrder
+
+        sale = self._sale([{"method": "card", "amount": "100.00"}])
+        ShopOrder.objects.create(
+            salon=self.salon, client=self.sofia, number=1, status=ShopOrder.Status.PAID,
+            subtotal=Decimal("100.00"), total=Decimal("100.00"), sale=sale,
+        )
+        return sale
+
+    def test_la_vendita_del_negozio_online_non_si_rettifica(self):
+        sale = self._shop_sale()
+        detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
+        self.assertIn("negozio online", detail["correction_blocker"])
+        res = self._correct(sale, [{"method": "cash", "amount": "100.00"}])
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("negozio online", res.json()["detail"])
+        self.assertEqual(list(sale.payments.values_list("method", flat=True)), ["card"])
+        self.assertFalse(CashCorrection.objects.exists())
+
+    def test_una_vendita_al_banco_pagata_con_carta_si_rettifica_come_prima(self):
+        sale = self._sale([{"method": "card", "amount": "100.00"}])
+        detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
+        self.assertEqual(detail["correction_blocker"], "")
+        res = self._correct(sale, [{"method": "cash", "amount": "100.00"}])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(list(sale.payments.values_list("method", flat=True)), ["cash"])
+
+
 class CashMovementTests(CorrectionTestBase):
     def test_un_movimento_entra_nella_cassa_del_giorno_come_rettifica(self):
         self._sale([{"method": "card", "amount": "100.00"}])

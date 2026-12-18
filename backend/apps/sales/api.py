@@ -492,10 +492,10 @@ def correct_payments(request, sale_id: int, data: CorrectPaymentsIn):
     """Rettifica metodo o ripartizione dei pagamenti di una vendita chiusa (solo il titolare).
 
     A parità di totale incassato e nello stesso giorno di cassa: cambiano solo i
-    totali per metodo. Motivo obbligatorio. Non per caparre e addebiti no-show
-    (Stripe) né per i pagamenti con gift card: 422 con il motivo (lo stesso di
-    `correction_blocker` nel dettaglio). Resta una riga nel registro delle
-    rettifiche (GET `/corrections`) e nel registro attività.
+    totali per metodo. Motivo obbligatorio. Non per caparre, addebiti no-show e
+    ordini del negozio online (Stripe) né per i pagamenti con gift card: 422 con
+    il motivo (lo stesso di `correction_blocker` nel dettaglio). Resta una riga
+    nel registro delle rettifiche (GET `/corrections`) e nel registro attività.
     """
     ctx = request.auth
     require_scope(ctx, "sales")

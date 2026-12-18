@@ -32,6 +32,7 @@ from apps.core.services import log_activity
 from common.money import CENT
 
 from .models import CashAdjustment, CashCorrection, Payment, Sale
+from .voiding import _from_shop_order
 
 # I metodi che una rettifica può toccare: denaro contato dalla cassa. I
 # pagamenti con gift card hanno scalato il saldo di una carta (cambiarli
@@ -52,7 +53,12 @@ def correction_blocker(sale: Sale) -> str:
     La caparra e l'addebito di un no-show sono pagamenti online con Stripe (o
     caparre il cui metodo decide come tornano i rimborsi, `deposits.
     sync_deposit_refunds`): si toccano solo dai rimborsi dell'appuntamento.
+    Lo stesso per la vendita di un ordine del negozio online: è pagata con la
+    carta su Stripe, e da qui diventava «contanti» un incasso che nel cassetto
+    non è mai entrato, mentre il rimborso dell'ordine torna comunque sulla carta.
     """
+    if _from_shop_order(sale):
+        return "È un ordine del negozio online pagato con carta (Stripe): i pagamenti non si rettificano"
     if sale.deposit_appointment_id is not None:
         return "È la caparra di un appuntamento: si gestisce dall'appuntamento e dai suoi rimborsi"
     if sale.kind == Sale.Kind.POS and sale.appointment_id is not None:

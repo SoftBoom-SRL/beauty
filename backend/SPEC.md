@@ -692,8 +692,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `payment_ids` (di serie tutti, che devono essere dello stesso giorno del salone) con
   `payments`, che devono sommare uguale (422 altrimenti, o se non cambia niente, o
   senza motivo); le righe nuove prendono l'istante di quelle vecchie, quindi la cassa
-  di ogni giorno resta quella. 422 con `correction_blocker(sale)` per caparre e
-  addebiti no-show (Stripe); le gift card non si toccano. `CashCorrection` + log
+  di ogni giorno resta quella. 422 con `correction_blocker(sale)` per caparre,
+  addebiti no-show e vendite degli ordini del negozio online (Stripe); le gift card
+  non si toccano. `CashCorrection` + log
   `sale.payments_corrected`.
 - `corrections.record_cash_movement(salon, amount, method, reason, day=oggi, location)`:
   importo ≠ 0, giorno non futuro, motivo; `CashAdjustment` + `CashCorrection` + log
