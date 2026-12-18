@@ -164,6 +164,23 @@ class LocationApiTests(TreatwellLocationTestBase):
         desk = self.staff_auth(scopes=("agenda",), email="banco@caccia22.it")
         self.assertEqual(self.put(self.mare.id, desk).status_code, 403)
 
+    def test_a_member_limited_to_some_locations_moves_it_only_among_hers(self):
+        """La responsabile limitata al Centro portava Treatwell su Mare, che non vede: le
+        prenotazioni Treatwell finivano in un'agenda non sua e il Centro non partiva più."""
+        from apps.accounts.models import Membership
+
+        manager = self.staff_auth(scopes=("integrations",), email="capo@caccia22.it")
+        Membership.objects.get(user__email="capo@caccia22.it").locations.set([self.centro])
+        self.assertEqual(self.put(self.mare.id, manager).status_code, 403)   # nessuna scelta (tutte) → Mare
+        self.connect_to(self.centro)
+        self.assertEqual(self.put(self.mare.id, manager).status_code, 403)   # dalla sua a una che non vede
+        self.assertEqual(self.put(None, manager).status_code, 403)           # di nuovo «tutte»
+        self.conn.refresh_from_db()
+        self.assertEqual(self.conn.location, self.centro)
+        self.assertEqual(self.put(self.centro.id, manager).status_code, 200)  # la sua: niente da cambiare
+        # chi vede tutte le sedi la sceglie come prima
+        self.assertEqual(self.put(self.mare.id).status_code, 200)
+
     def test_without_the_plugin_there_is_nothing_to_choose(self):
         TreatwellConnection.objects.filter(pk=self.conn.pk).update(bridge_key_hash=None)
         self.assertEqual(self.put(self.mare.id).status_code, 409)

@@ -10,7 +10,7 @@ from ninja.errors import HttpError
 
 from common import ratelimit
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import allowed_location_ids, require_scope
 from common.schemas import OkOut
 
 from . import outbound, pairing, services
@@ -88,9 +88,19 @@ def treatwell_location(request, payload: LocationIn):
     Le prenotazioni prese su Treatwell arrivano in quella sede; da qui verso
     Treatwell si prenotano solo le visite di quella sede (con la principale,
     anche quelle senza sede). Le visite già su Treatwell restano allineate.
+    Chi è limitato ad alcune sedi la sposta solo fra le sue (403 altrimenti).
     """
     ctx = request.auth
     require_scope(ctx, "integrations")
+    # Profili sede: nessuno allarga quello che non ha. Chi vede solo alcune sedi
+    # sposta il collegamento solo fra le sue: portarlo su una sede che non vede
+    # (o toglierlo a una, o tornare a «nessuna scelta», cioè tutte) cambia
+    # l'agenda di sedi che non sono sue.
+    ids = allowed_location_ids(ctx)
+    if ids is not None:
+        current = services.connected_location_id(ctx.salon)
+        if payload.location_id not in ids or current not in ids:
+            raise HttpError(403, "Non hai accesso a questa sede")
     services.set_location(ctx.salon, payload.location_id, ctx.user)
     return services.status(ctx.salon)
 

@@ -77,6 +77,11 @@ def set_writes(salon, enabled: bool, actor) -> None:
     )
 
 
+def connected_location_id(salon):
+    """La sede collegata a Treatwell (id), o None: nessuna scelta (tutte) o non collegato."""
+    return TreatwellConnection.objects.filter(salon=salon).values_list("location_id", flat=True).first()
+
+
 def set_location(salon, location_id, actor) -> None:
     """Sceglie la sede che corrisponde al salone su Treatwell (None = come prima).
 

@@ -1194,7 +1194,9 @@ Staff (scope `integrations`):
   principale, anche quelle senza sede); le visite già su Treatwell restano allineate
   (spostamenti e disdette), nessuna si disdice per il cambio di sede. `null` (il
   valore di chi era già collegato) = come prima: arrivi nella principale, verso
-  Treatwell le visite di tutte le sedi. Le operatrici importate da Treatwell
+  Treatwell le visite di tutte le sedi. Chi è limitato ad alcune sedi la sposta solo
+  fra le sue (da una sua a una sua; `null` o una sede che non vede → 403). Le
+  operatrici importate da Treatwell
   prendono la sede scelta. 404 per una sede di un altro salone.
 - POST `/request` `{what: "import" | "catalog" | "resync"}`: la consegna il WebSocket appena il plugin è collegato.
 - GET/PUT `/mapping`: operatrici e servizi di Treatwell e a cosa corrispondono (`null` = non abbinato).
