@@ -185,3 +185,41 @@ test('con una sede sola nessun passo in più e nessuna sede nelle chiamate', asy
     assert.deepEqual(pending('post', '/api/agenda/client/appointments')[0].args, [{ items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600) }]);
   } finally { s.unmount(); }
 });
+
+test('cambiando sede, il servizio che lì non si prenota si toglie e la cliente lo legge', async () => {
+  // Il massaggio si prenota solo al Centro: al Mare spariva dal listino ma
+  // restava scelto, non si poteva togliere e gli orari rispondevano 400.
+  const withMassage = [{ ...CATS[0], services: [
+    ...CATS[0].services,
+    { id: 11, name_it: 'Massaggio', name_en: 'Massage', price: '50.00', duration_min: 60 },
+  ] }];
+  globalThis.localStorage = fakeStorage();
+  const { toasts } = fakeCtx({ session: null });
+  const s = mount(Prenota);
+  try {
+    await reply(pending('get', '/api/agenda/public/locations')[0], LOCS);
+    redraw(s);
+    await reply(last('get', '/api/catalog/public/services'), withMassage);
+    await reply(last('get', '/api/staff/public/operators'), [SOLE]);
+    s.render();
+    await tap(s, /Prenota nell’app/);
+    await tap(s, 'Continua');
+    await tap(s, /^Taglio/);
+    await tap(s, /^Massaggio/);
+    assert.equal(toasts.length, 0);
+    // indietro alla sede, e si sceglie il Mare
+    findAll(s.tree, (el) => el.type === 'button' && findAll(el, (x) => x.props?.name === 'chevL').length)[0].props.onClick();
+    s.render();
+    await tap(s, /^Mare/);
+    await reply(last('get', '/api/catalog/public/services'), CATS);
+    await reply(last('get', '/api/staff/public/operators'), [LUNA]);
+    redraw(s);
+    await tap(s, 'Continua');
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0].msg, /non si prenotano in questa sede/);
+    assert.doesNotMatch(text(s), /Massaggio/);
+    // resta il taglio, e la richiesta degli orari porta solo lui
+    await tap(s, /^Continua/);
+    assert.deepEqual(last('get', AVAIL_PUBLIC).args[0].params.items, [{ service_id: 10, operator_id: null }]);
+  } finally { s.unmount(); delete globalThis.localStorage; }
+});

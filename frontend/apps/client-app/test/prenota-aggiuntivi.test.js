@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isoAtMin, todayStr } from '@youty/shared';
-import { addonsOf, bookingItems, toggleAddon, toggleMain } from '../src/screens/prenota/addons.js';
+import { addonsOf, bookingItems, keepOffered, toggleAddon, toggleMain } from '../src/screens/prenota/addons.js';
 import { visitMinutes } from '../src/lib/catalog.js';
 import { fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
 import { button, findAll, mount } from './load.mjs';
@@ -130,6 +130,18 @@ test('la nail art già pagata (una seduta del pacchetto) lo dice nel suo «Aggiu
     assert.doesNotMatch(scrub.props.title, /Pacchetto/);
     assert.equal(findAll(scrub, (el) => el.props?.name === 'box').length, 0);
   } finally { s.unmount(); }
+});
+
+test('un listino nuovo (cambio di sede) tiene solo i servizi offerti, ciascuno con i suoi aggiuntivi', () => {
+  const ids = [20, 21, 30, 22];
+  const offered = (only) => (id) => only.includes(id);
+  // tutto offerto: la fila resta com'è
+  assert.deepEqual(keepOffered(ids, offered([20, 21, 22, 30]), isAddon), ids);
+  // la manicure qui non c'è: se ne vanno anche nail art e scrub appoggiati a lei
+  assert.deepEqual(keepOffered(ids, offered([21, 22, 30]), isAddon), [22]);
+  // manca solo lo scrub: si toglie lui, la manicure resta con la nail art
+  assert.deepEqual(keepOffered(ids, offered([20, 21, 22]), isAddon), [20, 21, 22]);
+  assert.deepEqual(keepOffered([], offered([]), isAddon), []);
 });
 
 test('l\u2019aggiuntivo che allunga la visita conta nella durata e lo dice', async () => {

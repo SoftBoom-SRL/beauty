@@ -45,3 +45,19 @@ export function toggleAddon(ids, mainId, addonId, isAddon) {
 export function bookingItems(ids, operatorId, isAddon) {
   return ids.map((id) => ({ service_id: id, operator_id: isAddon(id) ? null : operatorId }));
 }
+
+/** La fila tenuta ai soli servizi che il listino arrivato offre (`offered`).
+ *  Cambiando sede, un servizio che lì non si prenota spariva dal listino ma
+ *  restava scelto: non si poteva più togliere e gli orari rispondevano 400.
+ *  Se ne va con i suoi aggiuntivi, come togliendolo a mano. */
+export function keepOffered(ids, offered, isAddon) {
+  const kept = [];
+  let mainKept = false;
+  for (const id of ids) {
+    if (!isAddon(id)) {
+      mainKept = offered(id);
+      if (mainKept) kept.push(id);
+    } else if (mainKept && offered(id)) kept.push(id);
+  }
+  return kept;
+}

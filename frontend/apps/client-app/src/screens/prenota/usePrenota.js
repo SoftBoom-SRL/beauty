@@ -15,7 +15,7 @@ import { nextDays } from '../../lib/dates.js';
 import { toastSlotTaken } from '../../lib/errors.js';
 import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../../lib/locations.js';
 import { giftServiceCards } from '../../lib/wallet.js';
-import { addonsOf, bookingItems, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
+import { addonsOf, bookingItems, keepOffered, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
 import { bookingBody } from './note.js';
 import { STEP } from './steps.js';
 
@@ -109,6 +109,19 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const isAddon = (id) => !!allSvcs.find((sv) => sv.id === id)?.is_addon;
   const addonSvcs = allSvcs.filter((sv) => sv.is_addon);
   const mainIds = serviceIds.filter((id) => !isAddon(id));
+  /* Cambiata la sede arriva il suo listino: i servizi scelti che lì non si
+   * prenotano si tolgono, e la cliente lo legge. Chi è un aggiuntivo si
+   * ricorda dai listini già visti: quello nuovo non ha più i servizi tolti. */
+  const knownAddons = React.useRef(new Set());
+  React.useEffect(() => {
+    if (!cats) return;
+    allSvcs.forEach((sv) => { if (sv.is_addon) knownAddons.current.add(sv.id); });
+    if (!serviceIds.length) return;
+    const kept = keepOffered(serviceIds, (id) => allSvcs.some((sv) => sv.id === id), (id) => knownAddons.current.has(id));
+    if (kept.length === serviceIds.length) return;
+    setServiceIds(kept);
+    fireToast({ msg: t('Alcuni servizi scelti non si prenotano in questa sede: li abbiamo tolti', 'Some chosen services cannot be booked at this location: we removed them'), icon: 'info' });
+  }, [allSvcs]); // eslint-disable-line react-hooks/exhaustive-deps -- si controlla quando arriva un listino
   // Lavoro + posa: è il tempo che la cliente passa in salone (C4, 09-07).
   const dur = svcs.reduce((sum, sv) => sum + visitMinutes(sv), 0);
   const price = svcs.reduce((sum, sv) => sum + Number(sv.price || 0), 0);
