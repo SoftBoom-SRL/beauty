@@ -3,7 +3,7 @@
 import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, todayStr } from '@youty/shared';
 
 /* ---- availability / absence meta — ported from prototype AVAIL_STATUS ----
- * Keys follow the API: absence type ∈ vacation | holiday | other, plus the
+ * Keys follow the API: absence type ∈ vacation | holiday | sick | training | other, plus the
  * synthetic work / off states used by the today-status pill. */
 export const AVAIL_META = {
   work:     { it: 'Lavorativa',    en: 'Working',  c: '#3F9D6B', bg: 'rgba(63,157,107,0.14)' },
@@ -11,6 +11,10 @@ export const AVAIL_META = {
   vacation: { it: 'Ferie',         en: 'Vacation', c: '#5FAEC9', bg: 'rgba(95,174,201,0.16)' },
   holiday:  { it: 'Festività',     en: 'Holiday',  c: '#B26A4F', bg: 'rgba(178,106,79,0.16)' },
   other:    { it: 'Altro',         en: 'Other',    c: '#8A5A6E', bg: 'rgba(138,90,110,0.14)' },
+  // malattia e formazione: prima finivano in «Altro». Chi non ha il permesso
+  // «team» riceve la malattia già come «other» dal server (dato sanitario).
+  sick:     { it: 'Malattia',      en: 'Sick leave', c: '#C2410C', bg: 'rgba(194,65,12,0.12)' },
+  training: { it: 'Formazione',    en: 'Training', c: '#4F6BB2', bg: 'rgba(79,107,178,0.14)' },
   // fuori dal rapporto di lavoro (prima di «nel team dal», dopo «fino al»)
   out:      { it: 'Non in team',   en: 'Not on the team', c: '#9A98A0', bg: 'repeating-linear-gradient(135deg, var(--paper-2) 0 4px, transparent 4px 8px)' },
 };
@@ -37,7 +41,14 @@ export function dayShort(dateStr, lang) {
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
 }
-export const ABSENCE_TYPES = ['vacation', 'holiday', 'other'];
+/** «Giovedì 18 dicembre» / «Thursday 18 December»: una data pura, già nel
+ *  giorno del salone (il pannello dell'orario del giorno). */
+export function dayLong(dateStr, lang) {
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  const s = new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+export const ABSENCE_TYPES = ['vacation', 'holiday', 'sick', 'training', 'other'];
 
 /* ---- weekday / month labels (weekday 0 = Monday, as the API) ----
  * Le tabelle sono quelle di @youty/shared: qui le coppie [it, en] dei giorni
@@ -389,3 +400,59 @@ export function todayStatus(op, t, lang) {
 }
 
 export { nameIn as svcLabel } from '@youty/shared';
+
+/* ---- l'orario di un giorno (pannello dell'agenda) ----
+ * Si scrive come nel pattern settimanale: «9–19» e la pausa «13–14». Al
+ * server vanno le finestre in minuti, con il buco della pausa. */
+
+/** («9–19», «13–14») → { ok: true, windows: [{ start_min, end_min }, …] }
+ *  oppure { ok: false, reason } con reason ∈ empty | hours | break | break_out. */
+export function dayWindowsFromText(hours, brk) {
+  const range = parseRange(hours);
+  if (range === null) return { ok: false, reason: 'empty' };
+  if (range === undefined) return { ok: false, reason: 'hours' };
+  const pause = parseRange(brk);
+  if (pause === undefined) return { ok: false, reason: 'break' };
+  const [a, b] = range;
+  if (!pause) return { ok: true, windows: [{ start_min: a, end_min: b }] };
+  if (!(a < pause[0] && pause[1] < b)) return { ok: false, reason: 'break_out' };
+  return { ok: true, windows: [{ start_min: a, end_min: pause[0] }, { start_min: pause[1], end_min: b }] };
+}
+
+/** Finestre «HH:MM» del server → { hours, brk } per riempire il modulo:
+ *  dall'inizio della prima alla fine dell'ultima, e il primo buco come pausa. */
+export function dayTextFromWindows(windows) {
+  const ws = (windows || []).map(([a, b]) => [hm(a), hm(b)]);
+  if (!ws.length) return { hours: '', brk: '' };
+  const hours = fmtRange(ws[0][0], ws[ws.length - 1][1]);
+  const brk = ws.length > 1 ? fmtRange(ws[0][1], ws[1][0]) : '';
+  return { hours, brk };
+}
+
+/** Che cosa vale quel giorno (GET /api/staff/{id}/days/{date}), in una
+ *  parola: { kind, label } con kind ∈ out | absent | rest | override | pattern | off. */
+export function dayStatus(day, t, lang) {
+  if (!day) return null;
+  if (day.out_of_team) return { kind: 'out', label: outLabel(day.out_of_team, t) };
+  if (day.absence) {
+    const meta = AVAIL_META[day.absence.type] || AVAIL_META.other;
+    return { kind: 'absent', label: t('Assente', 'Away') + ': ' + meta[lang === 'en' ? 'en' : 'it'] };
+  }
+  if (day.override) {
+    return day.override.windows.length
+      ? { kind: 'override', label: t('Orario di questo giorno', 'Hours for this day') + ': ' + fmtWindows(day.windows) }
+      : { kind: 'rest', label: t('Riposo solo questo giorno', 'Day off for this day only') };
+  }
+  if (day.windows.length) return { kind: 'pattern', label: t('Turno del pattern', 'Pattern shift') + ': ' + fmtWindows(day.windows) };
+  return { kind: 'off', label: t('Non in turno', 'Not on shift') };
+}
+
+/* ---- dall'agenda alla scheda: «Turni settimanali e assenze in Staff» ----
+ * Il pannello dell'orario del giorno porta alla scheda dell'operatrice, sulla
+ * linguetta dei turni, con il deepLink del contesto. */
+export const staffShiftsLink = (operatorId) => `staff-shifts:${operatorId}`;
+/** L'id dell'operatrice di un deepLink «staff-shifts:7»; null per ogni altro. */
+export function staffShiftsIdOf(link) {
+  const m = /^staff-shifts:(\d+)$/.exec(String(link || ''));
+  return m ? Number(m[1]) : null;
+}

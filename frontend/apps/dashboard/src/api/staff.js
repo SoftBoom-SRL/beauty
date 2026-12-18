@@ -24,3 +24,14 @@ export const absencesApi = {
   update: (operatorId, id, body) => api.put(`/api/staff/${operatorId}/absences/${id}`, body),
   remove: (operatorId, id) => api.del(`/api/staff/${operatorId}/absences/${id}`),
 };
+
+/* L'orario di un giorno, dall'agenda (permesso team): cosa vale quel giorno,
+ * cambiarlo solo per quel giorno (`windows: []` = riposo), ripristinare il
+ * turno, segnarla assente tutto il giorno. PUT e POST rispondono 409 se
+ * restano visite fuori orario: si riprova con `force: true`. */
+export const staffDaysApi = {
+  get: (operatorId, date) => api.get(`/api/staff/${operatorId}/days/${date}`),
+  set: (operatorId, date, body) => api.put(`/api/staff/${operatorId}/days/${date}`, body),
+  clear: (operatorId, date) => api.del(`/api/staff/${operatorId}/days/${date}`),
+  absence: (operatorId, date, body) => api.post(`/api/staff/${operatorId}/days/${date}/absence`, body),
+};
