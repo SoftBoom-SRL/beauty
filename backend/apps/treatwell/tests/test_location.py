@@ -167,3 +167,23 @@ class LocationApiTests(TreatwellLocationTestBase):
     def test_without_the_plugin_there_is_nothing_to_choose(self):
         TreatwellConnection.objects.filter(pk=self.conn.pk).update(bridge_key_hash=None)
         self.assertEqual(self.put(self.mare.id).status_code, 409)
+
+
+class DeletingTheConnectedLocationTests(TreatwellLocationTestBase):
+    """Eliminata la sede collegata, il collegamento tornava «per tutte le sedi» e le visite
+    di ogni altra sede partivano verso la venue Treatwell: ora si sceglie prima un'altra sede."""
+
+    def test_the_connected_location_is_not_deleted(self):
+        from apps.accounts.models import Membership, User
+        from common.testing import bearer
+
+        owner = User.objects.create_user(email="titolare@tw.it", password="x" * 10)
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        auth = bearer(owner, self.salon)
+        self.connect_to(self.mare)
+        res = self.client.delete(f"/api/core/locations/{self.mare.id}", **auth)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Treatwell", res.json()["detail"])
+        self.assertTrue(Location.objects.filter(pk=self.mare.pk).exists())
+        self.connect_to(self.centro)
+        self.assertEqual(self.client.delete(f"/api/core/locations/{self.mare.id}", **auth).status_code, 200)

@@ -37,6 +37,9 @@ in cui vivono le funzioni principali.
   (le sedi indicate più ciò che non ha sede, la regola dell'agenda), `visible_or_404(ctx, obj)`
   (un oggetto di una sede non consentita è un 404, come uno di un altro salone). Le clienti
   restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
+  DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
+  membro, quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
+  «tutte le sedi» in silenzio.
 - **Soldi**: `DecimalField(max_digits=10, decimal_places=2)`. Durate: minuti `int`.
   Orari dei turni: minuti da mezzanotte (`start_min`). Datetime: timezone-aware.
 - **i18n**: campi testo bilingui come `name_it` + `name_en` (blank). Lingua cliente: `lang` it/en.

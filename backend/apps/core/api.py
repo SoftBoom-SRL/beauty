@@ -231,6 +231,25 @@ def delete_location(request, location_id: int):
             "Questa sede è l'unica di " + ", ".join(only_here)
             + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarla",
         )
+    from apps.catalog.models import Cabin  # lazy: core non dipende dal catalogo
+    from apps.treatwell.models import TreatwellConnection  # lazy
+
+    # Senza sede Treatwell e cabine tornano «per tutte le sedi» (SET_NULL): le
+    # visite di ogni altra sede partirebbero verso la venue Treatwell di questa,
+    # e la sua cabina laser vincolerebbe anche le altre. Lo si decide prima.
+    if TreatwellConnection.objects.filter(salon=ctx.salon, location=loc).exists():
+        raise HttpError(
+            400,
+            "Questa sede è collegata a Treatwell: scegli prima un'altra sede per Treatwell "
+            "(Impostazioni → Treatwell), poi eliminala",
+        )
+    cabins = list(Cabin.objects.filter(salon=ctx.salon, location=loc).order_by("name").values_list("name", flat=True))
+    if cabins:
+        raise HttpError(
+            400,
+            "Le cabine " + ", ".join(cabins) + " sono di questa sede: "
+            "spostale in un'altra sede o eliminale (Servizi → Cabine) prima di eliminarla",
+        )
     loc.delete()
     return OkOut()
 
