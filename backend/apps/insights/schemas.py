@@ -25,6 +25,9 @@ class KpisOut(Schema):
     settled: Decimal = Decimal("0.00")
     # Abbuoni sulle vendite del periodo: venduto mai incassato, già fuori da `cash_in`.
     written_off: Decimal = Decimal("0.00")
+    # Movimenti di cassa manuali del titolare (± «Rettifiche»), già dentro
+    # `cash_in` come nella Cassa del giorno.
+    adjustments: Decimal = Decimal("0.00")
     cash_in: Decimal = Decimal("0.00")
     sales_count: int
     avg_ticket: Decimal

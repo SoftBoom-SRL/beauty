@@ -470,9 +470,13 @@ def _sales_figures(salon, sales_qs, start: datetime, end: datetime, location_ids
         "due_left": moves["due_left"],
         "settled": moves["settled"],
         "written_off": moves["written_off"],
+        # Movimenti di cassa manuali del titolare (± «Rettifiche»): la Cassa del
+        # giorno li conta nell'incassato, e senza qui Analisi diceva un altro
+        # numero per lo stesso giorno (fondo cassa +100 → 1.100 in cassa, 1.000 qui).
+        "adjustments": moves["adjustments"],
         "cash_in": (
             revenue + deposit_cashed - gift_card_redeemed - deposit_used
-            - moves["due_left"] - moves["written_off"] + moves["settled"]
+            - moves["due_left"] - moves["written_off"] + moves["settled"] + moves["adjustments"]
         ),
         "sales_count": sales_count,
         "avg_ticket": avg_ticket,

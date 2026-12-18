@@ -708,8 +708,8 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `package_sold`, `adjustments` = movimenti di cassa manuali dei giorni del periodo
   (`CashAdjustment`, voce «Rettifiche»). Lo usano il riepilogo di oggi e i KPI degli insight
   (`cash_in` = venduto + caparre incassate − gift card − caparre detratte
-  − caparre restituite − due_left − written_off + settled; il riepilogo di cassa
-  aggiunge + adjustments).
+  − caparre restituite − due_left − written_off + settled + adjustments, lo stesso
+  numero nella Cassa del giorno e in Analisi).
 - `corrections.correct_payments(salon, sale_id, payments, reason, payment_ids=None)`:
   lock del salone, poi della vendita; sostituisce i pagamenti cash/card/transfer/other
   `payment_ids` (di serie tutti, che devono essere dello stesso giorno del salone) con
@@ -1062,7 +1062,11 @@ helper `periods.period_range(period, date)` → (start, end).
   rebooking_rate (clienti con appuntamento closed nel periodo che hanno anche un
   appuntamento futuro ≥ oggi / totale), new_clients, returning_clients,
   avg_frequency (appuntamenti closed / clienti distinti),
-  clients_by_category [{category, count}] }.
+  clients_by_category [{category, count}],
+  cash_in (denaro entrato, regola di `sales.reports.cash_movements`), con le voci
+  deposit_cashed, deposit_used, gift_card_redeemed, due_left, settled, written_off e
+  adjustments (movimenti di cassa manuali del titolare, già dentro `cash_in` come nella
+  Cassa del giorno) }.
   Ogni KPI fallito per dati mancanti → 0, mai errore.
 - GET `/revenue-series?period=&granularity=day|week|month` → [{date, revenue, sales_count}] (sales_count = passaggi in cassa, senza le caparre).
 - GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
