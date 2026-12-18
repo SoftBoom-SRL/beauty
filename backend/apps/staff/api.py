@@ -453,13 +453,18 @@ def get_performance(request, operator_id: int, months: int = 6, location_id: int
     """Serie mensile: incassi (null senza il permesso vendite), vendite, servizi
     svolti (`services_count`: righe di visita chiuse fatte da lei) e occupazione
     (minuti prenotati / minuti di turno, la regola di Analisi).
-    `location_id`: incassi, vendite e servizi solo di quella sede (e quelli senza
-    sede); senza, chi vede solo alcune sedi conta le sue. L'occupazione è
-    dell'operatrice, i suoi turni non sono divisi per sede."""
+    `location_id` (403 se non è fra le sedi di chi chiama): incassi, vendite,
+    servizi e occupazione solo di quella sede (e quelli senza sede); per chi
+    gira fra le sedi, al denominatore dell'occupazione i suoi turni di quella
+    sede, come Analisi per sede. Senza, chi vede solo alcune sedi conta le sue."""
     ctx = request.auth
     operator = _operator(ctx, operator_id)
-    series = performance_series(operator, months=months, location_ids=location_scope(ctx, location_id))
-    occupancy = {row["month"]: row for row in occupancy_series(_hr_operator(ctx, operator_id), months=months)}
+    scope = location_scope(ctx, location_id)
+    series = performance_series(operator, months=months, location_ids=scope)
+    occupancy = {
+        row["month"]: row
+        for row in occupancy_series(_hr_operator(ctx, operator_id), months=months, location_ids=scope)
+    }
     for row in series:
         row.update({k: v for k, v in occupancy.get(row["month"], {}).items() if k != "month"})
     if not _sees_cash(ctx):

@@ -258,6 +258,40 @@ class OperatorOccupancyTests(_StaffSetup):
         self.assertTrue(row["cash_hidden"])
         self.assertEqual(row["sales_count"], 0)
 
+    def test_by_location_with_her_shifts_of_that_location(self):
+        """Anna gira fra le sedi: lunedì–mercoledì al Centro, giovedì–venerdì a
+        Mare. Con la sede Mare, incassi e servizi erano di Mare ma l'occupazione
+        restava quella di tutte e due le sedi; Analisi per sede invece conta solo
+        i turni di Mare. Ora la Performance fa lo stesso: i suoi turni di Mare al
+        denominatore, le sue visite di Mare (e quelle senza sede) al numeratore."""
+        from apps.core.models import Location
+
+        from ..models import WeeklyShift
+
+        centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        mare = Location.objects.create(salon=self.salon, name="Mare")
+        WeeklyShift.objects.filter(operator=self.anna, weekday__gte=3).update(location=mare)
+        WeeklyShift.objects.filter(operator=self.anna, weekday__lt=3).update(location=centro)
+        thursday = self.monday + dt.timedelta(days=3)
+        at_centro = self._visit(aware(self.monday, 10), [(self.color, self.anna)])    # 60 al Centro
+        at_mare = self._visit(aware(thursday, 10), [(self.cut, self.anna)])           # 30 a Mare
+        Appointment.objects.filter(pk=at_centro.pk).update(location=centro)
+        Appointment.objects.filter(pk=at_mare.pk).update(location=mare)
+        nxt = dt.date(self.first.year + (self.first.month == 12), self.first.month % 12 + 1, 1)
+        days = [self.first + dt.timedelta(days=n) for n in range((nxt - self.first).days)]
+        at_mare_days = sum(1 for d in days if d.weekday() in (3, 4))
+        owner = self._member("titolare@theparlour.it", owner=True)
+
+        def row(**params):
+            rows = self.client.get(f"/api/staff/{self.anna.id}/performance", {"months": 3, **params}, **owner).json()
+            return next(r for r in rows if r["month"] == self.first.strftime("%Y-%m"))
+
+        mare_row = row(location_id=mare.id)
+        self.assertEqual((mare_row["booked_min"], mare_row["shift_min"]), (30, at_mare_days * 480))
+        self.assertEqual(mare_row["occupancy_pct"], round(30 / (at_mare_days * 480) * 100, 1))
+        # tutte le sedi: come prima
+        self.assertEqual((row()["booked_min"], row()["shift_min"]), (90, self.weekdays * 480))
+
     def test_same_statuses_as_insights(self):
         from apps.insights.services import _OCCUPIED_STATUSES
 

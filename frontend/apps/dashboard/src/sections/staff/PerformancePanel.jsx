@@ -14,7 +14,8 @@ import { performanceParams, servicesStats } from './performance.js';
  * serie di tutte le sedi arriva dalla scheda (`perf`), quella di una sede si
  * chiede qui quando la si sceglie. «Tutte le sedi» di serie, come in Analisi;
  * con una sede il selettore non c'è e la linguetta è quella di sempre.
- * L'occupazione resta dell'operatrice: i suoi turni non sono divisi per sede. */
+ * Con la sede anche l'occupazione è di lì: le visite di quella sede sui suoi
+ * turni di quella sede, come Analisi per sede. */
 export default function PerformancePanel({ perf: allPerf, operatorId, ...rest }) {
   const { locations, fireToast, t } = useDash();
   const [locId, setLocId] = useState(null);

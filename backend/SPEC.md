@@ -412,7 +412,9 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   da lei (anche dentro la visita di una collega e anche senza incasso), non gli
   scontrini di `sales_count`; non è un dato di cassa (`stats.services_done_by_month`).
   `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
-  sede (l'occupazione resta dell'operatrice, su tutti i suoi turni).
+  sede, anche al numeratore dell'occupazione; al denominatore, per chi gira fra le sedi
+  (senza sede), i suoi turni di quella sede e quelli senza sede, come Analisi per sede.
+  Senza turni legati a una sede il denominatore è quello di sempre.
 - Orario di un giorno (scope team): GET `/{id}/days/{date}` → {pattern_windows,
   override|null, windows, absence|null, partial_absences, out_of_team, opening,
   outside_visits, location_id}; PUT `/{id}/days/{date}` {windows:[{start_min,end_min}], note,

@@ -268,7 +268,7 @@ def served_clients(operator, q: str = "") -> list[dict]:
     return result
 
 
-def occupancy_series(operator, months: int = 6) -> list[dict]:
+def occupancy_series(operator, months: int = 6, location_ids=None) -> list[dict]:
     """Occupazione dell'operatrice mese per mese: minuti prenotati / minuti di turno.
 
     La stessa regola dell'occupazione del salone in Analisi
@@ -279,13 +279,22 @@ def occupancy_series(operator, months: int = 6) -> list[dict]:
     orari del giorno e del centro. Un mese senza turni (prima dell'arrivo, o
     senza pattern) ha `occupancy_pct` null, non 0: «nessun dato» non è «vuota».
 
+    `location_ids` (None = tutte), come Analisi per sede: al numeratore le
+    visite di quelle sedi e quelle senza sede, al denominatore, per chi gira fra
+    le sedi, i turni di quelle sedi (`insights.services._operator_shift_minutes`).
+    Con la sede scelta in Performance incassi e servizi erano di quella sede e
+    l'occupazione di tutte. Senza sedi, o senza turni legati a una sede, il
+    conto è quello di prima.
+
     `operator` con turni, assenze e orari del giorno già letti: si guardano
     fino a 36 mesi di giorni.
     """
-    from apps.insights.services import _OCCUPIED_STATUSES  # lazy: la regola è quella di Analisi
-    from apps.staff.services import shift_windows  # lazy: i test la sostituiscono lì
+    # lazy: la regola è quella di Analisi, che a sua volta legge `shift_windows`
+    # da apps.staff.services (i test la sostituiscono lì)
+    from apps.insights.services import _OCCUPIED_STATUSES, _operator_shift_minutes
 
     months = min(max(1, int(months)), MAX_PERFORMANCE_MONTHS)
+    places = sorted(location_ids) if location_ids is not None else None
     today = timezone.localdate()
     month_starts: list[date_cls] = []
     y, m = today.year, today.month
@@ -304,6 +313,7 @@ def occupancy_series(operator, months: int = 6) -> list[dict]:
                 appointment__status__in=_OCCUPIED_STATUSES,
                 appointment__start__date__gte=month_starts[0],
             )
+            .filter(location_q(location_ids, "appointment__location"))
             .annotate(month=TruncMonth("appointment__start"))
             .values("month")
             .annotate(total=Sum("duration_min"))
@@ -318,7 +328,7 @@ def occupancy_series(operator, months: int = 6) -> list[dict]:
         shift_min = 0
         day = first
         while day < next_month:
-            shift_min += sum(end - start for start, end in shift_windows(operator, day))
+            shift_min += _operator_shift_minutes(operator, day, places)
             day += timedelta(days=1)
         booked_min = int(booked.get(key, 0))
         series.append({
