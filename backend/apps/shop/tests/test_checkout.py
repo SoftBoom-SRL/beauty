@@ -13,10 +13,11 @@ from django.utils import timezone
 
 from apps.inventory.models import StockMovement
 from apps.sales.models import Sale
-from common.testing import client_bearer
+from common.testing import client_bearer, postgres_row_locks
 
+from .. import services
 from ..models import ShopOrder
-from .base import PATCH_CHECKOUT, FakeStripeHTTP, ShopTestBase
+from .base import PATCH_CHECKOUT, PATCH_EXPIRE, FakeStripeHTTP, ShopTestBase, fake_session
 
 
 class ClosedShopTests(ShopTestBase):
@@ -164,6 +165,50 @@ class CheckoutTests(ShopTestBase):
         }):
             res = self.checkout([{"listing_id": self.l_mask.id, "qty": 1}], auth=client_bearer(other))
         self.assertEqual(res.status_code, 200, res.content)
+
+    def test_retry_after_stripe_back_replaces_own_pending_order(self):
+        """Rilievo 24: la cliente torna indietro da Stripe e riprova. Il suo ordine in attesa
+        le teneva l'ultimo pezzo (409 «esaurito» a lei stessa) e restava pagabile accanto al nuovo."""
+        first = self.place_order([{"listing_id": self.l_mask.id, "qty": 2}])  # tutte e due le maschere
+        with postgres_row_locks(), patch(PATCH_CHECKOUT, side_effect=fake_session), \
+                patch(PATCH_EXPIRE, return_value=True) as expire:
+            res = self.checkout([{"listing_id": self.l_mask.id, "qty": 2}])
+        self.assertEqual(res.status_code, 200, res.content)
+        second = ShopOrder.objects.get(pk=res.json()["order"]["id"])
+        self.assertEqual(second.status, ShopOrder.Status.PENDING_PAYMENT)
+        first.refresh_from_db()
+        self.assertEqual(first.status, ShopOrder.Status.CANCELLED)
+        self.assertEqual(first.cancel_reason, "replaced")
+        self.assertIsNotNone(first.cancelled_at)
+        # Il link vecchio su Stripe si chiude (dopo il commit), e la cliente ne vede uno solo.
+        expire.assert_called_once()
+        self.assertEqual(expire.call_args.args[0].pk, first.pk)
+        mine = self.client.get("/api/shop/client/orders", **self.client_auth).json()
+        self.assertEqual([o["id"] for o in mine], [second.id])
+        # Il nuovo ordine tiene i pezzi, il vecchio no.
+        self.assertEqual(services.reserved_qty(self.salon), {self.mask.id: 2})
+
+    def test_failed_retry_keeps_the_pending_order(self):
+        """Se l'ordine nuovo non nasce (prodotto tolto dalla vetrina), il vecchio resta pagabile."""
+        first = self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        self.l_shampoo.active = False
+        self.l_shampoo.save()
+        with patch(PATCH_CHECKOUT, side_effect=fake_session), patch(PATCH_EXPIRE) as expire:
+            res = self.checkout([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.assertEqual(res.status_code, 409)
+        first.refresh_from_db()
+        self.assertEqual(first.status, ShopOrder.Status.PENDING_PAYMENT)
+        expire.assert_not_called()
+
+    def test_other_clients_pending_orders_are_untouched(self):
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        other = self.client_obj.__class__.objects.create(salon=self.salon, first_name="Anna", phone="+393339998888")
+        with patch(PATCH_CHECKOUT, side_effect=fake_session), patch(PATCH_EXPIRE) as expire:
+            res = self.checkout([{"listing_id": self.l_shampoo.id, "qty": 1}], auth=client_bearer(other))
+        self.assertEqual(res.status_code, 200, res.content)
+        first.refresh_from_db()
+        self.assertEqual(first.status, ShopOrder.Status.PENDING_PAYMENT)
+        expire.assert_not_called()
 
     def test_listing_no_longer_for_sale_is_409(self):
         self.l_shampoo.active = False

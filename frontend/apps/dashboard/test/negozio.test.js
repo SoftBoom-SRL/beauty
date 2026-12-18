@@ -45,6 +45,7 @@ test('stati, motivi e filtri hanno sempre un testo', () => {
     assert.ok(meta.label && meta.color.startsWith('var(') && meta.tint.startsWith('var('), s);
   }
   assert.equal(cancelReasonLabel('out_of_stock', t), 'Prodotto esaurito al momento del pagamento: rimborsato');
+  assert.equal(cancelReasonLabel('replaced', t), 'Sostituito da un nuovo ordine della cliente');
   assert.equal(cancelReasonLabel('', t), '');
   assert.deepEqual(orderFilters(t).map(([k]) => k), ['open', 'pending', 'done', 'closed', '']);
 });

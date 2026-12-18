@@ -107,6 +107,32 @@ def _shipping_fields(fulfilment: str, shipping: dict | None) -> dict:
     return fields
 
 
+def _replace_pending(salon, client, now) -> list[ShopOrder]:
+    """Chiude gli ordini ancora da pagare della cliente: li sostituisce quello che nasce adesso.
+
+    La cliente che dalla pagina di Stripe torna indietro e riprova restava
+    bloccata dal suo stesso ordine in attesa: i pezzi glieli teneva lui, e con
+    l'ultimo pezzo in magazzino il prodotto le risultava esaurito per mezz'ora.
+    Con più pezzi nasceva un secondo ordine, e in «I miei ordini» restavano due
+    link pagabili (rilievo 24). Il carrello è uno solo: l'ordine nuovo prende il
+    posto di quelli vecchi, che smettono di tenere i pezzi. Dentro la
+    transazione dell'ordine nuovo: se quello non nasce (409, 422) i vecchi
+    restano come sono. Sotto il lock del salone, già preso da chi chiama.
+    """
+    if client is None:
+        return []
+    pending = list(
+        ShopOrder.objects.select_for_update()
+        .filter(salon=salon, client=client, status=ShopOrder.Status.PENDING_PAYMENT, paid_at__isnull=True)
+        .order_by("id")
+    )
+    if pending:
+        ShopOrder.objects.filter(pk__in=[o.pk for o in pending]).update(
+            status=ShopOrder.Status.CANCELLED, cancel_reason="replaced", cancelled_at=now, updated_at=now,
+        )
+    return pending
+
+
 def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping: dict | None = None,
                  notes: str = "", lang: str = "it") -> ShopOrder:
     """Ordine «in attesa di pagamento» dal carrello della cliente, con i pezzi tenuti.
@@ -114,7 +140,9 @@ def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping:
     404 se il negozio è chiuso; 422 per un carrello o un indirizzo non validi;
     409 se un prodotto non è più in vendita o non ce n'è abbastanza (il
     messaggio dice quanti ne restano). I prezzi sono quelli di adesso: il
-    carrello della web app è solo una proposta.
+    carrello della web app è solo una proposta. Gli ordini della cliente
+    ancora da pagare si chiudono («replaced») e il loro link su Stripe scade
+    (`_replace_pending`).
     """
     shop_settings = services.require_open(salon)
     if fulfilment not in ShopOrder.Fulfilment.values:
@@ -142,6 +170,8 @@ def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping:
         }
         if set(wanted) - set(listings):
             raise HttpError(409, "Un prodotto del carrello non è più in vendita: aggiorna il carrello")
+        # Prima di contare i pezzi tenuti: quelli dei suoi ordini vecchi tornano suoi.
+        replaced = _replace_pending(salon, client, now)
         reserved = services.reserved_qty(salon, now=now)
         prepared = []
         subtotal = Decimal("0.00")
@@ -186,6 +216,14 @@ def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping:
             )
             for listing, product, name, qty, unit_price, amount in prepared
         ])
+    if replaced:
+        from apps.sales.stripe_service import expire_shop_checkout  # lazy: i test lo sostituiscono
+
+        # Dopo il commit, come nell'annullo dal salone: se la cliente paga
+        # proprio adesso il link vecchio, il webhook trova l'ordine annullato e
+        # la rimborsa (payments.py).
+        for old_order in replaced:
+            expire_shop_checkout(old_order)
     return order
 
 

@@ -117,8 +117,9 @@ class StaffOrderTests(ShopTestBase):
     def test_status_cancel_and_refund_on_postgresql(self):
         """Lo stesso lock dell'ordine (cliente e sede in LEFT OUTER JOIN) faceva rispondere 500 a
         «pronto», «ritirato», all'annullo e al rimborso, dopo che Stripe aveva già restituito i soldi."""
-        unpaid = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
         order = self.pay()
+        # Dopo il pagamento: un ordine nuovo della stessa cliente chiude quelli ancora da pagare.
+        unpaid = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
         with postgres_row_locks():
             self.assertEqual(self.status("ready").status_code, 200)
             with patch(PATCH_EXPIRE, return_value=True):

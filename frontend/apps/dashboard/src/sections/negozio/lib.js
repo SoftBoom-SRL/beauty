@@ -40,6 +40,8 @@ export function cancelReasonLabel(reason, t) {
     case 'staff': return t('Annullato dal salone', 'Cancelled by the salon');
     case 'payment_failed': return t('Pagamento non riuscito', 'Payment failed');
     case 'checkout_failed': return t('Pagamento non avviato', 'Payment not started');
+    // la cliente ha rifatto il carrello prima di pagare: vale l'ordine nuovo
+    case 'replaced': return t('Sostituito da un nuovo ordine della cliente', 'Replaced by a newer order from the client');
     default: return '';
   }
 }

@@ -1316,7 +1316,8 @@ acceso ma per le clienti è chiuso.
   `notes`, `tracking`, `subtotal`/`shipping_cost`/`total` Decimal, sessione Checkout,
   PaymentIntent e account Stripe, `checkout_url`/`checkout_expires_at`, `sale`
   OneToOne "sales.Sale" (related_name `shop_order`), istanti di ogni stato,
-  `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed),
+  `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed |
+  replaced),
   `refund_id`/`refund_status`. `ShopOrderLine`: nome, qty, prezzo e importo copiati
   al momento dell'ordine (listing e prodotto SET_NULL).
 
@@ -1326,6 +1327,13 @@ acceso ma per le clienti è chiuso.
   disponibili sono la giacenza intera meno quelli tenuti dagli ordini in attesa con
   il link non scaduto (`reserved_qty`): 409 «ne restano N» / «esaurito»; spedizione
   = `shipping_cost`, zero dalla soglia `free_shipping_over`; totale minimo € 0,50.
+  Prima di contare i pezzi tenuti, gli ordini della stessa cliente ancora in attesa di
+  pagamento si chiudono (`cancelled`, `replaced`) e smettono di tenere i pezzi: la
+  cliente che torna indietro da Stripe e riprova non trova esaurito l'ultimo pezzo che
+  si teneva da sola, e ha un solo link pagabile. Il loro link su Stripe scade dopo il
+  commit (`expire_shop_checkout`); se il nuovo ordine non nasce (409, 422) i vecchi
+  restano come sono. Un pagamento arrivato intanto su un ordine sostituito si
+  rimborsa da solo, come per un ordine annullato.
   Poi `stripe_service.create_shop_checkout` (account collegato del salone, metadata
   `kind=shop_order`, `shop_order_id`, `salon_id`, `acct` firmato, scadenza 31 minuti,
   righe in centesimi più la spedizione); se Stripe non crea la sessione l'ordine si
