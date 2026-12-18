@@ -127,6 +127,11 @@ class Absence(models.Model):
         VACATION = "vacation", "Ferie"
         HOLIDAY = "holiday", "Permesso"
         OTHER = "other", "Altro"
+        # Malattia e formazione si segnavano come «Altro», e a fine anno i giorni
+        # di malattia non si contavano senza rileggere le note una per una.
+        # Valori nuovi in coda: quelli già salvati non cambiano significato.
+        SICK = "sick", "Malattia"
+        TRAINING = "training", "Formazione"
 
     operator = models.ForeignKey(Operator, on_delete=models.CASCADE, related_name="absences")
     date_from = models.DateField()
