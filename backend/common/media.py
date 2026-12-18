@@ -18,6 +18,8 @@ from django.views.static import serve
 from ninja.errors import HttpError
 
 PRIVATE_PREFIXES = ("client_notes/", "technical_sheets/", "inventory/invoices/")
+# I contratti delle operatrici (staff.OperatorContract): dati salariali.
+PRIVATE_PREFIXES += ("staff_contracts/",)
 TOKEN_MAX_AGE = 4 * 3600  # secondi: la scheda cliente ricarica gli URL a ogni apertura
 TOKEN_PARAM = "t"
 _SALT = "youty.media"

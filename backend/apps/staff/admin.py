@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import Absence, Operator, ShiftOverride, WeeklyShift
+from .models import Absence, LeaveAllowance, Operator, OperatorContract, ShiftOverride, WeeklyShift
 
 
 class WeeklyShiftInline(TabularInline):
@@ -47,3 +47,15 @@ class AbsenceAdmin(ModelAdmin):
 class ShiftOverrideAdmin(ModelAdmin):
     list_display = ("operator", "date", "windows", "note")
     list_filter = ("operator__salon",)
+
+
+@admin.register(LeaveAllowance)
+class LeaveAllowanceAdmin(ModelAdmin):
+    list_display = ("operator", "year", "vacation_days", "permit_hours")
+    list_filter = ("operator__salon", "year")
+
+
+@admin.register(OperatorContract)
+class OperatorContractAdmin(ModelAdmin):
+    list_display = ("operator", "kind", "start_date", "end_date")
+    list_filter = ("operator__salon", "kind")
