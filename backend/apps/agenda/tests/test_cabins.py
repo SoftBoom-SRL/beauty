@@ -131,7 +131,7 @@ class CabinTests(AgendaTestBase):
         from common.testing import bearer, post_json
 
         user = User.objects.create_user(email="banco@theparlour.it", password="x" * 10)
-        role = Role.objects.create(salon=self.salon, name="Front desk", scopes=["agenda"])
+        role = Role.objects.create(salon=self.salon, name="Banco cabine di prova", scopes=["agenda"])
         Membership.objects.create(user=user, salon=self.salon, role=role)
         mine = self._book(self.op1, 9, actor=user)
         with self._windows(self.wide):
