@@ -63,7 +63,11 @@ in cui vivono le funzioni principali.
   `communication.cancel`, `supplier.order`, `team.invitation`, `waitlist.deleted`,
   `automation.updated`, `automation.triggered`, `shop.order_paid`, `shop.order_ready`,
   `shop.order_shipped`, `shop.order_refunded` (negozio online, §13d). Payload: id + dati utili a Yourang
-  (nome cliente, telefono, lingua, orari ISO).
+  (nome cliente, telefono, lingua, orari ISO). Gli eventi dell'appuntamento (e
+  quelli della caparra, che ne ereditano il payload) e `slot.freed` portano
+  anche `location: {id, name, address, phone}`, la sede della visita (la
+  principale per una visita senza sede; null solo per un salone senza sedi):
+  con più sedi è ciò che fa dire al messaggio dove andare.
   Magazzino: `stock.low` quando uno scarico porta un prodotto alla scorta minima (§9).
 - **Ordine per oggetto**: gli eventi con la stessa `coalesce_key` partono
   nell'ordine in cui sono nati; uno aspetta che quelli più vecchi con la stessa
@@ -488,7 +492,7 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   operatrice del primo item; calcola deposito → deposit_status required/none;
   log + emit `appointment.created` (payload: client nome/telefono/lang, servizi, start ISO, deposito).
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
-  matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
+  location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
   (mai quelle per un aggiuntivo).
 
 **Aggiuntivi** (`services/addons.py`; servizi `catalog.Service.is_addon`)

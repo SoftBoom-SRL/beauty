@@ -84,7 +84,7 @@ def upcoming(salon, start: str, end: str) -> list[dict]:
         Appointment.objects.filter(
             salon=salon, status=Appointment.Status.CONFIRMED, start__gte=first, start__lt=last
         )
-        .select_related("client")
+        .select_related("client", "location")
         .order_by("start", "id")
     )
     # ponytail: _event_payload fa una query per i servizi di ogni appuntamento;

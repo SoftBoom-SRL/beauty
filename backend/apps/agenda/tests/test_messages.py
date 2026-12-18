@@ -508,3 +508,60 @@ class PayloadCarriesThePreferencesTests(MessagesTestBase):
                 "soak_min": 0, "operator_id": self.op1.id, "first_time": True,
             },
         )
+
+
+class PayloadSaysWhereTests(MessagesTestBase):
+    """Rilievi #2 e #9: i messaggi dicono in quale sede è l'appuntamento.
+
+    Né gli eventi dell'appuntamento né `slot.freed` portavano la sede: con due
+    sedi la conferma, il promemoria e l'annuncio alla lista d'attesa non
+    potevano dire «a Mare, Lungomare 5», e la cliente andava nella sede
+    principale. Una visita senza sede è della principale, come in agenda.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.core.models import Location
+
+        cls.centro = Location.objects.create(salon=cls.salon, name="Centro", address="Via Roma 1", is_default=True)
+        cls.mare = Location.objects.create(
+            salon=cls.salon, name="Mare", address="Lungomare 5", phone="+390541000", bookable_online=True,
+        )
+
+    def test_the_messages_carry_the_location_of_the_visit(self):
+        self._book(10, location=self.mare)
+        (event,) = self._pending()
+        self.assertEqual(
+            event.payload["location"],
+            {"id": self.mare.id, "name": "Mare", "address": "Lungomare 5", "phone": "+390541000"},
+        )
+
+    def test_a_visit_without_a_location_is_in_the_main_one(self):
+        self._book(10)
+        (event,) = self._pending()
+        self.assertEqual(
+            event.payload["location"], {"id": self.centro.id, "name": "Centro", "address": "Via Roma 1", "phone": ""},
+        )
+
+    def test_the_freed_slot_says_where(self):
+        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        appointment = self._book(10, location=self.mare)
+        self._all_sent()
+        move_appointment(appointment, _aware(self.day, 14), actor=self.user)
+        (freed,) = self._pending("slot:")
+        self.assertEqual(freed.payload["location"]["id"], self.mare.id)
+        self.assertEqual(freed.payload["location"]["name"], "Mare")
+        # e lo spostamento alla cliente la ripete
+        (moved,) = self._pending()
+        self.assertEqual(moved.payload["location"]["name"], "Mare")
+
+
+class PayloadWithoutLocationsTests(MessagesTestBase):
+    """Un salone senza sedi registrate: la chiave c'è, vuota; il resto è com'era."""
+
+    def test_location_is_null_and_nothing_else_changes(self):
+        self._book(10)
+        (event,) = self._pending()
+        self.assertIsNone(event.payload["location"])
+        self.assertEqual(event.payload["client_name"], self.client_obj.full_name)

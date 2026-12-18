@@ -28,6 +28,7 @@ from .messages import (
     _when,
     appointment_event_key,
     emit_appointment_event,
+    location_payload,
     slot_event_key,
 )
 
@@ -164,6 +165,9 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
         # stavano).
         "duration_min": minutes,
         "operator_id": operator_id,
+        # Dove si è liberato il posto: con più sedi l'annuncio «alle 10» senza
+        # sede mandava la cliente nella principale (rilievo #9).
+        "location": location_payload(appointment),
         "matching_waitlist": ids,
     }
     return emit_event(
