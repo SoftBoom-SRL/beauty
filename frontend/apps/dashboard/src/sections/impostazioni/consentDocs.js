@@ -82,3 +82,15 @@ export function appOffNotice(settings, list, t) {
     'Clients do not see these forms in the app: for now they are signed only in the salon (tablet or paper). To have them signed in the app too, turn on “Privacy & consents in the app” above.',
   );
 }
+
+/**
+ * Cosa mostra l'elenco dei moduli: `loading` (null), `error` (il caricamento è
+ * fallito), `empty`, `list`. L'errore non diventa «Nessun modulo»: il
+ * titolare, credendo di non averne, rifaceva l'informativa che c'era già e le
+ * clienti se ne trovavano due da firmare.
+ */
+export function listState(list) {
+  if (list === null || list === undefined) return 'loading';
+  if (list === 'error') return 'error';
+  return list.length ? 'list' : 'empty';
+}

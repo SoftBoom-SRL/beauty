@@ -13,7 +13,7 @@ import {
   signatureImageSrc, sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
 import {
-  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice,
+  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, listState, versionNotice,
 } from '../src/sections/impostazioni/consentDocs.js';
 import { find, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
@@ -199,6 +199,13 @@ test('moduli in uso e app spenta: l’avviso che si firmano solo in salone', () 
   assert.equal(appOffNotice({ app_enabled: false }, [{ id: 2, is_active: false }], t), '');
   assert.equal(appOffNotice({ app_enabled: false }, 'error', t), '');
   assert.match(appOffNotice({ app_enabled: false }, docs, t), /si firmano solo in salone/);
+});
+
+test('l’elenco dei moduli non caricato non diventa «Nessun modulo»', () => {
+  assert.equal(listState(null), 'loading');
+  assert.equal(listState('error'), 'error');
+  assert.equal(listState([]), 'empty');
+  assert.equal(listState([{ id: 1 }]), 'list');
 });
 
 test('l’avviso della versione nuova solo per i moduli già firmati', () => {

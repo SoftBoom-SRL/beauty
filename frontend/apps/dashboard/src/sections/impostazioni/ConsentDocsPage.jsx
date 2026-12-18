@@ -16,7 +16,7 @@ import { inputCss, LockNote } from './lib.jsx';
 import { consentDocsApi, consentSettingsApi } from '../../api/consents.js';
 import { kindLabel } from '../clienti/consents.js';
 import {
-  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice,
+  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, listState, versionNotice,
 } from './consentDocs.js';
 
 const areaCss = { ...inputCss, width: '100%', boxSizing: 'border-box', resize: 'vertical', lineHeight: 1.5 };
@@ -27,7 +27,7 @@ export default function ConsentDocsPage({ onBack }) {
   const isOwner = !!session?.is_owner;
   const [appSettings, setAppSettings] = useState(null); // null = non ancora letti
   const [savingSwitch, setSavingSwitch] = useState(false);
-  const [list, setList] = useState(null);         // null = caricamento
+  const [list, setList] = useState(null);         // null = caricamento, 'error' = non caricato
   const [archived, setArchived] = useState(false);
   const [edit, setEdit] = useState(null);         // { original | null, form }
   const [textLang, setTextLang] = useState('it');
@@ -37,8 +37,9 @@ export default function ConsentDocsPage({ onBack }) {
 
   const load = useCallback(async () => {
     if (!canWrite) { setList([]); return; }
+    setList(null);
     try { setList(await consentDocsApi.list(archived ? { archived: true } : undefined)); }
-    catch (err) { toastApiError(err, fireToast, t); setList([]); }
+    catch (err) { toastApiError(err, fireToast, t); setList('error'); }
   }, [archived, canWrite, fireToast, t]);
   useEffect(() => { load(); }, [load]);
 
@@ -67,7 +68,14 @@ export default function ConsentDocsPage({ onBack }) {
     return s ? nameIn(s, lang) : `#${id}`;
   };
 
-  const openNew = () => { setTextLang('it'); setEdit({ original: null, form: emptyDocForm() }); };
+  const openNew = () => {
+    // Senza elenco non si sa se il modulo c'è già: prima si riprova a caricarlo.
+    if (listState(list) === 'error') {
+      fireToast({ msg: t('Prima ricarica l’elenco dei moduli: potrebbe esserci già', 'Reload the forms list first: it may already exist'), icon: 'info' });
+      return;
+    }
+    setTextLang('it'); setEdit({ original: null, form: emptyDocForm() });
+  };
   const openDoc = (doc) => { setTextLang('it'); setEdit({ original: doc, form: docForm(doc) }); };
   const setForm = (patch) => setEdit((e) => ({ ...e, form: { ...e.form, ...patch } }));
 
@@ -137,7 +145,7 @@ export default function ConsentDocsPage({ onBack }) {
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{t('Informativa privacy, consenso informato per trattamento, consenso marketing: le clienti li firmano sul tablet o dall’app.', 'Privacy notice, per-treatment informed consent, marketing consent: clients sign them on the tablet or in the app.')}</div>
         </div>
         {canWrite && (
-          <button className="dk-btn dk-btn--clay" onClick={openNew}>
+          <button className="dk-btn dk-btn--clay" aria-disabled={listState(list) === 'error'} onClick={openNew}>
             <Icon name="plus" size={16} color="#fff" />{t('Nuovo modulo', 'New form')}
           </button>
         )}
@@ -184,7 +192,15 @@ export default function ConsentDocsPage({ onBack }) {
         </label>
       )}
 
-      {canWrite && (list === null ? (
+      {canWrite && listState(list) === 'error' && (
+        <div className="dk-card" style={{ padding: '22px 20px', boxShadow: 'none', border: '1px solid var(--hair)', textAlign: 'center' }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>{t('Elenco dei moduli non caricato', 'Forms list not loaded')}</div>
+          <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginBottom: 12 }}>{t('Non sappiamo quali moduli ci sono: prima di crearne uno nuovo riprova, per non fare un doppione.', 'We do not know which forms exist: try again before creating a new one, to avoid a duplicate.')}</div>
+          <button className="dk-btn dk-btn--soft" onClick={load}><Icon name="refresh" size={15} />{t('Riprova', 'Retry')}</button>
+        </div>
+      )}
+
+      {canWrite && listState(list) !== 'error' && (list === null ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {[0, 1].map((i) => <div key={i} className="skel" style={{ height: 72, borderRadius: 14 }} />)}
         </div>
