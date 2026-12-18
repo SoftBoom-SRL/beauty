@@ -38,6 +38,14 @@ export const signChannelLabel = (channel, t) => ({
   staff: t('Registrato dallo staff', 'Recorded by staff'),
 }[channel] || channel);
 
+/**
+ * La linguetta «Moduli e salute» della scheda: solo per chi ha il permesso
+ * Clienti, che è quello che il server chiede per leggerla. Chi aveva solo
+ * l'Agenda la apriva e riceveva un 403 con la pagina bianca; le allergie le
+ * vede già nell'avviso del dettaglio della visita.
+ */
+export const formsTabVisible = (hasScope) => !!hasScope?.('clients');
+
 /** Stato della cliente rispetto alla versione in uso di un modulo. */
 export function docStatusMeta(status, t) {
   if (status === 'signed') return { label: t('Firmato', 'Signed'), color: 'var(--ok)', tint: 'var(--ok-tint)' };

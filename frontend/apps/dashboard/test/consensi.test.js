@@ -9,7 +9,7 @@ import { afterEach, test } from 'node:test';
 import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
+  docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
   signatureImageSrc, sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
 import {
@@ -68,6 +68,12 @@ test('le chiamate di /api/consents: percorso, metodo e corpo come li vuole il se
 });
 
 /* ---- scheda «Moduli e salute» -------------------------------------------- */
+
+test('«Moduli e salute» solo per chi ha il permesso Clienti', () => {
+  assert.equal(formsTabVisible((scope) => scope === 'clients'), true);
+  assert.equal(formsTabVisible((scope) => scope === 'agenda'), false);
+  assert.equal(formsTabVisible(undefined), false);
+});
 
 test('lo stato della cliente rispetto a un modulo', () => {
   assert.equal(docStatusMeta('signed', t).label, 'Firmato');
