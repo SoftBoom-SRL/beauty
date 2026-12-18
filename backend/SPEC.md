@@ -64,9 +64,7 @@ in cui vivono le funzioni principali.
   `automation.updated`, `automation.triggered`, `shop.order_paid`, `shop.order_ready`,
   `shop.order_shipped`, `shop.order_refunded` (negozio online, §13d). Payload: id + dati utili a Yourang
   (nome cliente, telefono, lingua, orari ISO).
-  Magazzino: `stock.low` quando uno scarico porta un prodotto alla scorta minima (§9);
-  con le giacenze per sede l'avviso di una sede porta in più `location` {id, name} e
-  `total_stock_qty` (giacenza e soglia sono quelle della sede).
+  Magazzino: `stock.low` quando uno scarico porta un prodotto alla scorta minima (§9).
 - **Ordine per oggetto**: gli eventi con la stessa `coalesce_key` partono
   nell'ordine in cui sono nati; uno aspetta che quelli più vecchi con la stessa
   chiave siano consegnati, falliti, sostituiti o scaduti (`flush_outbox`), ma
@@ -1371,9 +1369,7 @@ acceso ma per le clienti è chiuso.
 - Carrello → `orders.create_order` sotto `lock_salon`: righe dello stesso prodotto
   sommate, al più 30 prodotti e 20 pezzi per prodotto, prezzi del server; i pezzi
   disponibili sono la giacenza intera meno quelli tenuti dagli ordini in attesa con
-  il link non scaduto (`reserved_qty`): 409 «ne restano N» / «esaurito» (con le giacenze
-  per sede la giacenza è quella della sede dell'ordine, la predefinita:
-  `inventory.locations.shop_stock_qty`, anche nella vetrina e nel controllo al pagamento); spedizione
+  il link non scaduto (`reserved_qty`): 409 «ne restano N» / «esaurito»; spedizione
   = `shipping_cost`, zero dalla soglia `free_shipping_over`; totale minimo € 0,50.
   Poi `stripe_service.create_shop_checkout` (account collegato del salone, metadata
   `kind=shop_order`, `shop_order_id`, `salon_id`, `acct` firmato, scadenza 31 minuti,
@@ -1422,7 +1418,10 @@ acceso ma per le clienti è chiuso.
 **Endpoint pubblici** (rate limit per IP; 404 se il negozio è chiuso)
 - GET `/public/shop?salon=` → consegne, spedizione, condizioni, indirizzo del ritiro.
 - GET `/public/products?salon=` → vetrina con `price`, `in_stock`, `max_qty`
-  (disponibilità con il tetto per riga, non la giacenza).
+  (disponibilità con il tetto per riga, non la giacenza). Con le giacenze per sede del
+  magazzino (§9) la giacenza che vende il negozio è quella della sede dell'ordine, la
+  predefinita (`inventory.locations.shop_stock_qty`): nella vetrina, nel carrello e nel
+  controllo al pagamento (merce spostata intanto → esaurito, rimborso).
 
 **Endpoint cliente** (client_auth)
 - POST `/client/checkout` `{lines:[{listing_id, qty}], fulfilment, shipping?, notes?}` →
