@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import {
-  hasManySalons, locationParams, memberLocationsLabel, posLocationParams, switchSalonBody,
+  hasManySalons, locationParams, lostLocations, memberLocationsLabel, posLocationParams, switchSalonBody,
   toggleMemberLocation, visibleLocations,
 } from '../src/app/locationAccess.js';
 import { compareRows, unassignedNote } from '../src/sections/insight/locationCompare.js';
@@ -107,12 +107,29 @@ test('team: con più sedi il titolare limita un membro e lo riporta a tutte', as
   const rows = findAll(m.tree, (el) => el.props?.['data-member-locations'] !== undefined);
   assert.equal(rows.length, 1, 'il titolare non ha il selettore');
   assert.ok(textOf(rows[0]).includes('Tutte le sedi'));
+  // Da «Tutte le sedi» un clic su una sede limita il membro a quella: si chiede prima.
   await find(rows[0], (el) => el.props?.['data-location'] === 2).props.onClick();
+  m.render();
+  assert.equal(calls.length, 0, 'niente salvato prima della conferma');
+  const confirm = find(m.tree, (el) => el.props?.title === 'Limitare le sedi?');
+  assert.equal(confirm.props.open, true);
+  assert.equal(confirm.props.message, 'Lina vedrà solo Nord.');
+  assert.match(confirm.props.detail, /Non vedrà più agenda, cassa e analisi di Centro, Sud\./);
+  await confirm.props.onConfirm();
   assert.deepEqual(calls.at(-1), ['POST', '/api/auth/members/2/locations', { location_ids: [2] }]);
   m.render();
   const row = find(m.tree, (el) => el.props?.['data-member-locations'] !== undefined);
   await find(row, (el) => el.props?.['data-all-locations'] !== undefined).props.onClick();
   assert.deepEqual(calls.at(-1), ['POST', '/api/auth/members/2/locations', { location_ids: [] }]);
+});
+
+test('le sedi che un membro perde cambiando le sue', () => {
+  const ids = (list) => list.map((l) => l.id);
+  assert.deepEqual(ids(lostLocations([], [2], LOCS)), [1, 3]);       // da tutte a una
+  assert.deepEqual(ids(lostLocations([1, 2], [2], LOCS)), [1]);      // ne toglie una
+  assert.deepEqual(lostLocations([2], [2, 3], LOCS), []);            // ne aggiunge: nessuna conferma
+  assert.deepEqual(lostLocations([2], [], LOCS), []);                // di nuovo tutte
+  assert.deepEqual(lostLocations(null, [], LOCS), []);
 });
 
 test('team: chi è limitato ad alcune sedi non dà «tutte le sedi»', async () => {

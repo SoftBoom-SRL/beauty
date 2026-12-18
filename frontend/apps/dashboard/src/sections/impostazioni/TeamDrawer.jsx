@@ -20,7 +20,7 @@ import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
 import { ShareLink, deliveryLine, roleSummary } from './InviteParts.jsx';
 import { linkableOperators, openInvites } from './invites.js';
-import { memberLocationsLabel, toggleMemberLocation } from '../../app/locationAccess.js';
+import { lostLocations, memberLocationsLabel, toggleMemberLocation } from '../../app/locationAccess.js';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
 
@@ -124,6 +124,15 @@ export default function TeamDrawer({ onClose, onRoles }) {
   const multiLocation = locations.length > 1;
   const limitedMe = !isOwner && Array.isArray(session?.location_ids);
   const [savingLoc, setSavingLoc] = useState(null);
+  /* Togliere sedi (anche passando da «Tutte le sedi» a una sola, con un clic
+   * che sembra un «aggiungi») si conferma: chi è connessa da una postazione
+   * di quella sede si ritroverebbe l'agenda vuota a metà giornata. */
+  const [confirmNarrow, setConfirmNarrow] = useState(null);  // { m, ids, lost }
+  const changeMemberLocations = (m, ids) => {
+    const lost = lostLocations(m.location_ids, ids, locations);
+    if (lost.length) setConfirmNarrow({ m, ids, lost });
+    else setMemberLocations(m, ids);
+  };
   const setMemberLocations = async (m, ids) => {
     if (savingLoc) return;
     setSavingLoc(m.id);
@@ -282,7 +291,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                       {locations.map((l) => {
                         const on = ids.includes(l.id);
                         return (
-                          <button key={l.id} type="button" data-location={l.id} disabled={!editable} onClick={() => { const next = toggleMemberLocation(ids, l.id); if (next !== ids) setMemberLocations(m, next); }} style={pill(on, !editable)}>
+                          <button key={l.id} type="button" data-location={l.id} disabled={!editable} onClick={() => { const next = toggleMemberLocation(ids, l.id); if (next !== ids) changeMemberLocations(m, next); }} style={pill(on, !editable)}>
                             {on && <Icon name="check" size={12} stroke={2.4} />}{l.name}
                           </button>
                         );
@@ -414,6 +423,23 @@ export default function TeamDrawer({ onClose, onRoles }) {
           </React.Fragment>
         )}
       </div>
+      <DkConfirm
+        open={!!confirmNarrow}
+        busy={!!savingLoc}
+        onClose={() => setConfirmNarrow(null)}
+        onConfirm={async () => { const c = confirmNarrow; setConfirmNarrow(null); await setMemberLocations(c.m, c.ids); }}
+        title={t('Limitare le sedi?', 'Limit the locations?')}
+        message={t(
+          `${confirmNarrow?.m?.user?.name || confirmNarrow?.m?.user?.email || ''} vedrà solo ${memberLocationsLabel(confirmNarrow?.ids, locations, t)}.`,
+          `${confirmNarrow?.m?.user?.name || confirmNarrow?.m?.user?.email || ''} will only see ${memberLocationsLabel(confirmNarrow?.ids, locations, t)}.`,
+        )}
+        detail={t(
+          `Non vedrà più agenda, cassa e analisi di ${(confirmNarrow?.lost || []).map((l) => l.name).join(', ')}. Se ci lavora adesso, se le vedrà sparire.`,
+          `They will no longer see the calendar, till and insights of ${(confirmNarrow?.lost || []).map((l) => l.name).join(', ')}. If they are working there now, it will disappear for them.`,
+        )}
+        confirmLabel={t('Limita', 'Limit')}
+        cancelLabel={t('Annulla', 'Cancel')}
+      />
       <DkConfirm
         open={!!confirmRemove}
         busy={removing}

@@ -39,6 +39,17 @@ export function toggleMemberLocation(current, id) {
   return [...ids, id].sort((a, b) => a - b);
 }
 
+/** Le sedi che il membro smette di vedere passando da `current` a `next`
+ *  (vuoto = tutte). Un solo clic su una sede, partendo da «Tutte le sedi»,
+ *  limita il membro a quella: le altre spariscono dalla sua agenda a metà
+ *  giornata. Il pannello lo chiede prima, con i nomi di quello che perde. */
+export function lostLocations(current, next, locations) {
+  const all = (locations || []).map((l) => l.id);
+  const before = current && current.length ? current : all;
+  const after = new Set(next && next.length ? next : all);
+  return (locations || []).filter((l) => before.includes(l.id) && !after.has(l.id));
+}
+
 /** «Tutte le sedi», o i nomi delle sedi del membro (quelle che non esistono più si saltano). */
 export function memberLocationsLabel(ids, locations, t) {
   const names = (ids || []).map((id) => locations.find((l) => l.id === id)?.name).filter(Boolean);
