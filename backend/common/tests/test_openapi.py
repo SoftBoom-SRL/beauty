@@ -102,3 +102,28 @@ class ShopSchemaNamesTests(SimpleTestCase):
         self.assertEqual(_fields(self.schema, "/api/shop/client/checkout", "post"), {"order", "checkout_url"})
         self.assertIn("fulfilment", _fields(self.schema, "/api/shop/client/checkout", "post", body=True))
         self.assertIn("client_name", _fields(self.schema, "/api/shop/orders/{order_id}", "get"))
+
+
+class SchemaNamesOnMainTests(SimpleTestCase):
+    """Le stesse collisioni c'erano già prima del negozio: `SettingsIn` delle
+    impostazioni del salone e `StatusOut` del collegamento Yourang avevano i nomi
+    degli schemi di Treatwell. In /api/docs `PUT /api/core/settings` risultava
+    accettare il solo `writes_enabled`, e lo stato di Yourang aveva i campi del
+    plugin di Treatwell."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.schema = api.get_openapi_schema()
+
+    def test_the_salon_settings_are_documented_with_their_own_fields(self):
+        fields = _fields(self.schema, "/api/core/settings", "put", body=True)
+        self.assertIn("opening_hours_week", fields)
+        self.assertNotIn("writes_enabled", fields)
+        self.assertEqual(_fields(self.schema, "/api/treatwell/settings", "put", body=True), {"writes_enabled"})
+
+    def test_the_yourang_status_is_documented_with_its_own_fields(self):
+        fields = _fields(self.schema, "/api/integrations/yourang/status", "get")
+        self.assertIn("connected", fields)
+        self.assertNotIn("paired", fields)
+        self.assertIn("paired", _fields(self.schema, "/api/treatwell/status", "get"))

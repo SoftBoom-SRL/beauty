@@ -25,7 +25,7 @@ from .schemas import (
     LocationOut,
     PublicBrandingOut,
     SalonOut,
-    SettingsIn,
+    SalonSettingsIn,
     SettingsOut,
 )
 from .services import (
@@ -116,7 +116,7 @@ def get_salon(request):
 
 
 @router.put("/settings", auth=staff_auth, response=SettingsOut)
-def update_settings(request, data: SettingsIn):
+def update_settings(request, data: SalonSettingsIn):
     ctx = request.auth
     require_owner(ctx)
     s = _settings(ctx.salon)

@@ -25,7 +25,9 @@ class ExchangeIn(Schema):
     nonce: str = ""
 
 
-class StatusOut(Schema):
+# Non `StatusOut`: è il nome dello stato del collegamento Treatwell, e
+# OpenAPI ne teneva uno solo (lo stato di Yourang risultava coi campi del plugin).
+class YourangStatusOut(Schema):
     connected: bool
     status: str = "disconnected"
     connected_at: Optional[datetime] = None
