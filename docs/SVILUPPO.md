@@ -79,12 +79,15 @@ Le app, con i moduli di dominio principali:
   `deposits.py` (la caparra vista dalla cassa), `stripe_service.py` (il
   gateway Stripe: tutte e sole le chiamate a Stripe), `stripe_webhooks.py`
   (gli eventi che arrivano da Stripe), `reports.py` (riepilogo di giornata e
-  storico), `serializers.py`.
+  storico), `serializers.py`, `corrections.py` (rettifiche del titolare:
+  pagamenti di un conto chiuso a parità di totale, movimenti di cassa manuali,
+  con il loro registro append-only).
 - **marketing** — `codes.py` (codici e mascheramento), `coupons.py`,
   `gift_cards.py`, `loyalty.py`, `communications.py`, `consent.py`,
   `wallet.py` (il portafoglio della cliente).
 - **inventory** — `services.py` (movimenti di magazzino), `orders.py` (ordini
-  ai fornitori), `csv_load.py` (carico da CSV).
+  ai fornitori), `csv_load.py` (carico da CSV), `alerts.py` (avvisi di sotto
+  scorta: registro, evento `stock.low`, email facoltativa del titolare).
 - **automations** — regole eseguite da Yourang; `services.py` (definizione e
   invio).
 - **insights** — KPI e grafici; `periods.py` (periodi e intervalli di date).

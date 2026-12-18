@@ -52,6 +52,7 @@ in cui vivono le funzioni principali.
   `communication.cancel`, `supplier.order`, `team.invitation`, `waitlist.deleted`,
   `automation.updated`, `automation.triggered`. Payload: id + dati utili a Yourang
   (nome cliente, telefono, lingua, orari ISO).
+  Magazzino: `stock.low` quando uno scarico porta un prodotto alla scorta minima (§9).
 - **Ordine per oggetto**: gli eventi con la stessa `coalesce_key` partono
   nell'ordine in cui sono nati; uno aspetta che quelli più vecchi con la stessa
   chiave siano consegnati, falliti, sostituiti o scaduti (`flush_outbox`), ma
@@ -476,6 +477,14 @@ create_appointment collision → 409, cancel late → deposito forfeited.
 - `Payment`: sale FK related_name="payments", method cash/card/other/gift_card,
   amount Decimal, gift_card FK null (usata come pagamento), created_at (quando è
   arrivato il denaro: al conto la data della vendita, per un saldo il giorno del saldo).
+- `CashAdjustment` (movimento di cassa manuale del titolare): salon FK, location FK
+  null, day Date (il giorno di cassa, nel fuso del salone), amount Decimal (+ entrato,
+  − uscito), method cash/card/transfer/other, reason, created_by FK user null,
+  created_at. Non si modifica né si cancella.
+- `CashCorrection` (registro delle rettifiche, append-only): salon FK, kind
+  payments/movement, sale FK null (SET_NULL: resta se la vendita si annulla),
+  adjustment FK null, before/after JSON, reason, actor FK user null, actor_name,
+  created_at.
 
 **Servizi**
 - `finalize_sale(..., allow_due=False)` core condiviso checkout/POS, in transazione:
@@ -515,9 +524,22 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   ancora aperto + saldi arrivati dopo), `settled` = pagamenti del periodo per
   vendite di prima, `written_off` = abbuoni sulle vendite del periodo,
   `gift_card_redeemed` = pagamenti con gift card del periodo,
-  `package_sold`. Lo usano il riepilogo di oggi e i KPI degli insight
+  `package_sold`, `adjustments` = movimenti di cassa manuali dei giorni del periodo
+  (`CashAdjustment`, voce «Rettifiche»). Lo usano il riepilogo di oggi e i KPI degli insight
   (`cash_in` = venduto + caparre incassate − gift card − caparre detratte
-  − caparre restituite − due_left − written_off + settled).
+  − caparre restituite − due_left − written_off + settled; il riepilogo di cassa
+  aggiunge + adjustments).
+- `corrections.correct_payments(salon, sale_id, payments, reason, payment_ids=None)`:
+  lock del salone, poi della vendita; sostituisce i pagamenti cash/card/transfer/other
+  `payment_ids` (di serie tutti, che devono essere dello stesso giorno del salone) con
+  `payments`, che devono sommare uguale (422 altrimenti, o se non cambia niente, o
+  senza motivo); le righe nuove prendono l'istante di quelle vecchie, quindi la cassa
+  di ogni giorno resta quella. 422 con `correction_blocker(sale)` per caparre e
+  addebiti no-show (Stripe); le gift card non si toccano. `CashCorrection` + log
+  `sale.payments_corrected`.
+- `corrections.record_cash_movement(salon, amount, method, reason, day=oggi, location)`:
+  importo ≠ 0, giorno non futuro, motivo; `CashAdjustment` + `CashCorrection` + log
+  `sale.cash_movement`.
 - Stripe (`stripe_service.py`): `_client()` → HttpError(503, "Stripe non configurato") se
   manca STRIPE_SECRET_KEY; `ensure_customer(client)`, `create_setup_intent(client)`,
   link di pagamento della caparra, rimborsi, `charge_full_amount(appointment)` (off-session sul
@@ -589,9 +611,22 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   della caparra in corso: riprova tra poco», così Stripe ritenta; una riga ferma
   «in corso» da più di 10 minuti si riprende con la stessa chiave di idempotenza.
 
+- Rettifiche (solo il titolare, `require_owner`):
+  POST `/{id}/correct-payments` {payments:[{method, amount>0}], payment_ids?, reason} →
+  correct_payments; response: dettaglio vendita. POST `/cash-movements` {amount ±, method,
+  reason, day?, location_id?} → CashMovementOut {id, day, amount, method, reason,
+  location_id, created_by_name, created_at}. GET `/corrections` (date_from/to = giorno
+  della rettifica, kind payments|movement, limit/offset) → {count, items:[{id, kind,
+  sale_id, adjustment_id, day, before, after, reason, actor_name, created_at}]}.
+  Il dettaglio vendita porta `correction_blocker` ("" = rettificabile) e `corrected`.
+  `/today-summary` porta `adjustments` (già in `cash_in`); `/register` porta
+  `adjustments`, `adjustments_by_method` e `movements` (già in `cash_in`, fuori da
+  `by_method`, che resta dei soli pagamenti). Senza movimenti 0, {} e [].
+
 **Tests**: finalize_sale ok e mismatch pagamenti → errore; sconto/omaggio amounts;
 deposito detratto; today-summary; conti da saldare e saldi (`test_dues`); conto
-unico (`test_single_bill`); pacchetti, trattamenti già pagati e sedute (`test_prepaid`).
+unico (`test_single_bill`); pacchetti, trattamenti già pagati e sedute (`test_prepaid`);
+rettifiche di cassa (`test_corrections`).
 
 ---
 
@@ -617,12 +652,20 @@ unico (`test_single_bill`); pacchetti, trattamenti già pagati e sedute (`test_p
 - `PurchaseOrder`: salon FK, supplier FK, status draft/sent/received/partial default draft,
   sent_method blank, sent_at null, created_at. `PurchaseOrderLine`: order FK
   related_name="lines", product FK, qty_ordered Decimal, qty_received Decimal default 0.
+- `StockAlertSettings` (facoltativa, una per salone): salon OneToOne, email_enabled bool
+  default False, recipients JSON (email; vuoto = i titolari), updated_at.
 
 **Servizi** — INTEGRITÀ: ogni variazione di stock passa da `apply_movement`.
 - `apply_movement(product, kind, qty, *, reason="", sale=None, order=None, author=None, invoice=None)`:
   transazione + `select_for_update` sul prodotto; vieta stock negativo per gli scarichi
   (HttpError 422 "Giacenza insufficiente"); crea movimento e aggiorna stock_qty con F().
 - `deduct_stock_for_sale(sale)`: per ogni riga product → apply_movement(kind=sale, qty=−qty).
+- Sotto scorta (`alerts.py`): dentro apply_movement, il movimento che porta un prodotto
+  ATTIVO con soglia > 0 da sopra la soglia a uguale o sotto → log `stock.low` (feed live,
+  scope inventory) + emit `stock.low` {product_id, name, sku, brand, package_unit,
+  stock_qty, min_threshold, reorder_qty, movement_id, movement_kind, supplier{id, name,
+  email, phone}} + email al commit se `StockAlertSettings.email_enabled`. Un avviso per
+  discesa (si riarma quando la giacenza torna sopra); soglia 0 → mai.
 - `orders.generate_draft_orders(salon, author)` (ordini ai fornitori in `orders.py`, carico da
   CSV in `csv_load.py`): prodotti attivi sotto soglia senza riga in ordini
   draft/sent → bozze raggruppate per fornitore, qty = reorder_qty (o soglia−stock se 0).
@@ -643,6 +686,9 @@ unico (`test_single_bill`); pacchetti, trattamenti già pagati e sedute (`test_p
   status sent + emit `supplier.order` {supplier, righe} + log;
   POST `/orders/{id}/receive` {lines:[{id, qty_received}]} → apply_movement load per riga,
   status received/partial (se discrepanze), response con discrepanze evidenziate.
+- GET/PUT `/alert-settings` (solo il titolare) {email_enabled, recipients (≤5)} →
+  {email_enabled, recipients, owner_emails, email_available}; spente di serie;
+  indirizzo non valido → 422; log `stock.alerts_updated`.
 
 **Tests**: apply_movement aggiorna stock e vieta negativi; generate_draft_orders raggruppa
 per fornitore; receive con discrepanza → partial.
