@@ -71,6 +71,18 @@ class PublicLocationsTests(ClientLocationsTestBase):
     def test_an_unknown_salon_is_404(self):
         self.assertEqual(self.client.get("/api/agenda/public/locations", {"salon": "nessuno"}).status_code, 404)
 
+    def test_the_list_is_limited_per_ip_like_the_other_public_endpoints(self):
+        """Rilievo #22: senza tetto per IP chiunque poteva interrogare a raffica
+        le sedi di ogni salone, mentre listino, operatrici e orari ce l'hanno."""
+        from unittest import mock
+
+        with mock.patch("apps.agenda.api.client_app.PUBLIC_LOCATIONS_MAX_PER_WINDOW", 2):
+            codes = [
+                self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug}).status_code
+                for _ in range(3)
+            ]
+        self.assertEqual(codes, [200, 200, 429])
+
 
 class ChosenLocationTests(ClientLocationsTestBase):
     def test_times_and_operators_are_those_of_the_chosen_location(self):
@@ -197,3 +209,45 @@ class NotChosenByTheOwnerTests(ClientLocationsTestBase):
         self.assertEqual((self.mare.name, self.mare.bookable_online), ("Mare al porto", True))
         ids = [loc["id"] for loc in self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug}).json()]
         self.assertEqual(ids, [self.centro.id, self.mare.id])
+
+
+class ClientAppointmentsSayWhereTests(ClientLocationsTestBase):
+    """Rilievo #34 (con #2): dopo la prenotazione la web app dice in quale sede è la visita.
+
+    La sede compariva solo nel riepilogo e nella schermata finale della
+    prenotazione: Home, Prenotazioni, Sposta e Annulla non la sapevano, e
+    «Indicazioni» e l'evento del calendario puntavano al nome del salone.
+    Una visita senza sede (presa in salone o importata) è della principale.
+    """
+
+    def place(self, location):
+        return {"id": location.id, "name": location.name, "address": location.address, "phone": location.phone}
+
+    def test_list_booking_move_and_cancel_carry_the_location(self):
+        res = self.book_from_app(location_id=self.mare.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["location"], self.place(self.mare))
+        desk = self.book(self.anna, self.giulia, aware(self.day, 15), [(self.cut30, 30, 0)])  # senza sede
+        listed = self.client.get("/api/agenda/client/appointments", **self.client_auth()).json()
+        self.assertEqual(
+            {a["id"]: a["location"]["name"] for a in listed["upcoming"]},
+            {res.json()["id"]: "Mare", desk.id: "Centro"},
+        )
+        moved = post_json(
+            self.client, f"/api/agenda/client/appointments/{desk.id}/move",
+            {"start": aware(self.day, 16).isoformat()}, **self.client_auth(),
+        )
+        self.assertEqual(moved.status_code, 200, moved.content)
+        self.assertEqual(moved.json()["location"], self.place(self.centro))
+        cancelled = post_json(
+            self.client, f"/api/agenda/client/appointments/{res.json()['id']}/cancel", {}, **self.client_auth(),
+        )
+        self.assertEqual(cancelled.json()["location"]["name"], "Mare")
+
+    def test_with_one_location_open_online_the_answers_are_those_of_before(self):
+        Location.objects.filter(pk=self.mare.pk).update(bookable_online=False)
+        res = self.book_from_app()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(res.json()["location"])
+        listed = self.client.get("/api/agenda/client/appointments", **self.client_auth()).json()
+        self.assertEqual([a["location"] for a in listed["upcoming"]], [None])

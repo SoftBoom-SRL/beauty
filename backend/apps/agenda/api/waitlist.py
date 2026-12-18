@@ -21,9 +21,11 @@ def list_waitlist(request):
     entries = (
         WaitlistEntry.objects.filter(salon=ctx.salon, status=WaitlistEntry.Status.ACTIVE)
         # chi vede solo alcune sedi: le attese per le loro operatrici, per
-        # un'operatrice senza sede o per «qualsiasi operatrice»
+        # un'operatrice senza sede o per «qualsiasi operatrice», e per le loro
+        # sedi o per «qualsiasi sede»
         .filter(location_q(allowed_location_ids(ctx), "operator__location"))
-        .select_related("client", "service", "operator")
+        .filter(location_q(allowed_location_ids(ctx), "location"))
+        .select_related("client", "service", "operator", "location")
         .order_by("created_at")
     )
     return [_waitlist_out(e) for e in entries]
@@ -36,4 +38,5 @@ def waitlist_contacted(request, entry_id: int):
     entry = salon_get(WaitlistEntry, ctx, entry_id)
     if entry.operator_id:
         visible_or_404(ctx, entry.operator)
+    visible_or_404(ctx, entry)
     return _waitlist_out(waitlist.mark_contacted(ctx.salon, entry, actor=ctx.user))

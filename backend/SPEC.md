@@ -66,7 +66,11 @@ in cui vivono le funzioni principali.
   `communication.cancel`, `supplier.order`, `team.invitation`, `waitlist.deleted`,
   `automation.updated`, `automation.triggered`, `shop.order_paid`, `shop.order_ready`,
   `shop.order_shipped`, `shop.order_refunded` (negozio online, §13d). Payload: id + dati utili a Yourang
-  (nome cliente, telefono, lingua, orari ISO).
+  (nome cliente, telefono, lingua, orari ISO). Gli eventi dell'appuntamento (e
+  quelli della caparra, che ne ereditano il payload) e `slot.freed` portano
+  anche `location: {id, name, address, phone}`, la sede della visita (la
+  principale per una visita senza sede; null solo per un salone senza sedi):
+  con più sedi è ciò che fa dire al messaggio dove andare.
   Magazzino: `stock.low` quando uno scarico porta un prodotto alla scorta minima (§9).
 - **Ordine per oggetto**: gli eventi con la stessa `coalesce_key` partono
   nell'ordine in cui sono nati; uno aspetta che quelli più vecchi con la stessa
@@ -500,6 +504,7 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   price Decimal (snapshot), order int default 0.
 - `Pause`: salon FK, operator FK, start DateTimeField, duration_min int, note blank.
 - `WaitlistEntry`: salon FK, client FK, service FK, operator FK null/blank (null = qualsiasi),
+  location FK core.Location null/blank SET_NULL (null = qualsiasi sede, le iscrizioni di prima),
   preference TextChoices: morning / afternoon / weekend / any / exact,
   exact_days JSON default list (0=lun…6=dom), exact_time TimeField null/blank,
   status active/contacted/booked/expired default active, created_at.
@@ -523,8 +528,11 @@ mascherata), `stats.py` (KPI, `occupancy_series`).
   operatrice del primo item; calcola deposito → deposit_status required/none;
   log + emit `appointment.created` (payload: client nome/telefono/lang, servizi, start ISO, deposito).
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
-  matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
-  (mai quelle per un aggiuntivo).
+  location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
+  (mai quelle per un aggiuntivo). Si annuncia solo il tempo dentro l'orario dell'operatrice
+  quel giorno (`staff.services.shift_windows`: turni, orario del giorno, assenze, orari del
+  centro): una visita rimasta fuori turno dopo un «conferma comunque» non libera niente.
+  Un'operatrice senza nessun turno impostato resta com'era (tutta la visita).
 
 **Aggiuntivi** (`services/addons.py`; servizi `catalog.Service.is_addon`)
 - La voce (`AppointmentService`) di un aggiuntivo ha `duration_min = 0` e `soak_min = 0`:
@@ -662,8 +670,11 @@ risposte in `presenters.py`.
   messaggi non ancora partiti; 409 se nel frattempo qualcuno ha toccato le
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
-- GET `/waitlist` (scope agenda) → entries attive con cliente/servizio.
-  POST `/waitlist/{id}/contacted` → status contacted, log.
+- GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
+  `location_id`, `location_name`: null = qualsiasi sede). Chi vede solo alcune
+  sedi vede le iscrizioni delle sue sedi e quelle per qualsiasi sede.
+  POST `/waitlist/{id}/contacted` → status contacted, log (404 per
+  un'iscrizione di una sede che non è sua).
 - GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
 
 **Endpoint cliente** (client_auth)
@@ -679,13 +690,23 @@ risposte in `presenters.py`.
 - POST `/client/appointments/{id}/cancel` → stessa policy; oltre il limite → 400
   "Annullamento non consentito: contatta il salone" (la reception la registra poi con
   `by_client: true`). Non entra in «torna indietro».
-- GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?}.
+- GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?,
+  location_id?}. `location_id` (facoltativo): la sede in cui la cliente vuole venire,
+  controllata come per la prenotazione (`booking_location`: un'altra sede del salone
+  non prenotabile online → 400, di un altro salone → 404); senza, qualsiasi sede come
+  prima. `slot.freed` la propone solo a chi aspetta in quella sede o in qualsiasi
+  sede (una visita senza sede è della principale).
 - Sede (saloni con più sedi): `location_id` facoltativo su GET `/client/availability`
   e nel corpo di POST `/client/appointments`; senza, la sede predefinita come prima.
   Una sede di un altro salone → 404; una sede che il titolare non ha reso
   prenotabile online → 400 «Questa sede non si prenota online: contatta il salone».
   Nello spostamento (`exclude_appointment_id`, `/move`) non conta: si resta sulla
   sede della visita.
+- Sede della visita nelle risposte (`ClientAppointmentOut.location`, anche in GET
+  `/client/appointments`): `{id, name, address, phone}` solo se le sedi prenotabili
+  online sono più di una (la sede della visita, la principale per una visita senza
+  sede); altrimenti null. La web app la mostra in Home, Prenotazioni, Sposta e
+  Annulla e la usa per «Indicazioni» e per l'evento del calendario.
 - Sedi prenotabili online: `core.Location.bookable_online` (bool, falso di serie, con
   `db_default`), scritto da POST/PUT `/api/core/locations` (facoltativo: se manca resta
   com'è) e letto in `LocationOut`. La predefinita si prenota sempre; le altre solo se
@@ -695,7 +716,8 @@ risposte in `presenters.py`.
 **Endpoint pubblici della web app** (no auth, salone per slug)
 - GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default}]`: la
   predefinita per prima, poi le sedi `bookable_online`. Con più di una l'app chiede
-  «Scegli la sede».
+  «Scegli la sede». Tetto per IP come gli altri endpoint pubblici (120 ogni 5
+  minuti, poi 429).
 - GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come
   `/client/availability` (tetto per IP); `location_id` facoltativo come sopra.
 
@@ -1123,6 +1145,12 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   salvano sotto il lock del salone; un PUT su un'automazione eliminata nel
   frattempo → 404 «Automazione non trovata».
 - POST `/{id}/toggle` → active on/off + emit `automation.updated`.
+- GET `/whatsapp-templates` → {state, templates, events, fields}: i modelli WhatsApp
+  approvati su Yourang che una regola può inviare e i campi che ne riempiono i
+  valori (`template_parameters`): first_name, full_name, date, time, services,
+  operator, salon, location_name, location_address (la sede della visita; la
+  principale per una visita senza sede). Questi due si offrono solo ai saloni con
+  più sedi: con una sola l'elenco è quello di prima.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
   visits, noshow_count) — serve al costruttore UI.
@@ -1210,6 +1238,13 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   a un'altra organizzazione (o organizzazione già di un altro salone) → 409
   «scollegalo prima». `connect` → `{mode, status}` (webhook registrato di nuovo,
   prima sync in background); `login` → `{mode, session}`.
+- Un'organizzazione Yourang si collega a UN salone. Per un solo numero WhatsApp e
+  un solo assistente su più centri, i centri sono sedi dello stesso salone
+  (`core.Location`, *Impostazioni → Sedi*; per l'app e l'assistente
+  `bookable_online`), non saloni separati: un salone a sé (profilo Master,
+  `switch-salon`) richiede un'organizzazione Yourang propria (altrimenti 409 sopra),
+  quindi un altro numero e un altro assistente. Vedi DEPLOY.md («Un nuovo centro
+  dello stesso titolare»).
 - «Accedi con Yourang» collega da solo un salone solo se chi entra ne è il
   titolare ed è l'unico suo senza connessione; su un'org già collegata non
   ridefinisce la connessione, salvo rimetterla in piedi se è senza token o in
@@ -1240,12 +1275,19 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   minuti restituisce l'appuntamento già creato. Chiave: GET `/voice/key` →
   `{active, created_at}`, POST → `{key, created_at}` (in chiaro una volta sola,
   la precedente smette di valere), DELETE la revoca; solo titolare.
-  Prenotazione: un numero di una cliente in lista nera → `success: false, error:
-  "not_allowed"` con un messaggio cortese (contattare il salone). `notes` resta
+  Prenotazione per una cliente in lista nera → `success: false, error:
+  "not_allowed"` con un messaggio cortese (contattare il salone). Conta la
+  cliente per cui si prenota: con il numero della mamma e il nome della figlia
+  che si contatta tramite lei, la scheda della figlia. `notes` resta
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).
-- Assistente e sedi: con più sedi si installa anche `list_locations` (GET
+- Assistente e sedi: le sedi dell'assistente sono quelle della web app
+  (`online_locations`: la principale e le sedi `bookable_online`); una sede che
+  il titolare non ha aperto alle prenotazioni non si conta, non si elenca e non
+  si prenota (nominata dalla cliente → `invalid_request` con l'elenco giusto,
+  anche quando la sede aperta è una sola). Con più sedi prenotabili si installa
+  anche `list_locations` (GET
   `/voice/locations` → `{success, locations: [{name, address, phone, main}]}`) e
   `list_services`, `check_availability`, `create_appointment` ricevono `location`
   facoltativo (il nome della sede; basta un pezzo del nome o dell'indirizzo se
@@ -1253,10 +1295,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   risponde con prezzi, durate e servizi del listino di quella sede («Listino e
   cabine per sede», `terms_for`). Senza, la sede principale come prima; le risposte di disponibilità, prenotazione e appuntamenti
   dicono anche `location` (solo con più sedi). Spostare resta nella sede della
-  visita. Con una sede sola strumenti e risposte sono quelli di prima. Gli
+  visita. Con una sede prenotabile sola strumenti e risposte sono quelli di prima. Gli
   strumenti già installati su Yourang non si aggiornano da soli: GET
-  `/voice/assistant` risponde `tools_outdated: true` se il salone ha più sedi e
-  gli strumenti sono di quando ne aveva una (`YourangConnection.voice_locations`);
+  `/voice/assistant` risponde `tools_outdated: true` se il salone ha più sedi
+  prenotabili e gli strumenti sono di quando ne aveva una (`YourangConnection.voice_locations`);
   POST `/voice/assistant` (Reinstalla) li aggiorna, e intanto l'agente prenota
   nella principale.
 

@@ -188,7 +188,7 @@ class VoiceAvailabilityTests(VoiceTestBase):
         from apps.core.models import Location
 
         Location.objects.create(salon=self.salon, name="Centro", is_default=True)
-        location = Location.objects.create(salon=self.salon, name="Periferia")
+        location = Location.objects.create(salon=self.salon, name="Periferia", bookable_online=True)
         ServiceLocationOverride.objects.create(service=self.cut30, location=location, price=Decimal("25.00"))
         ServiceLocationOverride.objects.create(service=self.man60, location=location, available=False)
         rows = {row["name"]: row for row in voice.services_reply(self.salon, "Periferia")}
@@ -509,6 +509,32 @@ class VoiceBlacklistAndNoteTests(VoiceTestBase):
         data = self.book_call(customer_phone="333 000 0001", customer_name="Anna Rossi")
         self.assertTrue(data["success"], data)
 
+    def test_the_mark_is_checked_on_who_the_booking_is_for(self):
+        """Rilievo #29: la lista nera si guarda sulla cliente della prenotazione,
+        non sul titolare del numero. La figlia in lista nera prenotava col
+        numero della mamma, e la mamma in lista nera non poteva prenotare per
+        la figlia."""
+        daughter = Client.objects.create(
+            salon=self.salon, first_name="Lia", last_name="R", contact_client=self.anna,
+            blacklisted_at=timezone.now(),
+        )
+        data = self.book_call(customer_phone="333 000 0001", customer_name="Lia R")
+        self.assertEqual(data["error"], "not_allowed")
+        self.assertIn("contattare direttamente il salone", data["message"])
+        self.assertFalse(Appointment.objects.filter(client=daughter).exists())
+        # La mamma, che non è segnata, prenota per sé come prima.
+        self.assertTrue(self.book_call(customer_phone="333 000 0001", customer_name="Anna R")["success"])
+
+        Client.objects.filter(pk=daughter.pk).update(blacklisted_at=None)
+        Client.objects.filter(pk=self.anna.pk).update(blacklisted_at=timezone.now())
+        data = self.book_call(time="15:00", customer_phone="333 000 0001", customer_name="Lia R")
+        self.assertTrue(data["success"], data)
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).client, daughter)
+        self.assertEqual(
+            self.book_call(time="16:00", customer_phone="333 000 0001", customer_name="Anna R")["error"],
+            "not_allowed",
+        )
+
     def test_client_note_goes_to_its_field_and_notes_stay_where_they_were(self):
         data = self.book_call(notes="Richiesta", client_note="Arrivo con il passeggino")
         appointment = Appointment.objects.get(id=data["appointment_id"])
@@ -535,7 +561,11 @@ class VoiceLocationTestBase(VoiceTestBase):
         from apps.core.models import Location
 
         cls.centro = Location.objects.create(salon=cls.salon, name="Centro", address="Via Roma 1", is_default=True)
-        cls.mare = Location.objects.create(salon=cls.salon, name="Riviera Mare", address="Lungomare Diaz 5")
+        # Aperta alle prenotazioni delle clienti: per l'assistente, come per la
+        # web app, esistono solo la principale e le sedi `bookable_online`.
+        cls.mare = Location.objects.create(
+            salon=cls.salon, name="Riviera Mare", address="Lungomare Diaz 5", bookable_online=True,
+        )
         cls.giulia.location = cls.centro
         cls.giulia.save(update_fields=["location"])
         cls.marta.location = cls.mare
@@ -616,6 +646,64 @@ class VoiceLocationTests(VoiceLocationTestBase):
         data = self.book_call(services=f"{self.man60.id}")
         self.assertTrue(data["success"], data)
         self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).operator, self.giulia)
+
+
+class VoiceClosedLocationTests(VoiceLocationTestBase):
+    """Rilievi #8 e #44: una sede che il titolare non ha aperto alle prenotazioni
+    online (la sede creata per la cassa) non esiste nemmeno per l'assistente.
+
+    L'assistente contava, elencava e prenotava in tutte le sedi: il giorno del
+    deploy il cassetto chiedeva «Aggiorna» a ogni salone con una seconda sede,
+    e dopo la reinstallazione una cliente al telefono finiva prenotata in una
+    sede che la reception non guarda.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.core.models import Location
+
+        from apps.staff.models import Operator
+
+        cls.fiera = Location.objects.create(salon=cls.salon, name="Fiera", address="Viale Fiera 9")
+        # Alla fiera lavora Sara: gli orari ci sarebbero, è la sede a non esserci.
+        sara = Operator.objects.create(salon=cls.salon, first_name="Sara", last_name="F", order=2, location=cls.fiera)
+        sara.services.add(cls.cut30)
+        cls.shifts(sara, 9 * 60, 19 * 60)
+
+    def test_only_the_locations_open_online_are_listed(self):
+        res = self.client.get("/api/integrations/voice/locations", **self.auth)
+        self.assertEqual([loc["name"] for loc in res.json()["locations"]], ["Centro", "Riviera Mare"])
+
+    def test_a_closed_location_is_never_booked_by_name(self):
+        data = self.book_call(location="Fiera")
+        self.assertFalse(data["success"])
+        self.assertEqual(data["error"], "invalid_request")
+        self.assertIn("«Centro», «Riviera Mare»", data["message"])
+        self.assertEqual(self.available(location="fiera")["error"], "invalid_request")
+        self.assertFalse(Appointment.objects.filter(location=self.fiera).exists())
+
+    @override_settings(**API_SETTINGS)
+    def test_with_one_location_open_online_nothing_asks_to_update(self):
+        from apps.core.models import Location
+
+        Location.objects.filter(pk=self.mare.pk).update(bookable_online=False)
+        self.assertFalse(voice.many_locations(self.salon))
+        _connection(
+            self.salon, "org-chiusa", status=YourangConnection.Status.CONNECTED,
+            scope="openid contacts:write agents:read agents:write",
+        )
+        self.assertFalse(voice.status(self.salon)["tools_outdated"])
+        # Come un salone con una sede: nessun campo `location`, e un nome
+        # qualunque non sposta la prenotazione altrove...
+        data = self.book_call(location="Boh")
+        self.assertTrue(data["success"], data)
+        self.assertNotIn("location", data)
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).location, self.centro)
+        # ...ma una sede chiusa nominata dalla cliente non si prenota in silenzio.
+        refused = self.book_call(time="15:00", location="Riviera Mare")
+        self.assertEqual(refused["error"], "invalid_request")
+        self.assertIn("«Centro»", refused["message"])
 
 
 class VoiceOneLocationTests(VoiceTestBase):

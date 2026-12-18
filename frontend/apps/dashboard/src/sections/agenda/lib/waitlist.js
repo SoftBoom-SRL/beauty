@@ -27,14 +27,18 @@ export function prefLabel(w, t) {
 export const apptOperatorIds = (appt) =>
   new Set([...(appt.items || []).map((i) => i.operator_id), appt.operator_id].filter((x) => x != null));
 
-/** entries matching a freed appointment: same service + compatible operator, still active */
+/** entries matching a freed appointment: same service + compatible operator, still active.
+ *  Sede: chi aspetta in qualsiasi sede, o in quella della visita, come gli
+ *  annunci del backend (rilievo #1). Una visita senza sede qui non si sa di
+ *  quale sia (per il backend è della principale): si contano tutti. */
 export function wlMatches(waitlist, appt) {
   const svcIds = (appt.items || []).map((i) => i.service_id);
   const opIds = apptOperatorIds(appt);
   return (waitlist || []).filter((w) =>
     w.status === 'active' &&
     svcIds.includes(w.service_id) &&
-    (w.operator_id == null || opIds.has(w.operator_id))
+    (w.operator_id == null || opIds.has(w.operator_id)) &&
+    (w.location_id == null || appt.location_id == null || w.location_id === appt.location_id)
   );
 }
 

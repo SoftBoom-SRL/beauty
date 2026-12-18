@@ -8,7 +8,7 @@ import { headFont, headWeight } from '../theme.js';
 import { Meta } from '../components/Meta.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
-import { apptMinutes, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { relLabel, fmtDayMed } from '../lib/dates.js';
 import { mapsUrl, downloadIcs } from '../lib/links.js';
 import { useShop } from '../hooks/useShop.js';
@@ -161,6 +161,8 @@ function HomeLogged() {
                 <Meta icon="calendar" text={fmtDayMed(next.start, lang)} />
                 <Meta icon="clock" text={fmtTime(next.start) + ' · ' + fmtDur(apptMinutes(next))} />
                 {next.operator?.name && <Meta icon="user" text={next.operator.name} />}
+                {/* la sede: c'è solo con più sedi prenotabili (`location` del server) */}
+                {apptPlaceLabel(next) && <Meta icon="mapPin" text={apptPlaceLabel(next)} />}
               </div>
               {/* caparra da versare: l'orario resta bloccato solo fino alla scadenza */}
               <DepositDue appt={next} t={t} lang={lang} fireToast={fireToast} onStale={reload} />
@@ -176,7 +178,7 @@ function HomeLogged() {
                   <Icon name="calendar" size={20} color="var(--brand-ink)" />
                   <span style={{ fontSize: 11.5, fontWeight: 600, textAlign: 'center', lineHeight: 1.2 }}>{t('Aggiungi al calendario', 'Add to calendar')}</span>
                 </button>
-                <a href={mapsUrl(brand)} target="_blank" rel="noopener noreferrer" className="press"
+                <a href={mapsUrl(brand, next.location)} target="_blank" rel="noopener noreferrer" className="press"
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '12px 8px', borderRadius: 'var(--r-md)', background: 'var(--paper-2)', color: 'var(--ink-2)', textDecoration: 'none' }}>
                   <Icon name="mapPin" size={20} color="var(--brand-ink)" />
                   <span style={{ fontSize: 11.5, fontWeight: 600, textAlign: 'center', lineHeight: 1.2 }}>{t('Indicazioni', 'Directions')}</span>

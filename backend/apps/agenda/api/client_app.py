@@ -21,7 +21,7 @@ from common.schemas import OkOut
 from common.utils import salon_get
 
 from ..models import Appointment, WaitlistEntry
-from ..presenters import _client_appointment_out, _waitlist_out, gift_index
+from ..presenters import _client_appointment_out, _waitlist_out, client_main_place, gift_index
 from ..schemas import (
     ClientAppointmentCreateIn,
     ClientAppointmentOut,
@@ -43,24 +43,28 @@ router = Router()
 
 @router.get("/client/appointments", auth=client_auth)
 def client_appointments(request):
-    """Appuntamenti del cliente: futuri (attivi) e passati, in forma compatta."""
+    """Appuntamenti del cliente: futuri (attivi) e passati, in forma compatta.
+
+    Con più sedi prenotabili online ogni visita porta `location` (la sua sede,
+    la principale se non ne ha); con una sola `location` è null."""
     ctx = request.auth
     now = timezone.now()
     deposit_holds.process_deposit_holds(ctx.salon)
     appointments = list(
         Appointment.objects.filter(salon=ctx.salon, client=ctx.client)
-        .select_related("operator")
+        .select_related("operator", "location")
         .prefetch_related("items__service")
         .order_by("start")
     )
     gifts = gift_index(ctx.salon, [ctx.client.id])
+    main = client_main_place(ctx.salon)
     upcoming = [
-        _client_appointment_out(a, gifts)
+        _client_appointment_out(a, gifts, main)
         for a in appointments
         if a.start >= now and a.status in Appointment.OPEN_STATUSES
     ]
     past = [
-        _client_appointment_out(a, gifts)
+        _client_appointment_out(a, gifts, main)
         for a in reversed(appointments)
         if a.start < now or a.status not in Appointment.OPEN_STATUSES
     ]
@@ -128,6 +132,14 @@ def public_availability(request, salon: str, date: str, items: str, location_id:
     )
 
 
+# Le sedi pubbliche: due query leggere, ma senza autenticazione come listino,
+# operatrici e orari, e come loro con un tetto per IP (rilievo #22). La web app
+# le legge a ogni apertura di Home, Prenotazioni e prenotazione: 120 ogni 5
+# minuti, come le operatrici pubbliche.
+PUBLIC_LOCATIONS_MAX_PER_WINDOW = 120
+PUBLIC_LOCATIONS_WINDOW_SECONDS = 300
+
+
 @router.get("/public/locations", response=list[PublicLocationOut])
 def public_locations(request, salon: str):
     """Sedi del salone in cui si prenota dall'app (no auth): la predefinita per prima.
@@ -139,6 +151,9 @@ def public_locations(request, salon: str):
     Nome, indirizzo e telefono sono quelli che il salone mostra già al pubblico.
     """
     s = get_salon_by_slug(salon)
+    ratelimit.enforce_public(
+        request, s, "locations", PUBLIC_LOCATIONS_MAX_PER_WINDOW, PUBLIC_LOCATIONS_WINDOW_SECONDS
+    )
     return online_locations(s)
 
 
@@ -168,7 +183,9 @@ def client_create_appointment(request, data: ClientAppointmentCreateIn):
         client_note=data.client_note,
     )
     deposits.send_deposit_link(appointment)
-    return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
+    return _client_appointment_out(
+        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+    )
 
 
 @router.post(
@@ -190,7 +207,9 @@ def client_move_appointment(request, appointment_id: int, data: ClientMoveIn):
     appointment = appointment_services.move_appointment(
         appointment, data.start, operator=operator, from_operator=from_operator, allow_past=False,
     )
-    return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
+    return _client_appointment_out(
+        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+    )
 
 
 @router.post(
@@ -202,7 +221,9 @@ def client_cancel_appointment(request, appointment_id: int):
     if not transitions.client_notice_ok(appointment):
         raise HttpError(400, "Annullamento non consentito: contatta il salone")
     appointment = transitions.cancel_appointment(appointment, by_client=True)
-    return _client_appointment_out(appointment, gift_index(ctx.salon, [ctx.client.id]))
+    return _client_appointment_out(
+        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+    )
 
 
 @router.get("/client/waitlist", auth=client_auth, response=list[WaitlistOut])
@@ -214,7 +235,7 @@ def client_list_waitlist(request):
             client=ctx.client,
             status__in=[WaitlistEntry.Status.ACTIVE, WaitlistEntry.Status.CONTACTED],
         )
-        .select_related("client", "service", "operator")
+        .select_related("client", "service", "operator", "location")
         .order_by("created_at")
     )
     return [_waitlist_out(e) for e in entries]
@@ -223,7 +244,12 @@ def client_list_waitlist(request):
 @router.post("/client/waitlist", auth=client_auth, response=WaitlistOut)
 def client_create_waitlist(request, data: WaitlistIn):
     """Iscrizione alla lista d'attesa. Una cliente in lista nera riceve 403
-    «Per prenotare contatta il salone», come per la prenotazione."""
+    «Per prenotare contatta il salone», come per la prenotazione.
+
+    `location_id` (facoltativo): la sede in cui la cliente vuole venire, una di
+    `/public/locations` (come per prenotare: un'altra sede del salone → 400,
+    di un altro salone → 404). Si annunciano solo i posti di quella sede.
+    Senza, qualsiasi sede, come prima."""
     ctx = request.auth
     from apps.clients.blacklist import ensure_can_self_book  # lazy
 
@@ -237,9 +263,13 @@ def client_create_waitlist(request, data: WaitlistIn):
         from apps.staff.models import Operator  # lazy
 
         operator = salon_get(Operator, ctx, data.operator_id, active=True)
+    location = None
+    if data.location_id is not None:
+        location = availability_services.booking_location(ctx.salon, data.location_id)
     entry = waitlist.join_waitlist(
         ctx.salon, ctx.client, service, operator,
         preference=data.preference, exact_days=data.exact_days, exact_time=data.exact_time,
+        location=location,
     )
     return _waitlist_out(entry)
 

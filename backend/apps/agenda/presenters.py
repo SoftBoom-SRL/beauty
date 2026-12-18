@@ -255,6 +255,8 @@ def _waitlist_out(entry) -> dict:
         "exact_time": entry.exact_time,
         "status": entry.status,
         "created_at": entry.created_at,
+        "location_id": entry.location_id,
+        "location_name": entry.location.name if entry.location_id else None,
     }
 
 
@@ -269,7 +271,29 @@ def _undo_out(entry) -> dict:
     }
 
 
-def _client_appointment_out(appointment, gifts_by_client=None) -> dict:
+def client_main_place(salon):
+    """La sede principale se la web app ha più sedi prenotabili, altrimenti None.
+
+    È il «contesto» di `_client_appointment_out`: con più sedi ogni visita dice
+    la sua (rilievo #34), e quella senza sede è della principale; con una sede
+    sola la sede non si dice, come prima. Si calcola una volta per richiesta.
+    """
+    from apps.core.services import online_locations
+
+    places = online_locations(salon)
+    return places[0] if len(places) > 1 else None
+
+
+def _client_place_out(appointment, main_place) -> dict | None:
+    if main_place is None:
+        return None
+    place = appointment.location if appointment.location_id else main_place
+    return {"id": place.id, "name": place.name, "address": place.address, "phone": place.phone}
+
+
+def _client_appointment_out(appointment, gifts_by_client=None, main_place=None) -> dict:
+    """La visita per la web app. `main_place` è `client_main_place(salon)`:
+    senza, la sede non si dice (`location` null)."""
     return {
         "id": appointment.id,
         "start": appointment.start,
@@ -296,4 +320,5 @@ def _client_appointment_out(appointment, gifts_by_client=None) -> dict:
         "deposit_payment_link": appointment.deposit_payment_link or "",
         "auto_released": appointment.auto_released,
         "gifts": _gifts_out(appointment, gifts_by_client or {}),
+        "location": _client_place_out(appointment, main_place),
     }

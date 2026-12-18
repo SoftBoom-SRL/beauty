@@ -546,8 +546,6 @@ def booking_reply(salon, data) -> dict:
         if not name:
             raise HttpError(400, "Manca il nome della cliente")
         phone = _phone(data.customer_phone)
-        if _blacklisted(salon, phone):
-            return dict(CONTACT_SALON)
         place = _location(salon, data.location)
         # Prima di `book`, che crea la scheda: una cliente nuova lo resta
         # finché non viene in salone, anche al ritentativo.
@@ -557,6 +555,8 @@ def booking_reply(salon, data) -> dict:
             notes=str(data.notes or "")[:MAX_NOTES], new_client=new_client, location=place,
             client_note=str(getattr(data, "client_note", "") or "")[:MAX_NOTES],
         )
+    except ClientBlocked:
+        return dict(CONTACT_SALON)
     except HttpError as err:
         if err.status_code != 409:
             return _invalid(err)
@@ -578,11 +578,8 @@ def booking_reply(salon, data) -> dict:
     return _with_location(salon, reply, appointment.location)
 
 
-def _blacklisted(salon, phone: str) -> bool:
-    """La scheda di quel numero è in lista nera: l'agente non prenota per lei."""
-    from apps.clients.blacklist import is_blacklisted
-
-    return is_blacklisted(find_client_by_phone(salon, phone))
+class ClientBlocked(Exception):
+    """La cliente della prenotazione è in lista nera: l'agente la rimanda al salone."""
 
 
 def book(
@@ -594,10 +591,17 @@ def book(
     entrambi il controllo dei doppioni, e la scheda di una cliente nuova non
     resta se la prenotazione non va a buon fine. `location` None = la sede
     principale, come prima delle sedi.
+
+    `ClientBlocked` se la cliente per cui si prenota è in lista nera. Si
+    guarda la scheda risolta qui, non quella di chi ha il numero (rilievo
+    #29): la mamma chiama per la figlia, e il nome dice per chi è la visita.
+    Col controllo sul numero la figlia in lista nera prenotava col telefono
+    della mamma, e la mamma in lista nera non poteva prenotare per la figlia.
     """
     from apps.agenda.services import deposits
     from apps.agenda.services.appointments import create_appointment
     from apps.agenda.services.locking import lock_salon
+    from apps.clients.blacklist import is_blacklisted
 
     from .sync import _client_for_event
 
@@ -618,6 +622,8 @@ def book(
         for appointment in recent:
             if f"{timezone.localtime(appointment.start):%H:%M}" == time:
                 return appointment
+        if is_blacklisted(client):
+            raise ClientBlocked()
         location = location or default_location(salon)
         slot = _free_slots(salon, day, service_ids, new_client=new_client, location=location).get(time)
         if slot is None:
@@ -882,22 +888,32 @@ def _appointment_out(appointment, *, with_location=False) -> dict:
 # ---- Sedi: con più sedi la cliente sceglie dove venire -------------------------
 
 
-def many_locations(salon) -> bool:
-    """Il salone ha più di una sede: solo allora l'agente chiede e passa la sede."""
-    from apps.core.models import Location
+# Le sedi dell'assistente sono quelle della web app (`core.services.online_locations`):
+# la principale e quelle che il titolare ha aperto alle prenotazioni delle
+# clienti. Contava tutte le sedi: il giorno del deploy il cassetto chiedeva
+# «Aggiorna» a ogni salone con una seconda sede (spesso creata solo per la
+# cassa), e dopo la reinstallazione l'agente prenotava anche lì, in una sede
+# che la reception non guarda (rilievi #8 e #44).
 
-    return Location.objects.filter(salon=salon).count() > 1
+
+def _online_locations(salon) -> list:
+    from apps.core.services import online_locations
+
+    return online_locations(salon)
+
+
+def many_locations(salon) -> bool:
+    """Più di una sede in cui le clienti prenotano: solo allora l'agente chiede e passa la sede."""
+    return len(_online_locations(salon)) > 1
 
 
 def locations_reply(salon) -> dict:
     """Le sedi in cui si prenota, la principale per prima (strumento `list_locations`)."""
-    from apps.core.models import Location
-
     return {
         "success": True,
         "locations": [
-            {"name": loc.name, "address": loc.address, "phone": loc.phone, "main": loc.is_default}
-            for loc in Location.objects.filter(salon=salon).order_by("-is_default", "id")
+            {"name": loc.name, "address": loc.address, "phone": loc.phone, "main": index == 0}
+            for index, loc in enumerate(_online_locations(salon))
         ],
     }
 
@@ -908,22 +924,9 @@ def _fold(text) -> str:
     return " ".join(strip_accents(str(text or "")).casefold().split())
 
 
-def _location(salon, name=""):
-    """La sede chiamata `name` (il nome detto dalla cliente), o la principale senza nome.
-
-    Con una sede sola il nome non conta: la sede è quella, come prima. Si
-    accetta anche un pezzo del nome o dell'indirizzo («Centro», «via Roma»)
-    purché indichi una sede sola; altrimenti l'agente riceve l'elenco giusto
-    e lo chiede alla cliente, invece di prenotare nella sede sbagliata.
-    """
-    from apps.core.models import Location
-
-    wanted = _fold(name)
-    if not wanted:
-        return default_location(salon)
-    places = list(Location.objects.filter(salon=salon).order_by("-is_default", "id"))
-    if len(places) <= 1:
-        return default_location(salon)
+def _named(places, wanted):
+    """La sede di `places` che il nome indica (intero, o un pezzo di nome o
+    indirizzo che indica una sede sola), o None."""
     exact = [loc for loc in places if _fold(loc.name) == wanted]
     if len(exact) == 1:
         return exact[0]
@@ -931,9 +934,39 @@ def _location(salon, name=""):
         loc for loc in places
         if wanted in _fold(loc.name) or _fold(loc.name) in wanted or (loc.address and wanted in _fold(loc.address))
     ]
-    if len(partial) == 1:
-        return partial[0]
+    return partial[0] if len(partial) == 1 else None
+
+
+def _location(salon, name=""):
+    """La sede chiamata `name` (il nome detto dalla cliente), o la principale senza nome.
+
+    Si cerca fra le sedi in cui le clienti prenotano (`online_locations`). Con
+    una sola il nome non conta: la sede è quella, come prima. Si accetta anche
+    un pezzo del nome o dell'indirizzo («Centro», «via Roma») purché indichi
+    una sede sola; altrimenti l'agente riceve l'elenco giusto e lo chiede alla
+    cliente, invece di prenotare nella sede sbagliata. Lo stesso per una sede
+    che il titolare non ha aperto alle prenotazioni: non si prenota lì, e
+    nemmeno altrove in silenzio quando è quella che la cliente ha chiesto.
+    """
+    from apps.core.models import Location
+
+    wanted = _fold(name)
+    places = _online_locations(salon)
+    if not wanted or not places:
+        return default_location(salon)
+    found = _named(places, wanted)
+    if found is not None:
+        return found
     names = ", ".join(f"«{loc.name}»" for loc in places)
+    closed = Location.objects.filter(salon=salon).exclude(pk__in=[loc.pk for loc in places]).order_by("id")
+    if _named(list(closed), wanted) is not None:
+        raise HttpError(
+            400,
+            f"In questa sede non si prenota con l'assistente: le sedi sono {names}. "
+            "Chiedi alla cliente se le va bene una di queste, altrimenti deve contattare il salone",
+        )
+    if len(places) == 1:
+        return places[0]
     raise HttpError(400, f"Sede non riconosciuta: le sedi sono {names}. Chiedi alla cliente quale")
 
 

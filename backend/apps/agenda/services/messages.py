@@ -25,7 +25,13 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.core.models import OutboxEvent
-from apps.core.services import automation_delay_seconds, emit_event, held_events, supersede_events
+from apps.core.services import (
+    automation_delay_seconds,
+    default_location,
+    emit_event,
+    held_events,
+    supersede_events,
+)
 
 from ..models import Appointment, AppointmentService
 
@@ -69,6 +75,27 @@ def _first_times(appointment: Appointment) -> tuple[bool, dict]:
     return first_visit, services
 
 
+def visit_location(appointment: Appointment):
+    """La sede della visita: la sua, o la principale per una visita senza sede
+    (come la conta l'agenda). None solo per un salone senza sedi."""
+    return appointment.location or default_location(appointment.salon)
+
+
+def location_payload(appointment: Appointment, place=None) -> dict | None:
+    """La sede della visita come la leggono Yourang e la web app: dove andare.
+
+    Con più sedi la conferma, il promemoria e l'annuncio alla lista d'attesa
+    non potevano dire «a Mare, Lungomare 5»: la sede non era in nessun
+    messaggio e la cliente andava nella principale (rilievi #2 e #9). Con una
+    sede sola è sempre quella: una chiave in più, che nessuno è tenuto a usare.
+    `place`: la sede già letta da chi chiama (`visit_location`).
+    """
+    place = place or visit_location(appointment)
+    if place is None:
+        return None
+    return {"id": place.id, "name": place.name, "address": place.address, "phone": place.phone}
+
+
 def _event_payload(appointment: Appointment) -> dict:
     """Payload standard per Yourang: id + dati utili (nome, telefono, lingua, orari ISO).
 
@@ -83,6 +110,9 @@ def _event_payload(appointment: Appointment) -> dict:
     WhatsApp non lo usa. L'evento parte lo stesso: Yourang ha bisogno di sapere
     dove sta l'appuntamento, e tacere uno spostamento farebbe partire un suo
     promemoria all'ora vecchia. Il canale lo sceglie Yourang, rispettandole.
+
+    `location`: la sede della visita (`location_payload`), {id, name, address,
+    phone}; null solo per un salone senza sedi.
     """
     client = appointment.client
     first_visit, first_time = _first_times(appointment)
@@ -102,6 +132,7 @@ def _event_payload(appointment: Appointment) -> dict:
         "start": appointment.start.isoformat(),
         "end": appointment.end.isoformat(),
         "operator_id": appointment.operator_id,
+        "location": location_payload(appointment),
         "services": [
             {
                 "id": item.service_id,

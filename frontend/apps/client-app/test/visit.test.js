@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  apptMinutes, depositDueMs, depositExpired, sameBooking,
+  apptMinutes, apptPlaceLabel, depositDueMs, depositExpired, sameBooking,
 } from '../src/lib/appointments.js';
 import { svcMinutes } from '../src/lib/catalog.js';
 
@@ -58,4 +58,14 @@ test('riprova: è la stessa prenotazione solo con lo stesso orario E gli stessi 
   assert.equal(sameBooking(coppia, start, [1]), false);
   assert.equal(sameBooking({ ...taglio, status: 'cancelled' }, start, [1]), false);
   assert.equal(sameBooking(taglio, '2026-09-24T08:30:00.000Z', [1]), false);
+});
+
+// Rilievo #34: la sede della visita si dice solo quando il server la manda
+// (più sedi prenotabili online); con una sede sola la scheda è quella di prima.
+test('sede della visita: nome e indirizzo, niente senza `location`', () => {
+  assert.equal(apptPlaceLabel({ location: { id: 2, name: 'Mare', address: 'Lungomare 5' } }), 'Mare · Lungomare 5');
+  assert.equal(apptPlaceLabel({ location: { id: 2, name: 'Mare', address: '' } }), 'Mare');
+  assert.equal(apptPlaceLabel({ location: null }), '');
+  assert.equal(apptPlaceLabel({}), '');
+  assert.equal(apptPlaceLabel(null), '');
 });

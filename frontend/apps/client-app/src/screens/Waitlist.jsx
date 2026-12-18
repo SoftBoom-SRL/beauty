@@ -73,6 +73,8 @@ export default function Waitlist() {
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
                     <Meta icon="user" text={w.operator_name || t('Qualsiasi operatrice', 'Any stylist')} />
                     <Meta icon="clock" text={prefLabel(w, t, lang)} />
+                    {/* la sede, se scelta (più sedi prenotabili) */}
+                    {w.location_name && <Meta icon="mapPin" text={w.location_name} />}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--hair)' }}>
                     <span className="t-sm" style={{ color: 'var(--muted-2)' }}>

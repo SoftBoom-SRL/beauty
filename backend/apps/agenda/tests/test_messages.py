@@ -21,7 +21,7 @@ from ..models import Appointment, WaitlistEntry
 from ..services.appointments import create_appointment, edit_appointment, move_appointment, split_appointment
 from ..services.messages import appointment_event_key
 from ..services.transitions import cancel_appointment, mark_no_show
-from .base import WIDE, AgendaTestBase, MessagesTestBase, _aware
+from .base import WIDE, AgendaTestBase, MessagesTestBase, RealShiftsTestBase, _aware
 
 
 class AutomationDelayTests(AgendaTestBase):
@@ -508,3 +508,130 @@ class PayloadCarriesThePreferencesTests(MessagesTestBase):
                 "soak_min": 0, "operator_id": self.op1.id, "first_time": True,
             },
         )
+
+
+class PayloadSaysWhereTests(MessagesTestBase):
+    """Rilievi #2 e #9: i messaggi dicono in quale sede è l'appuntamento.
+
+    Né gli eventi dell'appuntamento né `slot.freed` portavano la sede: con due
+    sedi la conferma, il promemoria e l'annuncio alla lista d'attesa non
+    potevano dire «a Mare, Lungomare 5», e la cliente andava nella sede
+    principale. Una visita senza sede è della principale, come in agenda.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.core.models import Location
+
+        cls.centro = Location.objects.create(salon=cls.salon, name="Centro", address="Via Roma 1", is_default=True)
+        cls.mare = Location.objects.create(
+            salon=cls.salon, name="Mare", address="Lungomare 5", phone="+390541000", bookable_online=True,
+        )
+
+    def test_the_messages_carry_the_location_of_the_visit(self):
+        self._book(10, location=self.mare)
+        (event,) = self._pending()
+        self.assertEqual(
+            event.payload["location"],
+            {"id": self.mare.id, "name": "Mare", "address": "Lungomare 5", "phone": "+390541000"},
+        )
+
+    def test_a_visit_without_a_location_is_in_the_main_one(self):
+        self._book(10)
+        (event,) = self._pending()
+        self.assertEqual(
+            event.payload["location"], {"id": self.centro.id, "name": "Centro", "address": "Via Roma 1", "phone": ""},
+        )
+
+    def test_the_freed_slot_says_where(self):
+        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        appointment = self._book(10, location=self.mare)
+        self._all_sent()
+        move_appointment(appointment, _aware(self.day, 14), actor=self.user)
+        (freed,) = self._pending("slot:")
+        self.assertEqual(freed.payload["location"]["id"], self.mare.id)
+        self.assertEqual(freed.payload["location"]["name"], "Mare")
+        # e lo spostamento alla cliente la ripete
+        (moved,) = self._pending()
+        self.assertEqual(moved.payload["location"]["name"], "Mare")
+
+
+class PayloadWithoutLocationsTests(MessagesTestBase):
+    """Un salone senza sedi registrate: la chiave c'è, vuota; il resto è com'era."""
+
+    def test_location_is_null_and_nothing_else_changes(self):
+        self._book(10)
+        (event,) = self._pending()
+        self.assertIsNone(event.payload["location"])
+        self.assertEqual(event.payload["client_name"], self.client_obj.full_name)
+
+
+class FreedSlotInsideTheShiftTests(RealShiftsTestBase):
+    """Rilievo #26: si annuncia solo il tempo in cui l'operatrice lavora davvero.
+
+    Giulia lavora 9–19. La reception le mette l'orario di oggi a 9–14 con
+    «conferma comunque» (la visita delle 15 resta fuori turno) e poi sposta
+    quella visita a Marta: partiva `slot.freed` per Giulia alle 15, un posto
+    che app e assistente non fanno prenotare. Lo stesso con un'assenza di
+    giornata intera. Turni, orari del giorno, assenze e orari del centro sono
+    quelli di `staff.services.shift_windows`, come per la disponibilità.
+    """
+
+    def setUp(self):
+        self.waiting = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.cut30)
+
+    def _visit(self, hour, minute=0, service=None):
+        return create_appointment(
+            self.salon, self.anna,
+            [{"service_id": (service or self.cut30).id, "operator_id": self.giulia.id}],
+            _aware(self.day, hour, minute), via="dashboard",
+        )
+
+    def _freed(self):
+        return [
+            (e.payload["operator_id"], parse_datetime(e.payload["start"]), e.payload["duration_min"])
+            for e in OutboxEvent.objects.filter(event_type="slot.freed").order_by("id")
+        ]
+
+    def test_a_visit_left_outside_the_day_hours_frees_nothing_when_moved(self):
+        from apps.staff.models import ShiftOverride
+
+        visit = self._visit(15)
+        ShiftOverride.objects.create(operator=self.giulia, date=self.day, windows=[[9 * 60, 14 * 60]])
+        move_appointment(visit, visit.start, operator=self.marta, from_operator=self.giulia, force=True)
+        self.assertEqual(self._freed(), [])
+
+    def test_inside_the_hours_the_slot_is_offered_as_before(self):
+        visit = self._visit(11)
+        move_appointment(visit, visit.start, operator=self.marta, from_operator=self.giulia)
+        self.assertEqual(self._freed(), [(self.giulia.id, _aware(self.day, 11), 30)])
+
+    def test_a_piece_across_the_end_of_the_day_hours_is_cut(self):
+        from apps.staff.models import ShiftOverride
+
+        visit = self._visit(13, 30, service=self.man60)
+        ShiftOverride.objects.create(operator=self.giulia, date=self.day, windows=[[9 * 60, 14 * 60]])
+        cancel_appointment(visit)
+        self.assertEqual(self._freed(), [(self.giulia.id, _aware(self.day, 13, 30), 30)])
+
+    def test_without_any_shift_set_the_slot_is_offered_as_before(self):
+        """Un salone che usa solo l'agenda, senza turni: niente da ritagliare."""
+        from apps.staff.models import Operator
+
+        lia = Operator.objects.create(salon=self.salon, first_name="Lia", last_name="T", order=3)
+        lia.services.add(self.cut30)
+        visit = create_appointment(
+            self.salon, self.anna, [{"service_id": self.cut30.id, "operator_id": lia.id}],
+            _aware(self.day, 21), via="dashboard", force=True,
+        )
+        cancel_appointment(visit)
+        self.assertEqual(self._freed(), [(lia.id, _aware(self.day, 21), 30)])
+
+    def test_a_day_off_frees_nothing(self):
+        from apps.staff.models import Absence
+
+        visit = self._visit(11)
+        Absence.objects.create(operator=self.giulia, date_from=self.day, date_to=self.day, type="vacation")
+        cancel_appointment(visit)
+        self.assertEqual(self._freed(), [])

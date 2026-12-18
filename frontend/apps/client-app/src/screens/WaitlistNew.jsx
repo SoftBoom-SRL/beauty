@@ -1,21 +1,35 @@
 // WaitlistNew.jsx — join the waiting list: service picker (public catalog) +
 // time preference (any/morning/afternoon/weekend/exact days+time).
-// POST /api/agenda/client/waitlist {service_id, preference, exact_days, exact_time}.
+// POST /api/agenda/client/waitlist {service_id, preference, exact_days, exact_time, location_id?}.
 // Niente scelta dell'operatrice: la richiesta non manda `operator_id` e vale
 // per chiunque si liberi (il campo c'è, e /api/staff/public/operators pure).
+// Con più sedi prenotabili la cliente sceglie anche la sede (rilievo #1): le
+// si annunciano solo i posti di quella, e il listino è quello della sede. Con
+// una sede sola il passo non c'è e la richiesta è quella di prima.
 import React from 'react';
 import { Icon, fmtEur, fmtDur, toastApiError } from '@youty/shared';
 import { useApp, SALON_SLUG } from '../ctx.jsx';
 import { joinWaitlist } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { StickyCta } from '../components/StickyCta.jsx';
-import { usePublicServices } from '../hooks/usePublicCatalog.js';
-import { WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT } from '../lib/waitlist.js';
+import { usePublicLocations, usePublicServices } from '../hooks/usePublicCatalog.js';
+import { WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT, waitlistBody } from '../lib/waitlist.js';
+import { hasLocationChoice, pickLocation, recallLocation } from '../lib/locations.js';
 import { svcMinutes, svcLangName, catIcon } from '../lib/catalog.js';
 
 export default function WaitlistNew() {
   const { t, lang, brand, setView, viewParams, fireToast } = useApp();
-  const { cats, error: catError } = usePublicServices(SALON_SLUG);
+  const { locations, error: locError } = usePublicLocations(SALON_SLUG);
+  const multiLocation = !locError && hasLocationChoice(locations);
+  const [locationId, setLocationId] = React.useState(null);
+  React.useEffect(() => {
+    // quella della prenotazione da cui si arriva, o dell'ultima volta, o la principale
+    if (multiLocation && locationId === null) {
+      setLocationId(pickLocation(locations, viewParams?.locationId ?? recallLocation(SALON_SLUG)));
+    }
+  }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps -- si propone una volta, quando arrivano
+  const chosenLocation = multiLocation ? locationId : null;
+  const { cats, error: catError } = usePublicServices(SALON_SLUG, chosenLocation);
   const [serviceId, setServiceId] = React.useState(viewParams?.serviceId || null);
   const [pref, setPref] = React.useState('any');
   const [exactDays, setExactDays] = React.useState([5]); // 0=lun … 6=dom
@@ -23,6 +37,14 @@ export default function WaitlistNew() {
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => { if (catError) toastApiError(catError, fireToast, t); }, [catError]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Cambiata la sede, un servizio che lì non c'è non resta scelto di nascosto.
+  // Solo col listino della sede scelta (`cats` è sempre di `chosenLocation`):
+  // quello della principale, arrivato prima della scelta, non conta.
+  React.useEffect(() => {
+    if (chosenLocation && cats && serviceId && !cats.some((c) => c.services.some((sv) => sv.id === serviceId && !sv.is_addon))) {
+      setServiceId(null);
+    }
+  }, [cats]); // eslint-disable-line react-hooks/exhaustive-deps -- conta il listino arrivato
 
   const prefs = [
     ['any', t('Qualsiasi', 'Any time')],
@@ -36,12 +58,7 @@ export default function WaitlistNew() {
     if (!serviceId || busy) return;
     setBusy(true);
     try {
-      const body = { service_id: serviceId, preference: pref };
-      if (pref === 'exact') {
-        body.exact_days = exactDays;
-        body.exact_time = exactTime;
-      }
-      await joinWaitlist(body);
+      await joinWaitlist(waitlistBody({ serviceId, pref, exactDays, exactTime, locationId: chosenLocation }));
       fireToast({ msg: t('Sei in lista! Ti avvisiamo su WhatsApp.', 'You’re on the list! We’ll ping you on WhatsApp.'), icon: 'check' });
       setView('waitlist');
     } catch (err) {
@@ -51,7 +68,7 @@ export default function WaitlistNew() {
     }
   };
 
-  const canSubmit = serviceId && (pref !== 'exact' || exactDays.length > 0);
+  const canSubmit = serviceId && (pref !== 'exact' || exactDays.length > 0) && (!multiLocation || chosenLocation);
 
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -60,6 +77,28 @@ export default function WaitlistNew() {
         <div className="t-body" style={{ color: 'var(--muted)', marginBottom: 20 }}>
           {t('Dicci cosa cerchi: ti avvisiamo appena si libera un posto adatto.', 'Tell us what you want: we’ll alert you as soon as a matching slot frees up.')}
         </div>
+
+        {multiLocation && (
+          <React.Fragment>
+            <div className="t-meta" style={{ marginBottom: 11 }}>{t('Sede', 'Location')}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
+              {locations.map((loc) => {
+                const on = chosenLocation === loc.id;
+                return (
+                  <button key={loc.id} className="press" onClick={() => setLocationId(loc.id)} aria-pressed={on}
+                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 14, borderRadius: 'var(--r-md)', textAlign: 'left', border: '1.5px solid ' + (on ? 'var(--brand)' : 'var(--hair)'), background: on ? 'var(--brand-tint)' : 'var(--paper-0)' }}>
+                    <Icon name="mapPin" size={18} color="var(--brand-ink)" />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: on ? 800 : 700, fontSize: 15 }}>{loc.name}</div>
+                      {loc.address && <div className="t-sm" style={{ color: 'var(--muted)' }}>{loc.address}</div>}
+                    </div>
+                    {on && <Icon name="check" size={18} color="var(--brand)" stroke={2.4} />}
+                  </button>
+                );
+              })}
+            </div>
+          </React.Fragment>
+        )}
 
         <div className="t-meta" style={{ marginBottom: 11 }}>{t('Servizio', 'Service')}</div>
         {!cats ? (

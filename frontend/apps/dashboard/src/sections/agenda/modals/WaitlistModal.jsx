@@ -90,6 +90,8 @@ export default function WaitlistModal({ onClose }) {
                       </div>
                       <div className="t-sm" style={{ color: 'var(--muted)' }}>
                         {w.service_name}{w.operator_name ? ' · ' + t('con', 'with') + ' ' + w.operator_name.split(' ')[0] : ''}
+                        {/* la sede scelta dalla cliente (null = qualsiasi sede, come prima) */}
+                        {w.location_name ? ' · ' + w.location_name : ''}
                       </div>
                     </div>
                   </div>

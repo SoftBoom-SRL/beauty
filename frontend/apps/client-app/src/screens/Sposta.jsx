@@ -17,7 +17,7 @@ import { StickyCta } from '../components/StickyCta.jsx';
 import { SuccessScreen } from '../components/SuccessScreen.jsx';
 import { toastSlotTaken } from '../lib/errors.js';
 import { useTodayKey } from '../hooks/useTodayKey.js';
-import { apptMinutes, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { nextDays, fmtDayMed } from '../lib/dates.js';
 
 export default function Sposta() {
@@ -131,6 +131,8 @@ export default function Sposta() {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 6 }}>
             <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
             <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />
+            {/* lo spostamento resta nella sede della visita: si dice quale */}
+            {apptPlaceLabel(appt) && <Meta icon="mapPin" text={apptPlaceLabel(appt)} />}
           </div>
         </div>
 
