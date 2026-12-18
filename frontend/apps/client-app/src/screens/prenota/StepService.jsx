@@ -5,7 +5,7 @@
 import React from 'react';
 import { Icon, fmtDur, fmtEur } from '@youty/shared';
 import { StickyCta } from '../../components/StickyCta.jsx';
-import { catIcon, svcLangName, svcMinutes } from '../../lib/catalog.js';
+import { catIcon, svcLangName, svcMinutes, visitMinutes } from '../../lib/catalog.js';
 import { coveredLabel, treatmentIcon } from '../../lib/wallet.js';
 import { StepBar } from './parts.jsx';
 import { STEP } from './steps.js';
@@ -75,7 +75,7 @@ export function renderService(p) {
                       <span className="t-num" style={{ fontSize: 17, color: 'var(--brand-ink)', flexShrink: 0 }}>{fmtEur(Number(sv.price), lang)}</span>
                     </button>
                     {/* «Aggiungi»: gli aggiuntivi di questo servizio, si fanno durante
-                        lui e non allungano la visita */}
+                        lui e non allungano la visita (tranne chi lo dice: «+15 min») */}
                     {on && addonSvcs.length > 0 && toggleAddon && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 7, margin: '-2px 0 2px 37px' }}>
                         <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 700 }}>{t('Aggiungi', 'Add')}</span>
@@ -83,13 +83,21 @@ export function renderService(p) {
                           const added = chosen.includes(a.id);
                           // già pagato anche lui (un regalo, una seduta del pacchetto): il segno del suo tipo
                           const covered = giftFor(a.id);
+                          // l'aggiuntivo che allunga la visita lo dice, come la dashboard
+                          const extra = visitMinutes(a);
                           return (
                             <button key={a.id} className="press" onClick={() => toggleAddon(sv.id, a.id)} aria-pressed={added}
-                              title={[t('Si fa durante il servizio: non allunga la visita', 'Done during the service: does not lengthen the visit'), covered ? coveredLabel(covered, t) : ''].filter(Boolean).join(' · ')}
+                              title={[
+                                extra
+                                  ? t(`Allunga la visita di ${extra} min, subito dopo il servizio`, `Makes the visit ${extra} min longer, right after the service`)
+                                  : t('Si fa durante il servizio: non allunga la visita', 'Done during the service: does not lengthen the visit'),
+                                covered ? coveredLabel(covered, t) : '',
+                              ].filter(Boolean).join(' · ')}
                               style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 11px', borderRadius: 99, fontSize: 13, fontWeight: 700, border: '1.5px solid ' + (added ? 'var(--brand)' : 'var(--hair)'), background: added ? 'var(--brand)' : 'var(--paper-0)', color: added ? 'var(--brand-on)' : 'var(--ink)' }}>
                               <Icon name={added ? 'check' : 'plus'} size={13} color={added ? 'var(--brand-on)' : 'var(--brand-ink)'} stroke={2.4} />
                               {svcLangName(a, lang)}
                               {covered && <Icon name={treatmentIcon(covered)} size={12} color={added ? 'var(--brand-on)' : 'var(--brand-ink)'} />}
+                              {extra > 0 && <span style={{ fontWeight: 600, opacity: 0.8 }}>+{extra} min</span>}
                               <span className="t-num" style={{ fontWeight: 600, opacity: 0.8 }}>{fmtEur(Number(a.price), lang)}</span>
                             </button>
                           );

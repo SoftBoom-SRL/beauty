@@ -25,3 +25,12 @@ export function catIcon(name = '') {
 export function svcMinutes(sv) {
   return (Number(sv?.duration_min) || 0) + (Number(sv?.soak_min) || 0);
 }
+
+/** Minuti che un servizio aggiunge alla visita: un aggiuntivo si fa durante il
+ *  suo servizio e non ne aggiunge, tranne quello che la allunga
+ *  (`addon_adds_time`, «Capelli lunghi +15'»): l'app scriveva «Durata 45 min»
+ *  e il server ne riservava 60. */
+export function visitMinutes(sv) {
+  if (sv?.is_addon && !sv?.addon_adds_time) return 0;
+  return svcMinutes(sv);
+}

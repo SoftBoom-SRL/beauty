@@ -9,6 +9,7 @@ import { test } from 'node:test';
 
 import { isoAtMin, todayStr } from '@youty/shared';
 import { addonsOf, bookingItems, toggleAddon, toggleMain } from '../src/screens/prenota/addons.js';
+import { visitMinutes } from '../src/lib/catalog.js';
 import { fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
 import { button, findAll, mount } from './load.mjs';
 
@@ -128,5 +129,32 @@ test('la nail art già pagata (una seduta del pacchetto) lo dice nel suo «Aggiu
     const scrub = button(s.tree, 'Scrub€8,00');
     assert.doesNotMatch(scrub.props.title, /Pacchetto/);
     assert.equal(findAll(scrub, (el) => el.props?.name === 'box').length, 0);
+  } finally { s.unmount(); }
+});
+
+test('l\u2019aggiuntivo che allunga la visita conta nella durata e lo dice', async () => {
+  // «Capelli lunghi +15'»: il server riserva anche i suoi minuti, l'app li deve contare
+  assert.equal(visitMinutes({ duration_min: 15, is_addon: true }), 0);
+  assert.equal(visitMinutes({ duration_min: 15, is_addon: true, addon_adds_time: true }), 15);
+  assert.equal(visitMinutes({ duration_min: 30, soak_min: 10 }), 40);
+  const cats = [{ ...CATS[0], services: [
+    ...CATS[0].services.filter((sv) => sv.id !== 21),
+    { id: 21, name_it: 'Nail art', name_en: 'Nail art', price: '10.00', duration_min: 15, is_addon: true, addon_adds_time: true },
+  ] }];
+  fakeCtx({ session: { access: 'jwt', client: { id: 1 } } });
+  const s = mount(Prenota);
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], cats);
+    await reply(pending('get', '/api/staff/public/operators')[0], OPS);
+    await reply(pending('get', '/api/marketing/client/wallet')[0], { gift_cards: [] });
+    s.render();
+    await tap(s, /Prenota nell’app/);
+    await tap(s, /^Manicure/);
+    const nailArt = button(s.tree, 'Nail art+15 min€10,00');
+    assert.match(nailArt.props.title, /^Allunga la visita di 15 min, subito dopo il servizio$/);
+    await tap(s, 'Nail art+15 min€10,00');
+    await tap(s, 'Continua · €35,00');
+    // 30 minuti di manicure + 15 della nail art lunga
+    assert.match(text(s), /Manicure \+ Nail art45m · €35,00/);
   } finally { s.unmount(); }
 });

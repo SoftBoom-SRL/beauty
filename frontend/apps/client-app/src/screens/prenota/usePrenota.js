@@ -10,7 +10,7 @@ import { useOtpFlow } from '../../hooks/useOtpFlow.js';
 import { usePublicLocations, usePublicOperators, usePublicServices } from '../../hooks/usePublicCatalog.js';
 import { useTodayKey } from '../../hooks/useTodayKey.js';
 import { sameBooking } from '../../lib/appointments.js';
-import { svcMinutes } from '../../lib/catalog.js';
+import { visitMinutes } from '../../lib/catalog.js';
 import { nextDays } from '../../lib/dates.js';
 import { toastSlotTaken } from '../../lib/errors.js';
 import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../../lib/locations.js';
@@ -103,13 +103,14 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const svcs = serviceIds.map((id) => allSvcs.find((s) => s.id === id)).filter(Boolean);
   const s = svcs[0];
   /* Aggiuntivi (nail art durante la manicure): da soli non si prenotano, si
-   * offrono sotto il servizio scelto e non ne allungano il tempo. `serviceIds`
-   * è la fila della richiesta: ogni servizio seguito dai suoi (addons.js). */
+   * offrono sotto il servizio scelto e non ne allungano il tempo (tranne
+   * quelli che la allungano, `addon_adds_time`). `serviceIds` è la fila della
+   * richiesta: ogni servizio seguito dai suoi (addons.js). */
   const isAddon = (id) => !!allSvcs.find((sv) => sv.id === id)?.is_addon;
   const addonSvcs = allSvcs.filter((sv) => sv.is_addon);
   const mainIds = serviceIds.filter((id) => !isAddon(id));
   // Lavoro + posa: è il tempo che la cliente passa in salone (C4, 09-07).
-  const dur = svcs.filter((sv) => !sv.is_addon).reduce((sum, sv) => sum + svcMinutes(sv), 0);
+  const dur = svcs.reduce((sum, sv) => sum + visitMinutes(sv), 0);
   const price = svcs.reduce((sum, sv) => sum + Number(sv.price || 0), 0);
   const toggleSvc = (id) => setServiceIds((l) => toggleMain(l, id, isAddon));
   const toggleAddon = (mainId, addonId) => setServiceIds((l) => toggleAddonIn(l, mainId, addonId, isAddon));
