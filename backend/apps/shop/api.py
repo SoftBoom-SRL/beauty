@@ -8,6 +8,12 @@ regole stanno in services.py (impostazioni, vetrina, disponibilità), orders.py
 Permessi: le impostazioni e i rimborsi sono del titolare (come Stripe e
 l'annullo di una vendita in cassa); vetrina e ordini di chi ha la cassa
 (`sales`). Pubblici e della cliente rispondono 404 se il negozio è chiuso.
+
+Sedi: l'ordine è della sede in cui si ritira e a cui va la sua vendita. Chi è
+limitato ad alcune sedi (`Membership.locations`) vede e tocca solo gli ordini
+di quelle (più quelli senza sede), come le vendite della cassa: altrimenti la
+lista del negozio mostrava incassi e clienti che lo storico cassa le nasconde.
+Chi non ha sedi assegnate vede tutto, come prima.
 """
 
 from django.db.models import Q
@@ -20,7 +26,7 @@ from apps.core.services import get_salon_by_slug
 from apps.inventory.models import Product
 from common import ratelimit
 from common.auth import client_auth, staff_auth
-from common.permissions import require_owner, require_scope
+from common.permissions import location_q, location_scope, require_owner, require_scope, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -171,7 +177,8 @@ def list_orders(
     (annullati e rimborsati). `q` cerca per nome della cliente o numero."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    qs = ShopOrder.objects.filter(salon=ctx.salon)
+    in_my_locations = location_q(location_scope(ctx))
+    qs = ShopOrder.objects.filter(salon=ctx.salon).filter(in_my_locations)
     if status in STATUS_GROUPS:
         qs = qs.filter(status__in=STATUS_GROUPS[status])
     elif status:
@@ -191,7 +198,9 @@ def list_orders(
         .order_by("-created_at", "-id")[offset:offset + limit]
     )
     now = timezone.now()
-    open_count = ShopOrder.objects.filter(salon=ctx.salon, status__in=STATUS_GROUPS["open"]).count()
+    open_count = (
+        ShopOrder.objects.filter(salon=ctx.salon, status__in=STATUS_GROUPS["open"]).filter(in_my_locations).count()
+    )
     return {"items": [presenters.order_out(o, now=now) for o in page], "count": count, "open_count": open_count}
 
 
@@ -199,7 +208,8 @@ def list_orders(
 def get_order(request, order_id: int):
     ctx = request.auth
     require_scope(ctx, "sales")
-    return presenters.order_out(salon_get(ShopOrder.objects.select_related("client"), ctx, order_id))
+    order = salon_get(ShopOrder.objects.select_related("client"), ctx, order_id)
+    return presenters.order_out(visible_or_404(ctx, order))  # 404 fuori dal salone o dalle sue sedi
 
 
 @router.post("/orders/{int:order_id}/status", auth=staff_auth, response=OrderOut)
@@ -208,7 +218,7 @@ def set_order_status(request, order_id: int, data: OrderStatusIn):
     completato/ritirato (`completed`). Pronto e spedito avvisano Yourang (`shop.order_*`)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    salon_get(ShopOrder, ctx, order_id)  # 404 fuori dal salone
+    visible_or_404(ctx, salon_get(ShopOrder, ctx, order_id))  # 404 fuori dal salone o dalle sue sedi
     order = orders.set_status(ctx.salon, order_id, data.status, tracking=data.tracking, actor=ctx.user)
     return presenters.order_out(order)
 
@@ -221,7 +231,7 @@ def cancel_order(request, order_id: int):
     annullare, 400 se Stripe non rimborsa (e allora non cambia niente)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    salon_get(ShopOrder, ctx, order_id)  # 404 fuori dal salone
+    visible_or_404(ctx, salon_get(ShopOrder, ctx, order_id))  # 404 fuori dal salone o dalle sue sedi
     order = orders.cancel_order(ctx.salon, order_id, actor=ctx.user, can_refund=ctx.is_owner)
     order.refresh_from_db()
     return presenters.order_out(order)

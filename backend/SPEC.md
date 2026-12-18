@@ -1119,6 +1119,10 @@ acceso ma per le clienti è chiuso.
   `closed`) `&q=` (cliente o numero) `&limit&offset` → `{items, count, open_count}`.
   GET `/orders/{id}`. POST `/orders/{id}/status` `{status: ready|shipped|completed,
   tracking?}`. POST `/orders/{id}/cancel` (rimborso solo il titolare: 403).
+- Profili sede: come le vendite della cassa, chi è limitato ad alcune sedi vede in
+  `/orders` (anche in `count` e `open_count`) solo gli ordini di quelle e quelli
+  senza sede; un ordine di un'altra sede per id → 404 (lettura, stato, annullo).
+  Senza sedi assegnate si vede tutto, come prima.
 
 **Endpoint pubblici** (rate limit per IP; 404 se il negozio è chiuso)
 - GET `/public/shop?salon=` → consegne, spedizione, condizioni, indirizzo del ritiro.
