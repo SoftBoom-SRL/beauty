@@ -4,7 +4,7 @@
 // (anche durante il trascinamento) e i gestori del puntatore.
 // Senza hook: i test lo disegnano chiamandolo come una funzione.
 import { Icon, statusMeta, timeLabel } from '@youty/shared';
-import { DK_START, PXM, TONE_BORDER, blockLook, hasNote, laneCss } from '../lib.js';
+import { DK_START, PXM, TONE_BORDER, blockLook, hasNote, isBlacklisted, isNewClient, laneCss, noteTitle, operatorMark, operatorMarkMeta } from '../lib.js';
 import { creditIcon, creditTitle } from '../../fedelta/credits.js';
 
 /* ---------- service block (one per AppointmentService) ---------- */
@@ -47,6 +47,12 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
     </span>
   ) : null);
   const giftMark = creditMark(giftOf(item.service_id));
+  // Lista nera e «Nuova»: una volta per visita, sul primo servizio, come la
+  // nota. L'operatrice scelta o assegnata è di OGNI servizio (ognuno ha la
+  // sua). Senza i campi (visite di prima) nessun segno.
+  const blacklisted = isFirst && isBlacklisted(appt);
+  const fresh = isFirst && isNewClient(appt);
+  const opMeta = operatorMarkMeta(operatorMark(item), t);
   return (
     <div
       data-appt={appt.id}
@@ -130,8 +136,14 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
         )}
         {/* c'è una nota: il segno sul primo servizio, il testo al passaggio
             del mouse (e nella scheda): prima per saperlo bisognava aprirlo */}
+        {blacklisted && (
+          <span data-blacklist="" role="img" aria-label={t('Cliente in lista nera', 'Blacklisted client')} title={t('Cliente in lista nera', 'Blacklisted client')}
+            style={{ display: 'inline-grid', placeItems: 'center', verticalAlign: 'middle', width: 14, height: 14, borderRadius: 99, background: 'var(--danger)', marginRight: 4, marginTop: -2, boxShadow: '0 0 0 1.5px rgba(255,255,255,0.8)' }}>
+            <Icon name="lock" size={9} color="#FFFFFF" stroke={2.6} />
+          </span>
+        )}
         {isFirst && hasNote(appt) && (
-          <span data-note="" role="img" aria-label={t('Con nota', 'Has a note')} title={appt.note}
+          <span data-note="" role="img" aria-label={t('Con nota', 'Has a note')} title={noteTitle(appt, t)}
             style={{ display: 'inline-grid', verticalAlign: 'middle', marginRight: 4, marginTop: -2 }}>
             <Icon name="message" size={12} color={ink.ink} stroke={2.2} />
           </span>
@@ -165,6 +177,15 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
         <span className="tabnum" style={{ fontSize: 11, fontWeight: 600, color: ink.sub, whiteSpace: 'nowrap' }}>{timeLabel(startMin)}{!compact ? '–' + timeLabel(startMin + active + soak) : ''}</span>
         {grouped && (
           <span className="tabnum" style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '0.02em', color: ink.ink, background: ink.chip, borderRadius: 5, padding: '1px 4px', flexShrink: 0 }}>{index + 1}/{total}</span>
+        )}
+        {fresh && (
+          <span data-new="" title={t('Nuova cliente: prima visita in salone', 'New client: first visit')}
+            style={{ fontSize: 9.5, fontWeight: 800, color: ink.ink, background: ink.chip, borderRadius: 5, padding: '1px 4px', flexShrink: 0 }}>{t('Nuova', 'New')}</span>
+        )}
+        {opMeta && (
+          <span data-op-mark={operatorMark(item)} role="img" aria-label={opMeta.label} title={`${opMeta.label}: ${opMeta.title}`} style={{ display: 'inline-grid', flexShrink: 0 }}>
+            <Icon name={opMeta.icon} size={10} color={ink.sub} stroke={2.2} />
+          </span>
         )}
       </div>}
       {canWrite && !dragging && (

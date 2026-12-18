@@ -34,6 +34,8 @@ import DepositCard from './detail/DepositCard.jsx';
 import AddDepositCard from './detail/AddDepositCard.jsx';
 import NoteEditor from './detail/NoteEditor.jsx';
 import MarginSection from './detail/MarginSection.jsx';
+import ClientNoteCard from './detail/ClientNoteCard.jsx';
+import HistorySection from './detail/HistorySection.jsx';
 import ServicesReadOnly from './detail/ServicesReadOnly.jsx';
 import ServicesEditor from './detail/ServicesEditor.jsx';
 import ReasonPicker from './detail/ReasonPicker.jsx';
@@ -581,9 +583,13 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
 
           {/* note edit → PUT /appointments/{id} (vedi NoteEditor) */}
           <NoteEditor appt={appt} t={t} itemsEditable={itemsEditable} note={note} setNote={setNote} noteDirty={noteDirty} />
+          {/* la nota lasciata dalla cliente prenotando: accanto, non dentro, la nota interna */}
+          <ClientNoteCard appt={appt} t={t} />
 
           {/* margin — behind a small toggle */}
           <MarginSection showMargin={showMargin} setShowMargin={setShowMargin} margin={margin} t={t} lang={lang} />
+          {/* storico della visita — anche lui dietro un interruttore */}
+          <HistorySection apptId={appt.id} version={appt.updated_at} t={t} fireToast={fireToast} />
         </div>
 
         {/* che cosa si fa */}

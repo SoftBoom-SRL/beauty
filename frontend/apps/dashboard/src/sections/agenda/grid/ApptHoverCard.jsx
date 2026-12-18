@@ -3,7 +3,7 @@
 // La mostra la vista che la chiede, con la posizione di hoverPlacement.
 import React from 'react';
 import { Avatar, Icon, fmtDur, statusMeta, timeLabel } from '@youty/shared';
-import { HOVER_CARD_W, aEndMin, aStartMin, addonGroups, initialsOf } from '../lib.js';
+import { HOVER_CARD_W, aEndMin, aStartMin, addonGroups, clientNoteOf, initialsOf, isBlacklisted, isNewClient } from '../lib.js';
 import { creditIcon, creditLabel } from '../../fedelta/credits.js';
 
 /** I servizi della visita in fila, ognuno con la sua ora: [{ start, item,
@@ -42,7 +42,11 @@ export default function ApptHoverCard({ hover, t, lang, operators, colorOf, hint
         <Avatar initials={initialsOf(a.client?.full_name)} size={38} color={col} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 700, fontSize: 15 }}>{a.client?.full_name}</div>
-          <div className="t-sm" style={{ color: 'var(--muted)' }}>{opName}</div>
+          <div className="t-sm" style={{ color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span>{opName}</span>
+            {isBlacklisted(a) && <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--danger)', background: 'var(--danger-tint)', borderRadius: 99, padding: '1px 7px' }}>{t('Lista nera', 'Blacklist')}</span>}
+            {isNewClient(a) && <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', borderRadius: 99, padding: '1px 7px' }}>{t('Nuova', 'New')}</span>}
+          </div>
         </div>
         {/* lo stato della visita: in griglia si vede solo «arrivata» e «in corso» */}
         {a.status && (
@@ -114,6 +118,13 @@ export default function ApptHoverCard({ hover, t, lang, operators, colorOf, hint
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, marginTop: 2, padding: '9px 11px', background: 'var(--warn-tint)', borderRadius: 10 }}>
             <Icon name="info" size={15} color="var(--warn)" style={{ marginTop: 1, flexShrink: 0 }} />
             <span className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.4 }}>{a.note}</span>
+          </div>
+        )}
+        {/* la nota lasciata dalla cliente prenotando: separata da quella interna */}
+        {clientNoteOf(a) && (
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, padding: '9px 11px', background: 'var(--paper-2)', borderRadius: 10 }}>
+            <Icon name="message" size={15} color="var(--muted)" style={{ marginTop: 1, flexShrink: 0 }} />
+            <span className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.4 }}><b>{t('Nota della cliente', 'Client note')}:</b> {clientNoteOf(a)}</span>
           </div>
         )}
         {/* In settimana non si ridimensiona: prometterlo sarebbe una bugia. */}

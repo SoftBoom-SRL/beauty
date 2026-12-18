@@ -24,6 +24,21 @@ export function relRange(key) {
   return {};
 }
 
+/** I parametri dell'elenco per i filtri «Nuove» e «Lista nera» del menu
+ *  Categoria: solo quando sono scelti, così gli altri filtri chiedono al server
+ *  esattamente quello di prima. */
+export function markParams(seg) {
+  if (seg === '__new') return { is_new: true };
+  if (seg === '__blacklist') return { blacklisted: true };
+  return {};
+}
+
+/** «In lista nera dal 3 novembre · da Sole»: la riga sotto il titolo del riquadro. */
+export function blacklistSince(c, t, fmtDate) {
+  if (!c?.blacklisted_at) return '';
+  return t(`In lista nera dal ${fmtDate(c.blacklisted_at)}`, `Blacklisted since ${fmtDate(c.blacklisted_at)}`);
+}
+
 /** L'affidabilità non si scrive più a mano: la calcola il gestionale
  *  (clients.services.reliability_basis). Qui come lo si spiega nella scheda:
  *  la regola e i conteggi degli ultimi 12 mesi da `reliability_basis`

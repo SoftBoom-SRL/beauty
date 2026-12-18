@@ -46,6 +46,8 @@ export const restoreAppointment = (id, force) => api.post(`${appt(id)}/restore`,
 /** check-in, start, no-show, cancel: il comando è l'ultimo pezzo del percorso. */
 export const appointmentAction = (id, action, body, params) => api.post(`${appt(id)}/${action}`, body, params ? { params } : undefined);
 export const getMargin = (id) => api.get(`${appt(id)}/margin`);
+/** Lo storico della visita: le righe del registro attività, dalla più vecchia. */
+export const getAppointmentHistory = (id) => api.get(`${appt(id)}/history`);
 
 /* ---- caparra ---- */
 export const sendDepositLink = (id) => api.post(`/api/sales/appointments/${id}/deposit-link`, {});

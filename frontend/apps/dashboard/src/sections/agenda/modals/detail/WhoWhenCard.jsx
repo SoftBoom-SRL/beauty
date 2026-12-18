@@ -5,13 +5,16 @@
 // cliente alla collega bisognava entrare in «Riprogramma», che è un'altra
 // schermata. Senza hook: gli spostamenti sono di useMoveFromPanel.
 import { Avatar, Icon, fmtDateIt, fmtDur, timeLabel } from '@youty/shared';
-import { initialsOf, LAST_START_MIN } from '../../lib.js';
+import { groupOperatorMark, initialsOf, LAST_START_MIN, operatorMarkMeta } from '../../lib.js';
 import { pillVars } from '../../../../ui/colorTools.js';
 
 export default function WhoWhenCard({
   appt, o, col, t, lang, canMove, movingBusy, stepMin, startMin, endMin, dateStr, timeDraft, setTimeDraft, commitTime,
   viewDate, showDate, shiftViewDate, applyMove, visitOps, partners, opColors,
 }) {
+  // l'operatrice principale l'ha scelta chi prenota o l'ha data il sistema?
+  // (i suoi servizi; nessun segno sulle visite di prima)
+  const opMark = operatorMarkMeta(groupOperatorMark((appt.items || []).filter((it) => it.operator_id === appt.operator_id)), t);
   return (
     <div style={{ padding: '13px 15px', borderRadius: 16, background: `color-mix(in srgb, ${col} 26%, #FFFFFF)` }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -20,6 +23,11 @@ export default function WhoWhenCard({
           <div className="t-meta" style={{ fontSize: 10, color: 'var(--ink-2)', opacity: 0.7, marginBottom: 1 }}>{t('Operatrice', 'Stylist')}</div>
           <div style={{ fontFamily: 'var(--serif)', fontSize: 22, fontWeight: 500, lineHeight: 1.05 }}>{o ? o.first_name : (appt.items || [])[0]?.operator_name}</div>
           {o?.role_title && <div className="t-sm" style={{ color: 'var(--ink-2)', opacity: 0.75 }}>{o.role_title}</div>}
+          {opMark && (
+            <span data-op-mark="" title={opMark.title} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 4, fontSize: 11, fontWeight: 700, color: 'var(--ink-2)', background: 'rgba(255,255,255,0.65)', padding: '2px 8px', borderRadius: 99 }}>
+              <Icon name={opMark.icon} size={11} color="var(--ink-2)" />{opMark.label}
+            </span>
+          )}
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <div className="t-meta" style={{ fontSize: 10, color: 'var(--ink-2)', opacity: 0.7, marginBottom: 3 }}>{t('Inizio', 'Starts')}</div>

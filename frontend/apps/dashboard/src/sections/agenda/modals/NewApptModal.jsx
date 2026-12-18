@@ -15,6 +15,8 @@ import {
   firstName, isoAtMin, hmToMin, slotStep, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, bookingRows,
 } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
+import DkConfirm from '../../../ui/DkConfirm.jsx';
+import { clientBlacklisted } from '../lib/marks.js';
 import { copyText, relativeDateLabel, requestStatus } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';
 import * as agendaApi from '../agendaApi.js';
@@ -42,6 +44,12 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
 
   /* ---- cliente ---- */
   const [client, setClient] = useState(pf.clientId ? { id: pf.clientId, full_name: pf.clientName || '…' } : null);
+  /* Cliente in lista nera: lo staff la può prenotare, ma dopo averlo
+   * confermato (la reception deve saperlo, non essere fermata). La conferma
+   * vale per la cliente scelta: cambiandola si richiede. */
+  const blacklisted = clientBlacklisted(client);
+  const [askBlack, setAskBlack] = useState(false);
+  const blackOk = useRef(null);
   useEffect(() => { if (pf.clientId) agendaApi.getClient(pf.clientId).then(setClient).catch(() => {}); }, [pf.clientId]);
 
   /* ---- data + richiesta (operatrice/orario cliccati in agenda) ---- */
@@ -221,6 +229,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
       return;
     }
     if (saving) return;
+    if (blacklisted && blackOk.current !== client.id) { setAskBlack(true); return; }
     setSaving(true);
     // Forzare è deciso solo per un orario che non era fra i liberi (scritto a
     // mano, cliccato in agenda sopra un altro impegno o fuori turno).
@@ -326,6 +335,12 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
         <div ref={clientRef} style={{ marginBottom: 18 }}>
           <StepLabel n={1} done={!!client} t={t}>{t('Cliente', 'Client')}</StepLabel>
           <ClientPicker value={client} onChange={setClient} autoFocus={!client} />
+          {blacklisted && (
+            <div data-blacklist="" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 8, padding: '9px 12px', borderRadius: 10, background: 'var(--danger-tint)', color: 'var(--ink-2)', fontSize: 12.5, lineHeight: 1.4 }}>
+              <span style={{ fontWeight: 700, color: 'var(--danger)', flexShrink: 0 }}>{t('Lista nera', 'Blacklist')}</span>
+              <span>{client.blacklist_reason || t('Dall’app e dall’assistente non può prenotare: qui sì, dopo una conferma.', 'She can’t book from the app or the assistant: here you can, after confirming.')}</span>
+            </div>
+          )}
         </div>
 
         {/* ── 2. servizi ── */}
@@ -355,6 +370,18 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
 
         {/* ── nota + flessibile (anche in ogni cliente del gruppo) ── */}
         <NoteFlexible note={note} setNote={setNote} flexible={flexible} setFlexible={setFlexible} inputCss={inputCss} t={t} />
+
+        <DkConfirm
+          open={askBlack}
+          danger={false}
+          onClose={() => setAskBlack(false)}
+          onConfirm={() => { blackOk.current = client?.id ?? null; setAskBlack(false); create(); }}
+          title={t('Cliente in lista nera', 'Blacklisted client')}
+          message={t(`${client?.full_name || ''} è in lista nera. Prenotarla lo stesso?`, `${client?.full_name || ''} is blacklisted. Book her anyway?`)}
+          detail={client?.blacklist_reason || undefined}
+          confirmLabel={t('Prenota lo stesso', 'Book anyway')}
+          cancelLabel={t('Annulla', 'Cancel')}
+        />
 
         {/* ── caparra già versata fuori da beauty ── */}
         {canCash && items.length > 0 && (
