@@ -30,7 +30,11 @@ _linked_cache: dict[int, tuple[float, bool]] = {}
 
 
 def writes_on(salon_id: int) -> bool:
-    """Il salone ha il plugin collegato e le scritture su Treatwell accese (in cache 30 s)."""
+    """Il salone ha un plugin collegato con le scritture su Treatwell accese (in cache 30 s).
+
+    Con più sedi collegate basta un collegamento: quale scrive cosa lo decide
+    `outbound.reconcile`, collegamento per collegamento.
+    """
     from .models import TreatwellConnection  # lazy: i segnali si caricano in ready()
 
     now = time.monotonic()
@@ -94,7 +98,7 @@ def appointment_deleting(sender, instance, **kwargs):
     from .models import TreatwellAppointment  # lazy
 
     links = list(
-        TreatwellAppointment.objects.filter(appointment=instance).values("treatwell_id", "remote_state")
+        TreatwellAppointment.objects.filter(appointment=instance).values("treatwell_id", "remote_state", "connection_id")
     )
     if links:
         salon_id = instance.salon_id

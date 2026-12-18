@@ -9,8 +9,28 @@ class OpsCountOut(Schema):
     failed: int = 0
 
 
+class TreatwellConnectionOut(Schema):
+    """Un collegamento del salone con Treatwell: uno per sede collegata."""
+
+    id: int
+    # Il primo collegamento del salone, quello di prima delle sedi.
+    primary: bool
+    location_id: int | None = None
+    paired: bool
+    online: bool
+    treatwell_logged_in: bool = False
+    writes_enabled: bool = False
+    last_error: str = ""
+    ops: OpsCountOut | None = None
+
+
 class StatusOut(Schema):
-    """Stato del collegamento con Treatwell Pro del salone."""
+    """Stato del collegamento con Treatwell Pro del salone.
+
+    I campi descrivono il collegamento chiesto con `?connection_id=` (senza: il
+    primo del salone, quello di sempre); `connections` li elenca tutti, uno per
+    sede collegata, fra quelli delle sedi di chi chiama.
+    """
 
     paired: bool
     online: bool
@@ -30,6 +50,9 @@ class StatusOut(Schema):
     last_error: str = ""
     ops: OpsCountOut | None = None
     catalog_received: bool = False
+    connection_id: int | None = None
+    primary: bool = True
+    connections: list[TreatwellConnectionOut] = []
 
 
 class PairingCodeOut(Schema):
@@ -64,6 +87,12 @@ class TreatwellLocationIn(Schema):
     """La sede che corrisponde al salone su Treatwell; null = nessuna scelta (come prima)."""
 
     location_id: int | None = None
+
+
+class TreatwellConnectionIn(Schema):
+    """La sede da collegare a un altro salone su Treatwell (un'altra venue)."""
+
+    location_id: int
 
 
 class RequestIn(Schema):

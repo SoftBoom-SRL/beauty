@@ -1182,12 +1182,51 @@ le applica `inbound.py` (ORM come la sync Yourang: niente caparre né messaggi,
 la visita e l'ultimo stato visto su Treatwell, una sola aperta per visita).
 Abbinamenti in `ExternalRef` (sorgente «treatwell», tipi operatrice/servizio/cliente).
 Multi-salone: il salone è quello della chiave del plugin; la venue di Treatwell si
-fissa al primo collegamento e non può servire due saloni.
+fissa al primo collegamento e non può servire due saloni, né due sedi dello stesso.
 
-Staff (scope `integrations`):
+**Più sedi, un collegamento per sede.** `TreatwellConnection` è FK sul salone: un
+centro con due venue su Treatwell (Milano e Monza) ha due collegamenti, ognuno con
+la sua chiave del plugin (un computer, o un profilo di Chrome, per sede), la sua
+venue, la sua sede, il suo abbinamento (sorgente `ref_source`: «treatwell» per il
+primo, `treatwell:<codice>` per gli altri: su Treatwell operatrici, servizi e
+clienti hanno id per venue), la sua coda e le sue scritture, spente di serie. Le
+righe del primo collegamento (visite collegate, operazioni) restano con
+`connection` vuota, come prima. Vincoli: una sede un collegamento, al più un
+collegamento senza sede per salone, un solo primo collegamento. Un secondo
+collegamento si crea solo con più sedi e solo se ogni collegamento ha già la sua
+sede (con più collegamenti «tutte le sedi» non si può). Entrano nella sede del
+collegamento le prenotazioni della sua venue; escono verso la sua venue solo le
+visite della sua sede (`mapping.serves`); il plugin di una sede esegue solo le
+operazioni della sua venue. Import, abbinamento per nome (le operatrici candidate
+sono quelle della sua sede o senza sede) e controllo dei turni sono per
+collegamento; il listino resta del salone (i servizi con lo stesso nome si
+abbinano, non si duplicano). Una visita spostata in un'altra sede resta allineata
+sulla venue di prima come sempre (nessuna disdetta automatica là: decide la
+reception) e si prenota sulla venue della sede nuova. Il protocollo del plugin non
+cambia (v3.1.0 va bene); con più sedi collegate il nome del salone nel benvenuto e
+in `/pair` è «salone · sede». **Il secondo collegamento va provato dal vivo con un
+salone vero (login, venue, una prenotazione in ogni verso) prima di accenderne le
+scritture.** Con un collegamento solo non cambia niente.
+
+Staff (scope `integrations`). Ogni rotta del pannello accetta `?connection_id=`
+(il collegamento su cui lavorare); senza, lavora sul primo del salone, o (per chi è
+limitato ad alcune sedi e non ne vede la sede) sul primo che vede. Il collegamento
+di una sede che chi chiama non vede → 404; di un altro salone → 404.
 - GET `/status` → `{paired, online, treatwell_logged_in, writes_enabled, ops: {pending, blocked, failed}, last_error, …}`
-- POST `/pairing` → `{code, expires_at}`: codice di 6 cifre per il plugin, 10 minuti, una volta sola.
+  del collegamento, più `connection_id`, `primary` (il primo del salone) e
+  `connections`: `[{id, primary, location_id, paired, online, treatwell_logged_in,
+  writes_enabled, last_error, ops}]`, uno per sede collegata fra quelle di chi chiama.
+- POST `/pairing` → `{code, expires_at}`: codice di 6 cifre per il plugin, 10 minuti, una volta sola
+  (senza collegamenti, crea il primo; 403 se ci sono collegamenti ma nessuno delle sedi di chi chiama).
 - DELETE `/connection`: scollega il plugin (chiave revocata, scritture spente).
+- POST `/connections` `{location_id}` → `StatusOut` del collegamento nuovo (scollegato,
+  scritture spente): collega un'altra sede a un'altra venue. 400 con una sede sola o se
+  un collegamento vale per tutte le sedi (prima si sceglie la sua sede), 409 se la sede è
+  già collegata, 404 per una sede di un altro salone, 403 per una sede che chi chiama non vede.
+- DELETE `/connections/{id}` → `{ok}`: toglie il collegamento di una sede aggiunta dopo la
+  prima (chiave, coda e abbinamenti suoi se ne vanno; visite e Treatwell restano come sono);
+  il primo → 400 (si scollega). Una sede collegata (a qualunque collegamento) non si elimina:
+  prima si toglie il collegamento o lo si porta su un'altra sede.
 - PUT `/settings` `{writes_enabled}`.
 - PUT `/location` `{location_id}` → `StatusOut` (con `location_id`): la sede del
   salone che corrisponde al salone su Treatwell. Le prenotazioni prese là arrivano
@@ -1198,12 +1237,14 @@ Staff (scope `integrations`):
   Treatwell le visite di tutte le sedi. Chi è limitato ad alcune sedi la sposta solo
   fra le sue (da una sua a una sua; `null` o una sede che non vede → 403). Le
   operatrici importate da Treatwell
-  prendono la sede scelta. 404 per una sede di un altro salone.
+  prendono la sede scelta. 404 per una sede di un altro salone. Con più sedi collegate
+  `null` → 400 e una sede già collegata → 409.
 - POST `/request` `{what: "import" | "catalog" | "resync"}`: la consegna il WebSocket appena il plugin è collegato.
 - GET/PUT `/mapping`: operatrici e servizi di Treatwell e a cosa corrispondono (`null` = non abbinato).
 - GET `/ops`, POST `/ops/{id}/retry`.
 
-Pubblico (con tetto per IP): POST `/pair` `{code}` → `{key, salon_id, salon_name, ws_url}`.
+Pubblico (con tetto per IP): POST `/pair` `{code}` → `{key, salon_id, salon_name, ws_url}`
+(`salon_name` «salone · sede» con più sedi collegate).
 Eventi nel registro attività: `treatwell.conflict`, `treatwell.failed` (feed live: scope `agenda`), `integration.treatwell`.
 
 ## 13c. apps/consents — moduli firmati, consenso informato, salute, preferenze marketing

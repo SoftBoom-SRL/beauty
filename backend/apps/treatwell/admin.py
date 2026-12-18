@@ -6,8 +6,8 @@ from .models import TreatwellAppointment, TreatwellConnection, TreatwellOp
 
 @admin.register(TreatwellConnection)
 class TreatwellConnectionAdmin(ModelAdmin):
-    list_display = ("salon", "online", "treatwell_logged_in", "writes_enabled", "last_seen_at", "plugin_version")
-    readonly_fields = ("bridge_key_hash", "bridge_key_created_at", "pairing_code_hash", "pairing_expires_at")
+    list_display = ("salon", "location", "online", "treatwell_logged_in", "writes_enabled", "last_seen_at", "plugin_version")
+    readonly_fields = ("bridge_key_hash", "bridge_key_created_at", "pairing_code_hash", "pairing_expires_at", "ref_source")
     search_fields = ("salon__name",)
 
 
