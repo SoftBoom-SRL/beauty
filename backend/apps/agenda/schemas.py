@@ -96,6 +96,9 @@ class AppointmentCreateIn(Schema):
 class ClientAppointmentCreateIn(Schema):
     items: list[ItemIn] = Field(..., max_length=MAX_ITEMS_PER_REQUEST)
     start: dt.datetime
+    # La sede scelta nell'app (`/public/locations`). Assente = la predefinita,
+    # come prima: l'app di prima dell'aggiornamento non la manda.
+    location_id: Optional[int] = None
 
     _start_aware = aware_start_validator()
 
@@ -355,6 +358,16 @@ class SplitOut(Schema):
 class AssignmentOut(Schema):
     service_id: int
     operator_id: int
+
+
+class PublicLocationOut(Schema):
+    """Una sede in cui si prenota dall'app: nome, indirizzo e telefono pubblici."""
+
+    id: int
+    name: str
+    address: str = ""
+    phone: str = ""
+    is_default: bool = False
 
 
 class SlotOut(Schema):
