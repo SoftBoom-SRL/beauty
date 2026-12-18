@@ -203,8 +203,11 @@ def void_sale(salon, sale_id: int, *, actor=None) -> dict:
     with transaction.atomic():
         # Lo stesso ordine del check-out: prima il salone, poi le righe.
         lock_salon(salon)
+        # `of=("self",)`: si blocca solo la riga della vendita. Il cliente può
+        # mancare (LEFT OUTER JOIN) e PostgreSQL rifiuta FOR UPDATE sul lato
+        # vuoto di un join esterno: senza, l'annullo rispondeva 500.
         sale = (
-            Sale.objects.select_for_update()
+            Sale.objects.select_for_update(of=("self",))
             .select_related("client")
             .filter(pk=sale_id, salon=salon)
             .first()
@@ -216,12 +219,12 @@ def void_sale(salon, sale_id: int, *, actor=None) -> dict:
             raise HttpError(422, reason)
 
         visits = list(
-            Appointment.objects.select_for_update()
+            Appointment.objects.select_for_update(of=("self",))
             .select_related("client", "salon")
             .filter(salon=salon)
             .filter(pk__in=[sale.appointment_id] if sale.appointment_id else [])
         ) + list(
-            Appointment.objects.select_for_update()
+            Appointment.objects.select_for_update(of=("self",))
             .select_related("client", "salon")
             .filter(salon=salon, paid_in_sale=sale)
         )

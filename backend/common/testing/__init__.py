@@ -14,6 +14,8 @@ non ci sono test da eseguire.
 
 import datetime as dt
 import json
+import re
+from contextlib import contextmanager
 
 from django.utils import timezone
 
@@ -56,3 +58,52 @@ def staff_context(salon, scopes=(), *, is_owner: bool = False, user=None, member
     passare dall'HTTP.
     """
     return StaffContext(user=user, salon=salon, membership=membership, scopes=set(scopes), is_owner=is_owner)
+
+
+_OUTER_JOIN = re.compile(r'LEFT OUTER JOIN ("[^"]+")(?: (?!ON\b)(\w+))?')
+_FOR_UPDATE = re.compile(r"\s+FOR(?: NO KEY)? UPDATE(?: OF (?P<of>.+?))?(?: NOWAIT)?(?: SKIP LOCKED)?\s*$")
+
+
+@contextmanager
+def postgres_row_locks():
+    """I lock `select_for_update` come li tratta PostgreSQL, sui test che girano su SQLite.
+
+    SQLite ignora FOR UPDATE, quindi una query che PostgreSQL rifiuta passa la
+    suite e va in errore solo in produzione: è successo con
+    `select_for_update().select_related("client")` su una FK che può essere
+    vuota (LEFT OUTER JOIN), che PostgreSQL respinge con «FOR UPDATE cannot be
+    applied to the nullable side of an outer join». Qui Django scrive il FOR
+    UPDATE come per PostgreSQL; la regola del join esterno si controlla sul
+    testo della query, poi il FOR UPDATE si toglie e la query gira su SQLite.
+    Con `of=("self",)` (si blocca solo la riga della tabella principale) la
+    query è valida.
+    """
+    from unittest import mock
+
+    from django.db import NotSupportedError, connection
+
+    def check(execute, sql, params, many, context):
+        match = _FOR_UPDATE.search(sql) if isinstance(sql, str) else None
+        if match:
+            head = sql[: match.start()]
+            nullable = set()
+            for table, alias in _OUTER_JOIN.findall(head):
+                nullable.update({table, alias} - {""})
+            if nullable:
+                # Senza OF si bloccano tutte le tabelle della query, anche quelle del join esterno.
+                locked = {name.strip() for name in (match.group("of") or "").split(",") if name.strip()}
+                if not locked or locked & nullable:
+                    raise NotSupportedError("FOR UPDATE cannot be applied to the nullable side of an outer join")
+            sql = head
+        return execute(sql, params, many, context)
+
+    features = connection.features
+    with (
+        mock.patch.object(features, "has_select_for_update", True),
+        mock.patch.object(features, "has_select_for_update_of", True),
+        mock.patch.object(features, "has_select_for_update_nowait", True),
+        mock.patch.object(features, "has_select_for_update_skip_locked", True),
+        mock.patch.object(features, "has_select_for_no_key_update", True),
+        connection.execute_wrapper(check),
+    ):
+        yield
