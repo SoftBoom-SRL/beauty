@@ -154,6 +154,22 @@ export function signBody({ document, channel, lang, signerName, png, accepted, a
  */
 export const signatureImageSrc = (sig) => (sig?.image_url ? mediaUrl(sig.image_url) : null);
 
+/**
+ * Cosa succede revocando la firma, per la conferma: la revoca non si annulla
+ * (la cliente deve firmare di nuovo) e per i moduli marketing e privacy tocca
+ * anche i consensi della scheda.
+ */
+export function revokeConsequence(signature, t) {
+  const always = t('Non si annulla: per rimediare la cliente deve firmare di nuovo. La firma resta nello storico come revocata.', 'It cannot be undone: the client will have to sign again. The signature stays in the history as revoked.');
+  if (signature?.document_kind === 'marketing') {
+    return t('Toglie anche il consenso marketing della cliente: esce dagli invii programmati (a meno che abbia firmato un altro modulo marketing in uso).', 'It also removes the client’s marketing consent: she leaves scheduled sends (unless she signed another marketing form in use).') + ' ' + always;
+  }
+  if (signature?.document_kind === 'privacy') {
+    return t('Se è l’ultima informativa privacy firmata, si spegne anche il consenso privacy della scheda.', 'If it is the last signed privacy notice, the card privacy consent is turned off too.') + ' ' + always;
+  }
+  return always;
+}
+
 /** Il testo del modulo nella lingua scelta, con l'italiano come ripiego. */
 export function docText(doc, lang) {
   const pick = (it, en) => (lang === 'en' && (en || '').trim() ? en : it) || '';

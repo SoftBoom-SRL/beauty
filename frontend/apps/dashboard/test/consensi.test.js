@@ -9,8 +9,8 @@ import { afterEach, test } from 'node:test';
 import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, signBlocker, signBody, signatureImageSrc,
-  sourceLabel, visitAlerts,
+  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
+  signatureImageSrc, sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
 import {
   appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice,
@@ -116,6 +116,14 @@ test('l’immagine della firma si chiede all’API, non alla dashboard', () => {
     'http://localhost:8000/media/consent_signatures/1/7/a.png?t=abc');
   assert.equal(signatureImageSrc({ image_url: null }), null);
   assert.equal(signatureImageSrc(null), null);
+});
+
+test('la conferma della revoca dice cosa succede ai consensi della scheda', () => {
+  assert.match(revokeConsequence({ document_kind: 'marketing' }, t), /consenso marketing/);
+  assert.match(revokeConsequence({ document_kind: 'privacy' }, t), /consenso privacy della scheda/);
+  const informed = revokeConsequence({ document_kind: 'informed' }, t);
+  assert.match(informed, /Non si annulla/);
+  assert.doesNotMatch(informed, /marketing|privacy/);
 });
 
 test('il testo nella lingua della cliente, con l’italiano come ripiego', () => {

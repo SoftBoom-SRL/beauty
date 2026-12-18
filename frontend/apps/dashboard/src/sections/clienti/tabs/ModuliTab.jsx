@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
 import DkModal from '../../../ui/DkModal.jsx';
+import DkConfirm from '../../../ui/DkConfirm.jsx';
 import { useDash, useLive } from '../../../ctx.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { clientConsentsApi } from '../../../api/consents.js';
@@ -14,7 +15,7 @@ import { dateTimeLabel } from '../helpers.js';
 import SignModal from '../SignModal.jsx';
 import {
   docStatusMeta, docText, healthAlerts, healthBody, healthFieldLabel, healthForm, kindLabel,
-  pregnancyLabel, pregnancyOptions, signChannelLabel, signatureImageSrc,
+  pregnancyLabel, pregnancyOptions, revokeConsequence, signChannelLabel, signatureImageSrc,
 } from '../consents.js';
 
 const fieldCss = {
@@ -41,6 +42,11 @@ export default function ModuliTab({ c }) {
   const [revisions, setRevisions] = useState(null);
   const [viewing, setViewing] = useState(null);     // dettaglio di una firma
   const [revokeReason, setRevokeReason] = useState('');
+  // La revoca non si annulla e può togliere i consensi della scheda: chiede
+  // conferma, e il pulsante resta fermo finché la richiesta non torna (un
+  // doppio clic mandava due revoche, con un toast d'errore dopo quello di successo).
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
 
   if (loading && !data) {
     return <div style={{ maxWidth: 680, display: 'flex', flexDirection: 'column', gap: 12 }}>{[0, 1, 2].map((i) => <div key={i} className="skel" style={{ height: 90, borderRadius: 14 }} />)}</div>;
@@ -77,12 +83,16 @@ export default function ModuliTab({ c }) {
     catch (err) { toastApiError(err, fireToast, t); }
   };
   const revoke = async () => {
+    if (revoking || !viewing) return;
+    setRevoking(true);
     try {
       const updated = await clientConsentsApi.revoke(c.id, viewing.id, { reason: revokeReason.trim() });
       setViewing(updated);
+      setConfirmRevoke(false);
       fireToast({ msg: t('Firma revocata', 'Signature revoked'), icon: 'check' });
       reload();
     } catch (err) { toastApiError(err, fireToast, t); }
+    finally { setRevoking(false); }
   };
 
   return (
@@ -214,7 +224,7 @@ export default function ModuliTab({ c }) {
       )}
 
       {viewing && (
-        <DkModal open onClose={() => setViewing(null)} width={620}
+        <DkModal open onClose={() => { setViewing(null); setConfirmRevoke(false); }} width={620}
           title={docText(viewing.document, viewing.lang).title}
           sub={`v${viewing.document_version} · ${dateTimeLabel(viewing.signed_at, lang)} · ${signChannelLabel(viewing.channel, t)}`}>
           <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.55, color: 'var(--ink-2)', marginBottom: 12 }}>{docText(viewing.document, viewing.lang).body}</div>
@@ -234,11 +244,23 @@ export default function ModuliTab({ c }) {
           {canWrite && viewing.valid && (
             <div style={{ display: 'flex', gap: 8, marginTop: 14, borderTop: '1px solid var(--hair)', paddingTop: 12 }}>
               <input value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} maxLength={300} placeholder={t('Motivo della revoca (facoltativo)', 'Reason for revoking (optional)')} style={{ ...fieldCss, flex: 1 }} />
-              <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)' }} onClick={revoke}><Icon name="x" size={15} color="var(--danger)" />{t('Revoca', 'Revoke')}</button>
+              <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)' }} onClick={() => setConfirmRevoke(true)}><Icon name="x" size={15} color="var(--danger)" />{t('Revoca', 'Revoke')}</button>
             </div>
           )}
         </DkModal>
       )}
+
+      <DkConfirm
+        open={!!viewing && confirmRevoke}
+        onClose={() => setConfirmRevoke(false)}
+        onConfirm={revoke}
+        busy={revoking}
+        title={t('Revocare la firma?', 'Revoke the signature?')}
+        message={viewing ? docText(viewing.document, viewing.lang).title : ''}
+        detail={revokeConsequence(viewing, t)}
+        confirmLabel={t('Revoca', 'Revoke')}
+        cancelLabel={t('Annulla', 'Cancel')}
+      />
     </div>
   );
 }
