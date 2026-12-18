@@ -21,6 +21,36 @@ MAX_DOC_TEXT = 60_000
 MAX_HEALTH_TEXT = 2000
 
 
+# ---- Impostazioni --------------------------------------------------------------
+
+
+class ConsentSettingsOut(Schema):
+    """Gli interruttori della web app, spenti di serie. `app_enabled`: «Privacy e
+    consensi» nel Profilo dell'app (moduli da firmare col dito, firmati, canali
+    delle promozioni); `app_health`: la dichiarazione di salute dall'app (vale
+    solo con `app_enabled`). Spenti, l'app è quella di prima e gli endpoint
+    `/client/...` rispondono 404. Il lato staff non dipende da qui."""
+
+    app_enabled: bool
+    app_health: bool
+    updated_at: Optional[datetime] = None
+
+
+class ConsentSettingsIn(Schema):
+    """Solo i campi presenti cambiano."""
+
+    app_enabled: Optional[bool] = None
+    app_health: Optional[bool] = None
+
+
+class ClientAppConsentSettingsOut(Schema):
+    """Cosa la web app mostra alla cliente: `app_enabled` (la voce «Privacy e
+    consensi» del Profilo) e `health_enabled` (la dichiarazione di salute)."""
+
+    app_enabled: bool
+    health_enabled: bool
+
+
 # ---- Moduli ------------------------------------------------------------------
 
 
@@ -134,7 +164,9 @@ class HealthIn(Schema):
 class ConsentSignIn(Schema):
     """Firma raccolta in salone. `signature_png`: data URL PNG del disegno
     (obbligatoria se il modulo la chiede, tranne con `channel: paper`).
-    `health`: la dichiarazione di salute confermata insieme alla firma."""
+    `health`: la dichiarazione di salute confermata insieme alla firma.
+    `content_hash`: l'impronta del testo mostrato alla cliente (409 se il
+    modulo è stato corretto nel frattempo; assente = non si confronta)."""
 
     document_id: int
     channel: SignatureChannel = "tablet"
@@ -144,11 +176,13 @@ class ConsentSignIn(Schema):
     accepted: bool = False
     appointment_id: Optional[int] = None
     health: Optional[HealthIn] = None
+    content_hash: Optional[str] = Field(None, max_length=64)
 
 
 class ConsentClientSignIn(Schema):
     """Firma dall'app: il disegno col dito (`signature_png`) o, per i moduli senza
-    firma, l'accettazione (`accepted: true`)."""
+    firma, l'accettazione (`accepted: true`). `content_hash`: l'impronta del
+    testo letto (409 se nel frattempo è cambiato)."""
 
     document_id: int
     lang: Literal["it", "en"] = "it"
@@ -156,6 +190,7 @@ class ConsentClientSignIn(Schema):
     signature_png: str = Field("", max_length=MAX_SIGNATURE_CHARS)
     accepted: bool = False
     health: Optional[HealthIn] = None
+    content_hash: Optional[str] = Field(None, max_length=64)
 
 
 class ConsentRevokeIn(Schema):
@@ -276,22 +311,27 @@ class ConsentEventOut(Schema):
 
 
 class ClientConsentsOut(Schema):
-    """Tutto quello che la scheda «Moduli e salute» mostra, in una risposta."""
+    """Tutto quello che la scheda «Moduli e salute» mostra, in una risposta.
+    `app_enabled` / `app_health`: se la cliente può firmare e dare la
+    dichiarazione di salute anche dall'app (impostazioni del salone)."""
 
     documents: list[ConsentStatusOut]
     signatures: list[ConsentSignatureOut]
     health: HealthOut
     preferences: MarketingPrefsOut
     events: list[ConsentEventOut]
+    app_enabled: bool = False
+    app_health: bool = False
 
 
 class ClientAppConsentsOut(Schema):
     """La pagina «Privacy e consensi» dell'app: moduli da firmare e firmati,
-    preferenze, dichiarazione di salute."""
+    preferenze, dichiarazione di salute (`null` se il salone non la raccoglie
+    dall'app)."""
 
     documents: list[ConsentStatusOut]
     signatures: list[ConsentSignatureOut]
-    health: HealthOut
+    health: Optional[HealthOut] = None
     preferences: MarketingPrefsOut
 
 

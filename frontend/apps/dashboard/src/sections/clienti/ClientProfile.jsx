@@ -21,6 +21,7 @@ import NotesTab from './tabs/NotesTab.jsx';
 import WalletTab from './tabs/WalletTab.jsx';
 import ConsensiTab from './tabs/ConsensiTab.jsx';
 import ModuliTab from './tabs/ModuliTab.jsx';
+import { formsTabVisible } from './consents.js';
 import { clientsApi } from '../../api/clients.js';
 
 export default function ClientProfile({ clientId, onChanged, onDeleted }) {
@@ -93,7 +94,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
     ['note', t('Note', 'Notes')],
     ['voucher', 'Wallet'],
     ['consensi', t('Consensi', 'Consents')],
-    ['moduli', t('Moduli e salute', 'Forms & health')],
+    ...(formsTabVisible(hasScope) ? [['moduli', t('Moduli e salute', 'Forms & health')]] : []),
   ];
 
   return (
@@ -148,7 +149,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
       {tab === 'note' && <NotesTab clientId={c.id} />}
       {tab === 'voucher' && <WalletTab c={c} />}
       {tab === 'consensi' && <ConsensiTab c={c} updateClient={updateClient} canWrite={canWrite} />}
-      {tab === 'moduli' && <ModuliTab c={c} />}
+      {tab === 'moduli' && formsTabVisible(hasScope) && <ModuliTab c={c} />}
 
       {confirmDel && (
         <ConfirmModal t={t}

@@ -6,6 +6,14 @@ export const CHANNELS = ['whatsapp', 'email', 'sms', 'phone'];
 const HEALTH_FIELDS = ['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy', 'notes'];
 const KIND_ORDER = { privacy: 0, informed: 1, other: 2, marketing: 3 };
 
+/** La voce «Privacy e consensi» nel Profilo: solo se il salone l'ha accesa
+ *  (senza risposta, o con un errore, non c'è: la web app resta quella di prima). */
+export const consentsEntryVisible = (settings) => !!settings?.app_enabled;
+
+/** Le domande sulla salute dentro la firma: solo per un consenso informato e
+ *  solo se il salone raccoglie la dichiarazione dall'app (`health` non null). */
+export const asksHealthAtSigning = (doc, health) => doc?.kind === 'informed' && !!health;
+
 /** I moduli ancora da firmare (mai firmati o con una versione nuova), privacy per prima. */
 export function toSign(documents) {
   return (documents || [])
@@ -57,6 +65,19 @@ export function signProblem(doc, { valid, accepted }, t) {
   if (doc.requires_signature && !valid) return t('Firma nel riquadro col dito', 'Sign in the box with your finger');
   if (!doc.requires_signature && !accepted) return t('Spunta «Ho letto e accetto»', 'Tick “I have read and accept”');
   return '';
+}
+
+/**
+ * Il corpo della firma dall'app: il disegno o la spunta, e l'impronta del testo
+ * che la cliente ha letto (`content_hash`): se nel frattempo il salone l'ha
+ * corretto il server risponde 409 e lei rilegge quello nuovo.
+ */
+export function appSignBody(doc, { lang, name, png, accepted, health }) {
+  const body = { document_id: doc.id, lang, signer_name: (name || '').trim(), accepted: !doc.requires_signature && !!accepted };
+  if (doc.requires_signature) body.signature_png = png;
+  if (doc.content_hash) body.content_hash = doc.content_hash;
+  if (health) body.health = health;
+  return body;
 }
 
 /** Il testo nella lingua della cliente, con l'italiano come ripiego. */

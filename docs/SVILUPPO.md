@@ -109,7 +109,9 @@ Le app, con i moduli di dominio principali:
 - **consents** — moduli da firmare (privacy, consenso informato per
   trattamento, marketing) con le versioni, firme elettroniche semplici,
   dichiarazione di salute, preferenze marketing per canale e registro dei
-  consensi. `documents.py` (versioni: una firmata non cambia più),
+  consensi. `app_settings.py` (gli interruttori della web app, spenti di
+  serie: «Privacy e consensi» e la dichiarazione di salute dall'app),
+  `documents.py` (versioni: una firmata non cambia più),
   `signatures.py` (firma, PNG controllato, revoca, flag della scheda allineati),
   `health.py` (dichiarazione e revisioni), `preferences.py` (canali, registro
   `ConsentEvent`, consenso principale passando da `marketing.consent`),

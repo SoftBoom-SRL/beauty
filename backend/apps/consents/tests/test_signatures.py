@@ -60,6 +60,26 @@ class SignatureTests(ConsentsTestCase):
         self.assertEqual(self.sign(doc, signature_png=jpeg).status_code, 400)
         self.assertFalse(ConsentSignature.objects.exists())
 
+    def test_a_tiny_png_declaring_huge_sides_is_a_400_not_a_500(self):
+        """Rilievo 19: 66 byte con un'intestazione 50000×50000 (bomba di decompressione)."""
+        import struct
+        import zlib
+
+        def chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+        bomb = (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 50000, 50000, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00"))
+            + chunk(b"IEND", b"")
+        )
+        data_url = "data:image/png;base64," + base64.b64encode(bomb).decode()
+        res = self.sign(self.make_doc(), signature_png=data_url)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Dimensioni", res.json()["detail"])
+        self.assertFalse(ConsentSignature.objects.exists())
+
     def test_an_old_version_cannot_be_signed(self):
         doc = self.make_doc()
         self.sign(doc)
@@ -128,6 +148,35 @@ class SignatureFlagsTests(ConsentsTestCase):
         again = self.post(f"/api/consents/clients/{self.client_obj.id}/signatures/{sig['id']}/revoke", {})
         self.assertEqual(again.status_code, 400)
 
+    def test_revoking_an_old_marketing_signature_keeps_the_consent_of_the_one_in_use(self):
+        """Rilievo 14: firmata la v1 e la v2 in uso, la revoca della v1 non toglie il marketing."""
+        doc = self.make_doc(kind="marketing", service_ids=[], requires_signature=False)
+        old = self.sign(doc, channel="staff", signature_png="", accepted=True).json()
+        res = self.put(f"/api/consents/documents/{doc.id}", {"body_it": "Consenso marketing v2"})
+        v2 = res.json()["document"]
+        from ..models import ConsentDocument
+
+        self.sign(ConsentDocument.objects.get(pk=v2["id"]), channel="staff", signature_png="", accepted=True)
+        url = f"/api/consents/clients/{self.client_obj.id}/signatures/%s/revoke"
+        self.assertEqual(self.post(url % old["id"], {"reason": "Doppione"}).status_code, 200)
+        self.client_obj.refresh_from_db()
+        self.assertTrue(self.client_obj.consents["marketing"])
+        self.assertFalse(ConsentEvent.objects.filter(kind="marketing", granted=False).exists())
+        status = self.get(f"/api/consents/clients/{self.client_obj.id}").json()["documents"]
+        self.assertEqual([d["status"] for d in status], ["signed"])
+
+    def test_revoking_the_marketing_signature_in_use_revokes_even_with_an_old_one_left(self):
+        """Nel dubbio vale la revoca: una firma rimasta solo sulla v1 non tiene acceso il marketing."""
+        from ..models import ConsentDocument
+
+        doc = self.make_doc(kind="marketing", service_ids=[], requires_signature=False)
+        self.sign(doc, channel="staff", signature_png="", accepted=True)
+        v2 = ConsentDocument.objects.get(pk=self.put(f"/api/consents/documents/{doc.id}", {"body_it": "v2"}).json()["document"]["id"])
+        current = self.sign(v2, channel="staff", signature_png="", accepted=True).json()
+        self.post(f"/api/consents/clients/{self.client_obj.id}/signatures/{current['id']}/revoke", {})
+        self.client_obj.refresh_from_db()
+        self.assertFalse(self.client_obj.consents["marketing"])
+
     def test_revoking_the_last_privacy_signature_turns_the_flag_off(self):
         doc = self.make_doc(kind="privacy", service_ids=[])
         first = self.sign(doc).json()
@@ -153,3 +202,57 @@ class SignatureFlagsTests(ConsentsTestCase):
         from ..signatures import decode_signature_png
 
         self.assertTrue(decode_signature_png(png_data_url()).startswith(b"\x89PNG"))
+
+
+class SignatureBoundToTheTextReadTests(ConsentsTestCase):
+    """Rilievo 30: la firma porta l'impronta del testo letto; se nel frattempo il
+    modulo (mai firmato, quindi corretto sul posto) è cambiato, 409."""
+
+    def test_a_text_corrected_while_she_reads_it_cannot_be_signed(self):
+        doc = self.make_doc()
+        read_hash = doc.content_hash
+        # Il titolare corregge il testo mentre la cliente lo legge sul tablet.
+        self.put(f"/api/consents/documents/{doc.id}", {"body_it": "Testo corretto"})
+        doc.refresh_from_db()
+        self.assertNotEqual(doc.content_hash, read_hash)
+        res = self.sign(doc, content_hash=read_hash)
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("cambiato", res.json()["detail"])
+        self.assertFalse(ConsentSignature.objects.exists())
+        # Riletto il testo nuovo, la firma passa e porta la sua impronta.
+        res = self.sign(doc, content_hash=doc.content_hash)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(ConsentSignature.objects.get().content_hash, doc.content_hash)
+
+    def test_the_same_from_the_app(self):
+        self.enable_app()
+        doc = self.make_doc(kind="privacy", service_ids=[])
+        read_hash = doc.content_hash
+        self.put(f"/api/consents/documents/{doc.id}", {"body_it": "Informativa aggiornata"})
+        body = {"document_id": doc.id, "signature_png": png_data_url(), "content_hash": read_hash}
+        res = self.post("/api/consents/client/signatures", body, auth=self.client_auth)
+        self.assertEqual(res.status_code, 409)
+        self.assertFalse(ConsentSignature.objects.exists())
+
+    def test_without_the_fingerprint_it_signs_as_before(self):
+        """Una dashboard aperta prima di questo controllo non manda l'impronta: firma come prima."""
+        doc = self.make_doc()
+        self.assertEqual(self.sign(doc).status_code, 200)
+
+    def test_the_document_row_is_locked_while_signing(self):
+        """Firma e correzione sul posto bloccano la stessa riga: non si incrociano."""
+        from django.db import connection
+
+        from common.testing import postgres_row_locks
+
+        doc = self.make_doc()
+        seen = []
+
+        def spy(execute, sql, params, many, context):
+            seen.append(sql)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(spy), postgres_row_locks():
+            res = self.sign(doc, content_hash=doc.content_hash)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(any("FOR UPDATE" in q and "consents_consentdocument" in q.split("FOR UPDATE")[0] for q in seen))

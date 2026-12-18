@@ -6,12 +6,15 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { clientConsentsApi, consentDocsApi } from '../src/api/consents.js';
+import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatusMeta, docText, eventSentence, healthAlerts, healthBody, healthForm, signBlocker, signBody, sourceLabel, visitAlerts,
+  docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, signerOf, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
+  signatureImageSrc, sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
-import { changesSignedText, docBody, docForm, docProblems, emptyDocForm, versionNotice } from '../src/sections/impostazioni/consentDocs.js';
+import {
+  appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, listState, versionNotice,
+} from '../src/sections/impostazioni/consentDocs.js';
 import { find, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const t = (it) => it;
@@ -40,6 +43,8 @@ test('le chiamate di /api/consents: percorso, metodo e corpo come li vuole il se
   clientConsentsApi.updatePreferences(7, B);
   getConsentCheck(41);
   getClientConsents(7);
+  consentSettingsApi.get();
+  consentSettingsApi.update(B);
   assert.deepEqual(calls, [
     ['GET', '/api/consents/documents', undefined, undefined],
     ['GET', '/api/consents/documents', { params: { archived: true } }, undefined],
@@ -57,10 +62,18 @@ test('le chiamate di /api/consents: percorso, metodo e corpo come li vuole il se
     ['PUT', '/api/consents/clients/7/preferences', B, undefined],
     ['GET', '/api/consents/appointments/41/check', undefined, undefined],
     ['GET', '/api/consents/clients/7', undefined, undefined],
+    ['GET', '/api/consents/settings', undefined, undefined],
+    ['PUT', '/api/consents/settings', B, undefined],
   ]);
 });
 
 /* ---- scheda «Moduli e salute» -------------------------------------------- */
+
+test('«Moduli e salute» solo per chi ha il permesso Clienti', () => {
+  assert.equal(formsTabVisible((scope) => scope === 'clients'), true);
+  assert.equal(formsTabVisible((scope) => scope === 'agenda'), false);
+  assert.equal(formsTabVisible(undefined), false);
+});
 
 test('lo stato della cliente rispetto a un modulo', () => {
   assert.equal(docStatusMeta('signed', t).label, 'Firmato');
@@ -97,8 +110,26 @@ test('la firma: cosa manca, e il corpo che parte', () => {
 
   assert.deepEqual(signBody({ document: doc, channel: 'tablet', lang: 'en', signerName: ' Sofia ', png: 'data:image/png;base64,AA', accepted: false, appointmentId: 41 }),
     { document_id: 3, channel: 'tablet', lang: 'en', signer_name: 'Sofia', accepted: false, signature_png: 'data:image/png;base64,AA', appointment_id: 41 });
+  // l'impronta del testo mostrato parte con la firma (409 se il modulo è cambiato nel frattempo)
+  assert.equal(signBody({ document: { ...doc, content_hash: 'abc' }, channel: 'tablet', png: 'x' }).content_hash, 'abc');
   // su carta il disegno non parte, anche se c'è
   assert.equal('signature_png' in signBody({ document: doc, channel: 'paper', png: 'data:image/png;base64,AA', accepted: true }), false);
+});
+
+test('l’immagine della firma si chiede all’API, non alla dashboard', () => {
+  // il server la dà relativa: in produzione dashboard e API stanno su due domini
+  assert.equal(signatureImageSrc({ image_url: '/media/consent_signatures/1/7/a.png?t=abc' }),
+    'http://localhost:8000/media/consent_signatures/1/7/a.png?t=abc');
+  assert.equal(signatureImageSrc({ image_url: null }), null);
+  assert.equal(signatureImageSrc(null), null);
+});
+
+test('la conferma della revoca dice cosa succede ai consensi della scheda', () => {
+  assert.match(revokeConsequence({ document_kind: 'marketing' }, t), /consenso marketing/);
+  assert.match(revokeConsequence({ document_kind: 'privacy' }, t), /consenso privacy della scheda/);
+  const informed = revokeConsequence({ document_kind: 'informed' }, t);
+  assert.match(informed, /Non si annulla/);
+  assert.doesNotMatch(informed, /marketing|privacy/);
 });
 
 test('il testo nella lingua della cliente, con l’italiano come ripiego', () => {
@@ -113,6 +144,10 @@ test('il registro dei consensi in parole', () => {
   assert.equal(eventSentence({ kind: 'document', granted: true, document_title_it: 'Privacy' }, t, 'it'), 'Firmato «Privacy»');
   assert.equal(sourceLabel('', t), 'Scheda cliente o modulo contatti');
   assert.equal(sourceLabel('app', t), 'App cliente');
+  // le righe nuove del registro: flag privacy, promemoria, modulo contatti
+  assert.equal(eventSentence({ kind: 'privacy', granted: true }, t, 'it'), 'Informativa privacy accettata');
+  assert.equal(eventSentence({ kind: 'reminders', granted: false }, t, 'it'), 'Promemoria WhatsApp disattivati');
+  assert.equal(sourceLabel('form', t), 'Modulo contatti');
 });
 
 test('gli avvisi della visita: vuoti senza moduli né allergie', () => {
@@ -148,6 +183,29 @@ test('un modulo nuovo si manda intero; uno esistente con i soli campi cambiati',
   const text = docBody({ ...same, warnings_it: 'Niente sole' }, original);
   assert.deepEqual(text, { warnings_it: 'Niente sole' });
   assert.equal(changesSignedText(text), true);
+});
+
+test('gli interruttori dell’app: spenti finché non si sa; la salute vale solo con l’app accesa', () => {
+  assert.deepEqual(appSwitches(null), { app: false, health: false });
+  assert.deepEqual(appSwitches({ app_enabled: false, app_health: true }), { app: false, health: false });
+  assert.deepEqual(appSwitches({ app_enabled: true, app_health: true }), { app: true, health: true });
+});
+
+test('moduli in uso e app spenta: l’avviso che si firmano solo in salone', () => {
+  const docs = [{ id: 1, is_active: true }];
+  assert.equal(appOffNotice(null, docs, t), '', 'impostazioni non ancora lette');
+  assert.equal(appOffNotice({ app_enabled: true }, docs, t), '');
+  assert.equal(appOffNotice({ app_enabled: false }, [], t), '', 'nessun modulo: niente da dire');
+  assert.equal(appOffNotice({ app_enabled: false }, [{ id: 2, is_active: false }], t), '');
+  assert.equal(appOffNotice({ app_enabled: false }, 'error', t), '');
+  assert.match(appOffNotice({ app_enabled: false }, docs, t), /si firmano solo in salone/);
+});
+
+test('l’elenco dei moduli non caricato non diventa «Nessun modulo»', () => {
+  assert.equal(listState(null), 'loading');
+  assert.equal(listState('error'), 'error');
+  assert.equal(listState([]), 'empty');
+  assert.equal(listState([{ id: 1 }]), 'list');
 });
 
 test('l’avviso della versione nuova solo per i moduli già firmati', () => {
@@ -191,4 +249,33 @@ test('consenso da firmare e allergie dichiarate compaiono, con «Fai firmare»',
   assert.match(text, /Laser/);
   assert.match(text, /Nichel/);
   assert.ok(find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Fai firmare')));
+});
+
+test('«Fai firmare» dal dettaglio della visita apre il modulo nella lingua della cliente', async () => {
+  installDom();
+  const check = {
+    missing: [{ document_id: 9, title_it: 'Consenso laser', version: 1, status: 'missing', service_ids: [3] }],
+    has_alerts: false, health: null,
+  };
+  const replies = {
+    '/api/consents/appointments/41/check': check,
+    '/api/consents/clients/7': { documents: [{ document_id: 9, status: 'missing' }], health: { declared: false } },
+    '/api/clients/7': { id: 7, full_name: 'Mary Russo', lang: 'en' },
+  };
+  globalThis.__api = { get: spy((path) => Promise.resolve(replies[path])) };
+  globalThis.__dash = { t, lang: 'it', services: [{ id: 3, name_it: 'Laser' }], hasScope: () => true, fireToast: spy() };
+  const m = mount(ConsentAlert, { appt: { id: 41, updated_at: 'x', client: { id: 7, full_name: 'Mary Russo' } } });
+  mounted.push(m);
+  await flush(); m.render();
+  find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Fai firmare')).props.onClick();
+  await flush(); m.render();
+  const modal = find(m.tree, (el) => el.type?.name === 'SignModal');
+  assert.ok(modal, 'il modulo da firmare si apre');
+  assert.deepEqual(modal.props.client, { id: 7, full_name: 'Mary Russo', lang: 'en' });
+  assert.equal(modal.props.documentId, 9);
+});
+
+test('chi firma: la lingua dalla scheda completa, l’italiano se non c’è', () => {
+  assert.deepEqual(signerOf({ id: 7, full_name: 'Mary' }, { id: 7, lang: 'en' }), { id: 7, full_name: 'Mary', lang: 'en' });
+  assert.deepEqual(signerOf({ id: 7, full_name: 'Mary' }, null), { id: 7, full_name: 'Mary', lang: 'it' });
 });

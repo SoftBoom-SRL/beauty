@@ -455,13 +455,17 @@ class MarketingFollowsTheCardTests(_Base):
             update_client(self.request, client.id, ClientUpdateIn(consents={"marketing": False}))
         changed.assert_called_once()
         self.assertEqual(changed.call_args.args[0].id, client.id)
-        self.assertEqual(changed.call_args.kwargs, {"accepted": False})
+        # Con chi e come, per il registro dei consensi (rilievo 13).
+        self.assertEqual(changed.call_args.kwargs, {
+            "accepted": False, "source": "dashboard", "actor": self.request.auth.user,
+        })
 
     def test_granting_marketing_notifies_too(self):
         client = self.card(consents={"privacy": True, "marketing": False})
         with patch(f"{MARKETING}.marketing_consent_changed") as changed:
             update_client(self.request, client.id, ClientUpdateIn(consents={"marketing": True}))
-        self.assertEqual(changed.call_args.kwargs, {"accepted": True})
+        self.assertEqual(changed.call_args.kwargs["accepted"], True)
+        self.assertEqual(changed.call_args.kwargs["source"], "dashboard")
 
     def test_an_unchanged_consent_notifies_nobody(self):
         client = self.card(consents={"privacy": True, "marketing": True})

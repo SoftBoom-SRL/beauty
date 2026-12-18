@@ -236,7 +236,7 @@ class ExistingCardTests(_HookBase):
         self.assertTrue(card.consents["marketing"])
         self.assertTrue(card.consents["marketing_at"])
         self.assertNotIn("marketing_revoked_at", card.consents)
-        self.assertEqual(changed.call_args.kwargs, {"accepted": True})
+        self.assertEqual(changed.call_args.kwargs, {"accepted": True, "source": "form", "ip": "127.0.0.1"})
 
     def test_the_form_never_revokes_marketing(self):
         card = Client.objects.create(

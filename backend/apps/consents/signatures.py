@@ -56,13 +56,22 @@ def decode_signature_png(value: str) -> bytes:
         raise HttpError(400, "Immagine della firma non leggibile")
     if not data.startswith(PNG_MAGIC) or len(data) > MAX_SIGNATURE_BYTES:
         raise HttpError(400, "La firma deve essere un'immagine PNG")
+    # Le dimensioni dichiarate si leggono dall'intestazione (IHDR) prima di
+    # aprire l'immagine: un PNG di poche decine di byte che si dichiara
+    # 50000×50000 faceva sollevare a Pillow DecompressionBombError, che non
+    # era fra le eccezioni attese, e la risposta era un 500 (rilievo 19).
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        raise HttpError(400, "Immagine della firma non leggibile")
+    declared = (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big"))
+    if not all(0 < side <= MAX_SIGNATURE_SIDE for side in declared):
+        raise HttpError(400, "Dimensioni della firma non valide")
     from PIL import Image, UnidentifiedImageError
 
     try:
         with Image.open(io.BytesIO(data)) as img:
             img.verify()
             width, height = img.size
-    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError):
         raise HttpError(400, "Immagine della firma non leggibile")
     if not (0 < width <= MAX_SIGNATURE_SIDE and 0 < height <= MAX_SIGNATURE_SIDE):
         raise HttpError(400, "Dimensioni della firma non valide")
@@ -93,11 +102,17 @@ def sign_document(
     user_agent: str = "",
     appointment=None,
     health: dict | None = None,
+    content_hash: str | None = None,
 ) -> ConsentSignature:
     """Registra la firma della cliente su `document` (la versione in uso).
 
     - Si firma solo la versione in uso di un modulo attivo: chi aveva davanti
       un testo poi aggiornato riceve 409 e rilegge quello nuovo.
+    - `content_hash`: l'impronta del testo che la cliente ha letto (quella che
+      il modulo aveva quando è stato aperto). Una versione mai firmata si
+      corregge sul posto: se nel frattempo il testo è cambiato, 409, così la
+      firma non prova l'accettazione di un testo che lei non ha mai visto.
+      Assente (una dashboard aperta prima di questo controllo) = non si confronta.
     - Firma disegnata obbligatoria se il modulo la chiede, tranne per il
       cartaceo (la firma è sul foglio, conservato dal salone).
     - Senza firma disegnata serve l'accettazione esplicita (`accepted`).
@@ -106,10 +121,7 @@ def sign_document(
     """
     if document.salon_id != salon.id or client.salon_id != salon.id:
         raise HttpError(404, "Modulo non trovato")
-    if not document.is_current:
-        raise HttpError(409, "Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare")
-    if not document.is_active:
-        raise HttpError(400, "Il modulo è archiviato: non si può più firmare")
+    _check_signable(document, content_hash)
     if channel not in ConsentSignature.Channel.values:
         raise HttpError(400, "Modalità di raccolta non valida (tablet, app, paper, staff)")
     image = decode_signature_png(signature_png) if signature_png else None
@@ -119,6 +131,13 @@ def sign_document(
         raise HttpError(400, "Per accettare il modulo spunta la conferma")
     source = "app" if channel == ConsentSignature.Channel.APP else "dashboard"
     with transaction.atomic():
+        # Riletto sotto lock, la stessa riga che blocca `documents.update_document`:
+        # una correzione sul posto e una firma nello stesso istante non si
+        # incrociano più (la firma poteva salvare l'impronta vecchia di un testo
+        # già riscritto, che non era conservato da nessuna parte). Il modulo si
+        # blocca prima della scheda, come in ogni altra via che li tocca entrambi.
+        document = ConsentDocument.objects.select_for_update().get(pk=document.pk)
+        _check_signable(document, content_hash)
         if health:
             health_rules.update_health(
                 salon, client, health, actor=actor, source="signature"
@@ -162,6 +181,16 @@ def sign_document(
     return signature
 
 
+def _check_signable(document: ConsentDocument, content_hash: str | None) -> None:
+    """409 se la versione non è più in uso o il testo non è quello letto; 400 se archiviato."""
+    if not document.is_current:
+        raise HttpError(409, "Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare")
+    if not document.is_active:
+        raise HttpError(400, "Il modulo è archiviato: non si può più firmare")
+    if content_hash and content_hash != document.content_hash:
+        raise HttpError(409, "Il testo del modulo è cambiato mentre lo leggevi: rileggilo prima di firmare")
+
+
 def _sync_flags_after_signature(salon, client, document, *, actor, ip, source) -> None:
     """I flag della scheda seguono il modulo appena firmato (privacy, marketing)."""
     from apps.clients.fields import stamped_consents  # lazy
@@ -172,6 +201,17 @@ def _sync_flags_after_signature(salon, client, document, *, actor, ip, source) -
             locked.consents = stamped_consents(locked.consents, {"privacy": True})
             locked.save(update_fields=["consents"])
             client.consents = locked.consents
+            # Il flag della scheda acceso dalla firma: anche lui nel registro,
+            # con la stessa fonte della firma (app, o firma raccolta in salone).
+            record_event(
+                client,
+                ConsentEvent.Kind.PRIVACY,
+                True,
+                document=document,
+                source="app" if source == "app" else ConsentEvent.Source.SIGNATURE,
+                actor=actor,
+                ip=ip,
+            )
     elif document.kind == ConsentDocument.Kind.MARKETING:
         if not (client.consents or {}).get("marketing"):
             from .preferences import set_main_marketing
@@ -201,23 +241,38 @@ def revoke_signature(salon, signature: ConsentSignature, *, reason: str = "", ac
             ip=ip,
             note=signature.revoked_reason,
         )
-        still_valid = ConsentSignature.objects.filter(
-            client=client, document__kind=document.kind, revoked_at__isnull=True
-        ).exists()
         if document.kind == ConsentDocument.Kind.MARKETING:
+            # Una firma valida su un modulo marketing IN USO: il consenso resta.
+            # Revocare il doppione della v1 a chi ha firmato anche la v2 in uso
+            # le toglieva il marketing mentre il modulo risultava ancora
+            # firmato (rilievo 14). Una firma rimasta solo su una versione
+            # vecchia invece non lo tiene acceso: nel dubbio vale la revoca.
+            still_signed = ConsentSignature.objects.filter(
+                client=client,
+                document__kind=ConsentDocument.Kind.MARKETING,
+                document__is_current=True,
+                revoked_at__isnull=True,
+            ).exists()
             # Revocare il modulo marketing è revocare il consenso: passa dal
             # marketing, che toglie la cliente dagli invii in coda (07-03).
-            if (client.consents or {}).get("marketing"):
+            if not still_signed and (client.consents or {}).get("marketing"):
                 from .preferences import set_main_marketing
 
                 set_main_marketing(salon, client, False, source=source, actor=actor, ip=ip)
-        elif document.kind == ConsentDocument.Kind.PRIVACY and not still_valid:
-            from apps.clients.fields import stamped_consents  # lazy
+        elif document.kind == ConsentDocument.Kind.PRIVACY:
+            still_valid = ConsentSignature.objects.filter(
+                client=client, document__kind=document.kind, revoked_at__isnull=True
+            ).exists()
+            if not still_valid:
+                from apps.clients.fields import stamped_consents  # lazy
 
-            locked = Client.objects.select_for_update().get(pk=client.pk)
-            if (locked.consents or {}).get("privacy"):
-                locked.consents = stamped_consents(locked.consents, {"privacy": False})
-                locked.save(update_fields=["consents"])
+                locked = Client.objects.select_for_update().get(pk=client.pk)
+                if (locked.consents or {}).get("privacy"):
+                    locked.consents = stamped_consents(locked.consents, {"privacy": False})
+                    locked.save(update_fields=["consents"])
+                    record_event(
+                        client, ConsentEvent.Kind.PRIVACY, False, document=document, source=source, actor=actor, ip=ip
+                    )
     log_activity(
         salon,
         "client.consent_revoked",

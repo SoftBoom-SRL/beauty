@@ -1037,8 +1037,9 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   il canale non è spento — e lo stesso evento parte quando cambia solo un
   canale. Senza preferenze l'evento è identico a prima. Ogni cambio del
   consenso principale finisce anche nel registro dei consensi
-  (`consents.ConsentEvent`, `source` vuota per scheda cliente e modulo
-  contatti, `app` dall'app).
+  (`consents.ConsentEvent`: `source` `dashboard` con l'autore dalla scheda
+  cliente, `form` dal modulo contatti, `app` dall'app; vuota solo nelle righe
+  scritte prima).
 
 **Endpoint cliente**
 - GET `/client/wallet` → {gift_cards (recipient o buyer, attive, non scadute; con
@@ -1237,9 +1238,18 @@ Si affianca a `Client.consents` senza cambiarne il significato: il flag
 `marketing` resta il consenso principale (il cancello di audience, automazioni e
 Yourang), `privacy` il flag della scheda. Nessun modulo configurato e nessuna
 preferenza = nessun cambiamento: niente avvisi, niente da firmare, ogni canale
-segue il consenso principale.
+segue il consenso principale. La web app delle clienti non cambia finché il
+titolare non accende «Privacy e consensi nell'app» (`ConsentSettings`, spento di
+serie): spento, il Profilo non ha la voce e gli endpoint `/client/...` rispondono
+404; la dichiarazione di salute dall'app ha un interruttore suo, spento anche
+quello. Il lato staff non dipende dagli interruttori.
 
 **Models**
+- `ConsentSettings` (OneToOne salone, nasce al primo salvataggio; senza riga
+  valgono i default): `app_enabled` False («Privacy e consensi» nel Profilo
+  dell'app: moduli da firmare col dito, firmati, canali delle promozioni),
+  `app_health` False (dichiarazione di salute dall'app; vale solo con
+  `app_enabled`), updated_at/by.
 - `ConsentDocument`: salon, `series` (UUID comune a tutte le versioni), `version`,
   `is_current` (una sola per serie), kind privacy|informed|marketing|other,
   title/body/warnings it/en, requires_signature, is_active (falso = archiviato),
@@ -1253,7 +1263,9 @@ segue il consenso principale.
   `consent_signatures/`, prefisso riservato: solo URL firmato), signer_name, ip,
   user_agent, content_hash (copia di quello del modulo), actor, appointment,
   health_snapshot, revoked_at/revoked_reason/revoked_by. Non si cancella: si
-  revoca. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
+  revoca. Nell'admin firme, dichiarazioni, revisioni, preferenze e registro sono
+  in sola lettura e non si cancellano una per una; eliminare la cliente (diritto
+  all'oblio) o il salone le porta via a cascata. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
   digitale qualificata richiede un fornitore certificato e non c'è.
 - `HealthProfile` (OneToOne cliente): allergies, sensitivities,
   contraindications, medications, pregnancy ""|no|pregnant|breastfeeding,
@@ -1261,20 +1273,34 @@ segue il consenso principale.
   dopo ogni modifica, i campi cambiati, chi e da dove.
 - `MarketingPreference` (client, channel whatsapp|email|sms|phone, allowed):
   nessuna riga = canale ammesso. `ConsentEvent` append-only: kind
-  marketing|channel|document, channel, document, granted, at, source
-  ""|dashboard|app|signature|import, actor, ip, note.
+  marketing|channel|document|privacy|reminders, channel, document, granted, at,
+  source ""|dashboard|app|signature|import|form, actor, ip (solo un indirizzo
+  valido), note. Ci finiscono: i consensi privacy e marketing dati alla
+  creazione della scheda (dashboard, con l'autore e la nota «Scheda creata») o
+  dal modulo contatti (`form`, con l'IP); ogni cambio di privacy, marketing e
+  promemoria WhatsApp (`reminders`) dalla scheda (con l'autore) o dall'app;
+  firme e revoche dei moduli, con il flag privacy che la firma accende o la
+  revoca spegne; i cambi dei canali.
 
 **Regole** (moduli `documents`, `signatures`, `health`, `preferences`, `checks`)
 - Firmare un modulo privacy accende `consents.privacy` (con `privacy_at`); uno
   marketing dà il consenso principale passando da `marketing.consent`
   (registro, evento a Yourang). Revocare un modulo marketing revoca il consenso
-  principale (la cliente esce dagli invii in coda); revocare l'ultimo modulo
-  privacy valido spegne il flag.
+  principale (la cliente esce dagli invii in coda), a meno che resti una firma
+  valida su un modulo marketing in uso (revocare il doppione di una versione
+  vecchia non lo tocca); revocare l'ultimo modulo privacy valido spegne il flag.
 - Canali: ammesso = consenso principale E canale non spento. Revocare il
   principale li spegne tutti; ridato, i canali spenti prima restano spenti. Le
   automazioni WhatsApp di categoria MARKETING saltano chi ha spento WhatsApp
   (`automations.whatsapp.skip_reason`); le comunicazioni non hanno un canale
-  proprio: il canale lo sceglie Yourang, che riceve `channels`.
+  proprio: il canale lo sceglie Yourang, che riceve `channels`. Gli strumenti
+  esterni con la chiave automazioni (n8n, Make: `/api/integrations/automation/
+  birthdays`, `/visits`, `/exclusive-cards`) ricevono, accanto a `marketing`
+  (il consenso principale, com'era), `marketing_channels` {whatsapp, email,
+  sms, phone: bool} (tutti true se la cliente non ha mai scelto) e i campi
+  pronti `marketing_whatsapp`, `marketing_email`, `marketing_sms`,
+  `marketing_phone` (consenso E canale), con le preferenze lette in una query
+  sola (`preferences.channel_fields`).
 - Il registro attività dice quali campi della dichiarazione di salute sono
   cambiati, mai il contenuto (`client.health_updated`). Altri tipi:
   `client.consent_signed`, `client.consent_revoked`, `client.consent_updated`
@@ -1282,20 +1308,27 @@ segue il consenso principale.
   live: scope `clients`).
 
 **Endpoint staff** (/api/consents; scope `clients`)
+- GET `/settings` → {app_enabled, app_health, updated_at}; PUT `/settings`
+  {app_enabled?, app_health?} solo il titolare (403 per gli altri), solo i campi
+  mandati; registro attività `consent_settings.updated`.
 - GET `/documents?archived=` (versioni in uso, con `signatures_count`), POST
   `/documents`, GET `/documents/{id}` (anche versioni vecchie), GET
   `/documents/{id}/versions`, PUT `/documents/{id}` → {document, new_version}
   (409 su una versione non più in uso), DELETE `/documents/{id}` → {ok,
   archived} (mai firmato: eliminato; firmato: archiviato).
 - GET `/clients/{id}` → {documents: [{document_id, kind, title_it/en, version,
-  status signed|outdated|missing, …}], signatures, health, preferences, events}.
+  status signed|outdated|missing, …}], signatures, health, preferences, events,
+  app_enabled, app_health} (gli ultimi due: se la cliente può firmare e dare la
+  dichiarazione anche dall'app).
 - GET `/clients/{id}/signatures/{sid}` (testo della versione firmata, immagine con
   URL firmato, health_snapshot, ip, user_agent); POST `/clients/{id}/signatures`
   {document_id, channel tablet|paper|staff, lang, signer_name, signature_png
-  (data URL PNG), accepted, appointment_id?, health?} (firma obbligatoria se il
-  modulo la chiede, tranne su carta; senza disegno serve `accepted`; 409 se la
-  versione non è più in uso); POST `/clients/{id}/signatures/{sid}/revoke`
-  {reason}.
+  (data URL PNG), accepted, appointment_id?, health?, content_hash?} (firma
+  obbligatoria se il modulo la chiede, tranne su carta; senza disegno serve
+  `accepted`; 409 se la versione non è più in uso o se `content_hash`, l'impronta
+  del testo mostrato, non è più quella del modulo, corretto sul posto nel
+  frattempo; la riga del modulo è bloccata durante la firma, come durante la
+  modifica); POST `/clients/{id}/signatures/{sid}/revoke` {reason}.
 - PUT `/clients/{id}/health` {campi…, expected_updated_at?} (412 se la copia è
   vecchia); GET `/clients/{id}/health/revisions`.
 - PUT `/clients/{id}/preferences` {marketing?, channels?: {canale: bool}}.
@@ -1310,12 +1343,18 @@ segue il consenso principale.
   come gli altri endpoint della visita.
 
 **Endpoint cliente** (web app, `client_auth`; scritture con tetto orario)
-- GET `/client/overview` → {documents, signatures, health, preferences}: i
-  consensi informati solo se generali o legati a una sua visita in arrivo.
+- GET `/client/settings` → {app_enabled, health_enabled}: risponde sempre; il
+  Profilo mostra «Privacy e consensi» solo con `app_enabled`.
+- Con `app_enabled` spento tutti gli altri rispondono 404 «Privacy e consensi non
+  sono attivi nell'app di questo salone».
+- GET `/client/overview` → {documents, signatures, health | null, preferences}: i
+  consensi informati solo se generali o legati a una sua visita in arrivo;
+  `health` è null se il salone non raccoglie la dichiarazione dall'app.
 - GET `/client/documents/{id}` (in uso e attivo, o una versione che ha firmato),
   GET `/client/signatures/{id}`, POST `/client/signatures` {document_id, lang,
-  signer_name, signature_png | accepted, health?}, PUT `/client/preferences`
-  {marketing?, channels?}, PUT `/client/health`.
+  signer_name, signature_png | accepted, health?, content_hash?} (`health` con
+  la dichiarazione spenta → 400; `content_hash` come per lo staff → 409), PUT `/client/preferences` {marketing?, channels?}, PUT
+  `/client/health` (404 se la dichiarazione dall'app è spenta).
 
 ## 13d. apps/shop — negozio online (vetrina, ordini, pagamento con Stripe)
 

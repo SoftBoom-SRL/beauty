@@ -4,7 +4,11 @@
 // Stanno in un modulo a parte perché sono un dominio a sé (apps.consents).
 import { api } from '@youty/shared';
 
-/** { documents, signatures, health, preferences } */
+/** { app_enabled, health_enabled }: cosa il salone ha acceso nell'app (spento =
+ *  nessuna voce «Privacy e consensi» nel Profilo, come prima). */
+export const getConsentSettings = () => api.get('/api/consents/client/settings');
+
+/** { documents, signatures, health | null, preferences } (404 se il salone non l'ha acceso) */
 export const getConsents = () => api.get('/api/consents/client/overview');
 
 /** Il testo di un modulo (in uso, o una versione che ha firmato). */

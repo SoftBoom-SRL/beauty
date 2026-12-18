@@ -6,8 +6,10 @@ restituisce e il chiamante la indica (409 alla creazione, 400 in modifica).
 Il numero di una scheda attiva si può usare come contatto: la nuova scheda
 resta senza telefono e passa da lei (`resolve_contact`, «si contatta
 tramite»). Consenso marketing cambiato e scheda disattivata si segnalano al
-marketing (`notify_marketing`). api.py controlla i permessi, legge la scheda
-del salone e sceglie la risposta.
+marketing (`notify_marketing`); i consensi dati alla creazione e i cambi di
+privacy e promemoria vanno nel registro dei consensi (`record_consent`), con
+chi li ha cambiati. api.py controlla i permessi, legge la scheda del salone e
+sceglie la risposta.
 """
 
 import logging
@@ -143,6 +145,12 @@ def create_profile(ctx, payload: dict, category_ids: Optional[list[int]]) -> Cli
         # violazione.
         raise HttpError(400, DUPLICATE_PHONE)
     set_categories(client, category_ids or [])
+    # Il consenso raccolto alla creazione della scheda è il primo del registro:
+    # senza, a un controllo il salone non sapeva dire quando e da chi era stato
+    # dato il consenso della maggior parte delle clienti (rilievo 13).
+    for flag in ("privacy", "marketing"):
+        if client.consents.get(flag):
+            record_consent(client, flag, True, source="dashboard", actor=ctx.user, note="Scheda creata")
     log_activity(
         ctx.salon,
         "client.created",
@@ -164,6 +172,7 @@ def update_profile(ctx, client: Client, payload: dict, category_ids: Optional[li
         # revoca arrivata dall'app un istante prima non deve tornare indietro.
         client = Client.objects.select_for_update().get(pk=client.pk)
         marketing_before = bool((client.consents or {}).get("marketing"))
+        privacy_before = bool((client.consents or {}).get("privacy"))
         if payload.get("contact_client_id") != client.contact_client_id:
             _apply_contact(ctx, payload, client)
         if "phone" in payload and not payload["phone"] and client.phone:
@@ -204,7 +213,16 @@ def update_profile(ctx, client: Client, payload: dict, category_ids: Optional[li
         # lunedì riceveva comunque la promozione di sabato.
         marketing_after = bool((client.consents or {}).get("marketing"))
         if marketing_after != marketing_before:
-            notify_marketing("marketing_consent_changed", client, accepted=marketing_after)
+            notify_marketing(
+                "marketing_consent_changed", client, accepted=marketing_after, source="dashboard", actor=ctx.user
+            )
+        # Privacy e promemoria cambiati dalla scheda: nel registro con chi e
+        # come, come il consenso marketing (rilievo 13).
+        privacy_after = bool((client.consents or {}).get("privacy"))
+        if privacy_after != privacy_before:
+            record_consent(client, "privacy", privacy_after, source="dashboard", actor=ctx.user)
+        if "whatsapp_reminders" in changed:
+            record_consent(client, "reminders", client.whatsapp_reminders, source="dashboard", actor=ctx.user)
         if payload.get("is_active") is False:
             notify_marketing("drop_from_pending_sends", client)
     return client
@@ -247,6 +265,18 @@ def archive_profile(ctx, client: Client) -> list[Client]:
         # Archiviata = fuori anche dagli invii marketing non ancora partiti (07-03).
         notify_marketing("drop_from_pending_sends", client)
     return unlinked
+
+
+def record_consent(client: Client, kind: str, granted: bool, **kwargs) -> None:
+    """Una riga del registro dei consensi (`apps.consents.preferences.record_event`).
+
+    `kind`: privacy | marketing | reminders. Cercata a ogni chiamata, come le
+    funzioni del marketing: consents importa i modelli di clients, e un import
+    in testa farebbe un ciclo.
+    """
+    from apps.consents.preferences import record_event  # lazy: evita cicli
+
+    record_event(client, kind, granted, **kwargs)
 
 
 def notify_marketing(name: str, *args, **kwargs) -> None:

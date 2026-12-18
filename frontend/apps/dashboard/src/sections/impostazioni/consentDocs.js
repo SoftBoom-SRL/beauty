@@ -1,6 +1,7 @@
 // consentDocs.js — logica pura di Impostazioni → «Moduli e consensi» (provata
 // in test/consensi.test.js): il modulo dell'editor, il corpo del salvataggio
-// (solo i campi cambiati) e l'avviso della versione nuova.
+// (solo i campi cambiati), l'avviso della versione nuova e gli interruttori
+// della web app (spenti di serie).
 
 const TEXT_FIELDS = ['title_it', 'title_en', 'body_it', 'body_en', 'warnings_it', 'warnings_en'];
 
@@ -60,4 +61,36 @@ export function versionNotice(original, t) {
     `Già firmato ${original.signatures_count} volte: cambiando il testo nasce la versione ${next}. Chi ha firmato la versione ${original.version} resta con quella, che resta leggibile.`,
     `Already signed ${original.signatures_count} times: changing the text creates version ${next}. Whoever signed version ${original.version} keeps that one, which stays readable.`,
   );
+}
+
+/** Gli interruttori della web app (GET /api/consents/settings), spenti finché non si sa. */
+export const appSwitches = (settings) => ({
+  app: !!settings?.app_enabled,
+  health: !!settings?.app_enabled && !!settings?.app_health,
+});
+
+/**
+ * L'avviso quando ci sono moduli in uso ma «Privacy e consensi» è spento
+ * nell'app: le clienti non li vedono, si firmano solo in salone. '' se non serve
+ * (impostazioni non ancora lette, app accesa, nessun modulo in uso).
+ */
+export function appOffNotice(settings, list, t) {
+  if (!settings || settings.app_enabled) return '';
+  if (!(Array.isArray(list) ? list : []).some((d) => d.is_active)) return '';
+  return t(
+    'Le clienti non vedono questi moduli nell’app: per ora si firmano solo in salone (tablet o cartaceo). Per farli firmare anche dall’app accendi «Privacy e consensi nell’app» qui sopra.',
+    'Clients do not see these forms in the app: for now they are signed only in the salon (tablet or paper). To have them signed in the app too, turn on “Privacy & consents in the app” above.',
+  );
+}
+
+/**
+ * Cosa mostra l'elenco dei moduli: `loading` (null), `error` (il caricamento è
+ * fallito), `empty`, `list`. L'errore non diventa «Nessun modulo»: il
+ * titolare, credendo di non averne, rifaceva l'informativa che c'era già e le
+ * clienti se ne trovavano due da firmare.
+ */
+export function listState(list) {
+  if (list === null || list === undefined) return 'loading';
+  if (list === 'error') return 'error';
+  return list.length ? 'list' : 'empty';
 }

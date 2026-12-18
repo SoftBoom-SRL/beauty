@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { loadModule } from './load.mjs';
-import { channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign } from '../src/lib/consents.js';
+import {
+  appSignBody, asksHealthAtSigning, channelRows, consentsEntryVisible, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+} from '../src/lib/consents.js';
 
 const SHARED = `
 const call = (m) => (...args) => globalThis.__apiCall(m, ...args);
@@ -19,6 +21,7 @@ const t = (it) => it;
 test('ogni endpoint: metodo, percorso e corpo', async () => {
   const B = { x: 1 };
   const CASES = [
+    [() => C.getConsentSettings(), ['get', '/api/consents/client/settings']],
     [() => C.getConsents(), ['get', '/api/consents/client/overview']],
     [() => C.getConsentDocument(4), ['get', '/api/consents/client/documents/4']],
     [() => C.getConsentSignature(9), ['get', '/api/consents/client/signatures/9']],
@@ -33,6 +36,17 @@ test('ogni endpoint: metodo, percorso e corpo', async () => {
   }
   const tested = new Set(CASES.map(([run]) => /C\.(\w+)\(/.exec(String(run))[1]));
   assert.deepEqual(Object.keys(C).filter((name) => !tested.has(name)), []);
+});
+
+test('spento di serie: la voce del Profilo e le domande sulla salute solo se il salone le accende', () => {
+  assert.equal(consentsEntryVisible(null), false);
+  assert.equal(consentsEntryVisible(undefined), false);
+  assert.equal(consentsEntryVisible({ app_enabled: false, health_enabled: false }), false);
+  assert.equal(consentsEntryVisible({ app_enabled: true, health_enabled: false }), true);
+  const informed = { kind: 'informed' };
+  assert.equal(asksHealthAtSigning(informed, null), false);     // il salone non la raccoglie dall'app
+  assert.equal(asksHealthAtSigning(informed, { declared: false }), true);
+  assert.equal(asksHealthAtSigning({ kind: 'privacy' }, { declared: false }), false);
 });
 
 test('da firmare: mai firmati o aggiornati, l’informativa per prima', () => {
@@ -70,6 +84,14 @@ test('si firma solo col disegno (o la spunta, se il modulo non chiede la firma)'
   assert.equal(signProblem(null, {}, t), 'Modulo non disponibile');
 });
 
+test('la firma dall’app porta l’impronta del testo letto', () => {
+  const doc = { id: 4, requires_signature: true, content_hash: 'f00d' };
+  assert.deepEqual(appSignBody(doc, { lang: 'en', name: ' Giada ', png: 'data:image/png;base64,AA', accepted: true }),
+    { document_id: 4, lang: 'en', signer_name: 'Giada', accepted: false, signature_png: 'data:image/png;base64,AA', content_hash: 'f00d' });
+  const tick = appSignBody({ id: 5, requires_signature: false }, { lang: 'it', name: 'G', accepted: true, health: { allergies: 'Nichel' } });
+  assert.deepEqual(tick, { document_id: 5, lang: 'it', signer_name: 'G', accepted: true, health: { allergies: 'Nichel' } });
+});
+
 test('il testo nella lingua della cliente, con l’italiano come ripiego', () => {
   const doc = { title_it: 'Privacy', title_en: 'Privacy notice', body_it: 'Testo', body_en: '', warnings_it: '', warnings_en: '' };
   assert.deepEqual(docText(doc, 'en'), { title: 'Privacy notice', body: 'Testo', warnings: '' });
@@ -81,14 +103,29 @@ const { fakeCtx, loadScreen, pending, reply, tap, text, calls: netCalls } = awai
 const { findAll, mount } = await import('./load.mjs');
 // Nel Profilo la pagina dei consensi è un componente muto: si guarda che si apra.
 const { default: Profilo } = await loadScreen('src/screens/Profilo.jsx', ['Consensi.jsx']);
-const { default: Consensi } = await loadScreen('src/screens/Consensi.jsx');
+const { default: Consensi, SignedDoc } = await loadScreen('src/screens/Consensi.jsx');
 const byName = (s, name) => findAll(s.tree, (el) => el.type?.name === name);
 
-test('il Profilo non chiama niente di nuovo all’apertura; «Privacy e consensi» apre la pagina', async () => {
+test('senza interruttore il Profilo è quello di prima: nessuna voce «Privacy e consensi»', async () => {
   fakeCtx({ client: { first_name: 'Giada' } });
   const s = mount(Profilo);
   try {
-    assert.ok(!netCalls().some((c) => String(c[1]).startsWith('/api/consents')));
+    // l'unica domanda nuova all'apertura: se il salone l'ha accesa (nessun dato dei consensi)
+    assert.deepEqual(netCalls().filter((c) => String(c[1]).startsWith('/api/consents')).map((c) => c[1]), ['/api/consents/client/settings']);
+    s.render();
+    assert.doesNotMatch(text(s), /Privacy e consensi/);           // senza risposta, niente voce
+    await reply(pending('get', '/api/consents/client/settings')[0], { app_enabled: false, health_enabled: false });
+    s.render();
+    assert.doesNotMatch(text(s), /Privacy e consensi/);
+  } finally { s.unmount(); }
+});
+
+test('acceso dal salone, «Privacy e consensi» apre la pagina', async () => {
+  fakeCtx({ client: { first_name: 'Giada' } });
+  const s = mount(Profilo);
+  try {
+    await reply(pending('get', '/api/consents/client/settings')[0], { app_enabled: true, health_enabled: false });
+    s.render();
     assert.equal(byName(s, 'Consensi').length, 0);
     await tap(s, 'Privacy e consensi');
     assert.equal(byName(s, 'Consensi').length, 1);
@@ -127,5 +164,32 @@ test('un modulo da firmare compare in cima', async () => {
     });
     s.render();
     assert.match(text(s), /Da firmareInformativa privacyAggiornato: rileggi e firma di nuovo/);
+  } finally { s.unmount(); }
+});
+
+test('senza la dichiarazione di salute dall\'app la pagina non la chiede', async () => {
+  fakeCtx({ client: { first_name: 'Giada' } });
+  const s = mount(Consensi, { onBack: () => {} });
+  try {
+    await reply(pending('get', '/api/consents/client/overview')[0], { documents: [], signatures: [], health: null, preferences: PREFS });
+    s.render();
+    assert.doesNotMatch(text(s), /La tua salute/);
+    assert.match(text(s), /Offerte e promozioni/);
+  } finally { s.unmount(); }
+});
+
+test('la sua firma si vede: l’immagine si chiede al dominio dell’API', async () => {
+  fakeCtx({ client: { first_name: 'Giada' } });
+  const s = mount(SignedDoc, { id: 9, onBack: () => {} });
+  try {
+    await reply(pending('get', '/api/consents/client/signatures/9')[0], {
+      id: 9, valid: true, lang: 'it', document_version: 1, signed_at: '2026-12-01T10:00:00+01:00',
+      image_url: '/media/consent_signatures/1/7/a.png?t=abc',
+      document: { title_it: 'Informativa privacy', body_it: 'Testo', warnings_it: '' },
+    });
+    s.render();
+    const [img] = findAll(s.tree, (el) => el.type === 'img');
+    // relativa, la chiedeva al dominio dell'app (che risponde con la sua pagina)
+    assert.equal(img.props.src, 'https://api.test/media/consent_signatures/1/7/a.png?t=abc');
   } finally { s.unmount(); }
 });

@@ -45,3 +45,10 @@ export const api = {
   get: call('get'), post: call('post'), put: call('put'), patch: call('patch'), del: call('del'), postForm: call('postForm'),
 };
 export const API_URL = 'http://localhost:8000';
+// Gli URL dei file (logo, foto, firme) arrivano relativi («/media/…»):
+// mediaUrl li porta sul dominio dell'API, con la stessa regola di api.js.
+export function mediaUrl(path) {
+  if (!path) return path;
+  if (/^(https?:)?\/\//.test(path) || path.startsWith('data:')) return path;
+  return API_URL + (path.startsWith('/') ? '' : '/') + path;
+}

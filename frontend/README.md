@@ -75,7 +75,11 @@ e `useCart` del negozio online, …), `lib/` (funzioni pure: date nel fuso del
 salone, appuntamenti, catalogo, portafoglio, link, carrello in `shop.js`),
 `components/`, `screens/` (la prenotazione è divisa per passi in
 `screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
-nella Home solo se il salone l'ha aperto), `theme.js`.
+nella Home solo se il salone l'ha aperto; `Consensi` è «Privacy e consensi»,
+aperta dentro il Profilo solo se il salone l'ha accesa in Impostazioni → Moduli
+e consensi: moduli da firmare col dito, firmati, canali delle promozioni e, con
+il suo interruttore, la dichiarazione di salute; chiamate in `api/consents.js`,
+logica pura in `lib/consents.js`), `theme.js`.
 
 **Pacchetto condiviso** (`packages/shared/src`): `api.js` (client HTTP),
 `apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `staffAuth.js` /
