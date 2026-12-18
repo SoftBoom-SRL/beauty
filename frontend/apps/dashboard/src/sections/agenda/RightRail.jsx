@@ -71,6 +71,7 @@ function DailyCashUp({ t, lang, summary, onOpenLog }) {
     due_left: t('da saldare', 'left to pay'),
     written_off: t('abbuoni', 'written off'),
     settled: t('saldi incassati', 'balances collected'),
+    adjustments: t('rettifiche', 'adjustments'),
   };
   return (
     <div>
