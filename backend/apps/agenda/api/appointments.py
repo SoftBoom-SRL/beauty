@@ -411,10 +411,13 @@ def appointment_history(request, appointment_id: int):
     caparra, «torna indietro», con chi e quando (le righe del registro
     attività che la riguardano, vedi services.history). Ognuno vede le righe
     che vedrebbe nel feed dal vivo: quelle di cassa solo con il permesso
-    «vendite». Permesso «agenda»."""
+    «vendite». Permesso «agenda». La visita di una sede che chi chiama non
+    vede è un 404, come il dettaglio."""
     ctx = request.auth
     require_scope(ctx, "agenda")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    # Con i profili sede lo storico (chi ha creato, spostato, incassato) di una
+    # visita di un'altra sede resta nascosto come la visita stessa.
+    appointment = _get_appointment(ctx, appointment_id)
     return history.appointment_history(appointment, is_owner=ctx.is_owner, scopes=ctx.scopes)
 
 

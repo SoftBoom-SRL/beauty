@@ -498,7 +498,8 @@ risposte in `presenters.py`.
   actor_name, created_at, source}]` dalla più vecchia: le righe del registro
   attività con `payload.appointment_id` (o `created_id` dello stacco, o
   `appointment_ids` di «Indietro») di questa visita, filtrate come il feed dal
-  vivo (`sale.*` solo con «vendite»).
+  vivo (`sale.*` solo con «vendite»). Con i profili sede la visita di una sede
+  che chi chiama non vede è un 404, come il dettaglio.
 - POST `/appointments` {client_id, items, start, flexible?} (scope agenda) → create_appointment via dashboard.
 - POST `/appointments/import` {visits:[{first_name,last_name,phone,email,start,note?,
   items:[{service_id,operator_id,duration_min,price?}]}], location_id?} (scope agenda) → visite di un

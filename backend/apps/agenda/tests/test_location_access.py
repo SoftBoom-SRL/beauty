@@ -121,6 +121,20 @@ class LocationAccessTests(RealShiftsTestBase):
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.everywhere)
         self.assertEqual([h["id"] for h in res.json()], [self.in_nord.id])
 
+    def test_the_history_of_a_visit_of_the_other_location_does_not_exist_for_her(self):
+        # Lo storico mostra chi ha creato, spostato o incassato la visita: con
+        # salon_get da solo una receptionist del Centro leggeva quello di Nord.
+        url = f"/api/agenda/appointments/{self.in_nord.id}/history"
+        self.assertEqual(self.client.get(url, **self.limited).status_code, 404)
+        own = self.client.get(f"/api/agenda/appointments/{self.in_centro.id}/history", **self.limited)
+        self.assertEqual(own.status_code, 200, own.content)
+        self.assertEqual(self.client.get(f"/api/agenda/appointments/{self.nowhere.id}/history", **self.limited).status_code, 200)
+
+    def test_without_locations_the_history_is_the_same_as_before(self):
+        for visit in (self.in_centro, self.in_nord, self.nowhere):
+            res = self.client.get(f"/api/agenda/appointments/{visit.id}/history", **self.everywhere)
+            self.assertEqual(res.status_code, 200, res.content)
+
     def test_pauses_of_the_other_location_are_hidden_and_untouchable(self):
         pause = Pause.objects.create(salon=self.salon, operator=self.marta, start=_aware(self.day, 13), duration_min=30)
         listed = self.client.get("/api/agenda/pauses", {"date": self.day.isoformat()}, **self.limited).json()
