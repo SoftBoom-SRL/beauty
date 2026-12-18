@@ -20,7 +20,9 @@ from ..models import Payment, Sale, SaleLine
 from ..reports import day_summary
 
 
-class SalesLocationAccessTests(TestCase):
+class _TwoLocationsSetup:
+    """Due sedi, una vendita per sede e una al banco; un membro che le vede tutte e uno del Centro."""
+
     def setUp(self):
         self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
         self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
@@ -49,6 +51,8 @@ class SalesLocationAccessTests(TestCase):
     def _get(self, user, url, **params):
         return self.client.get(url, params, **bearer(user, self.salon))
 
+
+class SalesLocationAccessTests(_TwoLocationsSetup, TestCase):
     def test_without_locations_the_totals_are_the_same_as_before(self):
         history = self._get(self.all_user, "/api/sales/").json()
         self.assertEqual(history["count"], 3)
@@ -96,3 +100,56 @@ class SalesLocationAccessTests(TestCase):
         }
         res = post_json(self.client, "/api/sales/pos", body, **bearer(self.centro_user, self.salon))
         self.assertEqual(res.status_code, 403)
+
+
+class CashMovementsLocationAccessTests(_TwoLocationsSetup, TestCase):
+    """I movimenti di cassa del titolare seguono le sedi come i pagamenti.
+
+    Senza, a chi vede solo il Centro il fondo cassa versato a Nord finiva
+    nell'incassato e nell'elenco «Rettifiche» della sua cassa del giorno.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from ..corrections import record_cash_movement
+
+        owner = User.objects.create_user(email="titolare@parlour.it", password="x")
+        self.m_nord = record_cash_movement(
+            self.salon, amount="20.00", method="cash", reason="Fondo cassa Nord", location=self.nord, actor=owner
+        )
+        self.m_centro = record_cash_movement(
+            self.salon, amount="7.00", method="cash", reason="Fondo cassa Centro", location=self.centro, actor=owner
+        )
+        self.m_none = record_cash_movement(
+            self.salon, amount="-5.00", method="card", reason="Spesa senza sede", actor=owner
+        )
+
+    def test_without_locations_every_movement_counts_as_before(self):
+        register = self._get(self.all_user, "/api/sales/register").json()
+        self.assertEqual(Decimal(register["adjustments"]), Decimal("22.00"))
+        self.assertEqual(
+            {m["id"] for m in register["movements"]}, {self.m_nord.id, self.m_centro.id, self.m_none.id}
+        )
+        self.assertEqual(Decimal(register["cash_in"]), Decimal("152.00"))
+        summary = self._get(self.all_user, "/api/sales/today-summary").json()
+        self.assertEqual(Decimal(summary["adjustments"]), Decimal("22.00"))
+        self.assertEqual(Decimal(summary["cash_in"]), Decimal("152.00"))
+
+    def test_her_register_counts_her_movements_and_those_without_location(self):
+        register = self._get(self.centro_user, "/api/sales/register").json()
+        self.assertEqual({m["id"] for m in register["movements"]}, {self.m_centro.id, self.m_none.id})
+        self.assertEqual(Decimal(register["adjustments"]), Decimal("2.00"))
+        self.assertEqual(
+            {k: Decimal(v) for k, v in register["adjustments_by_method"].items()},
+            {"cash": Decimal("7.00"), "card": Decimal("-5.00")},
+        )
+        self.assertEqual(Decimal(register["cash_in"]), Decimal("62.00"))
+        summary = self._get(self.centro_user, "/api/sales/today-summary").json()
+        self.assertEqual(Decimal(summary["adjustments"]), Decimal("2.00"))
+        self.assertEqual(Decimal(summary["cash_in"]), Decimal("62.00"))
+
+    def test_the_location_filter_applies_to_the_movements_too(self):
+        register = self._get(self.all_user, "/api/sales/register", location_id=self.nord.id).json()
+        self.assertEqual({m["id"] for m in register["movements"]}, {self.m_nord.id, self.m_none.id})
+        self.assertEqual(Decimal(register["adjustments"]), Decimal("15.00"))
+        self.assertEqual(Decimal(register["cash_in"]), Decimal("95.00"))  # 70 Nord + 10 al banco + 15

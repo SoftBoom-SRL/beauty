@@ -787,6 +787,8 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `/today-summary` porta `adjustments` (già in `cash_in`); `/register` porta
   `adjustments`, `adjustments_by_method` e `movements` (già in `cash_in`, fuori da
   `by_method`, che resta dei soli pagamenti). Senza movimenti 0, {} e [].
+  Sedi: come i pagamenti, la cassa di chi è limitato ad alcune sedi (e quella filtrata
+  con `location_id`) conta i movimenti di quelle sedi e quelli senza sede.
 
 **Tests**: finalize_sale ok e mismatch pagamenti → errore; sconto/omaggio amounts;
 deposito detratto; today-summary; conti da saldare e saldi (`test_dues`); conto

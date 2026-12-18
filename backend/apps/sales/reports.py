@@ -65,7 +65,8 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
     stanno in `deposit_cashed`.
 
     `location_ids` (None = tutte) limita alle vendite di quelle sedi e a quelle
-    senza sede, come i dati dell'agenda (`common.permissions.location_q`).
+    senza sede, come i dati dell'agenda (`common.permissions.location_q`); lo
+    stesso per i movimenti manuali (`adjustments`).
     """
     zero = Decimal("0.00")
     location_ids = _location_ids(location_ids)
@@ -89,7 +90,9 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
         SaleLine.objects.filter(sale__in=billed, line_type=SaleLine.LineType.PACKAGE).aggregate(t=Sum("amount"))["t"]
         or zero
     )
-    adjustments = cash_adjustments(salon, start, end).aggregate(t=Sum("amount"))["t"] or zero
+    # Con le stesse sedi dei pagamenti: senza, a chi vede solo il Centro il
+    # fondo cassa versato a Nord finiva nell'incassato del suo giorno.
+    adjustments = cash_adjustments(salon, start, end, location_ids).aggregate(t=Sum("amount"))["t"] or zero
     return {
         "due_left": still_due + paid_later,
         "settled": settled,
@@ -380,7 +383,7 @@ def day_register(salon, day: dt.date, location_ids=None) -> dict:
         "no_receipt": no_receipt.quantize(CENT),
         "refunded": refunded.quantize(CENT),
         "payments": rows,
-        **_register_adjustments(salon, start, end),
+        **_register_adjustments(salon, start, end, location_ids),
     }
 
 
@@ -424,10 +427,16 @@ def movement_out(movement: CashAdjustment) -> dict:
     }
 
 
-def _register_adjustments(salon, start, end) -> dict:
-    """La voce «Rettifiche» della cassa di un giorno: totale, totali per metodo, elenco."""
+def _register_adjustments(salon, start, end, location_ids=None) -> dict:
+    """La voce «Rettifiche» della cassa di un giorno: totale, totali per metodo, elenco.
+
+    `location_ids` (None = tutte) come i pagamenti della stessa cassa: i
+    movimenti di quelle sedi e quelli senza sede.
+    """
     zero = Decimal("0.00")
-    movements = list(cash_adjustments(salon, start, end).select_related("created_by").order_by("-created_at", "-id"))
+    movements = list(
+        cash_adjustments(salon, start, end, location_ids).select_related("created_by").order_by("-created_at", "-id")
+    )
     by_method: dict[str, Decimal] = {}
     for movement in movements:
         by_method[movement.method] = by_method.get(movement.method, zero) + movement.amount
