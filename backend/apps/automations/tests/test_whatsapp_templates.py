@@ -304,6 +304,15 @@ class LocationFieldsTests(WhatsAppAutomationTestBase):
             resp = self._create(template_parameters=["first_name", "location_name", "location_address"])
         self.assertEqual(resp.status_code, 200, resp.content)
 
+    def test_with_one_location_the_builder_is_that_of_before(self):
+        self.mare.delete()
+        with patch(LIST, return_value=[REMINDER]):
+            body = self.client.get("/api/automations/whatsapp-templates", **self.auth).json()
+        self.assertEqual(
+            [f["value"] for f in body["fields"]],
+            ["first_name", "full_name", "date", "time", "services", "operator", "salon"],
+        )
+
 
 class OAuthScopeTests(TestCase):
     def test_whatsapp_scopes_only_when_enabled(self):

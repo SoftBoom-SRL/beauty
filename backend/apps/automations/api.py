@@ -21,7 +21,7 @@ from .schemas import (
     WhatsAppTemplatesOut,
 )
 from .services import definition, publish_definition
-from .whatsapp import PARAMETER_FIELDS, SENDING_EVENTS, TemplatesUnavailable, apply_template, available_templates
+from .whatsapp import SENDING_EVENTS, TemplatesUnavailable, apply_template, available_templates, offered_fields
 
 router = Router(tags=["automations"])
 
@@ -280,10 +280,7 @@ def whatsapp_templates(request):
         "state": state,
         "templates": templates,
         "events": list(SENDING_EVENTS),
-        "fields": [
-            {"value": key, "label_it": it, "label_en": en}
-            for key, (it, en) in PARAMETER_FIELDS.items()
-        ],
+        "fields": offered_fields(ctx.salon),
     }
 
 

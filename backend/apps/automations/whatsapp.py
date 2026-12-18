@@ -43,6 +43,25 @@ PARAMETER_FIELDS = {
     "location_address": ("Indirizzo della sede", "Location address"),
 }
 
+# I campi della sede si offrono solo ai saloni con più sedi: con una sola il
+# costruttore resta quello di prima (un salone che lo vuole scrive l'indirizzo
+# nel testo del modello, come ha sempre fatto). Un modello già salvato con
+# questi campi continua a riceverli anche se le sedi tornano una.
+LOCATION_FIELDS = ("location_name", "location_address")
+
+
+def offered_fields(salon) -> list[dict]:
+    """I campi che il costruttore propone per i valori di un modello (it, en)."""
+    from apps.core.models import Location  # lazy, come i modelli dell'agenda
+
+    many = Location.objects.filter(salon=salon).count() > 1
+    return [
+        {"value": key, "label_it": it, "label_en": en}
+        for key, (it, en) in PARAMETER_FIELDS.items()
+        if many or key not in LOCATION_FIELDS
+    ]
+
+
 # Gli eventi per cui l'invio esiste. Gli altri restano regole senza modello:
 # l'API rifiuta un modello su un evento che il giro non saprebbe eseguire,
 # così il titolare non vede attiva un'automazione che non manda niente.

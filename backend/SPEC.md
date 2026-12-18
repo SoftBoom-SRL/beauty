@@ -1073,7 +1073,8 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   approvati su Yourang che una regola può inviare e i campi che ne riempiono i
   valori (`template_parameters`): first_name, full_name, date, time, services,
   operator, salon, location_name, location_address (la sede della visita; la
-  principale per una visita senza sede).
+  principale per una visita senza sede). Questi due si offrono solo ai saloni con
+  più sedi: con una sola l'elenco è quello di prima.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
   visits, noshow_count) — serve al costruttore UI.
