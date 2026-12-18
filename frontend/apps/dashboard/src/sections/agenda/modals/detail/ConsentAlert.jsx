@@ -8,13 +8,13 @@ import { Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../../../ctx.jsx';
 import { useResource } from '../../../../hooks/useResource.js';
 import * as agendaApi from '../../agendaApi.js';
-import { visitAlerts } from '../../../clienti/consents.js';
+import { signerOf, visitAlerts } from '../../../clienti/consents.js';
 import SignModal from '../../../clienti/SignModal.jsx';
 
 export default function ConsentAlert({ appt }) {
   const { t, lang, services, hasScope, fireToast } = useDash();
   const [tick, setTick] = useState(0);
-  const [signing, setSigning] = useState(null);   // { documentId, documents, health }
+  const [signing, setSigning] = useState(null);   // { documentId, documents, health, client }
   const clientId = appt?.client?.id;
   const { data: check } = useResource(() => agendaApi.getConsentCheck(appt.id), [appt.id, appt.updated_at, tick], {
     enabled: !!clientId,
@@ -26,8 +26,14 @@ export default function ConsentAlert({ appt }) {
   const canSign = hasScope('clients');
   const startSigning = async (documentId) => {
     try {
-      const data = await agendaApi.getClientConsents(clientId);
-      setSigning({ documentId, documents: data.documents, health: data.health });
+      // La scheda completa per la lingua della cliente: quella della visita non
+      // la porta, e il modulo le si apriva in italiano anche se legge l'inglese.
+      // Senza scheda si firma lo stesso (in italiano, con il selettore della lingua).
+      const [data, detail] = await Promise.all([
+        agendaApi.getClientConsents(clientId),
+        agendaApi.getClient(clientId).catch(() => null),
+      ]);
+      setSigning({ documentId, documents: data.documents, health: data.health, client: signerOf(appt.client, detail) });
     } catch (err) { toastApiError(err, fireToast, t); }
   };
 
@@ -54,7 +60,7 @@ export default function ConsentAlert({ appt }) {
         </div>
       ))}
       {signing && (
-        <SignModal client={appt.client} documents={signing.documents} documentId={signing.documentId} health={signing.health}
+        <SignModal client={signing.client} documents={signing.documents} documentId={signing.documentId} health={signing.health}
           appointmentId={appt.id} onClose={() => setSigning(null)} onDone={() => setTick((n) => n + 1)} />
       )}
     </div>

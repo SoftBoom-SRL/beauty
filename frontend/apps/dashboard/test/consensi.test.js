@@ -9,7 +9,7 @@ import { afterEach, test } from 'node:test';
 import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
+  docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, signerOf, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
   signatureImageSrc, sourceLabel, visitAlerts,
 } from '../src/sections/clienti/consents.js';
 import {
@@ -249,4 +249,33 @@ test('consenso da firmare e allergie dichiarate compaiono, con «Fai firmare»',
   assert.match(text, /Laser/);
   assert.match(text, /Nichel/);
   assert.ok(find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Fai firmare')));
+});
+
+test('«Fai firmare» dal dettaglio della visita apre il modulo nella lingua della cliente', async () => {
+  installDom();
+  const check = {
+    missing: [{ document_id: 9, title_it: 'Consenso laser', version: 1, status: 'missing', service_ids: [3] }],
+    has_alerts: false, health: null,
+  };
+  const replies = {
+    '/api/consents/appointments/41/check': check,
+    '/api/consents/clients/7': { documents: [{ document_id: 9, status: 'missing' }], health: { declared: false } },
+    '/api/clients/7': { id: 7, full_name: 'Mary Russo', lang: 'en' },
+  };
+  globalThis.__api = { get: spy((path) => Promise.resolve(replies[path])) };
+  globalThis.__dash = { t, lang: 'it', services: [{ id: 3, name_it: 'Laser' }], hasScope: () => true, fireToast: spy() };
+  const m = mount(ConsentAlert, { appt: { id: 41, updated_at: 'x', client: { id: 7, full_name: 'Mary Russo' } } });
+  mounted.push(m);
+  await flush(); m.render();
+  find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Fai firmare')).props.onClick();
+  await flush(); m.render();
+  const modal = find(m.tree, (el) => el.type?.name === 'SignModal');
+  assert.ok(modal, 'il modulo da firmare si apre');
+  assert.deepEqual(modal.props.client, { id: 7, full_name: 'Mary Russo', lang: 'en' });
+  assert.equal(modal.props.documentId, 9);
+});
+
+test('chi firma: la lingua dalla scheda completa, l’italiano se non c’è', () => {
+  assert.deepEqual(signerOf({ id: 7, full_name: 'Mary' }, { id: 7, lang: 'en' }), { id: 7, full_name: 'Mary', lang: 'en' });
+  assert.deepEqual(signerOf({ id: 7, full_name: 'Mary' }, null), { id: 7, full_name: 'Mary', lang: 'it' });
 });

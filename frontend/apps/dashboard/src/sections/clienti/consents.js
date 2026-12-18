@@ -46,6 +46,17 @@ export const signChannelLabel = (channel, t) => ({
  */
 export const formsTabVisible = (hasScope) => !!hasScope?.('clients');
 
+/**
+ * Per chi firma: { id, full_name, lang }. Nel dettaglio della visita la
+ * cliente arriva ridotta (senza lingua) e il modulo si apriva sempre in
+ * italiano; `detail` è la scheda completa, con la lingua della cliente.
+ */
+export const signerOf = (mini, detail) => ({
+  id: mini?.id ?? detail?.id,
+  full_name: mini?.full_name || detail?.full_name || '',
+  lang: detail?.lang || mini?.lang || 'it',
+});
+
 /** Stato della cliente rispetto alla versione in uso di un modulo. */
 export function docStatusMeta(status, t) {
   if (status === 'signed') return { label: t('Firmato', 'Signed'), color: 'var(--ok)', tint: 'var(--ok-tint)' };
