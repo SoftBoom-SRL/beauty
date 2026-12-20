@@ -771,10 +771,11 @@ risposte in `presenters.py`.
   con l'app sulla predefinita finché il titolare non ne accende un'altra.
 
 **Endpoint pubblici della web app** (no auth, salone per slug)
-- GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default}]`: la
-  predefinita per prima, poi le sedi `bookable_online`. Con più di una l'app chiede
-  «Scegli la sede». Tetto per IP come gli altri endpoint pubblici (120 ogni 5
-  minuti, poi 429).
+- GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default,
+  opening_hours_week}]`: la predefinita per prima, poi le sedi `bookable_online`. Con
+  più di una l'app chiede «Scegli la sede». `opening_hours_week` sono gli orari propri
+  della sede (null = quelli del salone del branding): la Home li mostra. Tetto per IP
+  come gli altri endpoint pubblici (120 ogni 5 minuti, poi 429).
 - GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come
   `/client/availability` (tetto per IP); `location_id` facoltativo come sopra.
 

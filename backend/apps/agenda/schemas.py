@@ -5,6 +5,8 @@ from typing import Optional
 from ninja import Field, Schema
 from pydantic import field_validator
 
+from apps.core.services import location_opening_week
+
 # Servizi per richiesta. La ricerca di disponibilità prova ogni slot della
 # giornata per ogni servizio: senza tetto una sola richiesta con qualche
 # centinaio di voci tiene occupato un worker e interroga il database migliaia di
@@ -396,13 +398,28 @@ class AssignmentOut(Schema):
 
 
 class PublicLocationOut(Schema):
-    """Una sede in cui si prenota dall'app: nome, indirizzo e telefono pubblici."""
+    """Una sede in cui si prenota dall'app: nome, indirizzo, telefono e orari pubblici."""
 
     id: int
     name: str
     address: str = ""
     phone: str = ""
     is_default: bool = False
+    # La Home della web app mostrava sempre gli orari del salone, anche per
+    # una sede con orari suoi (Mare aperto la domenica, il Centro no): la
+    # cliente leggeva «Dom chiuso» per la sede in cui aveva la visita.
+    opening_hours_week: Optional[dict] = Field(
+        None,
+        description=(
+            "Orari di apertura propri della sede, nel formato di `opening_hours_week` "
+            "del branding pubblico ({\"0\": [[\"09:00\",\"13:00\"]], …}, 0 = lunedì); "
+            "null = quelli del salone"
+        ),
+    )
+
+    @staticmethod
+    def resolve_opening_hours_week(obj):
+        return location_opening_week(obj)
 
 
 class SlotOut(Schema):
