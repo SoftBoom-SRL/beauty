@@ -23,7 +23,7 @@ from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
 from apps.core.models import Location
-from common.permissions import can_see_location, require_location
+from common.permissions import can_see_location, location_q, require_location
 from common.utils import salon_get
 
 from .models import Absence, Operator, ShiftOverride
@@ -85,12 +85,14 @@ def _hm_pairs(windows) -> list[tuple[str, str]]:
     return [(min_to_hm(int(start)), min_to_hm(int(end))) for start, end in windows]
 
 
-def visits_of_day(operator: Operator, day: date_cls) -> list[dict]:
+def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[dict]:
     """I servizi dell'operatrice in quel giorno ancora da fare, con i loro minuti.
 
     Ogni voce è un servizio che esegue LEI (anche dentro la visita di una
     collega), con l'inizio concatenato dall'orario della visita come in agenda.
     Le voci senza tempo (gli aggiuntivi) non occupano niente e non contano.
+    `location_ids` (None = tutte): solo le visite di quelle sedi e quelle senza
+    sede (`common.permissions.location_q`), per chi le guarda da un profilo sede.
     """
     from apps.agenda.services.timegrid import day_and_minute  # lazy: l'agenda dipende dallo staff
 
@@ -101,6 +103,7 @@ def visits_of_day(operator: Operator, day: date_cls) -> list[dict]:
             status__in=_PENDING_STATUSES,
             removed_from_agenda_at__isnull=True,
         )
+        .filter(location_q(location_ids))
         .select_related("client")
         .prefetch_related("items")
         .order_by("start", "id")
@@ -197,7 +200,7 @@ def default_day_location(operator: Operator, day: date_cls, location=None) -> in
     return places.pop() if len(places) == 1 else None
 
 
-def day_schedule(operator: Operator, day: date_cls, location=None) -> dict:
+def day_schedule(operator: Operator, day: date_cls, location=None, location_ids=None) -> dict:
     """Che cosa vale per l'operatrice in quel giorno, per il pannello dell'agenda.
 
     `pattern_windows`: cosa direbbe il pattern settimanale (con gli orari del
@@ -209,12 +212,18 @@ def day_schedule(operator: Operator, day: date_cls, location=None) -> dict:
     centro sono quelli di lì; `location_id` è la sede dell'orario del giorno (o
     quella che prenderebbe salvandolo, `default_day_location`). Le visite fuori
     orario si controllano ciascuna nella sua sede.
+
+    `location_ids`: le sedi di chi guarda (None = tutte). Le visite fuori orario
+    sono solo quelle di quelle sedi e quelle senza sede: alla responsabile del
+    Centro arrivavano anche le visite di Nord di chi gira fra le sedi, col nome
+    della cliente. Non è la sede della vista: chi vede tutte le sedi le vede
+    tutte anche dall'agenda di una sede, come prima.
     """
     windows = _working_windows(operator, day, absences=True, location=location)
     pattern = _working_windows(operator, day, absences=False, use_override=False, location=location)
     # gli orari del centro: della sede della vista, o della sua sede se ne ha una
     opening = opening_windows(operator.salon, day, location if location is not None else operator.location_id)
-    visits = visits_of_day(operator, day)
+    visits = visits_of_day(operator, day, location_ids)
     override = shift_override_on(operator, day)
     return {
         "operator_id": operator.id,

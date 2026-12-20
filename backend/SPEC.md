@@ -431,7 +431,9 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   per un orario nuovo `location_id` della risposta GET: nessuna senza turni legati a una
   sede (com'era), altrimenti la sede della vista o quella dei turni di quel giorno. Ogni
   visita da fare si controlla sulle finestre della sua sede. `override.location_id` e
-  `outside_visits[].location_id` nella risposta. PUT e DELETE di un giorno in cui
+  `outside_visits[].location_id` nella risposta. Per chi è limitato ad alcune sedi
+  `outside_visits` sono solo le visite delle sue sedi e quelle senza sede (`location_q`);
+  senza profilo sede tutte, anche con la sede della vista, come prima. PUT e DELETE di un giorno in cui
   l'orario del giorno o una riga del pattern sono legati a una sede che chi chiama non
   vede → 403 (`days.require_day_within`): l'orario del giorno vale al posto dei turni di
   quel giorno in tutte le sedi. I giorni senza sede restano di chi ha «team», come prima.

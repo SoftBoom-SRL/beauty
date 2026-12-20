@@ -496,7 +496,11 @@ def get_served_clients(request, operator_id: int, q: str = ""):
 
 
 def _day_out(ctx, operator_id: int, day: date_cls, location_id=None) -> dict:
-    out = day_rules.day_schedule(_hr_operator(ctx, operator_id), day, location_id or None)
+    # Le visite fuori orario delle sedi di chi chiama (e senza sede): quelle di
+    # un'altra sede, col nome della cliente, non sono sue (`day_schedule`).
+    out = day_rules.day_schedule(
+        _hr_operator(ctx, operator_id), day, location_id or None, location_ids=allowed_location_ids(ctx)
+    )
     if out["absence"] is not None:
         out["absence"] = hr.absence_seen_by(ctx, out["absence"])
     out["partial_absences"] = [hr.absence_seen_by(ctx, a) for a in out["partial_absences"]]
@@ -516,7 +520,8 @@ def get_day(request, operator_id: int, day: str, location_id: int = None):
     giorno se è stato cambiato, le finestre vere (quelle dell'agenda), le
     assenze e le visite da fare che restano fuori turno. Con `location_id` (la
     sede dell'agenda) pattern, finestre e orari del centro sono quelli di
-    quella sede. Permesso «team», come i turni."""
+    quella sede. Chi vede solo alcune sedi trova fra le visite fuori turno solo
+    quelle delle sue sedi e quelle senza sede. Permesso «team», come i turni."""
     ctx = request.auth
     require_scope(ctx, "team")
     return _day_out(ctx, operator_id, _parse_date(day), _view_location(ctx, location_id))
