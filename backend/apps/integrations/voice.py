@@ -140,7 +140,10 @@ _TOOLS = (
         "list_services", "Servizi del salone", "GET", "query", "services",
         "Elenca i servizi prenotabili del salone con id, nome, categoria, durata in minuti e prezzo. "
         "Usalo appena la cliente dice cosa vuole fare, per trovare gli id dei servizi: non inventare "
-        "servizi che non sono in elenco.",
+        'servizi che non sono in elenco. Un servizio con "addon" true è un aggiuntivo (nail art, '
+        "capelli lunghi): non si prenota da solo, nei servizi scelti va subito dopo il servizio a cui "
+        'si aggiunge. "addon_for" dice a quali servizi si aggiunge (i loro id): mettilo solo dopo uno '
+        'di quelli; se "addon_for" è vuoto si aggiunge a qualunque servizio.',
         {"type": "object", "properties": {}, "required": []},
     ),
     (
@@ -485,7 +488,12 @@ def services_reply(salon, location="") -> list[dict] | dict:
 
     `addon` = aggiuntivo (nail art, scrub): si fa durante un altro servizio e
     non si prenota da solo. Senza saperlo l'agente lo proponeva come un
-    trattamento a sé, e la prenotazione tornava indietro col motivo.
+    trattamento a sé, e la prenotazione tornava indietro col motivo. Solo per
+    gli aggiuntivi, `addon_for`: gli id dei servizi a cui si applica
+    (`Service.addon_for`, vuoto = a tutti, la regola di
+    `agenda.services.addons.check_addon_targets`). Senza, l'agente metteva
+    «Capelli lunghi» sotto la manicure e la prenotazione tornava
+    `invalid_request`.
 
     `location`: il nome di una sede (saloni con più sedi, da `list_locations`).
     Prezzi, durate e servizi sono quelli di quella sede (listino per sede,
@@ -507,6 +515,8 @@ def services_reply(salon, location="") -> list[dict] | dict:
             "duration_min": service.duration_min,
             "price": str(service.price),
             "addon": service.is_addon,
+            # `addon_for` già letto dal listino pubblico, una query per tutti
+            **({"addon_for": sorted(t.id for t in service.addon_for.all())} if service.is_addon else {}),
         }
         for category in public_price_list(salon, place)
         for service in category["services"]

@@ -392,7 +392,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
   absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese; per chi è limitato
   ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
-  today_clients (n. appuntamenti di oggi): i KPI stanno in `staff/stats.py`.
+  today_clients (n. clienti di oggi; per chi è limitato ad alcune sedi solo le visite delle sue
+  sedi e quelle senza sede, come l'incasso): i KPI stanno in `staff/stats.py`.
 - CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
   `location_id` (anche null = tutte le sedi) è la sede della riga; se manca la riga tiene
   la sede delle righe di quel giorno (la dashboard di prima non la manda). Sede di un altro
@@ -412,7 +413,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   suoi servizi negli stati che occupano / minuti di `shift_windows`, la regola di Analisi.
   `services_count`: i servizi svolti nel mese, cioè le righe di visite chiuse fatte
   da lei (anche dentro la visita di una collega e anche senza incasso), non gli
-  scontrini di `sales_count`; non è un dato di cassa (`stats.services_done_by_month`).
+  scontrini di `sales_count`; solo i trattamenti principali, gli aggiuntivi
+  (`is_addon`) non contano; non è un dato di cassa (`stats.services_done_by_month`).
   `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
   sede, anche al numeratore dell'occupazione; al denominatore, per chi gira fra le sedi
   (senza sede), i suoi turni di quella sede e quelli senza sede, come Analisi per sede.
@@ -431,7 +433,11 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   per un orario nuovo `location_id` della risposta GET: nessuna senza turni legati a una
   sede (com'era), altrimenti la sede della vista o quella dei turni di quel giorno. Ogni
   visita da fare si controlla sulle finestre della sua sede. `override.location_id` e
-  `outside_visits[].location_id` nella risposta. PUT e DELETE di un giorno in cui
+  `outside_visits[].location_id` nella risposta. Per chi è limitato ad alcune sedi
+  `outside_visits` sono solo le visite delle sue sedi e quelle senza sede (`location_q`);
+  senza profilo sede tutte, anche con la sede della vista, come prima. Nel testo del 409
+  di PUT e POST `/absence` le visite di un'altra sede contano, ma al posto del nome della
+  cliente c'è «(altra sede)» (`days.conflict_message`). PUT e DELETE di un giorno in cui
   l'orario del giorno o una riga del pattern sono legati a una sede che chi chiama non
   vede → 403 (`days.require_day_within`): l'orario del giorno vale al posto dei turni di
   quel giorno in tutte le sedi. I giorni senza sede restano di chi ha «team», come prima.
@@ -751,8 +757,9 @@ risposte in `presenters.py`.
 - GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?,
   location_id?}. `location_id` (facoltativo): la sede in cui la cliente vuole venire,
   controllata come per la prenotazione (`booking_location`: un'altra sede del salone
-  non prenotabile online → 400, di un altro salone → 404); senza, qualsiasi sede come
-  prima. `slot.freed` la propone solo a chi aspetta in quella sede o in qualsiasi
+  non prenotabile online → 400, di un altro salone → 404; un servizio che in quella
+  sede non si prenota → 400 «Servizio non disponibile in questa sede»,
+  `occupancy._bookable_service`); senza, qualsiasi sede come prima. `slot.freed` la propone solo a chi aspetta in quella sede o in qualsiasi
   sede (una visita senza sede è della principale).
 - Sede (saloni con più sedi): `location_id` facoltativo su GET `/client/availability`
   e nel corpo di POST `/client/appointments`; senza, la sede predefinita come prima.
@@ -1300,9 +1307,11 @@ helper `periods.period_range(period, date)` → (start, end).
 - GET `/services?period=` (anche `date_from`/`date_to`, `location_id`) → {total, revenue,
   by_operator:[{operator_id, name, count, revenue}], by_service:[{service_id, name_it,
   name_en, category, count, revenue}]}: i servizi svolti nel periodo (righe di visite
-  chiuse che cominciano nel periodo, anche senza incasso) per operatrice e per servizio,
-  dal più svolto; `revenue` = venduto delle righe servizio delle vendite del periodo (la
-  regola di «Per categoria»: un servizio venduto al banco ha venduto e nessun svolto).
+  chiuse che cominciano nel periodo, anche senza incasso, dei soli trattamenti principali:
+  gli aggiuntivi `is_addon` non contano) per operatrice e per servizio, dal più svolto;
+  `revenue` = venduto delle righe servizio delle vendite del periodo, aggiuntivi compresi
+  (la regola di «Per categoria»: un servizio venduto al banco, o un aggiuntivo, ha venduto
+  e nessun svolto).
 - GET `/payment-methods?period=` (anche `date_from`/`date_to`, `location_id`) → {methods:[{method
   cash|card|transfer|other|gift_card, payments, adjustments, refunds, net}], payments,
   adjustments, refunds, gift_card_redeemed, cash_in}: il denaro del periodo metodo per metodo
@@ -1366,8 +1375,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
 - Assistente vocale (prenotazioni al telefono, `voice.py`): l'agente Yourang usa
   tre strumenti esterni con `Authorization: Bearer <chiave del salone>` (a
   database solo l'sha256, `Salon.voice_api_key_hash`; chiave assente o sbagliata
-  → 401). GET `/voice/services` → `[{id, name, category, duration_min, price}]`
-  (il listino pubblico); GET `/voice/availability?date=YYYY-MM-DD&services=12,15`
+  → 401). GET `/voice/services` → `[{id, name, category, duration_min, price, addon,
+  addon_for?}]` (il listino pubblico; `addon` = aggiuntivo, che non si prenota da solo, e
+  solo per gli aggiuntivi `addon_for`: gli id dei servizi a cui si applicano, vuoto = a
+  tutti, come `Service.addon_for`); GET `/voice/availability?date=YYYY-MM-DD&services=12,15`
   (`&customer_phone=` facoltativo) → `{success, date, date_label, times: ["HH:MM"]}`
   (gli orari dell'app, sede predefinita). Clienti nuove (nessuna visita dal
   numero, come la regola caparra «Prima visita»): i servizi che il salone ha
@@ -1453,13 +1464,19 @@ scritture.** Con un collegamento solo non cambia niente.
 Staff (scope `integrations`). Ogni rotta del pannello accetta `?connection_id=`
 (il collegamento su cui lavorare); senza, lavora sul primo del salone, o (per chi è
 limitato ad alcune sedi e non ne vede la sede) sul primo che vede. Il collegamento
-di una sede che chi chiama non vede → 404; di un altro salone → 404.
+di una sede che chi chiama non vede → 404; di un altro salone → 404. Profili sede:
+ogni scrittura (`/pairing`, DELETE `/connection`, `/connections`, `/settings`,
+`/location`, `/request`, PUT `/mapping`, `/ops/{id}/retry`) segue la regola unica
+`common.permissions.within_my_locations`: chi è limitato ad alcune sedi tocca solo il
+collegamento di una delle sue; quello per tutte le sedi (sede vuota) solo chi le vede
+tutte (403). Le letture restano come sono; senza sedi assegnate non cambia niente.
 - GET `/status` → `{paired, online, treatwell_logged_in, writes_enabled, ops: {pending, blocked, failed}, last_error, …}`
   del collegamento, più `connection_id`, `primary` (il primo del salone) e
   `connections`: `[{id, primary, location_id, paired, online, treatwell_logged_in,
   writes_enabled, last_error, ops}]`, uno per sede collegata fra quelle di chi chiama.
 - POST `/pairing` → `{code, expires_at}`: codice di 6 cifre per il plugin, 10 minuti, una volta sola
-  (senza collegamenti, crea il primo; 403 se ci sono collegamenti ma nessuno delle sedi di chi chiama).
+  (senza collegamenti, crea il primo, che vale per tutte le sedi: 403 per chi è limitato ad
+  alcune sedi, come se ci sono collegamenti ma nessuno delle sedi di chi chiama).
 - DELETE `/connection`: scollega il plugin (chiave revocata, scritture spente).
 - POST `/connections` `{location_id}` → `StatusOut` del collegamento nuovo (scollegato,
   scritture spente): collega un'altra sede a un'altra venue. 400 con una sede sola o se
@@ -1700,6 +1717,9 @@ acceso ma per le clienti è chiuso.
 - GET `/showcase` (staff) → `{enabled, product_ids}`: il segno «in vetrina» nel Magazzino.
 - GET/POST `/listings`, PUT/DELETE `/listings/{id}`, POST/DELETE `/listings/{id}/image`
   (scope sales): prodotto a uso interno o disattivato → 400, già in vetrina → 409.
+  `stock_qty` è la giacenza che vende il negozio, la stessa da cui parte la disponibilità
+  della vetrina pubblica: il totale del magazzino, o, con le giacenze per sede, quella
+  della sede dell'ordine online (`shop.services.shop_stock`).
 - GET `/orders` (scope sales) `?status=` (uno stato, o `open` | `pending` | `done` |
   `closed`) `&q=` (cliente o numero) `&limit&offset` → `{items, count, open_count}`.
   GET `/orders/{id}`. POST `/orders/{id}/status` `{status: ready|shipped|completed,

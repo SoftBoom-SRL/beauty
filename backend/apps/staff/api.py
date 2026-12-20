@@ -204,9 +204,11 @@ def list_operators(request, include_inactive: bool = False):
     operators = list(operators)
     sees_cash = _sees_cash(ctx)
     # Incasso del mese e clienti di oggi in due query per l'intera lista, non
-    # due per operatrice (vedi `month_revenue_by_operator`).
-    revenues = month_revenue_by_operator(operators, today, allowed_location_ids(ctx)) if sees_cash else {}
-    clients = today_clients_by_operator(operators, today)
+    # due per operatrice (vedi `month_revenue_by_operator`); tutti e due delle
+    # sedi di chi guarda (e senza sede), come la performance.
+    places = allowed_location_ids(ctx)
+    revenues = month_revenue_by_operator(operators, today, places) if sees_cash else {}
+    clients = today_clients_by_operator(operators, today, places)
     result = []
     for op in operators:
         status = today_status(op, today)
@@ -451,7 +453,8 @@ def delete_absence(request, operator_id: int, absence_id: int):
 @router.get("/{int:operator_id}/performance", auth=staff_auth, response=list[PerformanceOut])
 def get_performance(request, operator_id: int, months: int = 6, location_id: int = None):
     """Serie mensile: incassi (null senza il permesso vendite), vendite, servizi
-    svolti (`services_count`: righe di visita chiuse fatte da lei) e occupazione
+    svolti (`services_count`: righe di visita chiuse fatte da lei, senza gli
+    aggiuntivi come la nail art) e occupazione
     (minuti prenotati / minuti di turno, la regola di Analisi).
     `location_id` (403 se non è fra le sedi di chi chiama): incassi, vendite,
     servizi e occupazione solo di quella sede (e quelli senza sede); per chi
@@ -495,7 +498,11 @@ def get_served_clients(request, operator_id: int, q: str = ""):
 
 
 def _day_out(ctx, operator_id: int, day: date_cls, location_id=None) -> dict:
-    out = day_rules.day_schedule(_hr_operator(ctx, operator_id), day, location_id or None)
+    # Le visite fuori orario delle sedi di chi chiama (e senza sede): quelle di
+    # un'altra sede, col nome della cliente, non sono sue (`day_schedule`).
+    out = day_rules.day_schedule(
+        _hr_operator(ctx, operator_id), day, location_id or None, location_ids=allowed_location_ids(ctx)
+    )
     if out["absence"] is not None:
         out["absence"] = hr.absence_seen_by(ctx, out["absence"])
     out["partial_absences"] = [hr.absence_seen_by(ctx, a) for a in out["partial_absences"]]
@@ -515,7 +522,8 @@ def get_day(request, operator_id: int, day: str, location_id: int = None):
     giorno se è stato cambiato, le finestre vere (quelle dell'agenda), le
     assenze e le visite da fare che restano fuori turno. Con `location_id` (la
     sede dell'agenda) pattern, finestre e orari del centro sono quelli di
-    quella sede. Permesso «team», come i turni."""
+    quella sede. Chi vede solo alcune sedi trova fra le visite fuori turno solo
+    quelle delle sue sedi e quelle senza sede. Permesso «team», come i turni."""
     ctx = request.auth
     require_scope(ctx, "team")
     return _day_out(ctx, operator_id, _parse_date(day), _view_location(ctx, location_id))
@@ -539,7 +547,8 @@ def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn, location
         kwargs["location"] = day_rules.override_location(ctx, operator, data.location_id)
     day_rules.require_day_within(ctx, operator, on)
     override, outside = day_rules.set_day_override(
-        operator, on, data.windows, data.note.strip(), force=data.force, **kwargs
+        operator, on, data.windows, data.note.strip(), force=data.force,
+        location_ids=allowed_location_ids(ctx), **kwargs
     )
     name = f"{operator.first_name} {operator.last_name}"
     log_activity(
@@ -589,7 +598,7 @@ def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn, lo
     view = _view_location(ctx, location_id)
     operator = _operator(ctx, operator_id)
     absence, _outside = day_rules.mark_day_absent(
-        operator, on, data.type, data.note.strip(), force=data.force
+        operator, on, data.type, data.note.strip(), force=data.force, location_ids=allowed_location_ids(ctx)
     )
     log_activity(
         ctx.salon,

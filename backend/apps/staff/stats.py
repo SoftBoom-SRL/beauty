@@ -79,7 +79,7 @@ def month_revenue_by_operator(
     return {row["operator_id"]: row["total"] or Decimal("0") for row in rows}
 
 
-def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dict[int, int]:
+def today_clients_by_operator(operators, on_date: date_cls | None = None, location_ids=None) -> dict[int, int]:
     """Visite di giornata per OGNI operatrice, in due query per l'intera lista.
 
     Conta chi fa un servizio qualsiasi della visita, non solo l'operatrice
@@ -90,6 +90,10 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
     cliente nella giornata (come clients.services.visit_days): due appuntamenti
     della stessa cliente con la stessa operatrice, la mattina e il pomeriggio
     o prenotati come due servizi in contemporanea, sono una cliente, non due.
+
+    `location_ids` (None = tutte): solo le visite di quelle sedi e quelle senza
+    sede, come `month_revenue_by_operator`. Per Giulia, che gira su tutte le
+    sedi, la cassiera limitata a Nord contava anche le clienti di Sud.
     """
     ids = [op.pk for op in operators]
     if not ids:
@@ -98,6 +102,7 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
     excluded = ["cancelled", "no_show"]
     pairs = set(
         Appointment.objects.filter(operator_id__in=ids, start__date=on_date)
+        .filter(location_q(location_ids))
         .exclude(status__in=excluded)
         .values_list("operator_id", "client_id")
     )
@@ -105,6 +110,7 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
         AppointmentService.objects.filter(
             operator_id__in=ids, appointment__start__date=on_date
         )
+        .filter(location_q(location_ids, "appointment__location"))
         .exclude(appointment__status__in=excluded)
         .values_list("operator_id", "appointment__client_id")
     )
@@ -122,14 +128,18 @@ def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict
     anche dentro la visita di una collega, e anche senza incasso (seduta di un
     pacchetto, omaggio). «Vendite (mese)» contava gli scontrini, non i
     trattamenti: colore, taglio e piega fatti da lei in una visita valevano 1, e
-    le sedute già pagate 0 (rilievi 6 e 10). `location_ids` (None = tutte): le
-    visite di quelle sedi e quelle senza sede.
+    le sedute già pagate 0 (rilievi 6 e 10). Contano solo i trattamenti
+    principali: un aggiuntivo (`Service.is_addon`, «Capelli lunghi +15'» sul
+    colore) non è un trattamento in più, e il colore con i capelli lunghi
+    valeva due servizi. `location_ids` (None = tutte): le visite di quelle sedi
+    e quelle senza sede.
     """
     rows = (
         AppointmentService.objects.filter(
             operator=operator,
             appointment__status=Appointment.Status.CLOSED,
             appointment__start__date__gte=since,
+            service__is_addon=False,
         )
         .filter(location_q(location_ids, "appointment__location"))
         .annotate(month=TruncMonth("appointment__start"))
@@ -142,7 +152,7 @@ def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict
 def performance_series(operator, months: int = 6, location_ids=None) -> list[dict]:
     """Serie mensile {month, revenue, sales_count, services_count} sugli ultimi `months` mesi
     (incluso quello corrente). `services_count`: i servizi svolti nel mese
-    (`services_done_by_month`), non gli scontrini.
+    (`services_done_by_month`, senza gli aggiuntivi), non gli scontrini.
 
     `location_ids` (None = tutte) conta solo le vendite di quelle sedi e quelle
     senza sede, come il resto dei dati per sede (`common.permissions.location_q`):

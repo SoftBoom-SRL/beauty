@@ -89,6 +89,24 @@ class ServicesDoneTests(TestCase):
         one_day = services_done(self.salon, "month", date_from=self.day, date_to=self.day)
         self.assertEqual(one_day["total"], 3)
 
+    def test_addons_are_not_services_done(self):
+        """La nail art della manicure o «Capelli lunghi +15'» non sono un trattamento in più:
+        Giulia che fa una manicure con la nail art ha fatto un servizio, non due. Il venduto
+        resta quello di tutte le righe servizio, aggiuntivi compresi (la regola di «Per categoria»)."""
+        nail_art = Service.objects.create(salon=self.salon, category=self.mani.category, name_it="Nail art",
+                                          duration_min=0, price=Decimal("10"), is_addon=True)
+        self._visit([(self.mani, self.giulia), (nail_art, self.giulia)], location=self.north)
+        self._sold([(self.mani, self.giulia, "25.00"), (nail_art, self.giulia, "10.00")], location=self.north)
+        data = self._month()
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["revenue"], Decimal("35.00"))
+        self.assertEqual([(r["name"], r["count"], r["revenue"]) for r in data["by_operator"]], [
+            ("Giulia Rossi", 1, Decimal("35.00")),
+        ])
+        self.assertEqual({r["name_it"]: (r["count"], r["revenue"]) for r in data["by_service"]}, {
+            "Manicure": (1, Decimal("25.00")), "Nail art": (0, Decimal("10.00")),
+        })
+
     def test_a_session_without_a_sale_is_still_a_service_done(self):
         """La seduta di un pacchetto o un omaggio: niente incasso, ma il servizio è fatto."""
         self._visit([(self.mani, self.giulia)])

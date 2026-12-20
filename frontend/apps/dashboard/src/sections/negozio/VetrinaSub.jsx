@@ -1,6 +1,7 @@
 // VetrinaSub.jsx — i prodotti in vendita online: sono prodotti del Magazzino
-// (stessa giacenza), con titolo, descrizione, foto e, se serve, un prezzo
-// online diverso. Si aggiungono scegliendoli dal magazzino.
+// (stessa giacenza; con le giacenze per sede quella della sede da cui vende il
+// negozio, la predefinita), con titolo, descrizione, foto e, se serve, un
+// prezzo online diverso. Si aggiungono scegliendoli dal magazzino.
 import React, { useMemo, useState } from 'react';
 import { EmptyState, fmtEur, Icon, mediaUrl, Toggle, toastApiError } from '@youty/shared';
 import { useDash, useLive } from '../../ctx.jsx';
@@ -68,7 +69,7 @@ export default function VetrinaSub({ liveTick }) {
                 <div className="t-num" style={{ fontWeight: 700 }}>{fmtEur(l.price, lang)}</div>
                 {l.online_price != null && <div className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('in negozio', 'in store')} {fmtEur(l.sale_price, lang)}</div>}
               </div>
-              <div className="t-sm">{t('Giacenza', 'Stock')} <b>{Number(l.stock_qty)}</b></div>
+              <div className="t-sm" title={t('La merce che vende il negozio online: con le giacenze per sede, quella della sede predefinita', 'The stock the online shop sells: with stock by location, the default location’s')}>{t('Giacenza', 'Stock')} <b>{Number(l.stock_qty)}</b></div>
               <div onClick={(e) => e.stopPropagation()}>
                 <Toggle on={l.active} onChange={() => toggle(l)} label={t('In vendita', 'For sale')} />
               </div>

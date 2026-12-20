@@ -106,11 +106,13 @@ def showcase(request):
 
 @router.get("/listings", auth=staff_auth, response=list[ListingOut])
 def list_listings(request):
-    """I prodotti in vetrina, nell'ordine in cui li vede la cliente."""
+    """I prodotti in vetrina, nell'ordine in cui li vede la cliente. `stock_qty` è la
+    giacenza che vende il negozio: il totale del magazzino, o, con le giacenze per
+    sede accese, quella della sede da cui scarica l'ordine online (la predefinita)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    listings = ShopListing.objects.filter(salon=ctx.salon).select_related("product").order_by("order", "id")
-    return [presenters.listing_out(listing) for listing in listings]
+    listings = list(ShopListing.objects.filter(salon=ctx.salon).select_related("product").order_by("order", "id"))
+    return [presenters.listing_out(listing) for listing in services.with_shop_stock(ctx.salon, listings)]
 
 
 @router.post("/listings", auth=staff_auth, response=ListingOut)

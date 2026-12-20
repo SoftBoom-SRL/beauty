@@ -83,7 +83,12 @@ class ListingOut(Schema):
     product_active: bool
     usage: str
     sale_price: Decimal
-    stock_qty: Decimal
+    stock_qty: Decimal = Field(
+        description=(
+            "La giacenza che vende il negozio: il totale del magazzino o, con le giacenze per sede "
+            "accese, quella della sede da cui scarica l'ordine online (la predefinita)"
+        )
+    )
     title_it: str
     title_en: str
     description_it: str

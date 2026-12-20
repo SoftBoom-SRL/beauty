@@ -2,8 +2,9 @@
 // parte che si prova senza DOM (test/insight.test.js).
 //
 // GET /api/insights/services dà i servizi svolti nel periodo (righe di visite
-// chiuse, anche senza incasso: sedute di pacchetto, omaggi) per operatrice e
-// per servizio, con il venduto delle righe servizio delle vendite del periodo.
+// chiuse, anche senza incasso: sedute di pacchetto, omaggi; senza gli
+// aggiuntivi) per operatrice e per servizio, con il venduto delle righe
+// servizio delle vendite del periodo.
 
 const num = (v) => Number(v || 0);
 

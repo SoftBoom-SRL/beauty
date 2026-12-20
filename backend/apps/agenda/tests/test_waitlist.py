@@ -187,3 +187,20 @@ class WaitlistByLocationTests(MessagesTestBase):
         foreign = Location.objects.create(salon=other, name="Fuori", is_default=True)
         self.assertEqual(self._subscribe(location_id=foreign.id).status_code, 404)
         self.assertFalse(WaitlistEntry.objects.exists())
+
+    def test_a_service_not_bookable_at_the_location_is_refused(self):
+        """A Monza il servizio non si prenota (`ServiceLocationOverride.available` falso): l'iscrizione
+        nasceva lo stesso e non riceveva mai un posto. Ora è il 400 della prenotazione dalla web app."""
+        from apps.catalog.models import ServiceLocationOverride
+
+        from ..services.occupancy import UNAVAILABLE_AT_LOCATION_MESSAGE
+
+        ServiceLocationOverride.objects.create(service=self.svc60, location=self.monza, available=False)
+        res = self._subscribe(location_id=self.monza.id)
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["detail"], UNAVAILABLE_AT_LOCATION_MESSAGE)
+        self.assertFalse(WaitlistEntry.objects.exists())
+        # dove si prenota, e senza sede (qualsiasi sede), come prima
+        self.assertEqual(self._subscribe(location_id=self.milano.id).status_code, 200)
+        self.assertEqual(self._subscribe().status_code, 200)
+        self.assertEqual(WaitlistEntry.objects.count(), 2)

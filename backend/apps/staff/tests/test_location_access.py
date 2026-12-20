@@ -155,6 +155,31 @@ class StaffLocationAccessTests(TestCase):
         self.assertEqual(revenue(self.all_user), Decimal("105.00"))
         self.assertEqual(revenue(self.centro_user), Decimal("45.00"))
 
+    def test_the_clients_of_today_in_the_list_follow_her_locations(self):
+        """Come l'incasso del mese (rilievo 20): Lia gira; chi vede solo il Centro contava anche la cliente di Nord."""
+        from django.utils import timezone
+
+        from apps.agenda.models import Appointment, AppointmentService
+        from apps.catalog.models import Service, ServiceCategory
+        from apps.clients.models import Client
+        from common.testing import aware
+
+        cat = ServiceCategory.objects.create(salon=self.salon, name_it="Capelli")
+        cut = Service.objects.create(salon=self.salon, category=cat, name_it="Taglio", duration_min=30,
+                                     price=Decimal("30"))
+        today = timezone.localdate()
+        for hour, location in ((10, self.centro), (12, self.nord), (15, None)):
+            client = Client.objects.create(salon=self.salon, first_name=f"Cliente {hour}", phone=f"+3933311122{hour}")
+            appt = Appointment.objects.create(salon=self.salon, client=client, operator=self.lia,
+                                              start=aware(today, hour), location=location)
+            AppointmentService.objects.create(appointment=appt, service=cut, operator=self.lia,
+                                              duration_min=30, price=cut.price)
+        clients = lambda user: next(  # noqa: E731
+            o["today_clients"] for o in self._get(user, "/api/staff/").json() if o["id"] == self.lia.id
+        )
+        self.assertEqual(clients(self.all_user), 3)
+        self.assertEqual(clients(self.centro_user), 2)
+
     # ---- orario del giorno e area HR ----------------------------------------
 
     def _hr_calls(self, user, operator):
@@ -202,3 +227,78 @@ class StaffLocationAccessTests(TestCase):
         for operator in (self.giulia, self.lia):
             calls = self._hr_calls(self.centro_user, operator)
             self.assertEqual(set(calls.values()), {200}, (operator.first_name, calls))
+
+
+class DayVisitsOfOtherLocationsTests(TestCase):
+    """L'orario del giorno di chi gira fra le sedi: le visite fuori orario sono quelle delle sedi di chi guarda.
+
+    `GET /api/staff/{id}/days/{date}` elencava fra le visite fuori orario di Lia anche quelle
+    di Nord, col nome della cliente, alla responsabile del Centro che Nord non lo vede. Ora per
+    chi ha un profilo sede sono quelle delle sue sedi e quelle senza sede, come in agenda; chi
+    vede tutte le sedi le vede tutte, anche guardando una sede sola, come prima.
+    """
+
+    def setUp(self):
+        import datetime as dt
+
+        from django.utils import timezone
+
+        from apps.agenda.models import Appointment, AppointmentService
+        from apps.catalog.models import Service, ServiceCategory
+        from apps.clients.models import Client
+        from common.testing import aware
+
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.nord = Location.objects.create(salon=self.salon, name="Nord")
+        self.lia = Operator.objects.create(salon=self.salon, first_name="Lia", last_name="C")  # gira, senza turni
+        role = Role.objects.create(salon=self.salon, name="Team di prova", scopes=["team"])
+        self.all_user = User.objects.create_user(email="tutte@parlour.it", password="x")
+        Membership.objects.create(user=self.all_user, salon=self.salon, role=role)
+        self.centro_user = User.objects.create_user(email="centro@parlour.it", password="x")
+        Membership.objects.create(user=self.centro_user, salon=self.salon, role=role).locations.set([self.centro])
+        cat = ServiceCategory.objects.create(salon=self.salon, name_it="Capelli")
+        cut = Service.objects.create(salon=self.salon, category=cat, name_it="Taglio", duration_min=30,
+                                     price=Decimal("30"))
+        self.day = timezone.localdate() + dt.timedelta(days=1)
+        for hour, name, location in ((10, "Carla Centro", self.centro), (12, "Nora Nord", self.nord),
+                                     (15, "Sara Senza", None)):
+            client = Client.objects.create(salon=self.salon, first_name=name, phone=f"+3933311122{hour}")
+            appt = Appointment.objects.create(salon=self.salon, client=client, operator=self.lia,
+                                              start=aware(self.day, hour), location=location)
+            AppointmentService.objects.create(appointment=appt, service=cut, operator=self.lia,
+                                              duration_min=30, price=cut.price)
+
+    def _outside(self, user, **params):
+        res = self.client.get(f"/api/staff/{self.lia.id}/days/{self.day.isoformat()}", params,
+                              **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        return [v["client_name"] for v in res.json()["outside_visits"]]
+
+    def test_she_sees_the_visits_of_her_locations_and_those_without_one(self):
+        self.assertEqual(self._outside(self.centro_user), ["Carla Centro", "Sara Senza"])
+        self.assertEqual(self._outside(self.centro_user, location_id=self.centro.id), ["Carla Centro", "Sara Senza"])
+
+    def test_without_location_profiles_it_is_as_before(self):
+        everyone = ["Carla Centro", "Nora Nord", "Sara Senza"]
+        self.assertEqual(self._outside(self.all_user), everyone)
+        self.assertEqual(self._outside(self.all_user, location_id=self.centro.id), everyone)
+
+    def test_the_409_of_the_day_does_not_name_the_clients_of_other_locations(self):
+        """Cambiando il giorno di Lia (un giorno senza sede, che le tocca) il 409 elencava le visite
+        rimaste fuori col nome della cliente, anche quella di Nord. Il conflitto resta, il nome no."""
+        url = f"/api/staff/{self.lia.id}/days/{self.day.isoformat()}"
+        auth = bearer(self.centro_user, self.salon)
+        for res in (put_json(self.client, url, {"windows": []}, **auth),
+                    post_json(self.client, f"{url}/absence", {"type": "vacation"}, **auth)):
+            self.assertEqual(res.status_code, 409, res.content)
+            detail = res.json()["detail"]
+            self.assertIn("3 visite restano", detail)
+            self.assertIn("10:00 Carla Centro", detail)
+            self.assertIn("15:00 Sara Senza", detail)
+            self.assertIn("12:00 (altra sede)", detail)
+            self.assertNotIn("Nora", detail)
+        # chi vede tutte le sedi legge i nomi di tutte, come prima
+        res = put_json(self.client, url, {"windows": []}, **bearer(self.all_user, self.salon))
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("12:00 Nora Nord", res.json()["detail"])

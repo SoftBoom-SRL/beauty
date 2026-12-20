@@ -454,3 +454,99 @@ class NoVisibleConnectionTests(TwoLocationsTestBase):
         self.assertEqual((body["paired"], body["connection_id"], body["connections"]), (False, None, []))
         self.assertEqual(self.client.post("/api/treatwell/pairing", **manager).status_code, 403)
         self.assertEqual(self.client.get("/api/treatwell/ops", **manager).json(), [])
+
+
+class LimitedMemberWritesTests(LocationsTestBase):
+    """Profili sede sulle scritture dei collegamenti: la regola unica `within_my_locations`.
+
+    Solo la scelta della sede (PUT /location) guardava le sedi di chi chiama. La
+    responsabile del Mare, col collegamento di sempre su «tutte le sedi», ne
+    spegneva le scritture, lo scollegava, ne generava un codice per collegare il
+    suo computer, ne cambiava l'abbinamento o ne chiedeva l'import: la
+    sincronizzazione del Centro cambiava con lei. Ora un collegamento si tocca
+    solo se la sua sede è fra quelle di chi chiama; quello per tutte le sedi
+    solo da chi le vede tutte. Le letture restano come sono.
+    """
+
+    def setUp(self):
+        from apps.accounts.models import Membership
+
+        super().setUp()
+        self.manager = self.staff_auth(scopes=("integrations",), email="mare@caccia22.it")
+        Membership.objects.get(user__email="mare@caccia22.it").locations.set([self.mare])
+        self.failed_op = TreatwellOp.objects.create(salon=self.salon, kind="book", status="failed")
+
+    def writes(self, auth, connection_id=None):
+        """Ogni scrittura del pannello sul collegamento (senza `connection_id`: quello di default)."""
+        q = f"?connection_id={connection_id}" if connection_id else ""
+        return {
+            "settings": put_json(self.client, f"/api/treatwell/settings{q}", {"writes_enabled": False}, **auth),
+            "mapping": put_json(
+                self.client, f"/api/treatwell/mapping{q}",
+                {"staff": [{"treatwell_id": GIULIA_TW, "operator_id": self.marta.id}], "services": []}, **auth,
+            ),
+            "request": post_json(self.client, f"/api/treatwell/request{q}", {"what": "import"}, **auth),
+            "retry": self.client.post(f"/api/treatwell/ops/{self.failed_op.id}/retry", **auth),
+            "pairing": self.client.post(f"/api/treatwell/pairing{q}", **auth),
+            "disconnect": self.client.delete(f"/api/treatwell/connection{q}", **auth),
+        }
+
+    def test_the_connection_for_all_locations_is_touched_only_by_who_sees_them_all(self):
+        for what, res in self.writes(self.manager).items():
+            self.assertEqual(res.status_code, 403, what)
+            self.assertIn("sedi a cui non hai accesso", res.json()["detail"], what)
+        self.conn.refresh_from_db()
+        self.assertTrue(self.conn.paired)
+        self.assertTrue(self.conn.writes_enabled)
+        self.assertEqual(self.conn.pairing_code_hash, "")
+        self.assertEqual(self.conn.pending_requests or [], [])
+        self.assertEqual(mapping.local_for(self.salon, mapping.STAFF, GIULIA_TW), self.giulia)
+        self.assertEqual(TreatwellOp.objects.get(pk=self.failed_op.pk).status, "failed")
+        # le letture restano come sono
+        self.assertEqual(self.client.get("/api/treatwell/status", **self.manager).json()["connection_id"], self.conn.id)
+        self.assertEqual(self.client.get("/api/treatwell/mapping", **self.manager).status_code, 200)
+        self.assertEqual(self.client.get("/api/treatwell/ops", **self.manager).status_code, 200)
+
+    def test_without_any_connection_a_limited_member_does_not_create_the_one_for_all_locations(self):
+        TreatwellConnection.objects.filter(salon=self.salon).delete()
+        res = self.client.post("/api/treatwell/pairing", **self.manager)
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(TreatwellConnection.objects.filter(salon=self.salon).exists())
+
+    def test_the_connection_of_her_location_she_manages(self):
+        TreatwellConnection.objects.filter(pk=self.conn.pk).update(location=self.mare)
+        for what, res in self.writes(self.manager).items():
+            self.assertEqual(res.status_code, 200, (what, res.content))
+        self.conn.refresh_from_db()
+        self.assertFalse(self.conn.paired)
+        self.assertEqual(self.conn.pending_requests, [{"what": "import"}])
+        self.assertEqual(mapping.local_for(self.salon, mapping.STAFF, GIULIA_TW), self.marta)
+
+    def test_the_connection_of_another_location_stays_out_of_reach(self):
+        TreatwellConnection.objects.filter(pk=self.conn.pk).update(location=self.centro)
+        for what, res in self.writes(self.manager, self.conn.id).items():
+            self.assertEqual(res.status_code, 404, what)
+        self.conn.refresh_from_db()
+        self.assertTrue(self.conn.paired)
+        self.assertTrue(self.conn.writes_enabled)
+
+    def test_a_second_connection_for_another_location_she_does_not_remove(self):
+        TreatwellConnection.objects.filter(pk=self.conn.pk).update(location=self.mare)
+        centre = TreatwellConnection.objects.create(salon=self.salon, location=self.centro, ref_source="treatwell:centro")
+        self.assertEqual(self.client.delete(f"/api/treatwell/connections/{centre.id}", **self.manager).status_code, 404)
+        self.assertTrue(TreatwellConnection.objects.filter(pk=centre.pk).exists())
+        self.assertEqual(post_json(self.client, "/api/treatwell/connections", {"location_id": self.monte.id},
+                                   **self.manager).status_code, 403)
+
+    def test_without_location_profiles_it_is_as_before(self):
+        """Chi non ha sedi assegnate (tutti i saloni di oggi) tocca anche il collegamento per tutte le sedi."""
+        member = self.staff_auth(scopes=("integrations",), email="tutte@caccia22.it")
+        for what, res in self.writes(member).items():
+            self.assertEqual(res.status_code, 200, (what, res.content))
+        self.conn.refresh_from_db()
+        self.assertFalse(self.conn.paired)
+        self.assertIsNone(self.conn.location_id)
+        self.assertEqual(self.conn.pending_requests, [{"what": "import"}])
+        self.assertEqual(mapping.local_for(self.salon, mapping.STAFF, GIULIA_TW), self.marta)
+        res = put_json(self.client, "/api/treatwell/location", {"location_id": self.mare.id}, **member)
+        self.assertEqual(res.status_code, 409)  # scollegato qui sopra: niente da scegliere, come prima

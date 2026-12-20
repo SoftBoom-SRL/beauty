@@ -15,6 +15,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from apps.agenda.models import Appointment
+from apps.catalog.models import Service
 from apps.core.models import Salon
 from apps.sales.models import Sale, SaleLine
 from common.testing import aware
@@ -334,6 +335,14 @@ class ServicesDoneTests(_StaffSetup):
         row = self._row()
         self.assertEqual(row["sales_count"], 1)
         self.assertEqual(row["services_count"], 3)
+
+    def test_addons_are_not_services_done(self):
+        """«Capelli lunghi +15'» sul colore di Anna non è un secondo trattamento: la visita fa 1."""
+        long_hair = Service.objects.create(salon=self.salon, category=self.cat, name_it="Capelli lunghi",
+                                           duration_min=15, price=Decimal("10"), is_addon=True,
+                                           addon_adds_time=True)
+        self._closed(9, [(self.color, self.anna), (long_hair, self.anna)])
+        self.assertEqual(self._row()["services_count"], 1)
 
     def test_by_location(self):
         from apps.core.models import Location

@@ -240,7 +240,9 @@ def webhook(request):
 
 @router.get("/voice/services", auth=voice.voice_auth)
 def voice_services(request, location: str = ""):
-    """Servizi prenotabili: id, nome, categoria, durata in minuti e prezzo.
+    """Servizi prenotabili: id, nome, categoria, durata in minuti, prezzo e `addon`
+    (aggiuntivo: non si prenota da solo). Per gli aggiuntivi anche `addon_for`, gli
+    id dei servizi a cui si applicano (vuoto = a tutti).
 
     `location` (facoltativo, saloni con più sedi): il nome della sede, da `list_locations`.
     """
