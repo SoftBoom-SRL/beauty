@@ -1454,13 +1454,19 @@ scritture.** Con un collegamento solo non cambia niente.
 Staff (scope `integrations`). Ogni rotta del pannello accetta `?connection_id=`
 (il collegamento su cui lavorare); senza, lavora sul primo del salone, o (per chi è
 limitato ad alcune sedi e non ne vede la sede) sul primo che vede. Il collegamento
-di una sede che chi chiama non vede → 404; di un altro salone → 404.
+di una sede che chi chiama non vede → 404; di un altro salone → 404. Profili sede:
+ogni scrittura (`/pairing`, DELETE `/connection`, `/connections`, `/settings`,
+`/location`, `/request`, PUT `/mapping`, `/ops/{id}/retry`) segue la regola unica
+`common.permissions.within_my_locations`: chi è limitato ad alcune sedi tocca solo il
+collegamento di una delle sue; quello per tutte le sedi (sede vuota) solo chi le vede
+tutte (403). Le letture restano come sono; senza sedi assegnate non cambia niente.
 - GET `/status` → `{paired, online, treatwell_logged_in, writes_enabled, ops: {pending, blocked, failed}, last_error, …}`
   del collegamento, più `connection_id`, `primary` (il primo del salone) e
   `connections`: `[{id, primary, location_id, paired, online, treatwell_logged_in,
   writes_enabled, last_error, ops}]`, uno per sede collegata fra quelle di chi chiama.
 - POST `/pairing` → `{code, expires_at}`: codice di 6 cifre per il plugin, 10 minuti, una volta sola
-  (senza collegamenti, crea il primo; 403 se ci sono collegamenti ma nessuno delle sedi di chi chiama).
+  (senza collegamenti, crea il primo, che vale per tutte le sedi: 403 per chi è limitato ad
+  alcune sedi, come se ci sono collegamenti ma nessuno delle sedi di chi chiama).
 - DELETE `/connection`: scollega il plugin (chiave revocata, scritture spente).
 - POST `/connections` `{location_id}` → `StatusOut` del collegamento nuovo (scollegato,
   scritture spente): collega un'altra sede a un'altra venue. 400 con una sede sola o se
