@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
 import {
-  dayOverrideBody, dayViewParams, emptyWeek, shiftDayLocked, shiftLocationOptions, shiftsFromWeeks, showShiftLocations,
-  weeksFromShifts,
+  dayOverrideBody, dayViewParams, emptyWeek, isMixedDay, mixedDayLabel, patternDay, shiftDayLocked, shiftLocationOptions,
+  shiftsFromWeeks, showShiftLocations, weeksFromShifts,
 } from '../src/sections/staff/lib.js';
 import { hoursTexts, locationHoursPayload, showLocationHours, weekFromTexts } from '../src/sections/impostazioni/locationHours.js';
 import { withLocationHours, openingFor } from '../src/sections/agenda/lib/grid.js';
@@ -88,6 +88,79 @@ test('chi vede solo il Centro: i giorni di Mare restano come sono, e tornano al 
   assert.match(JSON.stringify(view.tree), /I giorni in grigio valgono in sedi a cui non hai accesso/);
   hours[0].props.onChange({ target: { value: '10–18' } });
   assert.deepEqual(shiftsFromWeeks(weeks, t).filter((r) => r.location_id === 2), annaRows.filter((r) => r.location_id === 2));
+});
+
+/* Un giorno con righe in sedi diverse (Centro la mattina, Mare il pomeriggio,
+ * oggi possibile solo via API). L'editor ha una sede per giorno: il lunedì si
+ * riduceva al Centro, e il titolare che salvava i turni per cambiare il
+ * venerdì spostava in silenzio il pomeriggio a Mare al Centro. */
+const row = (weekday, start, end, location_id, brk = null) => ({
+  week_index: 0, weekday, start_min: start, end_min: end,
+  break_start_min: brk ? brk[0] : null, break_end_min: brk ? brk[1] : null, location_id,
+});
+const splitRows = [
+  row(0, 540, 780, 1), row(0, 840, 1140, 2, [960, 975]),   // lunedì: Centro 9–13, Mare 14–19 con pausa 16–16:15
+  row(4, 540, 1140, 2),                                     // venerdì a Mare
+];
+
+test('un giorno su due sedi: «più sedi», e salvando torna al server com\'era', () => {
+  const weeks = weeksFromShifts(splitRows, 1);
+  const monday = weeks[0].days[0];
+  assert.equal(isMixedDay(monday), true);
+  assert.equal(isMixedDay(weeks[0].days[4]), false);
+  assert.equal(monday.loc, null, 'nessuna sede «del giorno» da proporre');
+  assert.equal(mixedDayLabel(monday, [CENTRO, MARE], t), '9–13 Centro · 14–19 (pausa 16–16:15) Mare');
+  assert.equal(mixedDayLabel(monday, [CENTRO], t), '9–13 Centro · 14–19 (pausa 16–16:15) altra sede');
+  // il calendario della scheda lo legge ancora come giorno di lavoro
+  assert.equal(patternDay(weeks, '2026-10-19').kind, 'work');
+  // salvando (anche dopo aver cambiato il venerdì) il lunedì resta com'era, riga per riga
+  weeks[0].days[4] = { ...weeks[0].days[4], hours: '10–18' };
+  const saved = shiftsFromWeeks(weeks, t);
+  assert.deepEqual(saved.filter((r) => r.weekday === 0), splitRows.filter((r) => r.weekday === 0));
+  assert.deepEqual(saved.filter((r) => r.weekday === 4).map((r) => [r.start_min, r.end_min, r.location_id]), [[600, 1080, 2]]);
+  // e ricaricato dal server è lo stesso giorno
+  assert.deepEqual(weeksFromShifts(saved, 1)[0].days[0], monday);
+});
+
+test('turno spezzato nella stessa sede, o senza sedi: modificabile come prima', () => {
+  const same = weeksFromShifts([row(0, 540, 780, 1), row(0, 840, 1140, 1)], 1)[0].days[0];
+  assert.deepEqual(same, { hours: '9–19', brk: '13–14', loc: 1 });
+  const none = weeksFromShifts([row(0, 540, 780, null), row(0, 840, 1140, null)], 1)[0].days[0];
+  assert.equal(isMixedDay(none), false);
+  // la sede di tutte e una sede: sono due sedi diverse anche queste
+  assert.equal(isMixedDay(weeksFromShifts([row(0, 540, 780, null), row(0, 840, 1140, 2)], 1)[0].days[0]), true);
+});
+
+test('l\'editor dei turni: il giorno su più sedi si legge, non si cambia, e lo spiega', () => {
+  installDom();
+  let weeks = weeksFromShifts(splitRows, 1);
+  const setWeeks = (w) => { weeks = w; };
+  const view = mount(ShiftPattern, { weeks, setWeeks, onSave: () => {}, saving: false, canEdit: true, t, locations: [CENTRO, MARE] });
+  mounted.push(view);
+  const hours = findAll(view.tree, (el) => el.type === 'input' && el.props.placeholder === '9–19 o riposo');
+  assert.equal(hours.length, 6, 'niente campi per il lunedì');
+  assert.equal(findAll(view.tree, (el) => el.type === 'select').length, 6);
+  const tree = JSON.stringify(view.tree);
+  assert.match(tree, /9–13 Centro · 14–19 \(pausa 16–16:15\) Mare/);
+  assert.match(tree, /più sedi/);
+  assert.match(tree, /I giorni su «più sedi» hanno fasce in sedi diverse/);
+  // cambiando il venerdì dall'editor il lunedì non si muove
+  hours[3].props.onChange({ target: { value: '10–18' } });
+  assert.deepEqual(shiftsFromWeeks(weeks, t).filter((r) => r.weekday === 0), splitRows.filter((r) => r.weekday === 0));
+  // senza giorni su più sedi nessuna spiegazione in più
+  const plain = mount(ShiftPattern, { weeks: weeksFromShifts(annaRows, 1), setWeeks, onSave: () => {}, saving: false, canEdit: true, t, locations: [CENTRO, MARE] });
+  mounted.push(plain);
+  assert.doesNotMatch(JSON.stringify(plain.tree), /più sedi/);
+});
+
+test('di una sede sola con un giorno su più sedi: la colonna «Sede» resta, e la settimana non si toglie', () => {
+  const weeks = weeksFromShifts([row(0, 540, 780, null), row(0, 840, 1140, 1)], 2);
+  assert.equal(showShiftLocations([CENTRO, MARE], 1, weeks), true);
+  installDom();
+  const view = mount(ShiftPattern, { weeks, setWeeks: () => {}, onSave: () => {}, saving: false, canEdit: true, t, locations: [CENTRO, MARE], operatorLocationId: 1 });
+  mounted.push(view);
+  const removers = findAll(view.tree, (el) => el.type === 'button' && el.props.title === 'Rimuovi settimana');
+  assert.equal(removers.length, 1, 'solo la seconda settimana, senza il giorno su più sedi');
 });
 
 test('orario del giorno dall\'agenda: la sede della vista nei parametri, la sede scelta nel corpo solo se si sceglie', () => {

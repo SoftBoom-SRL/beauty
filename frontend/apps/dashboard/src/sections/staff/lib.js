@@ -121,15 +121,23 @@ export function parseRange(str) {
 export function fmtRange(a, b) { return `${minCompact(a)}–${minCompact(b)}`; }
 
 /* ---- weekly pattern ↔ editor rows ----
- * Editor model: weeks = [{ days: [{ hours: "9–19"|"", brk: "13–14"|"", loc: id|null } × 7] }]
+ * Editor model: weeks = [{ days: [{ hours: "9–19"|"", brk: "13–14"|"", loc: id|null, rows? } × 7] }]
  * API model:    shifts = [{ week_index, weekday, start_min, end_min, break_start_min?, break_end_min?, location_id? }]
  * `loc`: la sede in cui vale il turno di quel giorno (null = in tutte le sue
  * sedi, com'era sempre). Anna lunedì-mercoledì al Centro e giovedì-sabato a
  * Mare: senza, risultava prenotabile in tutte e due tutti i giorni.
+ * `rows`: solo per un giorno con righe in sedi diverse (Centro la mattina, Mare
+ * il pomeriggio, oggi possibile solo via API). L'editor ha una sede per
+ * giorno: il giorno si riduceva alla sede della prima riga e, salvando, il
+ * pomeriggio passava in silenzio al Centro. Quel giorno ora è «più sedi»: non
+ * si modifica dall'editor e torna al server com'era (`rows`, tali e quali).
  */
 
 const emptyDay = () => ({ hours: '', brk: '', loc: null });
 export const emptyWeek = () => ({ days: Array.from({ length: 7 }, emptyDay) });
+
+/** Vero per un giorno con righe in sedi diverse: «più sedi», da non toccare. */
+export const isMixedDay = (day) => Array.isArray(day?.rows);
 
 /** WeeklyShiftOut[] + cycle_weeks → editor weeks. Multiple rows on the same
  *  (week, day) — split shifts — are merged into span + first gap as break. */
@@ -146,6 +154,18 @@ export function weeksFromShifts(shifts, cycleWeeks) {
     rows.sort((a, b) => a.start_min - b.start_min);
     const day = weeks[wi].days[di];
     day.loc = rows[0].location_id ?? null;
+    if (new Set(rows.map((r) => r.location_id ?? null)).size > 1) {
+      // più sedi: le righe restano quelle del server (vedi `rows` qui sopra);
+      // orario e pausa sotto servono solo al calendario della scheda.
+      day.loc = null;
+      day.rows = rows.map((r) => ({
+        start_min: r.start_min,
+        end_min: r.end_min,
+        break_start_min: r.break_start_min ?? null,
+        break_end_min: r.break_end_min ?? null,
+        location_id: r.location_id ?? null,
+      }));
+    }
     if (rows.length === 1) {
       const r = rows[0];
       day.hours = fmtRange(r.start_min, r.end_min);
@@ -166,6 +186,11 @@ export function shiftsFromWeeks(weeks, t) {
   const rows = [];
   weeks.forEach((w, wi) => {
     w.days.forEach((d, di) => {
+      if (isMixedDay(d)) {
+        // il giorno su più sedi torna com'era, riga per riga
+        d.rows.forEach((r) => rows.push({ week_index: wi, weekday: di, ...r }));
+        return;
+      }
       const label = t(WEEKDAYS[di][0], WEEKDAYS[di][1]) + (weeks.length > 1 ? ` · ${t('sett.', 'wk')} ${wi + 1}` : '');
       const range = parseRange(d.hours);
       if (range === undefined) throw new Error(t(`Orario non valido (${label})`, `Invalid hours (${label})`));
@@ -201,7 +226,20 @@ export function shiftsFromWeeks(weeks, t) {
 export function showShiftLocations(locations, operatorLocationId, weeks) {
   if ((locations || []).length < 2) return false;
   if (operatorLocationId == null) return true;
-  return (weeks || []).some((w) => (w.days || []).some((d) => d.loc != null));
+  return (weeks || []).some((w) => (w.days || []).some((d) => d.loc != null || isMixedDay(d)));
+}
+
+/** «9–13 Centro · 14–19 Mare»: le fasce di un giorno su più sedi, ognuna con
+ *  la sua sede (`locations`: le sedi che chi guarda vede; le altre sono «altra
+ *  sede», null è «tutte le sedi»). */
+export function mixedDayLabel(day, locations, t) {
+  return (day?.rows || []).map((r) => {
+    const place = r.location_id == null ? t('tutte le sedi', 'all locations')
+      : (locations || []).find((l) => l.id === r.location_id)?.name || t('altra sede', 'other location');
+    const brk = r.break_start_min != null && r.break_end_min != null
+      ? ` (${t('pausa', 'break')} ${fmtRange(r.break_start_min, r.break_end_min)})` : '';
+    return `${fmtRange(r.start_min, r.end_min)}${brk} ${place}`;
+  }).join(' · ');
 }
 
 /** Vero per un giorno del pattern legato a una sede che chi guarda non vede
