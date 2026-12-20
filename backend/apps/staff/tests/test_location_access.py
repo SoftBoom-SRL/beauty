@@ -283,3 +283,22 @@ class DayVisitsOfOtherLocationsTests(TestCase):
         everyone = ["Carla Centro", "Nora Nord", "Sara Senza"]
         self.assertEqual(self._outside(self.all_user), everyone)
         self.assertEqual(self._outside(self.all_user, location_id=self.centro.id), everyone)
+
+    def test_the_409_of_the_day_does_not_name_the_clients_of_other_locations(self):
+        """Cambiando il giorno di Lia (un giorno senza sede, che le tocca) il 409 elencava le visite
+        rimaste fuori col nome della cliente, anche quella di Nord. Il conflitto resta, il nome no."""
+        url = f"/api/staff/{self.lia.id}/days/{self.day.isoformat()}"
+        auth = bearer(self.centro_user, self.salon)
+        for res in (put_json(self.client, url, {"windows": []}, **auth),
+                    post_json(self.client, f"{url}/absence", {"type": "vacation"}, **auth)):
+            self.assertEqual(res.status_code, 409, res.content)
+            detail = res.json()["detail"]
+            self.assertIn("3 visite restano", detail)
+            self.assertIn("10:00 Carla Centro", detail)
+            self.assertIn("15:00 Sara Senza", detail)
+            self.assertIn("12:00 (altra sede)", detail)
+            self.assertNotIn("Nora", detail)
+        # chi vede tutte le sedi legge i nomi di tutte, come prima
+        res = put_json(self.client, url, {"windows": []}, **bearer(self.all_user, self.salon))
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("12:00 Nora Nord", res.json()["detail"])

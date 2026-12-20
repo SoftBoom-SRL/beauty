@@ -145,11 +145,20 @@ def visits_outside(visits: list[dict], windows, windows_at=None) -> list[dict]:
     return out
 
 
-def conflict_message(outside: list[dict]) -> str:
-    """Il testo del 409: quante visite restano fuori e le prime, con l'ora."""
-    names = ", ".join(
-        f"{min_to_hm(v['start_min'])} {v['client_name']}".strip() for v in outside[:3]
-    )
+def conflict_message(outside: list[dict], location_ids=None) -> str:
+    """Il testo del 409: quante visite restano fuori e le prime, con l'ora.
+
+    `location_ids` (le sedi di chi salva, None = tutte): di una visita di
+    un'altra sede si dice l'ora e non il nome della cliente. Il conflitto c'è
+    lo stesso (salvando, quella visita resta fuori), ma la responsabile del
+    Centro leggeva nel 409 il nome della cliente di Nord.
+    """
+    def label(visit):
+        place = visit.get("location_id")
+        hidden = location_ids is not None and place is not None and place not in location_ids
+        return f"{min_to_hm(visit['start_min'])} {'(altra sede)' if hidden else visit['client_name']}".strip()
+
+    names = ", ".join(label(v) for v in outside[:3])
     more = f" e altre {len(outside) - 3}" if len(outside) > 3 else ""
     count = "1 visita resta" if len(outside) == 1 else f"{len(outside)} visite restano"
     return (
@@ -295,7 +304,8 @@ def require_day_within(ctx, operator: Operator, day: date_cls) -> None:
 
 
 def set_day_override(
-    operator: Operator, day: date_cls, windows, note: str = "", *, force: bool = False, location=KEEP_LOCATION
+    operator: Operator, day: date_cls, windows, note: str = "", *, force: bool = False, location=KEEP_LOCATION,
+    location_ids=None,
 ):
     """Scrive (o sostituisce) l'orario del giorno. Ritorna (override, visite fuori).
 
@@ -307,6 +317,7 @@ def set_day_override(
     `location`: la sede in cui vale l'orario (una `Location`, o None = in tutte
     le sue sedi). Non detta (la dashboard di prima), resta quella che l'orario
     del giorno ha già, o per uno nuovo quella di `default_day_location`.
+    `location_ids`: le sedi di chi salva, per il testo del 409 (`conflict_message`).
     """
     windows = clean_windows(windows)
     with transaction.atomic():
@@ -332,7 +343,7 @@ def set_day_override(
         outside = visits_outside(visits_of_day(fresh, day), [], _windows_by_location(fresh, day))
         if outside and not force:
             # L'eccezione dentro `atomic` annulla anche la riga appena scritta.
-            raise HttpError(409, conflict_message(outside))
+            raise HttpError(409, conflict_message(outside, location_ids))
     return override, outside
 
 
@@ -342,18 +353,21 @@ def clear_day_override(operator: Operator, day: date_cls) -> bool:
     return bool(deleted)
 
 
-def mark_day_absent(operator: Operator, day: date_cls, absence_type: str, note: str = "", *, force: bool = False):
+def mark_day_absent(
+    operator: Operator, day: date_cls, absence_type: str, note: str = "", *, force: bool = False, location_ids=None,
+):
     """Un'assenza di giornata intera per quel giorno, dall'agenda.
 
     È una `Absence` come quelle della scheda Staff (stesso registro, stessi
     riepiloghi). Senza `force`, con visite ancora da fare quel giorno risponde
-    409: restano in agenda e vanno spostate a mano.
+    409: restano in agenda e vanno spostate a mano. `location_ids`: le sedi di
+    chi la segna, per il testo del 409 (`conflict_message`).
     """
     if absence_type not in Absence.Type.values:
         raise HttpError(400, "Tipo di assenza non valido")
     outside = visits_outside(visits_of_day(operator, day), [])
     if outside and not force:
-        raise HttpError(409, conflict_message(outside))
+        raise HttpError(409, conflict_message(outside, location_ids))
     absence = Absence.objects.create(
         operator=operator, date_from=day, date_to=day, type=absence_type, note=note or ""
     )

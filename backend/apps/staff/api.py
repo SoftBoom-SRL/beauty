@@ -547,7 +547,8 @@ def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn, location
         kwargs["location"] = day_rules.override_location(ctx, operator, data.location_id)
     day_rules.require_day_within(ctx, operator, on)
     override, outside = day_rules.set_day_override(
-        operator, on, data.windows, data.note.strip(), force=data.force, **kwargs
+        operator, on, data.windows, data.note.strip(), force=data.force,
+        location_ids=allowed_location_ids(ctx), **kwargs
     )
     name = f"{operator.first_name} {operator.last_name}"
     log_activity(
@@ -597,7 +598,7 @@ def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn, lo
     view = _view_location(ctx, location_id)
     operator = _operator(ctx, operator_id)
     absence, _outside = day_rules.mark_day_absent(
-        operator, on, data.type, data.note.strip(), force=data.force
+        operator, on, data.type, data.note.strip(), force=data.force, location_ids=allowed_location_ids(ctx)
     )
     log_activity(
         ctx.salon,

@@ -434,7 +434,9 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   visita da fare si controlla sulle finestre della sua sede. `override.location_id` e
   `outside_visits[].location_id` nella risposta. Per chi è limitato ad alcune sedi
   `outside_visits` sono solo le visite delle sue sedi e quelle senza sede (`location_q`);
-  senza profilo sede tutte, anche con la sede della vista, come prima. PUT e DELETE di un giorno in cui
+  senza profilo sede tutte, anche con la sede della vista, come prima. Nel testo del 409
+  di PUT e POST `/absence` le visite di un'altra sede contano, ma al posto del nome della
+  cliente c'è «(altra sede)» (`days.conflict_message`). PUT e DELETE di un giorno in cui
   l'orario del giorno o una riga del pattern sono legati a una sede che chi chiama non
   vede → 403 (`days.require_day_within`): l'orario del giorno vale al posto dei turni di
   quel giorno in tutte le sedi. I giorni senza sede restano di chi ha «team», come prima.
