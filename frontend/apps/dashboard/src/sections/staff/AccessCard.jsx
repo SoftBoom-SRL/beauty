@@ -8,21 +8,23 @@ import { Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
-import { ShareLink, deliveryLine, roleSummary } from '../impostazioni/InviteParts.jsx';
+import { InviteLocations, ShareLink, deliveryLine, roleSummary } from '../impostazioni/InviteParts.jsx';
 import { openInvites } from '../impostazioni/invites.js';
+import { defaultInviteLocations, inviteLocationBody, isLocationLimited } from '../../app/locationAccess.js';
 import { inputCss } from './lib.js';
 
 const SMALL = { height: 34, padding: '0 12px', fontSize: 13, gap: 6 };
 
 /** `operator` = la scheda (id, nomi, user_id); `onLinked(userId)` dopo un collegamento. */
 export default function AccessCard({ operator, onLinked = () => {} }) {
-  const { t, lang, fireToast, session } = useDash();
+  const { t, lang, fireToast, session, locations = [] } = useDash();
   const salonName = session?.salon?.name || '';
   const [data, setData] = useState(null);     // { members, roles, invitations } | 'error'
   const [userId, setUserId] = useState(operator.user_id ?? null);
   const [mode, setMode] = useState(null);     // null | 'link' | 'invite'
   const [pick, setPick] = useState('');
-  const [inv, setInv] = useState({ email: '', role_id: null });
+  // le sedi dell'invito: di partenza quella dell'operatrice (vedi defaultInviteLocations)
+  const [inv, setInv] = useState(() => ({ email: '', role_id: null, location_ids: defaultInviteLocations(session, operator, locations) }));
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(null);
 
@@ -56,7 +58,9 @@ export default function AccessCard({ operator, onLinked = () => {} }) {
     if (!inv.email.trim() || !inv.role_id || busy) return;
     setBusy(true);
     try {
-      const made = await invitationsApi.create({ email: inv.email.trim(), role_id: inv.role_id, operator_id: operator.id });
+      const made = await invitationsApi.create({
+        email: inv.email.trim(), role_id: inv.role_id, operator_id: operator.id, ...inviteLocationBody(inv.location_ids),
+      });
       setCreated(made);
       setMode(null);
       load();
@@ -133,6 +137,12 @@ export default function AccessCard({ operator, onLinked = () => {} }) {
           <div className="t-sm" style={{ gridColumn: '1 / -1', color: 'var(--muted-2)', fontSize: 11.5 }}>
             {t('Potrà: ', 'Can: ')}{roleSummary(data.roles.find((r) => r.id === inv.role_id), lang) || '—'}
           </div>
+          {locations.length > 1 && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <InviteLocations ids={inv.location_ids} locations={locations} limited={isLocationLimited(session)} t={t}
+                onChange={(ids) => setInv((f) => ({ ...f, location_ids: ids }))} />
+            </div>
+          )}
           <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
             <button className="dk-btn dk-btn--clay" style={SMALL} disabled={!inv.email.trim() || !inv.role_id || busy} onClick={invite}><Icon name="send" size={14} color="#fff" />{t('Invia invito', 'Send invitation')}</button>
             <button className="dk-btn dk-btn--ghost" style={SMALL} onClick={() => setMode(null)}>{t('Annulla', 'Cancel')}</button>

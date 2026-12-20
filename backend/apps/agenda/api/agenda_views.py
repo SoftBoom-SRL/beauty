@@ -4,16 +4,29 @@ import datetime as dt
 from collections import Counter, defaultdict
 from decimal import Decimal
 
-from django.db.models import Q
 from django.utils import timezone
 from ninja import Router
 from ninja.errors import HttpError
 
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import (
+    can_see_location,
+    location_q,
+    location_scope,
+    require_scope,
+)
 
 from ..models import Appointment, Pause
-from ..presenters import _appointment_out, _codes_hidden, _fmt_min, _gifts_out, _pause_out, gift_index
+from ..presenters import (
+    _appointment_out,
+    _codes_hidden,
+    _fmt_min,
+    _gifts_out,
+    _pause_out,
+    first_visit_index,
+    gift_index,
+    is_new_client,
+)
 from ..schemas import AppointmentOut, DayMoneyOut
 from ..services import deposit_holds
 from ..services.occupancy import _operators_qs
@@ -22,14 +35,15 @@ from .params import _parse_day
 router = Router()
 
 
-def _visible_appointments(salon, location_id, **dates):
+def _visible_appointments(salon, location_ids, **dates):
     """Le visite non annullate del periodo (`dates`), con la cliente, in ordine d'inizio.
 
     Fuori anche le visite incassate tolte dall'agenda (`remove_from_agenda`).
 
-    Con `location_id`, come per le operatrici: la sede richiesta più gli
-    appuntamenti senza sede (prenotazioni dall'app o importate), che altrimenti
-    sparirebbero. Ogni vista aggiunge i suoi prefetch.
+    Con `location_ids` (le sedi della vista, vedi `location_scope`), come per le
+    operatrici: le sedi richieste più gli appuntamenti senza sede (prenotazioni
+    dall'app o importate), che altrimenti sparirebbero. None = tutte. Ogni
+    vista aggiunge i suoi prefetch.
     """
     appointments = (
         Appointment.objects.filter(salon=salon, removed_from_agenda_at__isnull=True, **dates)
@@ -37,9 +51,32 @@ def _visible_appointments(salon, location_id, **dates):
         .select_related("client")
         .order_by("start")
     )
-    if location_id:
-        appointments = appointments.filter(Q(location_id=location_id) | Q(location__isnull=True))
+    if location_ids is not None:
+        appointments = appointments.filter(location_q(location_ids))
     return appointments
+
+
+def _in_scope(operator, location_ids) -> bool:
+    """L'operatrice lavora in una delle sedi della vista (o non ha sede)."""
+    return location_ids is None or operator.location_id is None or operator.location_id in location_ids
+
+
+def _view_location(location_ids):
+    """La sede della vista quando è una sola (None con più sedi o senza filtro).
+
+    Con una sede i turni sono quelli di quella sede (`shift_windows`): Anna,
+    che il lunedì è al Centro, nell'agenda di Mare il lunedì non è in turno.
+    """
+    if location_ids is not None and len(location_ids) == 1:
+        return next(iter(location_ids))
+    return None
+
+
+def _windows_at(shift_windows, operator, day, location_id):
+    """`shift_windows` con la sede della vista, se c'è (senza, la chiamata di sempre)."""
+    if location_id is None:
+        return shift_windows(operator, day)
+    return shift_windows(operator, day, location_id)
 
 
 def _by_local_day(appointments) -> dict:
@@ -52,10 +89,17 @@ def _by_local_day(appointments) -> dict:
 
 @router.get("/day", auth=staff_auth)
 def agenda_day(request, date: str, location_id: int = None):
-    """Agenda del giorno: per ogni operatrice attiva turno, appuntamenti e pause."""
+    """Agenda del giorno: per ogni operatrice attiva turno, appuntamenti e pause.
+
+    `location_id` filtra la sede (con le operatrici e le visite senza sede);
+    senza, chi vede solo alcune sedi vede quelle. Una sede che non è fra le sue
+    è un 403. Con una sede sola i turni (`windows`) sono quelli di quella sede:
+    i turni legati a un'altra sede non contano, e valgono i suoi orari."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     day = _parse_day(date)
+    scope = location_scope(ctx, location_id)
+    here = _view_location(scope)
     deposit_holds.process_deposit_holds(ctx.salon)
 
     from apps.staff.models import Operator  # lazy
@@ -65,10 +109,11 @@ def agenda_day(request, date: str, location_id: int = None):
     # senza sede), con turni, assenze e settings del salone già letti:
     # `shift_windows` li legge per ogni operatrice, e senza il prefetch la vista
     # giorno faceva tre query per colonna invece di tre in tutto.
-    operators = _operators_qs(ctx.salon, location_id or None)
+    operators = _operators_qs(ctx.salon).filter(location_q(scope))
 
-    appointments = _visible_appointments(ctx.salon, location_id, start__date=day).prefetch_related(
-        "items__service__cabin", "items__operator"
+    appointments = _visible_appointments(ctx.salon, scope, start__date=day).prefetch_related(
+        # la cabina di ogni voce nella sede della visita (presenters._cabin_name)
+        "items__service__cabin", "items__service__location_overrides__cabin", "items__operator"
     )
     pauses = (
         Pause.objects.filter(salon=ctx.salon, start__date=day)
@@ -78,6 +123,7 @@ def agenda_day(request, date: str, location_id: int = None):
 
     appointments = list(appointments)
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
+    first_days = first_visit_index(ctx.salon, [a.client_id for a in appointments])
     appointments_by_operator = defaultdict(list)
     for appointment in appointments:
         appointments_by_operator[appointment.operator_id].append(appointment)
@@ -102,17 +148,13 @@ def agenda_day(request, date: str, location_id: int = None):
     known = {o.id for o in operators}
     wanted = set(appointments_by_operator)
     wanted.update(item.operator_id for a in appointments for item in a.items.all())
-    wanted.update(
-        pause.operator_id
-        for pause in pauses
-        if not location_id or pause.operator.location_id in (None, location_id)
-    )
+    wanted.update(pause.operator_id for pause in pauses if _in_scope(pause.operator, scope))
     orphan_ids = {op_id for op_id in wanted if op_id and op_id not in known}
     if orphan_ids:
         orphans = list(
             Operator.objects.filter(salon=ctx.salon, id__in=orphan_ids)
             .select_related("salon__settings")
-            .prefetch_related("shifts", "absences")
+            .prefetch_related("shifts", "absences", "shift_overrides")
             .order_by("order", "id")
         )
         operators = operators + orphans
@@ -128,12 +170,12 @@ def agenda_day(request, date: str, location_id: int = None):
             },
             "windows": [
                 [_fmt_min(start), _fmt_min(end)]
-                for start, end in shift_windows(operator, day)
+                for start, end in _windows_at(shift_windows, operator, day, here)
             ],
             # «before»/«after»: quel giorno non è (ancora, più) nel team
             "out_of_team": out_of_team(operator, day),
             "appointments": [
-                _appointment_out(a, gifts, ctx)
+                _appointment_out(a, gifts, ctx, first_days)
                 for a in appointments_by_operator.get(operator.id, [])
             ],
             "pauses": [_pause_out(p) for p in pauses_by_operator.get(operator.id, [])],
@@ -148,7 +190,7 @@ def agenda_week(request, start: str, location_id: int = None):
 
     `location_id` filtra come nella vista giorno: senza, cambiare sede dalla
     barra in alto non cambiava nulla in settimana e i conteggi mescolavano le
-    sedi.
+    sedi. Anche i turni sono quelli della sede, come nella vista giorno.
 
     `shifts`: per ogni operatrice le finestre di turno del giorno (HH:MM,
     già tagliate sugli orari del centro, come in vista giorno) e il tipo di
@@ -165,25 +207,29 @@ def agenda_week(request, start: str, location_id: int = None):
     ctx = request.auth
     require_scope(ctx, "agenda")
     first_day = _parse_day(start)
+    scope = location_scope(ctx, location_id)
+    here = _view_location(scope)
     deposit_holds.process_deposit_holds(ctx.salon)
     days = [first_day + dt.timedelta(days=offset) for offset in range(7)]
 
+    from apps.staff.hr import absence_type_seen_by  # lazy
     from apps.staff.models import Operator  # lazy
     from apps.staff.services import today_status  # lazy
 
     appointments = list(
         _visible_appointments(
-            ctx.salon, location_id, start__date__gte=days[0], start__date__lte=days[-1]
+            ctx.salon, scope, start__date__gte=days[0], start__date__lte=days[-1]
         ).prefetch_related("items__service")
     )
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
+    first_days = first_visit_index(ctx.salon, [a.client_id for a in appointments])
     hide_codes = _codes_hidden(ctx)
     by_day = _by_local_day(appointments)
 
     # Le operatrici della sede, con turni, assenze e orari del centro già letti
     # (vedi agenda_day), più chi ha comunque un servizio in settimana (di
     # un'altra sede, disattivata): la settimana dà una colonna anche a loro.
-    operators = list(_operators_qs(ctx.salon, location_id or None))
+    operators = list(_operators_qs(ctx.salon).filter(location_q(scope)))
     known = {operator.id for operator in operators}
     wanted = {a.operator_id for a in appointments}
     wanted.update(item.operator_id for a in appointments for item in a.items.all())
@@ -193,7 +239,7 @@ def agenda_week(request, start: str, location_id: int = None):
         orphans = list(
             Operator.objects.filter(salon=ctx.salon, id__in=orphan_ids)
             .select_related("salon__settings")
-            .prefetch_related("shifts", "absences")
+            .prefetch_related("shifts", "absences", "shift_overrides")
             .order_by("order", "id")
         )
         operators += orphans
@@ -215,12 +261,13 @@ def agenda_week(request, start: str, location_id: int = None):
     def day_shifts(day):
         shifts = []
         for operator in operators:
-            status = today_status(operator, day)
+            status = today_status(operator, day) if here is None else today_status(operator, day, here)
             shifts.append(
                 {
                     "operator_id": operator.id,
                     "windows": [[_fmt_min(s), _fmt_min(e)] for s, e in status["windows"]],
-                    "absence": status["absence_type"],
+                    # la malattia la vede solo chi gestisce il personale
+                    "absence": absence_type_seen_by(ctx, status["absence_type"]),
                     # fuori dal rapporto di lavoro («before»/«after»): la colonna
                     # dice «Non ancora in team» invece di «Riposo»
                     "out_of_team": status["out_of_team"],
@@ -262,6 +309,11 @@ def agenda_week(request, start: str, location_id: int = None):
                         # vista giorno: senza la nota il riquadro di avviso
                         # («allergia alla tinta») spariva in settimana.
                         "note": a.note,
+                        # I segni della vista giorno: nota della cliente,
+                        # cliente nuova, lista nera.
+                        "client_note": a.client_note,
+                        "client_is_new": is_new_client(a, first_days),
+                        "client_blacklisted": bool(a.client.blacklisted_at),
                         "gifts": _gifts_out(a, gifts, hide_codes),
                         "items": [
                             {
@@ -285,6 +337,7 @@ def agenda_week(request, start: str, location_id: int = None):
                                 # passaggio del mouse e a far vedere che la visita
                                 # è composta da più servizi.
                                 "service_name": it.service.name_it,
+                                "operator_requested": it.operator_requested,
                             }
                             for it in a.items.all()
                         ],
@@ -301,19 +354,28 @@ def agenda_day_money(request, date: str, location_id: int = None):
     """I soldi del giorno, per la scheda sulla testata in vista settimana:
     valore atteso, già fatto, entrato in cassa e ancora da incassare. Totali di
     giornata, come il riepilogo di cassa dell'agenda: basta il permesso
-    «agenda»."""
+    «agenda». `location_id` (facoltativo, 403 se non è fra le sedi di chi
+    chiama): le visite di quella sede e senza sede, e la cassa di quella sede e
+    delle vendite senza sede, come `/api/sales/today-summary`; senza, tutto il
+    salone o le sedi di chi ne vede solo alcune."""
     from apps.sales.reports import day_money  # lazy: sales dipende da agenda
 
     ctx = request.auth
     require_scope(ctx, "agenda")
-    return day_money(ctx.salon, _parse_day(date), location_id or None)
+    # Visite e cassa seguono la sede della vista. La cassa restava quella di
+    # tutto il salone: nell'agenda di Sud la testata della settimana diceva
+    # 154 € entrati e il riepilogo di destra, dello stesso giorno, 54 €. Con
+    # una sede sola non cambia niente: le vendite sono di quella o senza sede.
+    scope = location_scope(ctx, location_id)
+    return day_money(ctx.salon, _parse_day(date), scope, cash_location_ids=scope)
 
 
 @router.get("/range", auth=staff_auth)
 def agenda_range(request, start: str, end: str, location_id: int = None):
     """Riepilogo per intervallo di giorni (vista mese): per ogni giorno capacità
-    (minuti di turno), minuti prenotati, incasso atteso, stato per operatrice e
-    appuntamenti compatti. Massimo 42 giorni (6 settimane)."""
+    (minuti di turno, nella sede della vista se è una sola), minuti prenotati,
+    incasso atteso, stato per operatrice e appuntamenti compatti. Massimo 42
+    giorni (6 settimane)."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     first_day, last_day = _parse_day(start), _parse_day(end)
@@ -321,6 +383,8 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
     # restituiti, e il tetto lasciava passare 43 giorni invece di 42.
     if last_day < first_day or (last_day - first_day).days + 1 > 42:
         raise HttpError(400, "Intervallo non valido (massimo 42 giorni)")
+    scope = location_scope(ctx, location_id)
+    here = _view_location(scope)
     deposit_holds.process_deposit_holds(ctx.salon)
 
     from apps.staff.models import Operator  # lazy
@@ -329,14 +393,13 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
     operators = list(
         Operator.objects.filter(salon=ctx.salon, active=True)
         .select_related("salon", "salon__settings")
-        .prefetch_related("shifts", "absences")
+        .prefetch_related("shifts", "absences", "shift_overrides")
         .order_by("order", "id")
     )
-    if location_id:
-        operators = [o for o in operators if o.location_id in (None, location_id)]
+    operators = [o for o in operators if _in_scope(o, scope)]
     appointments = list(
         _visible_appointments(
-            ctx.salon, location_id, start__date__gte=first_day, start__date__lte=last_day
+            ctx.salon, scope, start__date__gte=first_day, start__date__lte=last_day
         ).prefetch_related("items__service")
     )
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
@@ -350,7 +413,7 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
         per_operator = {
             o.id: {
                 "operator_id": o.id,
-                "capacity_min": sum(e - s for s, e in shift_windows(o, day)),
+                "capacity_min": sum(e - s for s, e in _windows_at(shift_windows, o, day, here)),
                 "booked_min": 0,
             }
             for o in operators
@@ -405,6 +468,11 @@ def list_released(request, days: int = 30):
     ctx = request.auth
     require_scope(ctx, "agenda")
     deposit_holds.process_deposit_holds(ctx.salon)
-    released = list(deposit_holds.released_appointments(ctx.salon, days=max(1, min(days, 90))))
+    released = [
+        appointment
+        for appointment in deposit_holds.released_appointments(ctx.salon, days=max(1, min(days, 90)))
+        if can_see_location(ctx, appointment.location_id)
+    ]
     gifts = gift_index(ctx.salon, [a.client_id for a in released])
-    return [_appointment_out(a, gifts, ctx) for a in released]
+    first_days = first_visit_index(ctx.salon, [a.client_id for a in released])
+    return [_appointment_out(a, gifts, ctx, first_days) for a in released]

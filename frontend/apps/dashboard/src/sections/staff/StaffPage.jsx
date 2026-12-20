@@ -1,24 +1,27 @@
 // StaffPage — per-operator page (port of prototype DkStaffPage).
 // Tabs: Anagrafica (basics + colour + assignable services, PUT /api/staff/{id}),
 // Turni e ferie (weekly pattern PUT /{id}/shifts + absences CRUD),
-// Performance (GET /{id}/performance bar chart), Clienti serviti (GET /{id}/clients).
+// Performance (GET /{id}/performance bar chart), Clienti serviti (GET /{id}/clients),
+// HR (solo col permesso «team»: ferie, permessi, malattia, contratti — HrTab).
 import { useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { HIDDEN, eur, opName } from './lib.js';
 import { useOperatorEditor } from './useOperatorEditor.js';
 import { staffApi } from '../../api/staff.js';
+import { canEditOperator } from '../../app/locationAccess.js';
 import ProfileTab from './ProfileTab.jsx';
 import ShiftPattern from './ShiftPattern.jsx';
 import AbsenceCalendar from './AbsenceCalendar.jsx';
 import PerformancePanel from './PerformancePanel.jsx';
 import ServedClients from './ServedClients.jsx';
+import HrTab from './HrTab.jsx';
 import SubTabs from '../../ui/SubTabs.jsx';
 
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
  *  `onSwitch(id)`: passa a un'altra operatrice restando sulla stessa linguetta. */
 export default function StaffPage({ id, onBack, initialTab = null, onSwitch = null }) {
-  const { t, lang, services, serviceCategories, locations, fireToast, hasScope, showRevenue, setSelClient, setTab, opPalette, operators } = useDash();
+  const { t, lang, services, serviceCategories, locations, fireToast, hasScope, showRevenue, setSelClient, setTab, opPalette, operators, session } = useDash();
   const canTeam = hasScope('team');
   const canPricing = hasScope('pricing'); // creare servizi dal profilo operatrice
   // null = importo non mandato dal server a chi non ha il permesso (C6)
@@ -27,6 +30,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
   const {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
+    canEditProfile,
   } = useOperatorEditor({ id, onBack, canTeam });
   const [staffTab, setStaffTab] = useState(initialTab || 'anagrafica');
   /* Le operatrici attive in fila, per passare dall'una all'altra senza tornare
@@ -124,6 +128,8 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
           ['turni', t('Turni e ferie', 'Shifts & time off')],
           ['performance', t('Performance', 'Performance')],
           ['clienti', t('Clienti serviti', 'Clients served')],
+          // in coda, e solo a chi vede il costo orario: le linguette di prima restano dov'erano
+          ...(canTeam ? [['hr', t('HR', 'HR')]] : []),
         ]}
         extra={(k) => {
           const pending = (k === 'anagrafica' && basicsDirty) || (k === 'turni' && shiftsDirty);
@@ -133,12 +139,14 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
       {/* ── ANAGRAFICA ── */}
       {staffTab === 'anagrafica' && (
         <ProfileTab
-          form={form} setForm={setForm} canTeam={canTeam} canPricing={canPricing}
+          form={form} setForm={setForm} canTeam={canEditProfile} canPricing={canPricing}
+          lockedNote={canTeam && !canEditProfile}
+          allLocationsChoice={canEditOperator(session, { location_id: null })}
           locations={locations} initials={initials} color={color} opPalette={opPalette}
           services={services} serviceCategories={serviceCategories}
           toggleSvc={toggleSvc} onServiceCreated={onServiceCreated}
           firstWorkDay={detail.first_work_day || null}
-          operator={detail} onDelete={canTeam ? removeOperator : null}
+          operator={detail} onDelete={canEditProfile ? removeOperator : null}
           t={t} lang={lang} fireToast={fireToast}
         />
       )}
@@ -153,7 +161,8 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
                  'Shifts and availability feed automatic appointment planning. Set the recurring pattern and plan exceptions well ahead: the calendar offers slots only when the stylist is actually in.')}
             </span>
           </div>
-          <ShiftPattern weeks={weeks} setWeeks={setWeeks} onSave={saveShifts} saving={!!saving} canEdit={canTeam} t={t} />
+          <ShiftPattern weeks={weeks} setWeeks={setWeeks} onSave={saveShifts} saving={!!saving} canEdit={canTeam} t={t}
+            locations={locations} operatorLocationId={detail.location_id ?? null} />
           <div>
             <div className="t-meta" style={{ marginBottom: 12 }}>{t('Calendario · turni e assenze', 'Calendar · shifts and time off')}</div>
             {absences == null
@@ -168,13 +177,16 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
       {staffTab === 'performance' && (
         perf == null
           ? <div className="skel" style={{ height: 320, borderRadius: 16 }} />
-          : <PerformancePanel perf={perf} clients={clients} color={color} hourlyCost={form.hourly_cost} rev={rev} t={t} lang={lang} />
+          : <PerformancePanel perf={perf} operatorId={id} clients={clients} color={color} hourlyCost={form.hourly_cost} rev={rev} t={t} lang={lang} />
       )}
 
       {/* ── CLIENTI SERVITI ── */}
       {staffTab === 'clienti' && (
         <ServedClients clients={clients} q={clientQ} setQ={setClientQ} onOpen={openClient} rev={rev} t={t} lang={lang} />
       )}
+
+      {/* ── HR: ferie, permessi, malattia, contratti ── */}
+      {staffTab === 'hr' && canTeam && <HrTab operatorId={id} t={t} lang={lang} fireToast={fireToast} />}
     </div>
   );
 }

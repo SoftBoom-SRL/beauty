@@ -25,7 +25,9 @@ class ExchangeIn(Schema):
     nonce: str = ""
 
 
-class StatusOut(Schema):
+# Non `StatusOut`: è il nome dello stato del collegamento Treatwell, e
+# OpenAPI ne teneva uno solo (lo stato di Yourang risultava coi campi del plugin).
+class YourangStatusOut(Schema):
     connected: bool
     status: str = "disconnected"
     connected_at: Optional[datetime] = None
@@ -51,6 +53,9 @@ class VoiceStatusOut(Schema):
     connected: bool
     needs_reconnect: bool
     tools: list[str] = []  # strumenti permessi (voice.TOOL_NAMES)
+    # Il salone ha più sedi ma gli strumenti su Yourang sono di quando ne aveva
+    # una: l'agente prenota solo nella principale finché non si reinstalla.
+    tools_outdated: bool = False
 
 
 class VoiceToolsIn(Schema):
@@ -83,6 +88,12 @@ class VoiceAppointmentIn(Schema):
     customer_name: str = ""
     customer_phone: Union[str, int] = ""
     notes: str = ""
+    # Facoltativa: la nota della cliente per il salone, che lo staff vede come
+    # «Nota della cliente» (Appointment.client_note). `notes` resta com'era,
+    # nella nota interna della visita.
+    client_note: str = ""
+    # Nome della sede (saloni con più sedi, da `list_locations`); vuoto = la principale.
+    location: Union[str, int] = ""
 
 
 class VoiceRescheduleIn(Schema):

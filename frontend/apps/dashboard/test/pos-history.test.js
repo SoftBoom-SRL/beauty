@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { lineGrossCents, paidLater, saleLineLabel } from '../src/sections/pos/history.js';
+import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from '../src/sections/pos/history.js';
 
 const t = (it) => it;
 const services = [{ id: 12, name_it: 'Piega', name_en: 'Blow-dry' }];
@@ -50,4 +50,13 @@ test('un pagamento arrivato un altro giorno è un saldo (giorni del salone, non 
   assert.equal(paidLater({ created_at: '2026-10-14T21:30:00Z' }, sale), false);
   // pagamenti di prima, senza data: non si dice niente
   assert.equal(paidLater({}, sale), false);
+});
+
+test('i rimborsi di un altro giorno: quelli del dettaglio, [] senza', () => {
+  const refund = { id: 3, sale_id: 12, amount: '37.00', method: 'card', reason: 'Ordine annullato', created_at: '2026-12-13T10:00:00+01:00' };
+  assert.deepEqual(saleRefunds({ id: 12, refunds: [refund] }), [refund]);
+  assert.deepEqual(saleRefunds({ id: 12, refunds: [] }), []);
+  // un server di prima, senza il campo
+  assert.deepEqual(saleRefunds({ id: 12 }), []);
+  assert.deepEqual(saleRefunds(null), []);
 });

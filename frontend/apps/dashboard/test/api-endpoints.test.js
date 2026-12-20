@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { activityApi, depositRulesApi, locationsApi, outboxApi, salonApi, settingsApi } from '../src/api/core.js';
-import { absencesApi, staffApi } from '../src/api/staff.js';
+import { absencesApi, hrApi, staffApi, staffDaysApi } from '../src/api/staff.js';
 import { packagesApi, serviceCategoriesApi, servicesApi } from '../src/api/catalog.js';
 import { clientCategoriesApi, clientNotesApi, clientsApi, techSheetsApi } from '../src/api/clients.js';
 import { movementsApi, ordersApi, productCategoriesApi, productsApi, suppliersApi } from '../src/api/inventory.js';
@@ -18,6 +18,7 @@ import { automationsApi } from '../src/api/automations.js';
 import { insightsApi } from '../src/api/insights.js';
 import { invitationsApi, membersApi, rolesApi, staffAccountApi } from '../src/api/team.js';
 import { treatwellApi, voiceApi, yourangApi } from '../src/api/integrations.js';
+import { shopApi } from '../src/api/shop.js';
 
 /* Registratore al posto di `api` (test/shared-shim.mjs passa ogni chiamata a
  * globalThis.__api): la chiamata diventa { method, path, params?, body?, form? }
@@ -87,6 +88,23 @@ const CASES = [
   [() => absencesApi.create(7, B), ['POST', '/api/staff/7/absences', { body: B }]],
   [() => absencesApi.update(7, 9, B), ['PUT', '/api/staff/7/absences/9', { body: B }]],
   [() => absencesApi.remove(7, 9), ['DELETE', '/api/staff/7/absences/9']],
+  [() => staffDaysApi.get(7, '2026-10-12'), ['GET', '/api/staff/7/days/2026-10-12']],
+  [() => staffDaysApi.set(7, '2026-10-12', B), ['PUT', '/api/staff/7/days/2026-10-12', { body: B }]],
+  [() => staffDaysApi.clear(7, '2026-10-12'), ['DELETE', '/api/staff/7/days/2026-10-12']],
+  [() => staffDaysApi.absence(7, '2026-10-12', B), ['POST', '/api/staff/7/days/2026-10-12/absence', { body: B }]],
+  // con la sede dell'agenda (turni e orari di quella sede)
+  [() => staffDaysApi.get(7, '2026-10-12', P), ['GET', '/api/staff/7/days/2026-10-12', { params: P }]],
+  [() => staffDaysApi.set(7, '2026-10-12', B, P), ['PUT', '/api/staff/7/days/2026-10-12', { body: B, params: P }]],
+  [() => staffDaysApi.clear(7, '2026-10-12', P), ['DELETE', '/api/staff/7/days/2026-10-12', { params: P }]],
+  [() => staffDaysApi.absence(7, '2026-10-12', B, P), ['POST', '/api/staff/7/days/2026-10-12/absence', { body: B, params: P }]],
+  [() => hrApi.summary(7, { year: 2026 }), ['GET', '/api/staff/7/hr-summary', { params: { year: 2026 } }]],
+  [() => hrApi.setAllowance(7, 2026, B), ['PUT', '/api/staff/7/leave-allowance/2026', { body: B }]],
+  [() => hrApi.contracts(7), ['GET', '/api/staff/7/contracts']],
+  [() => hrApi.createContract(7, B), ['POST', '/api/staff/7/contracts', { body: B }]],
+  [() => hrApi.updateContract(7, 4, B), ['PUT', '/api/staff/7/contracts/4', { body: B }]],
+  [() => hrApi.removeContract(7, 4), ['DELETE', '/api/staff/7/contracts/4']],
+  [() => hrApi.uploadDocument(7, 4, FILE), ['POST', '/api/staff/7/contracts/4/document', { form: { file: FILE } }]],
+  [() => hrApi.removeDocument(7, 4), ['DELETE', '/api/staff/7/contracts/4/document']],
   // listino
   [() => servicesApi.list(), ['GET', '/api/catalog/services']],
   [() => servicesApi.create(B), ['POST', '/api/catalog/services', { body: B }]],
@@ -113,6 +131,8 @@ const CASES = [
   [() => clientsApi.remove(11), ['DELETE', '/api/clients/11']],
   [() => clientsApi.importRows(B), ['POST', '/api/clients/import', { body: B }]],
   [() => clientsApi.history(11), ['GET', '/api/clients/11/history']],
+  [() => clientsApi.blacklist(11, 'No-show'), ['POST', '/api/clients/11/blacklist', { body: { reason: 'No-show' } }]],
+  [() => clientsApi.unblacklist(11), ['DELETE', '/api/clients/11/blacklist']],
   [() => clientCategoriesApi.list(), ['GET', '/api/clients/categories']],
   [() => clientCategoriesApi.create(B), ['POST', '/api/clients/categories', { body: B }]],
   [() => clientCategoriesApi.update(8, B), ['PUT', '/api/clients/categories/8', { body: B }]],
@@ -137,6 +157,11 @@ const CASES = [
   [() => productsApi.load(51, FORM), ['POST', '/api/inventory/products/51/load', { form: FORM }]],
   [() => productsApi.unload(51, B), ['POST', '/api/inventory/products/51/unload', { body: B }]],
   [() => productsApi.loadCsv(B), ['POST', '/api/inventory/load-csv', { body: B }]],
+  [() => productsApi.alertSettings(), ['GET', '/api/inventory/alert-settings']],
+  [() => productsApi.saveAlertSettings(B), ['PUT', '/api/inventory/alert-settings', { body: B }]],
+  [() => productsApi.locationStock(), ['GET', '/api/inventory/location-stock']],
+  [() => productsApi.saveLocationStock(B), ['PUT', '/api/inventory/location-stock', { body: B }]],
+  [() => productsApi.setLevelThreshold(51, 3, B), ['PUT', '/api/inventory/products/51/stock-levels/3', { body: B }]],
   [() => productCategoriesApi.list(), ['GET', '/api/inventory/categories']],
   [() => productCategoriesApi.create(B), ['POST', '/api/inventory/categories', { body: B }]],
   [() => productCategoriesApi.update(61, B), ['PUT', '/api/inventory/categories/61', { body: B }]],
@@ -161,9 +186,13 @@ const CASES = [
   [() => salesApi.settle(91, B), ['POST', '/api/sales/91/settle', { body: B }]],
   [() => salesApi.void(91), ['POST', '/api/sales/91/void']],
   [() => salesApi.register('2026-11-03'), ['GET', '/api/sales/register', { params: { date: '2026-11-03' } }]],
+  [() => salesApi.register('2026-11-03', { location_id: 2 }), ['GET', '/api/sales/register', { params: { date: '2026-11-03', location_id: 2 } }]],
   [() => salesApi.notes('2026-12'), ['GET', '/api/sales/notes', { params: { month: '2026-12' } }]],
   [() => salesApi.addNote(B), ['POST', '/api/sales/notes', { body: B }]],
   [() => salesApi.removeNote(7), ['DELETE', '/api/sales/notes/7']],
+  [() => salesApi.correctPayments(91, B), ['POST', '/api/sales/91/correct-payments', { body: B }]],
+  [() => salesApi.cashMovement(B), ['POST', '/api/sales/cash-movements', { body: B }]],
+  [() => salesApi.corrections(P), ['GET', '/api/sales/corrections', { params: P }]],
   [() => stripeConnectApi.status(), ['GET', '/api/sales/stripe/connect/status']],
   [() => stripeConnectApi.start(), ['POST', '/api/sales/stripe/connect/start', { body: {} }]],
   [() => stripeConnectApi.callback({ code: 'c', state: 's' }), ['POST', '/api/sales/stripe/connect/callback', { body: { code: 'c', state: 's' } }]],
@@ -207,11 +236,15 @@ const CASES = [
   [() => insightsApi.revenueByCategory(P), ['GET', '/api/insights/revenue-by-category', { params: P }]],
   [() => insightsApi.occupancyByWeekday(P), ['GET', '/api/insights/occupancy-by-weekday', { params: P }]],
   [() => insightsApi.ask({ question: 'come va?' }), ['POST', '/api/insights/ask', { body: { question: 'come va?' } }]],
+  [() => insightsApi.byLocation(P), ['GET', '/api/insights/by-location', { params: P }]],
+  [() => insightsApi.paymentMethods(P), ['GET', '/api/insights/payment-methods', { params: P }]],
+  [() => insightsApi.services(P), ['GET', '/api/insights/services', { params: P }]],
   // team e account
   [() => membersApi.list(), ['GET', '/api/auth/members']],
   [() => membersApi.setRole(161, { role_id: 2 }), ['POST', '/api/auth/members/161/role', { body: { role_id: 2 } }]],
   [() => membersApi.remove(161), ['DELETE', '/api/auth/members/161']],
   [() => membersApi.transferOwnership(161), ['POST', '/api/auth/members/161/transfer-ownership']],
+  [() => membersApi.setLocations(161, { location_ids: [3] }), ['POST', '/api/auth/members/161/locations', { body: { location_ids: [3] } }]],
   [() => rolesApi.list(), ['GET', '/api/auth/roles']],
   [() => rolesApi.create(B), ['POST', '/api/auth/roles', { body: B }]],
   [() => rolesApi.update(171, B), ['PUT', '/api/auth/roles/171', { body: B }]],
@@ -224,6 +257,8 @@ const CASES = [
   [() => invitationsApi.accept(B), ['POST', '/api/auth/invitations/accept', { body: B }]],
   [() => invitationsApi.acceptSession('abc'), ['POST', '/api/auth/invitations/accept-session', { body: { token: 'abc' } }]],
   [() => staffAccountApi.changePassword(B), ['POST', '/api/auth/staff/password', { body: B }]],
+  [() => staffAccountApi.salons(), ['GET', '/api/auth/staff/salons']],
+  [() => staffAccountApi.switchSalon(B), ['POST', '/api/auth/staff/switch-salon', { body: B }]],
   // integrazioni
   [() => yourangApi.status(), ['GET', '/api/integrations/yourang/status']],
   [() => yourangApi.oauthStart(), ['GET', '/api/integrations/yourang/oauth/start']],
@@ -237,11 +272,39 @@ const CASES = [
   [() => treatwellApi.pairing(), ['POST', '/api/treatwell/pairing']],
   [() => treatwellApi.disconnect(), ['DELETE', '/api/treatwell/connection']],
   [() => treatwellApi.setWrites(true), ['PUT', '/api/treatwell/settings', { body: { writes_enabled: true } }]],
+  [() => treatwellApi.setLocation(3), ['PUT', '/api/treatwell/location', { body: { location_id: 3 } }]],
+  [() => treatwellApi.setLocation(null), ['PUT', '/api/treatwell/location', { body: { location_id: null } }]],
   [() => treatwellApi.request('import'), ['POST', '/api/treatwell/request', { body: { what: 'import' } }]],
   [() => treatwellApi.mapping(), ['GET', '/api/treatwell/mapping']],
   [() => treatwellApi.saveMapping(B), ['PUT', '/api/treatwell/mapping', { body: B }]],
   [() => treatwellApi.ops(), ['GET', '/api/treatwell/ops']],
   [() => treatwellApi.retryOp(9), ['POST', '/api/treatwell/ops/9/retry']],
+  // Treatwell con più sedi collegate: il collegamento va in ?connection_id=
+  [() => treatwellApi.status(4), ['GET', '/api/treatwell/status', { params: { connection_id: 4 } }]],
+  [() => treatwellApi.pairing(4), ['POST', '/api/treatwell/pairing', { params: { connection_id: 4 } }]],
+  [() => treatwellApi.disconnect(4), ['DELETE', '/api/treatwell/connection', { params: { connection_id: 4 } }]],
+  [() => treatwellApi.setWrites(false, 4), ['PUT', '/api/treatwell/settings', { params: { connection_id: 4 }, body: { writes_enabled: false } }]],
+  [() => treatwellApi.setLocation(3, 4), ['PUT', '/api/treatwell/location', { params: { connection_id: 4 }, body: { location_id: 3 } }]],
+  [() => treatwellApi.request('resync', 4), ['POST', '/api/treatwell/request', { params: { connection_id: 4 }, body: { what: 'resync' } }]],
+  [() => treatwellApi.mapping(4), ['GET', '/api/treatwell/mapping', { params: { connection_id: 4 } }]],
+  [() => treatwellApi.saveMapping(B, 4), ['PUT', '/api/treatwell/mapping', { params: { connection_id: 4 }, body: B }]],
+  [() => treatwellApi.ops(4), ['GET', '/api/treatwell/ops', { params: { connection_id: 4 } }]],
+  [() => treatwellApi.addConnection(3), ['POST', '/api/treatwell/connections', { body: { location_id: 3 } }]],
+  [() => treatwellApi.removeConnection(4), ['DELETE', '/api/treatwell/connections/4']],
+  // negozio online
+  [() => shopApi.settings(), ['GET', '/api/shop/settings']],
+  [() => shopApi.saveSettings(B), ['PUT', '/api/shop/settings', { body: B }]],
+  [() => shopApi.showcase(), ['GET', '/api/shop/showcase']],
+  [() => shopApi.listings(), ['GET', '/api/shop/listings']],
+  [() => shopApi.addListing(B), ['POST', '/api/shop/listings', { body: B }]],
+  [() => shopApi.updateListing(4, B), ['PUT', '/api/shop/listings/4', { body: B }]],
+  [() => shopApi.removeListing(4), ['DELETE', '/api/shop/listings/4']],
+  [() => shopApi.uploadImage(4, FILE), ['POST', '/api/shop/listings/4/image', { form: { image: FILE } }]],
+  [() => shopApi.removeImage(4), ['DELETE', '/api/shop/listings/4/image']],
+  [() => shopApi.orders(P), ['GET', '/api/shop/orders', { params: P }]],
+  [() => shopApi.order(7), ['GET', '/api/shop/orders/7']],
+  [() => shopApi.setStatus(7, B), ['POST', '/api/shop/orders/7/status', { body: B }]],
+  [() => shopApi.cancel(7), ['POST', '/api/shop/orders/7/cancel']],
 ];
 
 const expected = ([method, path, rest = {}]) => ({ method, path, ...rest });
@@ -269,11 +332,12 @@ test('il corpo e i parametri arrivano com\'erano, senza copie né campi aggiunti
 test('la tabella copre ogni funzione esportata dai moduli di api/', () => {
   const all = {
     salonApi, settingsApi, locationsApi, depositRulesApi, activityApi, outboxApi,
-    staffApi, absencesApi, servicesApi, packagesApi, serviceCategoriesApi,
+    staffApi, absencesApi, staffDaysApi, hrApi, servicesApi, packagesApi, serviceCategoriesApi,
     clientsApi, clientCategoriesApi, clientNotesApi, techSheetsApi,
     productsApi, productCategoriesApi, suppliersApi, movementsApi, ordersApi,
     salesApi, stripeConnectApi, couponsApi, giftCardsApi, loyaltyApi, communicationsApi,
     automationsApi, insightsApi, membersApi, rolesApi, invitationsApi, staffAccountApi, yourangApi, voiceApi,
+    shopApi,
   };
   // le funzioni che la tabella non può provare con una chiamata sola
   const apart = new Set(['activityApi.streamUrl', 'productsApi.listAll']);

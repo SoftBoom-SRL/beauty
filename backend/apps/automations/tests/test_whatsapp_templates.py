@@ -256,6 +256,64 @@ class TemplateApiTests(WhatsAppAutomationTestBase):
         self.assertEqual(resp.status_code, 200, resp.content)
 
 
+class LocationFieldsTests(WhatsAppAutomationTestBase):
+    """Rilievo #9: un modello WhatsApp può dire in quale sede è l'appuntamento.
+
+    I valori offerti erano solo quelli della cliente, dell'orario e il nome del
+    salone: con due sedi «Ti aspettiamo da {{salon}} il {{date}}» non diceva
+    dove andare. Ora ci sono «Sede» e «Indirizzo della sede»; una visita senza
+    sede è della principale, come in agenda.
+    """
+
+    _create = TemplateApiTests._create
+
+    def setUp(self):
+        super().setUp()
+        from apps.core.models import Location
+
+        user = User.objects.create_user(email="titolare@labellezza.test", password="pw12345!")
+        role = Role.objects.create(salon=self.salon, name="Manager di prova", scopes=["marketing"])
+        Membership.objects.create(user=user, salon=self.salon, role=role, is_owner=True)
+        self.auth = bearer(user, self.salon)
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", address="Via Roma 1", is_default=True)
+        self.mare = Location.objects.create(salon=self.salon, name="Mare", address="Lungomare 5")
+
+    def _values(self, location=None):
+        self.automation(template_parameters=["first_name", "location_name", "location_address"])
+        appointment = self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        if location is not None:
+            Appointment.objects.filter(pk=appointment.pk).update(location=location)
+        with patch(SEND) as send:
+            run(timezone.now() + dt.timedelta(minutes=10))
+        send.assert_called_once()
+        return send.call_args.args[3]
+
+    def test_the_message_says_the_location_of_the_visit(self):
+        self.assertEqual(self._values(self.mare), ["Sofia", "Mare", "Lungomare 5"])
+
+    def test_a_visit_without_a_location_is_in_the_main_one(self):
+        self.assertEqual(self._values(), ["Sofia", "Centro", "Via Roma 1"])
+
+    def test_the_builder_offers_the_location_fields(self):
+        with patch(LIST, return_value=[REMINDER]):
+            body = self.client.get("/api/automations/whatsapp-templates", **self.auth).json()
+        fields = {f["value"]: f["label_it"] for f in body["fields"]}
+        self.assertEqual(fields["location_name"], "Sede")
+        self.assertEqual(fields["location_address"], "Indirizzo della sede")
+        with patch(LIST, return_value=[REMINDER]):
+            resp = self._create(template_parameters=["first_name", "location_name", "location_address"])
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+    def test_with_one_location_the_builder_is_that_of_before(self):
+        self.mare.delete()
+        with patch(LIST, return_value=[REMINDER]):
+            body = self.client.get("/api/automations/whatsapp-templates", **self.auth).json()
+        self.assertEqual(
+            [f["value"] for f in body["fields"]],
+            ["first_name", "full_name", "date", "time", "services", "operator", "salon"],
+        )
+
+
 class OAuthScopeTests(TestCase):
     def test_whatsapp_scopes_only_when_enabled(self):
         # Yourang rifiuta l'intero login per uno scope non ammesso: spenti di serie.

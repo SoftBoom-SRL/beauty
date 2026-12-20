@@ -147,6 +147,12 @@ class StockMovement(models.Model):
     operator = models.ForeignKey(
         "staff.Operator", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # La sede del movimento, solo con le giacenze per sede accese
+    # (`locations.py`): vuota per tutti i movimenti di prima e per i saloni che
+    # tengono la giacenza unica. SET_NULL: lo storico sopravvive alla sede.
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -190,3 +196,72 @@ class PurchaseOrderLine(models.Model):
 
     def __str__(self):
         return f"{self.product} × {self.qty_ordered}"
+
+
+class StockAlertSettings(models.Model):
+    """Impostazioni degli avvisi di sotto scorta del salone (una riga per salone, facoltativa).
+
+    L'avviso nel registro attività e l'evento `stock.low` per Yourang partono
+    sempre (`alerts.notify_low_stock`); l'email no: la attiva il titolare, e
+    senza questa riga è spenta. Senza destinatari scritti va ai titolari.
+    """
+
+    salon = models.OneToOneField(
+        "core.Salon", on_delete=models.CASCADE, related_name="stock_alert_settings"
+    )
+    email_enabled = models.BooleanField(default=False, db_default=False)
+    # Indirizzi email; vuoto = le email dei titolari del salone.
+    recipients = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Avvisi di magazzino · {self.salon}"
+
+
+class InventorySettings(models.Model):
+    """Impostazioni del magazzino del salone (una riga per salone, facoltativa).
+
+    `stock_by_location`: le giacenze per sede (`locations.py`). Spente di serie,
+    e senza questa riga: un salone che non le accende ha la giacenza unica di
+    sempre. Le accende solo il titolare, e solo con più di una sede.
+    """
+
+    salon = models.OneToOneField(
+        "core.Salon", on_delete=models.CASCADE, related_name="inventory_settings"
+    )
+    stock_by_location = models.BooleanField(default=False, db_default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Magazzino · {self.salon}"
+
+
+class StockLevel(models.Model):
+    """La giacenza di un prodotto in una sede: esiste solo con le giacenze per sede accese.
+
+    La somma delle righe di un prodotto è sempre `Product.stock_qty`, che resta
+    il totale del salone letto da tutto il resto (negozio online, ordini ai
+    fornitori, avvisi sul totale). Come `stock_qty`, `qty` NON si scrive mai
+    direttamente: la cambiano `services.apply_movement` e `services.transfer_stock`
+    sotto il lock del prodotto. Una sede senza riga ha giacenza zero.
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="stock_levels")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="stock_levels")
+    # CASCADE, ma la merce non sparisce: prima che una sede si elimini, le sue
+    # giacenze passano a quella predefinita (`locations.move_out_of_deleted_location`).
+    location = models.ForeignKey("core.Location", on_delete=models.CASCADE, related_name="stock_levels")
+    qty = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # Scorta minima della sede; vuota = quella del prodotto (`Product.min_threshold`).
+    min_threshold = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["location_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["product", "location"], name="inventory_stocklevel_product_location"),
+        ]
+        indexes = [models.Index(fields=["salon", "location"])]
+
+    def __str__(self):
+        return f"{self.product} @ {self.location_id}: {self.qty}"

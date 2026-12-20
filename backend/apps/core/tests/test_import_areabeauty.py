@@ -222,6 +222,28 @@ class ImportAreaBeautyTests(TestCase):
         ref = ExternalRef.objects.get(salon=self.salon, kind="cliente", external_id=ext)
         return Client.objects.get(pk=ref.object_id)
 
+    def test_with_stock_by_location_the_stock_step_stops_everything(self):
+        """Con le giacenze per sede accese l'import scriveva la giacenza unica
+        (`stock_qty`) senza le righe per sede: il totale non tornava più con la
+        somma delle sedi, e la merce importata a una vendita di sede non c'era."""
+        from django.core.management.base import CommandError
+
+        from apps.inventory.models import InventorySettings
+
+        Location.objects.create(salon=self.salon, name="Mare")
+        InventorySettings.objects.create(salon=self.salon, stock_by_location=True)
+        with self.assertRaises(CommandError) as raised:
+            self.run_import()
+        self.assertIn("Giacenze per sede", str(raised.exception))
+        # tutto in una transazione: non resta niente a metà
+        self.assertFalse(Product.objects.filter(salon=self.salon).exists())
+        self.assertFalse(StockMovement.objects.filter(salon=self.salon).exists())
+        self.assertFalse(ExternalRef.objects.filter(salon=self.salon).exists())
+        # senza il passo del magazzino il resto si importa
+        self.run_import("--steps", "catalog,staff,clients,inventory")
+        self.assertTrue(Product.objects.filter(salon=self.salon).exists())
+        self.assertFalse(StockMovement.objects.filter(salon=self.salon).exists())
+
     def test_full_import(self):
         self.run_import("--purge-test-data")
 

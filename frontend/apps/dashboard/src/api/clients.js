@@ -17,6 +17,10 @@ export const clientsApi = {
   remove: (id) => api.del(`/api/clients/${id}`),
   importRows: (body) => api.post('/api/clients/import', body),
   history: (id) => api.get(`/api/clients/${id}/history`),
+  /* Lista nera: la cliente non prenota più da sola (app, assistente vocale);
+   * lo staff sì, dopo una conferma. Il motivo resta interno. */
+  blacklist: (id, reason) => api.post(`/api/clients/${id}/blacklist`, { reason }),
+  unblacklist: (id) => api.del(`/api/clients/${id}/blacklist`),
 };
 
 export const clientCategoriesApi = {

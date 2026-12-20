@@ -14,7 +14,7 @@ const { default: InvitePage, tokenFromPath } = await loadComponent('apps/dashboa
 const { default: TeamDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/TeamDrawer.jsx', {
   stubs: ['DkDrawer.jsx', 'DrawerHead.jsx', 'DkConfirm.jsx'], expand: ['ShareLink', 'CopyField'],
 });
-const { default: AccessCard } = await loadComponent('apps/dashboard/src/sections/staff/AccessCard.jsx', { expand: ['ShareLink', 'CopyField'] });
+const { default: AccessCard } = await loadComponent('apps/dashboard/src/sections/staff/AccessCard.jsx', { expand: ['ShareLink', 'CopyField', 'InviteLocations'] });
 
 const t = (it) => it;
 const mounted = [];
@@ -78,6 +78,21 @@ test('pagina dell\'invito: chi ha già un account mette solo la sua password', a
   assert.equal(find(m.tree, (el) => el.type === 'input' && el.props.id === 'inv-first'), null);
   assert.ok(textOf(m.tree).includes('Hai già un account con questa email'));
   assert.ok(textOf(m.tree).includes('Entra nel team'));
+});
+
+test('pagina dell\'invito: dice a quali sedi dà accesso, e niente se vale per tutte', async () => {
+  // La pagina non diceva a quali sedi si entrava: chi era invitata per Mare lo scopriva solo dentro.
+  const limited = page({ ...base, location_names: ['Centro', 'Mare'] });
+  await tick(); limited.m.render();
+  const line = find(limited.m.tree, (el) => el.props?.['data-invite-locations'] !== undefined);
+  assert.equal(textOf(line), 'Sedi: Centro, Mare');
+  // tutte le sedi, o una sede sola: lista vuota, nessuna riga; un server di prima non la manda
+  for (const preview of [{ ...base, location_names: [] }, base]) {
+    const all = page(preview);
+    await tick(); all.m.render();
+    assert.equal(find(all.m.tree, (el) => el.props?.['data-invite-locations'] !== undefined), null);
+    assert.ok(!textOf(all.m.tree).includes('Sedi:'));
+  }
 });
 
 test('pagina dell\'invito: chi entra con Yourang, e chi ha già la sessione aperta', async () => {
@@ -193,7 +208,7 @@ test('team: ogni membro ha la sua scheda Staff, e cambiarla libera quella di pri
 
 /* ---- la scheda dell'operatrice ---- */
 
-function card(operator, { members, invitations = [] } = {}) {
+function card(operator, { members, invitations = [], locations } = {}) {
   installDom();
   const calls = [];
   globalThis.__api = {
@@ -202,7 +217,7 @@ function card(operator, { members, invitations = [] } = {}) {
     put: (url, body) => { calls.push(['PUT', url, body]); return Promise.resolve({}); },
     del: spy(), patch: spy(),
   };
-  globalThis.__dash = { t, lang: 'it', fireToast: spy(), session: { salon: { name: 'The Parlour' } } };
+  globalThis.__dash = { t, lang: 'it', fireToast: spy(), session: { salon: { name: 'The Parlour' } }, ...(locations ? { locations } : {}) };
   const m = mount(AccessCard, { operator });
   mounted.push(m);
   return { m, calls };
@@ -232,4 +247,19 @@ test('scheda: senza accesso la si invita, già collegata alla sua scheda e col r
   assert.deepEqual(calls[0], ['POST', '/api/auth/invitations', { email: 'mara@x.it', role_id: 5, operator_id: 11 }]);
   m.render();
   assert.ok(textOf(find(m.tree, (el) => el.props?.['data-pending'] !== undefined)).includes('Invito in attesa: mara@x.it'));
+});
+
+test('scheda: con più sedi l\'invito propone la sede dell\'operatrice (rilievo 4)', async () => {
+  const locations = [{ id: 1, name: 'Centro' }, { id: 2, name: 'Nord' }];
+  const { m, calls } = card({ id: 11, first_name: 'Mara', last_name: 'Rizzo', user_id: null, location_id: 2 }, { members: [], locations });
+  await tick(); m.render();
+  find(m.tree, (el) => el.props?.['data-mode-invite'] !== undefined).props.onClick();
+  m.render();
+  const form = find(m.tree, (el) => el.props?.['data-invite-form'] !== undefined);
+  const nord = find(form, (el) => el.props?.['data-invite-location'] === 2);
+  assert.ok(textOf(nord).includes('Nord'));
+  find(form, (el) => el.type === 'input').props.onChange({ target: { value: 'mara@x.it' } });
+  m.render();
+  await find(m.tree, (el) => el.type === 'button' && textOf(el).includes('Invia invito')).props.onClick();
+  assert.deepEqual(calls[0], ['POST', '/api/auth/invitations', { email: 'mara@x.it', role_id: 5, operator_id: 11, location_ids: [2] }]);
 });

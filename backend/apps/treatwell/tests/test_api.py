@@ -2,6 +2,7 @@
 
 import datetime as dt
 
+from django.test import SimpleTestCase
 from django.utils import timezone
 
 from apps.treatwell import mapping, pairing
@@ -118,3 +119,25 @@ class MultiSalonPairingTests(TreatwellTestBase):
         self.conn.refresh_from_db()
         self.assertEqual(self.conn.venue_id, 27405)
         self.assertIn("altro salone", pairing.check_venue(self.conn, 99999))
+
+
+class OpenApiNamesTests(SimpleTestCase):
+    """Rilievo #43: OpenAPI tiene uno schema per nome di classe, e il `LocationIn` di
+    Treatwell aveva il nome di quello delle sedi. In /api/docs `POST` e `PUT
+    /api/core/locations` risultavano accettare il solo `location_id`. Il JSON non cambia."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from config.api import api
+
+        cls.schema = api.get_openapi_schema()
+
+    def body_fields(self, path, method):
+        ref = self.schema["paths"][path][method]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        return set(self.schema["components"]["schemas"][ref.rsplit("/", 1)[-1]]["properties"])
+
+    def test_the_locations_and_the_treatwell_location_have_their_own_bodies(self):
+        self.assertIn("name", self.body_fields("/api/core/locations", "post"))
+        self.assertIn("name", self.body_fields("/api/core/locations/{location_id}", "put"))
+        self.assertEqual(self.body_fields("/api/treatwell/location", "put"), {"location_id"})

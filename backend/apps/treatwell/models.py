@@ -14,9 +14,26 @@ SOURCE = "treatwell"
 
 
 class TreatwellConnection(TimeStampedModel):
-    """Il collegamento di un salone con il suo account Treatwell Pro (uno per salone)."""
+    """Il collegamento di una sede del salone con il suo salone su Treatwell Pro.
 
-    salon = models.OneToOneField("core.Salon", on_delete=models.CASCADE, related_name="treatwell")
+    Uno per salone finché il titolare non collega un'altra sede: un centro con
+    due venue su Treatwell (Milano e Monza) ne sincronizzava una sola, e a Monza
+    Treatwell e il portale si prenotavano a vicenda lo stesso orario (rilievo #3).
+    Ogni collegamento ha la sua chiave del plugin (un computer per sede), la sua
+    venue, la sua sede, il suo abbinamento e le sue scritture, spente di serie.
+    Con più collegamenti ognuno ha una sede sua: «tutte le sedi» (senza sede)
+    vale solo per il collegamento unico.
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="treatwell_connections")
+    # La sede del salone che corrisponde al salone su Treatwell: le prenotazioni
+    # prese là arrivano in questa sede, e là si prenotano solo le visite di
+    # questa sede (vedi `mapping.location_for` e `mapping.serves`). Vuota =
+    # come prima delle sedi: arrivi nella sede principale, verso Treatwell le
+    # visite di tutte le sedi. Una sede cancellata torna a vuota (SET_NULL).
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     # Chiave del plugin: si salva solo l'impronta (come le chiavi dell'assistente
     # vocale e delle automazioni). Il plugin la riceve una volta, in cambio del
     # codice di collegamento mostrato in dashboard.
@@ -51,17 +68,57 @@ class TreatwellConnection(TimeStampedModel):
     # "resync"}), consegnate alla prossima occasione e poi tolte.
     pending_requests = models.JSONField(default=list, blank=True)
     last_error = models.CharField(max_length=500, blank=True, default="")
+    # Dove stanno gli abbinamenti di questo collegamento (`ExternalRef.source`):
+    # «treatwell» per il primo, quello di sempre, che resta com'era; un codice suo
+    # («treatwell:…») per ogni sede collegata dopo. Su Treatwell operatrici,
+    # servizi e clienti hanno id per venue: chi lavora in due sedi ha due id là, e
+    # verso una venue va scritto il suo. `db_default`: il codice di prima, durante
+    # il deploy, crea il collegamento senza conoscere il campo.
+    ref_source = models.CharField(max_length=40, default=SOURCE, db_default=SOURCE)
 
     class Meta:
         verbose_name = "collegamento Treatwell"
         verbose_name_plural = "collegamenti Treatwell"
+        constraints = [
+            # Una sede, un collegamento: due venue nella stessa agenda si
+            # prenoterebbero a vicenda le stesse visite.
+            models.UniqueConstraint(fields=["salon", "location"], name="uniq_treatwell_connection_location"),
+            # Al più un collegamento «per tutte le sedi» (senza sede) per salone
+            # (PostgreSQL non confronta i NULL del vincolo qui sopra).
+            models.UniqueConstraint(
+                fields=["salon"],
+                condition=models.Q(location__isnull=True),
+                name="uniq_treatwell_connection_all_locations",
+            ),
+            # Un solo «primo collegamento» per salone, e abbinamenti mai condivisi.
+            models.UniqueConstraint(fields=["salon", "ref_source"], name="uniq_treatwell_connection_source"),
+        ]
 
     def __str__(self):
-        return f"Treatwell · {self.salon}"
+        return f"Treatwell · {self.salon}" + (f" · {self.location.name}" if self.location_id else "")
 
     @property
     def paired(self) -> bool:
         return bool(self.bridge_key_hash)
+
+    @property
+    def is_primary(self) -> bool:
+        """Il primo collegamento del salone, quello di prima delle sedi.
+
+        Le sue righe (visite collegate, operazioni) restano senza `connection`,
+        come tutte quelle scritte prima: per un salone con un solo collegamento
+        nel database non cambia niente.
+        """
+        return self.ref_source == SOURCE
+
+    @property
+    def owner(self):
+        """Il valore di `connection` per le righe nuove di questo collegamento."""
+        return None if self.is_primary else self
+
+    def owned(self) -> dict:
+        """Il filtro delle righe (visite collegate, operazioni) di questo collegamento."""
+        return {"connection__isnull": True} if self.is_primary else {"connection": self}
 
 
 class TreatwellAppointment(models.Model):
@@ -94,6 +151,11 @@ class TreatwellAppointment(models.Model):
     )
     item_order = models.PositiveSmallIntegerField(default=0)
     origin = models.CharField(max_length=10, choices=Origin.choices)
+    # Il collegamento (la venue) su cui sta l'appuntamento; vuoto = il primo
+    # collegamento del salone, come tutte le righe scritte prima delle sedi.
+    connection = models.ForeignKey(
+        TreatwellConnection, on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
     remote_start = models.DateTimeField(null=True, blank=True)
     remote_staff_id = models.PositiveBigIntegerField(null=True, blank=True)
     remote_service_id = models.PositiveBigIntegerField(null=True, blank=True)
@@ -141,6 +203,11 @@ class TreatwellOp(models.Model):
         null=True,
         blank=True,
         related_name="treatwell_ops",
+    )
+    # Il collegamento il cui plugin la esegue; vuoto = il primo del salone, come
+    # tutte le operazioni nate prima delle sedi.
+    connection = models.ForeignKey(
+        TreatwellConnection, on_delete=models.CASCADE, null=True, blank=True, related_name="+"
     )
     kind = models.CharField(max_length=10, choices=Kind.choices)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)

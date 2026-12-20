@@ -7,7 +7,7 @@ import { GroupedFilterMenu } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import ClientProfile from './ClientProfile.jsx';
 import { CatChip, RelBadge } from './components.jsx';
-import { initialsOf, relRange, daysToBirthday, reactivationRequests, phoneLine, amountDue } from './helpers.js';
+import { initialsOf, relRange, daysToBirthday, reactivationRequests, phoneLine, amountDue, markParams } from './helpers.js';
 import { genderGlyph, genderLabel } from '../../ui/GenderPicker.jsx';
 import { clientsApi } from '../../api/clients.js';
 import { clientsToCsv, fetchAllClients } from './exportCsv.js';
@@ -18,9 +18,9 @@ import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 const PAGE = 50;
 
 export default function ClientiSection() {
-  const { t, lang, search, setSearch, selClient, setSelClient, clientCategories, openModal, modal, fireToast, live } = useDash();
+  const { t, lang, search, setSearch, selClient, setSelClient, clientCategories, openModal, modal, fireToast, live, settings } = useDash();
 
-  const [seg, setSeg] = useState('all');          // 'all' | '__active' | '__birthday' | '__archived' | category id (number)
+  const [seg, setSeg] = useState('all');          // 'all' | '__active' | '__birthday' | '__new' | '__blacklist' | '__archived' | category id (number)
   const [relFilt, setRelFilt] = useState('all');  // 'all' | 'good' | 'watch' | 'risk'
   const [items, setItems] = useState(null);       // null = loading skeleton
   const [count, setCount] = useState(0);
@@ -52,6 +52,8 @@ export default function ClientiSection() {
     is_active: seg !== '__archived',
     // «Compleanni oggi»: il giorno lo decide il server, nel fuso del salone
     birthday_today: seg === '__birthday' || undefined,
+    // «Nuove» (mai venute in salone) e «Lista nera»: parametri solo se scelti
+    ...markParams(seg),
     ...relRange(relFilt),
   }), [q, seg, relFilt]);
 
@@ -150,6 +152,10 @@ export default function ClientiSection() {
     ['all', t('Tutti', 'All')],
     ['__active', t('Attivi', 'Active')],
     ['__birthday', t('Compleanni oggi', 'Birthdays today')],
+    // «Nuove» solo col segno acceso dal titolare (Impostazioni): senza, chi non
+    // chiude le visite in Youty si ritrovava tutta la rubrica fra le nuove.
+    ...(settings?.new_client_badge ? [['__new', t('Nuove', 'New')]] : []),
+    ['__blacklist', t('Lista nera', 'Blacklist')],
     ...clientCategories.map((cc) => [cc.id, cc.name]),
     ['__archived', t('Archiviati', 'Archived')],
   ];
@@ -250,6 +256,12 @@ export default function ClientiSection() {
                       {(() => { const n = daysToBirthday(cl.birthday); return n != null && n <= 7 ? <span title={n === 0 ? t('Compleanno oggi', 'Birthday today') : t(`Compleanno tra ${n} giorni`, `Birthday in ${n} days`)} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--warn)', fontWeight: 700, fontSize: 11 }}><Icon name="cake" size={11} color="var(--warn)" />{n === 0 ? t('oggi', 'today') : `${n}g`}</span> : null; })()}
                     </div>
                     <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
+                      {cl.blacklisted && (
+                        <span data-blacklist="" title={cl.blacklist_reason || t('Non prenota da sola: app e assistente la rimandano al salone', 'Can’t self-book: app and assistant send her to the salon')} style={{ fontSize: 10.5, fontWeight: 700, color: '#FFFFFF', background: 'var(--danger)', padding: '2px 8px', borderRadius: 99, whiteSpace: 'nowrap' }}>{t('Lista nera', 'Blacklist')}</span>
+                      )}
+                      {cl.is_new && (
+                        <span data-new="" title={t('Non è ancora venuta in salone', 'Hasn’t visited yet')} style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '2px 8px', borderRadius: 99, whiteSpace: 'nowrap' }}>{t('Nuova', 'New')}</span>
+                      )}
                       <RelBadge score={cl.reliability} t={t} sm />
                       {amountDue(cl) != null && (
                         <span title={t('Conti non saldati: il saldo si fa in cassa', 'Unpaid bills: settle them at the till')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, color: 'var(--danger)', background: 'var(--danger-tint)', padding: '2px 8px', borderRadius: 99, whiteSpace: 'nowrap' }}>

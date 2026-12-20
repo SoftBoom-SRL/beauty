@@ -10,6 +10,10 @@ qui produce la disdetta là senza un caso a parte.
 
 La scrittura è asincrona: la visita è già in agenda; il plugin la porta su
 Treatwell appena può (in pochi secondi se il computer del salone è acceso).
+
+Con più sedi collegate (un collegamento per sede) ogni collegamento confronta la
+visita con le sue righe e ha la sua coda: verso la venue di Monza si prenotano
+solo le visite di Monza (`mapping.serves`), con gli id che le operatrici hanno là.
 """
 
 import datetime as dt
@@ -45,24 +49,24 @@ def _writable(conn: TreatwellConnection | None) -> bool:
     return bool(conn and conn.paired and conn.writes_enabled)
 
 
-def desired_items(appt: Appointment) -> list[dict]:
+def desired_items(appt: Appointment, *, source: str = mapping.SOURCE) -> list[dict]:
     """La visita come appuntamenti di Treatwell, uno per servizio, nell'ordine.
 
     `service_id` è None per il segnaposto «Prenotazione Treatwell» (la visita
     è arrivata da Treatwell con un servizio non abbinato): lì il servizio resta
-    quello di Treatwell e non si confronta.
+    quello di Treatwell e non si confronta. `source`: gli abbinamenti del collegamento.
     """
     items = list(appt.items.select_related("service", "operator").order_by("order", "id"))
     out = []
     start = appt.start
     for order, item in enumerate(items):
-        staff_id = mapping.treatwell_id_for(item.operator, mapping.STAFF)
+        staff_id = mapping.treatwell_id_for(item.operator, mapping.STAFF, source=source)
         if staff_id is None:
             raise Blocked(f"Operatrice «{item.operator.full_name}» non abbinata al gestionale esterno")
         if item.service.name_it == PLACEHOLDER_SERVICE_NAME:
             service_id = None
         else:
-            service_id = mapping.treatwell_id_for(item.service, mapping.SERVICE)
+            service_id = mapping.treatwell_id_for(item.service, mapping.SERVICE, source=source)
             if service_id is None:
                 raise Blocked(f"Servizio «{item.service.name_it}» non abbinato al gestionale esterno")
         local = timezone.localtime(start)
@@ -93,19 +97,33 @@ def _matches(link: TreatwellAppointment, want: dict) -> bool:
     )
 
 
-def _customer(appt: Appointment) -> dict:
+def _customer(appt: Appointment, *, source: str = mapping.SOURCE) -> dict:
     client = appt.client
     contact = client.contact_client if not client.phone and client.contact_client_id else None
     return {
-        "treatwell_id": mapping.treatwell_id_for(client, mapping.CUSTOMER),
+        "treatwell_id": mapping.treatwell_id_for(client, mapping.CUSTOMER, source=source),
         "full_name": client.full_name,
         "phone": client.phone or (contact.phone if contact else ""),
         "email": client.email or "",
     }
 
 
-def plan(appt: Appointment | None, links: list[TreatwellAppointment]) -> tuple[str, dict] | None:
-    """L'operazione che porta Treatwell allo stato della visita, o None se coincidono."""
+def plan(
+    appt: Appointment | None,
+    links: list[TreatwellAppointment],
+    *,
+    in_scope: bool = True,
+    source: str = mapping.SOURCE,
+) -> tuple[str, dict] | None:
+    """L'operazione che porta Treatwell allo stato della visita, o None se coincidono.
+
+    `in_scope` falso: la visita è di un'altra sede (`mapping.serves`). Là non si
+    prenota, e non resta «ferma» per operatrici che non c'entrano; ma se è già
+    su Treatwell (scritta prima della scelta della sede, o arrivata da lì) la si
+    tiene allineata come sempre, così una disdetta qui non lascia l'orario
+    occupato là. Disdire là una visita viva solo perché ha cambiato sede no:
+    la decisione resta alla reception.
+    """
     live = [link for link in links if link.remote_state in ACTIVE_STATES]
     gone = appt is None or appt.status in Appointment.INACTIVE_STATUSES or appt.removed_from_agenda_at
     if gone:
@@ -114,12 +132,14 @@ def plan(appt: Appointment | None, links: list[TreatwellAppointment]) -> tuple[s
         return TreatwellOp.Kind.CANCEL, {"treatwell_ids": [link.treatwell_id for link in live]}
     if appt.status != Appointment.Status.CONFIRMED or appt.start < timezone.now() - PAST_GRACE:
         return None
-    want = desired_items(appt)
+    if not live and not in_scope:
+        return None
+    want = desired_items(appt, source=source)
     if live and len(live) == len(want) and all(_matches(link, w) for link, w in zip(live, want)):
         return None
     payload = {
         "items": want,
-        "customer": _customer(appt),
+        "customer": _customer(appt, source=source),
         "notes": (appt.note or "")[:500],
     }
     if not live:
@@ -132,10 +152,23 @@ def plan(appt: Appointment | None, links: list[TreatwellAppointment]) -> tuple[s
 
 
 def reconcile(appointment_id: int, salon_id: int) -> TreatwellOp | None:
-    """Prepara (o toglie) l'operazione su Treatwell per una visita. Idempotente."""
-    conn = TreatwellConnection.objects.select_related("salon").filter(salon_id=salon_id).first()
-    if not _writable(conn):
-        return None
+    """Prepara (o toglie) l'operazione su Treatwell per una visita, per ogni collegamento
+    del salone con le scritture accese. Idempotente.
+
+    Ritorna l'operazione del primo collegamento che ne ha una (con un collegamento
+    solo, la sua, come prima).
+    """
+    first = None
+    conns = TreatwellConnection.objects.select_related("salon").filter(salon_id=salon_id).order_by("id")
+    for conn in conns:
+        if _writable(conn):
+            op = _reconcile_one(conn, appointment_id)
+            first = first or op
+    return first
+
+
+def _reconcile_one(conn: TreatwellConnection, appointment_id: int) -> TreatwellOp | None:
+    salon_id = conn.salon_id
     with transaction.atomic():
         lock_salon(conn.salon)
         appt = (
@@ -144,19 +177,21 @@ def reconcile(appointment_id: int, salon_id: int) -> TreatwellOp | None:
             .first()
         )
         links = list(
-            TreatwellAppointment.objects.filter(salon_id=salon_id, appointment_id=appointment_id).order_by("item_order", "id")
+            TreatwellAppointment.objects.filter(salon_id=salon_id, appointment_id=appointment_id, **conn.owned())
+            .order_by("item_order", "id")
         )
         open_ops = list(
             TreatwellOp.objects.select_for_update()
-            .filter(salon_id=salon_id, appointment_id=appointment_id, status__in=TreatwellOp.OPEN_STATUSES)
+            .filter(salon_id=salon_id, appointment_id=appointment_id, status__in=TreatwellOp.OPEN_STATUSES, **conn.owned())
             .order_by("id")
         )
         if any(op.status == TreatwellOp.Status.SENT for op in open_ops):
             # Il plugin sta già lavorando su questa visita: si ricontrolla
             # quando arriva l'esito (vedi `apply_result`).
             return None
+        in_scope = appt is None or mapping.serves(conn, appt)
         try:
-            planned = plan(appt, links)
+            planned = plan(appt, links, in_scope=in_scope, source=conn.ref_source)
         except Blocked as exc:
             return _upsert(conn, appointment_id, open_ops, None, {}, blocked=str(exc))
         if planned is None:
@@ -169,20 +204,31 @@ def reconcile(appointment_id: int, salon_id: int) -> TreatwellOp | None:
 
 
 def reconcile_deleted(salon_id: int, links: list[dict]) -> TreatwellOp | None:
-    """Una visita cancellata davvero (es. «torna indietro» di una creazione): disdetta su Treatwell."""
-    conn = TreatwellConnection.objects.filter(salon_id=salon_id).first()
-    live = [link["treatwell_id"] for link in links if link["remote_state"] in ACTIVE_STATES]
-    if not _writable(conn) or not live:
-        return None
-    op = TreatwellOp.objects.create(
-        salon_id=salon_id, kind=TreatwellOp.Kind.CANCEL, payload={"treatwell_ids": live}
-    )
-    bridge.notify(salon_id)
-    return op
+    """Una visita cancellata davvero (es. «torna indietro» di una creazione): disdetta su Treatwell.
+
+    `links`: le righe della visita, con `connection_id` (None = primo collegamento):
+    ogni venue disdice le sue. Ritorna la prima operazione creata.
+    """
+    first = None
+    by_conn: dict = {}
+    for link in links:
+        if link["remote_state"] in ACTIVE_STATES:
+            by_conn.setdefault(link.get("connection_id"), []).append(link["treatwell_id"])
+    for conn_id, live in by_conn.items():
+        conns = TreatwellConnection.objects.filter(salon_id=salon_id)
+        conn = conns.filter(pk=conn_id).first() if conn_id else conns.filter(ref_source=mapping.SOURCE).first()
+        if not _writable(conn):
+            continue
+        op = TreatwellOp.objects.create(
+            salon_id=salon_id, connection=conn.owner, kind=TreatwellOp.Kind.CANCEL, payload={"treatwell_ids": live}
+        )
+        bridge.notify(salon_id)
+        first = first or op
+    return first
 
 
 def _upsert(conn, appointment_id, open_ops, kind, payload, *, blocked: str = "") -> TreatwellOp:
-    op = open_ops[0] if open_ops else TreatwellOp(salon=conn.salon, appointment_id=appointment_id)
+    op = open_ops[0] if open_ops else TreatwellOp(salon=conn.salon, connection=conn.owner, appointment_id=appointment_id)
     for extra in open_ops[1:]:
         extra.status = TreatwellOp.Status.SUPERSEDED
         extra.save(update_fields=["status", "updated_at"])
@@ -203,30 +249,33 @@ def _upsert(conn, appointment_id, open_ops, kind, payload, *, blocked: str = "")
     return op
 
 
-def claim(salon_id: int, limit: int = 10) -> list[dict]:
+def claim(salon_id: int, limit: int = 10, *, conn: TreatwellConnection | None = None) -> list[dict]:
     """Le operazioni da mandare al plugin adesso (segnate «inviate»).
 
     Una per visita alla volta, nell'ordine in cui sono nate. Le inviate da
     troppo tempo senza esito diventano «non riuscite» (vedi SENT_TIMEOUT).
+    `conn`: solo le operazioni di quel collegamento (il plugin di una sede non
+    esegue quelle della venue di un'altra); senza, tutte quelle del salone.
     """
     now = timezone.now()
     out = []
+    mine = conn.owned() if conn is not None else {}
     with transaction.atomic():
         stale = TreatwellOp.objects.select_for_update().filter(
-            salon_id=salon_id, status=TreatwellOp.Status.SENT, sent_at__lt=now - SENT_TIMEOUT
+            salon_id=salon_id, status=TreatwellOp.Status.SENT, sent_at__lt=now - SENT_TIMEOUT, **mine
         )
         for op in stale:
             op.status = TreatwellOp.Status.FAILED
             op.last_error = "Nessuna risposta dal plugin: controlla sul gestionale esterno prima di riprovare"
             op.save(update_fields=["status", "last_error", "updated_at"])
         busy = set(
-            TreatwellOp.objects.filter(salon_id=salon_id, status=TreatwellOp.Status.SENT)
+            TreatwellOp.objects.filter(salon_id=salon_id, status=TreatwellOp.Status.SENT, **mine)
             .exclude(appointment_id=None)
             .values_list("appointment_id", flat=True)
         )
         candidates = (
             TreatwellOp.objects.select_for_update(skip_locked=True)
-            .filter(salon_id=salon_id, status=TreatwellOp.Status.PENDING)
+            .filter(salon_id=salon_id, status=TreatwellOp.Status.PENDING, **mine)
             .order_by("id")
         )
         for op in candidates:
@@ -253,7 +302,9 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
     """
     from .inbound import remote_state  # lazy: inbound importa da qui le costanti
 
-    op = TreatwellOp.objects.filter(salon=conn.salon, pk=msg.get("op_id")).first()
+    # Solo le operazioni di questo collegamento: il plugin di una sede non chiude
+    # quelle della venue di un'altra.
+    op = TreatwellOp.objects.filter(salon=conn.salon, pk=msg.get("op_id"), **conn.owned()).first()
     if op is None:
         return None
     with transaction.atomic():
@@ -269,11 +320,12 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
                         "appointment_id": op.appointment_id,
                         "item_order": int(tw.get("order") or 0),
                         "origin": TreatwellAppointment.Origin.YOUTY,
+                        "connection": conn.owner,
                         **remote,
                     },
                 )
             if op.appointment_id:
-                _adopt_treatwell_details(op.appointment_id, msg.get("appointments") or [])
+                _adopt_treatwell_details(op.appointment_id, msg.get("appointments") or [], source=conn.ref_source)
             for tw_id in msg.get("cancelled") or []:
                 TreatwellAppointment.objects.filter(salon=conn.salon, treatwell_id=int(tw_id)).update(
                     remote_state="canceled", updated_at=timezone.now()
@@ -308,7 +360,7 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
     return op.appointment_id if op.status == TreatwellOp.Status.DONE else None
 
 
-def _adopt_treatwell_details(appointment_id: int, written: list[dict]) -> None:
+def _adopt_treatwell_details(appointment_id: int, written: list[dict], *, source: str = mapping.SOURCE) -> None:
     """Dopo la scrittura su Treatwell la visita prende da lì durata e scheda cliente.
 
     Treatwell ha la durata per operatrice (il refill di Alessia dura più di
@@ -331,8 +383,8 @@ def _adopt_treatwell_details(appointment_id: int, written: list[dict]) -> None:
             item = items[order]
             if item.duration_min + item.soak_min != int(minutes):
                 AppointmentService.objects.filter(pk=item.pk).update(duration_min=max(int(minutes) - item.soak_min, 5))
-        if tw.get("customer_id") and mapping.treatwell_id_for(appt.client, mapping.CUSTOMER) is None:
-            mapping.link(appt.salon, mapping.CUSTOMER, tw["customer_id"], appt.client)
+        if tw.get("customer_id") and mapping.treatwell_id_for(appt.client, mapping.CUSTOMER, source=source) is None:
+            mapping.link(appt.salon, mapping.CUSTOMER, tw["customer_id"], appt.client, source=source)
 
 
 def retry(op: TreatwellOp) -> None:

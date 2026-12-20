@@ -48,10 +48,15 @@ LIVE_FEED_SCOPES = {
     # rimborsata e continuava a mostrare «caparra richiesta» col conto alla rovescia.
     "deposit.": ("agenda", "sales"),
     "client.": ("clients",),
+    # Moduli di consenso (apps.consents): li gestisce chi ha il permesso clienti.
+    "consent_document.": ("clients",),
     # Le etichette compaiono anche nelle condizioni delle automazioni: chi ha
     # solo marketing restava con i nomi vecchi dopo un rinomina (15-07).
     "client_category.": ("clients", "marketing"),
     "sale.": ("sales",),
+    # Negozio online (apps.shop): ordini pagati, pronti, rimborsati. Sono
+    # incassi: li vede chi ha la cassa, come le vendite.
+    "shop.": ("sales",),
     # Listino: l'agenda prenota da lì, quindi serve anche a chi ha solo agenda.
     "service.": ("agenda", "pricing"),
     "category.": ("agenda", "pricing"),

@@ -27,7 +27,7 @@ from apps.agenda.services.freed_slots import free_slot_event
 from apps.agenda.services.locking import lock_salon
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
-from apps.core.services import default_location, log_activity
+from apps.core.services import log_activity
 from apps.staff.models import Operator
 from common.phone import find_client_by_phone, normalize_phone
 
@@ -121,10 +121,13 @@ def _split_name(full: str) -> tuple[str, str]:
     return (parts[0], " ".join(parts[1:]))
 
 
-def client_for(salon, tw: dict, customers: dict) -> Client:
-    """La scheda della cliente: già abbinata, poi per telefono, altrimenti nuova."""
+def client_for(salon, tw: dict, customers: dict, *, source: str = mapping.SOURCE) -> Client:
+    """La scheda della cliente: già abbinata, poi per telefono, altrimenti nuova.
+
+    `source`: gli abbinamenti del collegamento (le clienti di Treatwell sono per venue).
+    """
     customer_id = _int(tw.get("customer_id"))
-    linked = mapping.local_for(salon, mapping.CUSTOMER, customer_id) if customer_id else None
+    linked = mapping.local_for(salon, mapping.CUSTOMER, customer_id, source=source) if customer_id else None
     if linked is not None:
         return linked
     info = customers.get(customer_id) or {}
@@ -152,13 +155,39 @@ def client_for(salon, tw: dict, customers: dict) -> Client:
                     origin=ORIGIN,
                     since=timezone.localdate(),
                 )
+                _blacklist_if_flagged(client, info)
         except IntegrityError:
             client = find_client_by_phone(salon, phone) if phone else None
             if client is None:
                 raise
     if customer_id:
-        mapping.link(salon, mapping.CUSTOMER, customer_id, client)
+        mapping.link(salon, mapping.CUSTOMER, customer_id, client, source=source)
     return client
+
+
+# Il motivo che la scheda nuova porta quando Treatwell la dà in lista nera.
+BLACKLIST_REASON = "In lista nera sul gestionale esterno"
+
+
+def _blacklist_if_flagged(client: Client, info: dict) -> None:
+    """La scheda appena creata da Treatwell nasce in lista nera se là lo è.
+
+    Solo le schede nate qui, in questo import: una cliente che il salone ha già
+    in rubrica resta come il salone l'ha decisa. La prenotazione che arriva
+    entra comunque in agenda: Treatwell l'ha già confermata alla cliente.
+    """
+    flagged = info.get("blacklisted_at")
+    if not flagged:
+        return
+    from apps.clients.blacklist import blacklist_new_client  # lazy
+
+    try:
+        since = parse_datetime(str(flagged))
+    except ValueError:  # data scritta male: vale da adesso
+        since = None
+    if since is not None and timezone.is_naive(since):
+        since = timezone.make_aware(since)
+    blacklist_new_client(client, since=since, reason=BLACKLIST_REASON)
 
 
 def _log(appt: Appointment, event_type: str, summary: str, treatwell_id: int, **extra) -> None:
@@ -194,15 +223,17 @@ def _cancel(appt: Appointment, treatwell_id: int, status=Appointment.Status.CANC
     return True
 
 
-def _pending_own_booking(salon, start, operator, client) -> Appointment | None:
+def _pending_own_booking(conn, start, operator, client) -> Appointment | None:
     """Una visita del portale appena mandata a Treatwell e non ancora confermata dal plugin.
 
     Il canale in tempo reale di Treatwell può annunciare l'appuntamento appena
     scritto dal plugin prima che il plugin abbia mandato l'esito: senza questo
-    controllo la stessa cliente comparirebbe due volte in agenda.
+    controllo la stessa cliente comparirebbe due volte in agenda. Solo le
+    operazioni di questo collegamento: quelle di un'altra sede vanno a un'altra venue.
     """
     candidates = TreatwellOp.objects.filter(
-        salon=salon,
+        salon=conn.salon,
+        **conn.owned(),
         kind=TreatwellOp.Kind.BOOK,
         status=TreatwellOp.Status.SENT,
         appointment__start=start,
@@ -216,25 +247,36 @@ def _pending_own_booking(salon, start, operator, client) -> Appointment | None:
 
 def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) -> None:
     salon = conn.salon
-    operator = mapping.local_for(salon, mapping.STAFF, remote["remote_staff_id"])
+    source = conn.ref_source
+    operator = mapping.local_for(salon, mapping.STAFF, remote["remote_staff_id"], source=source)
     if operator is None:
         report.unmapped_staff.add(remote["remote_staff_id"])
         report.skipped += 1
         return
-    service = mapping.local_for(salon, mapping.SERVICE, remote["remote_service_id"]) or placeholder_service(salon)
+    service = (
+        mapping.local_for(salon, mapping.SERVICE, remote["remote_service_id"], source=source)
+        or placeholder_service(salon)
+    )
     duration = remote["remote_duration_min"] or service.duration_min or 60
-    client = client_for(salon, tw, customers)
-    own = _pending_own_booking(salon, remote["remote_start"], operator, client)
+    client = client_for(salon, tw, customers, source=source)
+    own = _pending_own_booking(conn, remote["remote_start"], operator, client)
     if own is not None:
         TreatwellAppointment.objects.update_or_create(
             salon=salon,
             treatwell_id=tw["id"],
-            defaults={"appointment": own, "item_order": 0, "origin": TreatwellAppointment.Origin.YOUTY, **remote},
+            defaults={
+                "appointment": own,
+                "item_order": 0,
+                "origin": TreatwellAppointment.Origin.YOUTY,
+                "connection": conn.owner,
+                **remote,
+            },
         )
         return
     appt = Appointment.objects.create(
         salon=salon,
-        location=default_location(salon),
+        # La sede collegata a Treatwell (senza scelta, la principale come prima).
+        location=mapping.location_for(conn),
         client=client,
         operator=operator,
         start=remote["remote_start"],
@@ -242,13 +284,18 @@ def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) 
         created_via=Appointment.CreatedVia.TREATWELL,
         note=NOTE,
     )
+    from apps.catalog.services import price_for  # lazy: il listino per sede è del catalogo
+
     AppointmentService.objects.create(
         appointment=appt,
         service=service,
         operator=operator,
         duration_min=duration,
         soak_min=0,
-        price=service.price if service.name_it != PLACEHOLDER_SERVICE_NAME else 0,
+        # Il prezzo della sede collegata, come al banco e dall'app: con il listino
+        # del salone la piega da 35 € a Nord nasceva a 30 € e la cassa incassava meno.
+        # Senza righe di listino per sede è il prezzo di sempre.
+        price=price_for(service, appt.location) if service.name_it != PLACEHOLDER_SERVICE_NAME else 0,
     )
     TreatwellAppointment.objects.create(
         salon=salon,
@@ -256,13 +303,14 @@ def _create(conn, tw: dict, remote: dict, customers: dict, report: ApplyReport) 
         appointment=appt,
         item_order=0,
         origin=TreatwellAppointment.Origin.TREATWELL,
+        connection=conn.owner,
         **remote,
     )
     _log(appt, "appointment.created", f"Prenotazione dal gestionale esterno per {client.full_name}", tw["id"])
     report.created += 1
 
 
-def _update(link: TreatwellAppointment, tw: dict, remote: dict, report: ApplyReport) -> None:
+def _update(link: TreatwellAppointment, tw: dict, remote: dict, report: ApplyReport, *, source: str = mapping.SOURCE) -> None:
     """Applica a una visita già collegata solo ciò che su Treatwell è cambiato davvero."""
     appt = link.appointment
 
@@ -272,8 +320,12 @@ def _update(link: TreatwellAppointment, tw: dict, remote: dict, report: ApplyRep
     state = remote["remote_state"]
     if appt is not None and changed("remote_state") and (state in CANCELLED_STATES or state in NO_SHOW_STATES):
         status = Appointment.Status.NO_SHOW if state in NO_SHOW_STATES else Appointment.Status.CANCELLED
+        # Gli altri servizi della visita sulla stessa venue: quelli rimasti sulla
+        # venue di un'altra sede (la visita ha cambiato sede) non c'entrano.
         siblings = list(
-            TreatwellAppointment.objects.filter(appointment=appt).exclude(pk=link.pk).values_list("remote_state", flat=True)
+            TreatwellAppointment.objects.filter(appointment=appt, connection_id=link.connection_id)
+            .exclude(pk=link.pk)
+            .values_list("remote_state", flat=True)
         )
         # Una visita con più servizi è annullata solo quando lo sono tutti i suoi
         # appuntamenti su Treatwell: uno solo tolto là non cancella gli altri.
@@ -295,7 +347,7 @@ def _update(link: TreatwellAppointment, tw: dict, remote: dict, report: ApplyRep
                 appt.start = remote["remote_start"]
                 fields.append("start")
             if restaffed:
-                operator = mapping.local_for(appt.salon, mapping.STAFF, remote["remote_staff_id"])
+                operator = mapping.local_for(appt.salon, mapping.STAFF, remote["remote_staff_id"], source=source)
                 if operator is not None and operator.id != item.operator_id:
                     item.operator = operator
                     appt.operator = operator
@@ -347,7 +399,7 @@ def apply_changes(conn: TreatwellConnection, appointments: list[dict], customers
                     .first()
                 )
                 if link is not None:
-                    _update(link, tw, remote, report)
+                    _update(link, tw, remote, report, source=conn.ref_source)
                 elif state in ACTIVE_STATES and remote["remote_start"].date() >= first_day:
                     _create(conn, tw, remote, customers_by_id, report)
                 else:

@@ -3,6 +3,9 @@ from decimal import Decimal
 from typing import Optional
 
 from ninja import Schema
+from pydantic import Field
+
+from .services import location_opening_week
 
 
 class LocationOut(Schema):
@@ -11,6 +14,19 @@ class LocationOut(Schema):
     address: str
     phone: str
     is_default: bool
+    # Prenotabile dalla web app delle clienti (la predefinita lo è sempre).
+    bookable_online: bool = False
+    opening_hours_week: Optional[dict] = Field(
+        None,
+        description=(
+            "Orari di apertura propri della sede, nel formato di `opening_hours_week` "
+            "delle impostazioni; null = segue quelli del salone"
+        ),
+    )
+
+    @staticmethod
+    def resolve_opening_hours_week(obj):
+        return location_opening_week(obj) if hasattr(obj, "salon_id") else None
 
 
 class LocationIn(Schema):
@@ -18,6 +34,15 @@ class LocationIn(Schema):
     address: str = ""
     phone: str = ""
     is_default: bool = False
+    # Facoltativo: senza (la dashboard di prima) resta com'era.
+    bookable_online: Optional[bool] = None
+    opening_hours_week: Optional[dict] = Field(
+        None,
+        description=(
+            "Orari propri della sede ({\"0\": [[\"09:00\",\"13:00\"]], …}); null o {} = come il "
+            "salone. Se manca restano com'erano"
+        ),
+    )
 
 
 class GiftCardBonusRule(Schema):
@@ -51,6 +76,8 @@ class SettingsOut(Schema):
     slot_interval_min: int
     # Un bottone solo per check-in e inizio del trattamento (dettaglio appuntamento).
     checkin_starts_treatment: bool = False
+    # Il segno «Nuova» sulle clienti mai venute (spento di serie).
+    new_client_badge: bool = False
     lastminute_discount_cap: int
     lastminute_monthly_budget: Decimal
     flexible_enabled: bool
@@ -90,7 +117,10 @@ class SettingsOut(Schema):
     stripe_account_id: str = ""
 
 
-class SettingsIn(Schema):
+# Non `SettingsIn`: django-ninja chiama i componenti OpenAPI con il nome della
+# classe, e Treatwell ha il suo `SettingsIn`; in /api/docs ne restava uno solo
+# e PUT /api/core/settings risultava accettare il solo `writes_enabled`.
+class SalonSettingsIn(Schema):
     default_lang: Optional[str] = None
     brand_color: Optional[str] = None
     opening_hours: Optional[str] = None
@@ -99,6 +129,7 @@ class SettingsIn(Schema):
     slot_recovery: Optional[str] = None
     slot_interval_min: Optional[int] = None
     checkin_starts_treatment: Optional[bool] = None
+    new_client_badge: Optional[bool] = None
     lastminute_discount_cap: Optional[int] = None
     lastminute_monthly_budget: Optional[Decimal] = None
     flexible_enabled: Optional[bool] = None

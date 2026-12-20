@@ -103,8 +103,209 @@ class CabinTests(AgendaTestBase):
             split_appointment(visit, item.id, _aware(self.day, 9, 30))
         self.assertEqual(raised.exception.status_code, 409)
 
+    def _released(self, appointment):
+        from ..models import Appointment
+
+        Appointment.objects.filter(pk=appointment.pk).update(
+            status=Appointment.Status.CANCELLED, auto_released=True,
+        )
+        appointment.refresh_from_db()
+        return appointment
+
+    def test_restoring_into_a_taken_cabin_is_refused(self):
+        """«Ripristina» una visita liberata per caparra non guardava la cabina:
+        nel frattempo Marta l'aveva presa alla stessa ora, e si ritrovavano in
+        due nella stessa cabina."""
+        from ..services.deposit_holds import restore_released
+
+        released = self._released(self._book(self.op1, 9))
+        self._book(self.op2, 9, client=self.other)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            restore_released(released)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_undoing_a_move_into_a_taken_cabin_is_refused(self):
+        """«Indietro» dopo uno spostamento rimetteva la visita nella cabina che
+        intanto un'altra visita aveva preso."""
+        from apps.accounts.models import Membership, Role, User
+        from common.testing import bearer, post_json
+
+        user = User.objects.create_user(email="banco@theparlour.it", password="x" * 10)
+        role = Role.objects.create(salon=self.salon, name="Banco cabine di prova", scopes=["agenda"])
+        Membership.objects.create(user=user, salon=self.salon, role=role)
+        mine = self._book(self.op1, 9, actor=user)
+        with self._windows(self.wide):
+            move_appointment(mine, _aware(self.day, 14), actor=user)
+        self._book(self.op2, 9, client=self.other)
+        with self._windows(self.wide):
+            res = post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 409, res.content)
+        mine.refresh_from_db()
+        self.assertEqual(mine.start, _aware(self.day, 14))
+
     def test_items_tell_the_cabin_name(self):
         from ..presenters import _item_out
 
         visit = self._book(self.op1, 9)
         self.assertEqual(_item_out(visit.items.get())["cabin_name"], "Cabina piedi")
+
+
+class CabinLocationTests(CabinTests):
+    """Cabine per sede: con due sedi e una cabina laser per sede, la visita di
+    una sede rendeva occupata anche la cabina dell'altra (tutte le cabine
+    contavano tutte le visite del salone).
+
+    Le prove di `CabinTests` girano anche qui, con due sedi e la cabina senza
+    sede: per chi non sceglie una sede la cabina funziona come prima."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.core.models import Location
+
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.periferia = Location.objects.create(salon=self.salon, name="Periferia")
+
+    def _starts_at(self, location, operator_id=None):
+        with self._windows(self.wide):
+            slots = get_free_slots(
+                self.salon, self.day, [{"service_id": self.svc60.id, "operator_id": operator_id}], location
+            )
+        return [hm(s["start"]) for s in slots]
+
+    def place(self, location):
+        self.cabin.location = location
+        self.cabin.save()
+
+    def test_a_cabin_without_location_is_shared_by_every_location(self):
+        """Il caso di sempre: senza sede la cabina la occupa ogni visita."""
+        self._book(self.op1, 9, location=self.centro)
+        self.assertNotIn("09:00", self._starts_at(self.periferia, self.op2.id))
+        with self.assertRaises(HttpError):
+            self._book(self.op2, 9, client=self.other, location=self.periferia)
+
+    def test_a_visit_elsewhere_does_not_take_the_cabin(self):
+        self.place(self.centro)
+        self._book(self.op1, 9, location=self.periferia)
+        self.assertIn("09:00", self._starts_at(self.centro, self.op2.id))
+        self._book(self.op2, 9, client=self.other, location=self.centro)
+
+    def test_the_cabin_does_not_bind_bookings_in_another_location(self):
+        self.place(self.centro)
+        self._book(self.op1, 9, location=self.centro)
+        self.assertIn("09:00", self._starts_at(self.periferia, self.op2.id))
+        self._book(self.op2, 9, client=self.other, location=self.periferia)
+
+    def test_the_cabin_still_binds_its_own_location(self):
+        self.place(self.centro)
+        self._book(self.op1, 9, location=self.centro)
+        self.assertNotIn("09:00", self._starts_at(self.centro, self.op2.id))
+        with self.assertRaises(HttpError) as raised:
+            self._book(self.op2, 9, client=self.other, location=self.centro)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_a_visit_without_location_counts_for_the_default_one(self):
+        self.place(self.centro)
+        self._book(self.op1, 9)  # senza sede: la predefinita, il Centro
+        self.assertNotIn("09:00", self._starts_at(self.centro, self.op2.id))
+        self.assertIn("09:00", self._starts_at(self.periferia, self.op2.id))
+
+    def test_moving_a_visit_of_another_location_ignores_the_cabin(self):
+        self.place(self.centro)
+        self._book(self.op1, 9, location=self.centro)
+        mine = self._book(self.op2, 14, client=self.other, location=self.periferia)
+        with self._windows(self.wide):
+            moved = move_appointment(mine, _aware(self.day, 9, 30))
+        self.assertEqual(hm(moved.start.isoformat()), "09:30")
+
+    def test_moving_a_visit_of_the_same_location_still_checks_the_cabin(self):
+        self.place(self.centro)
+        self._book(self.op1, 9, location=self.centro)
+        mine = self._book(self.op2, 14, client=self.other, location=self.centro)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            move_appointment(mine, _aware(self.day, 9, 30))
+        self.assertEqual(raised.exception.status_code, 409)
+
+    # ---- la cabina del servizio per sede (ServiceLocationOverride.cabin) ----
+    # Milano e Monza con una «Cabina laser» ciascuna, da una postazione, e un
+    # solo servizio «Laser»: il servizio poteva puntare a una sola delle due, e
+    # nell'altra sede due laser alla stessa ora passavano. Ora la cabina si
+    # sceglie anche per sede, nei «Prezzi per sede».
+
+    def one_cabin_per_location(self):
+        from apps.catalog.models import ServiceLocationOverride
+
+        self.place(self.centro)
+        twin = Cabin.objects.create(salon=self.salon, name="Cabina piedi", quantity=1, location=self.periferia)
+        ServiceLocationOverride.objects.create(service=self.svc60, location=self.periferia, cabin=twin)
+        return twin
+
+    def test_the_cabin_of_the_location_binds_bookings_there(self):
+        self.one_cabin_per_location()
+        self._book(self.op1, 9, location=self.periferia)
+        self.assertNotIn("09:00", self._starts_at(self.periferia, self.op2.id))
+        with self.assertRaises(HttpError) as raised:
+            self._book(self.op2, 9, client=self.other, location=self.periferia)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_each_location_has_its_own_cabin(self):
+        self.one_cabin_per_location()
+        self._book(self.op1, 9, location=self.periferia)
+        # il laser del Centro è libero: la visita di Periferia occupa il suo
+        self.assertIn("09:00", self._starts_at(self.centro, self.op2.id))
+        self._book(self.op2, 9, client=self.other, location=self.centro)
+        # e con il laser del Centro occupato, la Periferia resta libera
+        self.assertNotIn("09:00", self._starts_at(self.centro, self.op2.id))
+
+    def test_moving_into_the_cabin_of_the_location_is_refused(self):
+        self.one_cabin_per_location()
+        self._book(self.op1, 9, location=self.periferia)
+        mine = self._book(self.op2, 14, client=self.other, location=self.periferia)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            move_appointment(mine, _aware(self.day, 9, 30))
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_restoring_into_the_cabin_of_the_location_is_refused(self):
+        from ..services.deposit_holds import restore_released
+
+        self.one_cabin_per_location()
+        released = self._released(self._book(self.op1, 9, location=self.periferia))
+        self._book(self.op2, 9, client=self.other, location=self.periferia)
+        with self._windows(self.wide), self.assertRaises(HttpError) as raised:
+            restore_released(released)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_restoring_next_to_the_cabin_of_another_location_is_allowed(self):
+        from ..services.deposit_holds import restore_released
+
+        self.one_cabin_per_location()
+        released = self._released(self._book(self.op1, 9, location=self.periferia))
+        self._book(self.op2, 9, client=self.other, location=self.centro)
+        with self._windows(self.wide):
+            restore_released(released)
+        released.refresh_from_db()
+        self.assertEqual(released.status, "confirmed")
+
+    def test_the_visit_tells_the_cabin_of_its_location(self):
+        from ..models import Appointment
+        from ..presenters import _appointment_out
+
+        twin = self.one_cabin_per_location()
+        twin.name = "Laser Periferia"
+        twin.save()
+        visit = self._book(self.op1, 9, location=self.periferia)
+        self.assertEqual(_appointment_out(visit)["items"][0]["cabin_name"], "Laser Periferia")
+        visit = self._book(self.op2, 14, client=self.other, location=self.centro)
+        self.assertEqual(_appointment_out(visit)["items"][0]["cabin_name"], "Cabina piedi")
+        # e nella vista giorno, che legge il listino per sede di tutte le visite
+        self.assertEqual(Appointment.objects.filter(salon=self.salon).count(), 2)
+        from apps.accounts.models import Membership, User
+        from common.testing import bearer
+
+        owner = User.objects.create_user(email="titolare@cabine.it", password="pw-lunga-123")
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        with self._windows(self.wide):
+            res = self.client.get("/api/agenda/day", {"date": self.day.isoformat()}, **bearer(owner, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        day = res.json()
+        names = {i["cabin_name"] for row in day for a in row["appointments"] for i in a["items"]}
+        self.assertEqual(names, {"Laser Periferia", "Cabina piedi"})

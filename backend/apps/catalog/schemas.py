@@ -43,6 +43,12 @@ class ReorderIn(Schema):
 # ---- Cabine -------------------------------------------------------------------
 
 
+CABIN_LOCATION_DESCRIPTION = (
+    "Sede in cui sta la cabina; null = vale per tutte le sedi (ogni visita del salone la "
+    "occupa). Con una sede conta solo le visite di quella sede."
+)
+
+
 class CabinOut(Schema):
     """Una cabina (o risorsa) del salone, con quante postazioni ha."""
 
@@ -51,6 +57,7 @@ class CabinOut(Schema):
     quantity: int
     active: bool
     order: int
+    location_id: Optional[int] = Field(None, description=CABIN_LOCATION_DESCRIPTION)
 
 
 class CabinIn(Schema):
@@ -58,9 +65,45 @@ class CabinIn(Schema):
     quantity: int = Field(1, ge=1, le=50)
     active: bool = True
     order: int = Field(0, ge=0, le=MAX_POSITIVE_INT)
+    # Assente nel PUT = invariata: la finestra delle cabine di prima manda solo
+    # nome, postazioni, stato e ordine, e non deve riportare a «tutte le sedi»
+    # la cabina di una sede.
+    location_id: Optional[int] = Field(
+        None, description=CABIN_LOCATION_DESCRIPTION + " Assente nel PUT = invariata."
+    )
 
 
 # ---- Servizi ------------------------------------------------------------------
+
+
+class ServiceLocationPriceOut(Schema):
+    """Il listino del servizio in una sede: vuoto = quello del salone."""
+
+    location_id: int
+    price: Optional[Decimal] = Field(None, description="Prezzo in questa sede; null = quello del listino")
+    duration_min: Optional[int] = Field(
+        None, description="Durata attiva in questa sede; null = quella del listino"
+    )
+    available: bool = Field(True, description="Falso = in questa sede il servizio non si prenota")
+    cabin_id: Optional[int] = Field(
+        None, description="Cabina che il servizio occupa in questa sede; null = quella del servizio"
+    )
+
+
+class ServiceLocationPriceIn(Schema):
+    location_id: int
+    price: Optional[Decimal] = Field(None, ge=0, le=MAX_MONEY)
+    duration_min: Optional[int] = Field(None, ge=1, le=24 * 60)
+    available: bool = True
+    # Assente = la sede tiene la cabina che aveva: la dashboard di prima non
+    # manda il campo e non deve cancellare la cabina scelta per la sede.
+    cabin_id: Optional[int] = Field(
+        None,
+        description=(
+            "Cabina che il servizio occupa in questa sede, del salone e della sede (o di tutte "
+            "le sedi); null = quella del servizio; assente = invariata"
+        ),
+    )
 
 
 class ServiceOut(Schema):
@@ -104,6 +147,37 @@ class ServiceOut(Schema):
             "dopo il servizio a cui si appoggia. `duration_min` resta quella indicativa."
         ),
     )
+    addon_adds_time: bool = Field(
+        False,
+        description=(
+            "Solo per un aggiuntivo: vero = allunga la visita della sua durata (la variante "
+            "«Capelli lunghi +15'»), fatto subito dopo il servizio a cui si appoggia e dalla "
+            "stessa operatrice. Falso = l'aggiuntivo senza tempo."
+        ),
+    )
+    location_prices: list[ServiceLocationPriceOut] = Field(
+        default_factory=list,
+        description=(
+            "Listino per sede: solo le sedi con un prezzo, una durata o una disponibilità "
+            "diversi; una sede che non c'è usa il listino del salone."
+        ),
+    )
+    addon_for: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Solo per un aggiuntivo: gli id dei servizi a cui si applica (app e dashboard lo "
+            "propongono solo sotto di loro, e la prenotazione lo rifiuta con 422 sotto un altro "
+            "servizio). Vuoto = a tutti i servizi."
+        ),
+    )
+
+    @staticmethod
+    def resolve_location_prices(obj):
+        return list(obj.location_overrides.all())
+
+    @staticmethod
+    def resolve_addon_for(obj):
+        return sorted(service.id for service in obj.addon_for.all())
 
 
 class ServiceIn(Schema):
@@ -142,6 +216,34 @@ class ServiceIn(Schema):
         description=(
             "Aggiuntivo: si fa durante un altro servizio e in agenda non aggiunge tempo; "
             "assente = invariato (falso per un servizio nuovo)"
+        ),
+    )
+    # Assente = invariato, per lo stesso motivo di `is_addon`.
+    addon_adds_time: Optional[bool] = Field(
+        None,
+        description=(
+            "Aggiuntivo che allunga la visita della sua durata (vedi `ServiceOut`); assente = "
+            "invariato (falso per un servizio nuovo)"
+        ),
+    )
+    # Assente = invariato, come `is_addon`: la riattivazione dalla lista e la
+    # dashboard di prima non lo mandano, e non devono slegare l'aggiuntivo.
+    addon_for: Optional[list[int]] = Field(
+        None,
+        max_length=500,
+        description=(
+            "Solo per un aggiuntivo: gli id dei servizi del salone a cui si applica; [] = a tutti; "
+            "assente = invariato"
+        ),
+    )
+    # Assente = invariato: i moduli che non conoscono i prezzi per sede (la
+    # riattivazione dalla lista) non li devono cancellare.
+    location_prices: Optional[list[ServiceLocationPriceIn]] = Field(
+        None,
+        description=(
+            "Listino per sede, completo: sostituisce quello di prima (una sede assente torna al "
+            "listino del salone per prezzo, durata e prenotabilità, e tiene la sua cabina). "
+            "Assente = invariato."
         ),
     )
 
@@ -214,6 +316,17 @@ class PublicServiceOut(Schema):
     # Aggiuntivo (nail art, scrub): non si prenota da solo. L'app lo offre come
     # «Aggiungi» dopo il servizio principale, e non ne conta il tempo.
     is_addon: bool = False
+    # Aggiuntivo che invece allunga la visita della sua durata («Capelli lunghi +15'»).
+    addon_adds_time: bool = False
+    # I servizi sotto cui l'app propone l'aggiuntivo; vuoto = sotto tutti.
+    addon_for: list[int] = Field(
+        default_factory=list,
+        description="Solo per un aggiuntivo: gli id dei servizi a cui si applica; vuoto = a tutti",
+    )
+
+    @staticmethod
+    def resolve_addon_for(obj):
+        return sorted(service.id for service in obj.addon_for.all())
 
 
 class PublicCategoryOut(Schema):

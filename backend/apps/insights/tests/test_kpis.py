@@ -339,6 +339,44 @@ class DepositIsNotCountedTwiceTests(TestCase):
         self.assertTrue(all(point["sales_count"] == 0 for point in series if point["date"] != today))
 
 
+class CashAdjustmentsMatchTheRegisterTests(TestCase):
+    """«Incassato» in Analisi e nella Cassa del giorno è lo stesso numero, rettifiche comprese.
+
+    I movimenti di cassa del titolare («spesa dal cassetto», fondo cassa) entravano
+    nella Cassa del giorno ma non nei KPI: −50 € davano 950 € in cassa e 1.000 € qui.
+    """
+
+    def setUp(self):
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+
+    def _sale(self, total):
+        from apps.sales.models import Payment
+
+        sale = Sale.objects.create(salon=self.salon, kind="pos", total=Decimal(total))
+        Payment.objects.create(sale=sale, method="cash", amount=Decimal(total))
+        return sale
+
+    def test_the_same_day_gives_the_same_cash_in(self):
+        from apps.sales.corrections import record_cash_movement
+        from apps.sales.reports import day_summary
+
+        self._sale("1000.00")
+        record_cash_movement(self.salon, amount="-50.00", method="cash", reason="Spesa dal cassetto")
+        today = timezone.localdate()
+        result = kpis(self.salon, "month", today, date_from=today, date_to=today)  # il giorno di oggi
+        self.assertEqual(result["adjustments"], Decimal("-50.00"))
+        self.assertEqual(result["cash_in"], Decimal("950.00"))
+        self.assertEqual(Decimal(day_summary(self.salon, today)["cash_in"]), result["cash_in"])
+        self.assertEqual(result["revenue"], Decimal("1000.00"))  # il venduto non cambia
+
+    def test_without_movements_nothing_changes(self):
+        self._sale("1000.00")
+        today = timezone.localdate()
+        result = kpis(self.salon, "month", today, date_from=today, date_to=today)
+        self.assertEqual(result["adjustments"], Decimal("0.00"))
+        self.assertEqual(result["cash_in"], Decimal("1000.00"))
+
+
 class RebookingOfPastPeriodsTests(_Base):
     """08-04: il riaggancio di un periodo passato era ~0 % per costruzione."""
 
@@ -451,6 +489,8 @@ class InsightsScopeTests(TestCase):
         "/api/insights/revenue-series",
         "/api/insights/revenue-by-category",
         "/api/insights/occupancy-by-weekday",
+        "/api/insights/payment-methods",
+        "/api/insights/services",
     )
 
     def setUp(self):

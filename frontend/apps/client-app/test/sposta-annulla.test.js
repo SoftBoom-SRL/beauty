@@ -218,3 +218,25 @@ test('Annulla: «No, mantieni» e la freccia tornano alla home', async () => {
     assert.deepEqual(calls(), []);
   } finally { s.unmount(); }
 });
+
+// Rilievo #34: con più sedi la visita porta la sua sede, e Sposta e Annulla la
+// dicono (lo spostamento resta in quella sede); senza `location` nulla cambia.
+test('Sposta e Annulla dicono la sede della visita solo se il server la manda', async () => {
+  const atSea = { ...APPT, location: { id: 2, name: 'Mare', address: 'Lungomare 5', phone: '' } };
+  fakeCtx({ viewParams: { appt: atSea } });
+  let s = mount(Sposta);
+  try {
+    assert.match(text(s), /10:00 · 1h 40mMare · Lungomare 5/);
+  } finally { s.unmount(); }
+  fakeCtx({ viewParams: { appt: atSea } });
+  s = mount(Annulla);
+  try {
+    assert.match(text(s), /SoleMare · Lungomare 5/);
+    assert.deepEqual(calls(), []);
+  } finally { s.unmount(); }
+  fakeCtx({ viewParams: { appt: APPT } });
+  s = mount(Annulla);
+  try {
+    assert.doesNotMatch(text(s), /Lungomare|Mare/);
+  } finally { s.unmount(); }
+});

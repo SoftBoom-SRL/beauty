@@ -29,6 +29,7 @@ from .deposits import (
 from .freed_slots import _appointment_spans, _chain_spans, _spans_union, emit_with_freed_slots
 from .locking import _lock_and_reload, lock_salon
 from .messages import _event_payload, emit_appointment_event
+from .occupancy import cabins_at
 from .resolution import (
     ResolvedItem,
     _reject_soak_overlap,
@@ -54,6 +55,7 @@ def _write_items(appointment: Appointment, rows: list[ResolvedItem]) -> None:
             soak_min=row.soak_min,
             price=row.price,
             order=index,
+            operator_requested=row.requested,
         )
 
 
@@ -75,8 +77,14 @@ def create_appointment(
     allow_soak: bool = True,
     deposit_paid=None,
     any_operator: bool = False,
+    client_note: str = "",
 ) -> Appointment:
     """Crea l'appuntamento rivalidando che lo slot sia libero (altrimenti 409).
+
+    `client_note`: la nota che la cliente lascia al salone (app, assistente
+    vocale), separata dalla nota interna `note`. Ogni servizio si segna se
+    l'operatrice l'ha scelta chi prenota o il sistema (`operator_requested`,
+    vedi `resolution.requested_flags`).
 
     `deposit_paid` (solo staff, `.amount` e `.method`): la cliente ha già
     versato la caparra fuori da beauty — bonifico o link Nexi, contanti o POS
@@ -112,6 +120,9 @@ def create_appointment(
         "ignore_client_id": client.id if client_overlap_ok else None,
         "allow_soak": allow_soak,
         "any_operator": any_operator,
+        # Dalla dashboard l'operatrice indicata non dice che la cliente l'abbia
+        # chiesta (si clicca la colonna libera): nessun segno, vedi `requested_flags`.
+        "infer_requested": via != Appointment.CreatedVia.DASHBOARD,
     }
     forced = False
     try:
@@ -146,6 +157,7 @@ def create_appointment(
         start=start,
         flexible=flexible,
         note=note,
+        client_note=(client_note or "").strip(),
         created_via=via,
         forced=forced,
         deposit_amount=deposit,
@@ -218,6 +230,7 @@ def edit_appointment(
     expected_updated_at: dt.datetime | None = None,
     client_overlap_ok: bool = True,
     any_operator: bool = False,
+    infer_requested: bool = True,
 ) -> Appointment:
     """Modifica i servizi e/o la nota di una visita aperta.
 
@@ -275,6 +288,7 @@ def edit_appointment(
             "existing_items": existing,
             "ignore_client_id": appointment.client_id if client_overlap_ok else None,
             "any_operator": any_operator,
+            "infer_requested": infer_requested,
         }
         try:
             resolved = resolve_items_edit(appointment.salon, items, appointment.start, **kwargs)
@@ -393,7 +407,8 @@ def move_appointment(
             ],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
-            cabin_ids=[item.service.cabin_id for item in items],
+            cabin_ids=cabins_at([item.service for item in items], appointment.location),
+            location=appointment.location,
         )
         if not allow_past:
             # Dall'app cliente la posa di un'altra cliente resta intoccabile:
@@ -578,8 +593,11 @@ def split_appointment(
     # sovrapposizione fra i due pezzi. Siamo in transazione: un conflitto
     # annulla tutto.
     service = item.service
+    # Il servizio staccato porta con sé il segno «richiesta/assegnata»: lo
+    # stacco è un gesto dello staff, non una nuova scelta della cliente.
     leaving = [
-        ResolvedItem(row.service, who, row.duration_min, row.soak_min, row.price) for row, who in movers
+        ResolvedItem(row.service, who, row.duration_min, row.soak_min, row.price, row.operator_requested)
+        for row, who in movers
     ]
     taken = sum(row.duration_min + row.soak_min for row in group)
     appointment.items.filter(id__in=[row.id for row in group]).delete()
@@ -625,6 +643,7 @@ def split_appointment(
         start=new_start,
         flexible=appointment.flexible,
         note=appointment.note,
+        client_note=appointment.client_note,
         created_via=Appointment.CreatedVia.DASHBOARD,
         forced=force,
         deposit_amount=Decimal("0.00"),
@@ -644,7 +663,8 @@ def split_appointment(
             ignore_client_id=ignore_client,
             # staccato in un altro orario, la cabina del servizio deve essere
             # libera come per uno spostamento: senza, lo stacco la doppiava
-            cabin_ids=[row.service.cabin_id for row in leaving],
+            cabin_ids=cabins_at([row.service for row in leaving], created.location),
+            location=created.location,
         )
 
     client_name = appointment.client.full_name

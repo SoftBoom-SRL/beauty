@@ -7,7 +7,7 @@ import { StepBar, SummaryChip } from './parts.jsx';
 import { STEP } from './steps.js';
 
 export function renderTime(p) {
-  const { t, lang, setView, head, svcs, dur, price, splitVisit, eligibleOperators, operatorId, setOperatorId, days, dayIdx, setDayIdx, slots, slot, setSlot, serviceIds, setStep } = p;
+  const { t, lang, setView, head, svcs, dur, price, splitVisit, eligibleOperators, operatorId, setOperatorId, days, dayIdx, setDayIdx, slots, slot, setSlot, serviceIds, setStep, location } = p;
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       {head(t('Scegli giorno e ora', 'Choose day & time'))}
@@ -60,7 +60,7 @@ export function renderTime(p) {
             <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 8, marginBottom: 14 }}>
               {t('Nessun orario libero questo giorno. Prova un altro giorno o mettiti in lista d’attesa.', 'No free time this day. Try another day or join the waiting list.')}
             </div>
-            <button className="press" onClick={() => setView('waitlist-new', { serviceId: serviceIds[0] || null })}
+            <button className="press" onClick={() => setView('waitlist-new', { serviceId: serviceIds[0] || null, ...(location ? { locationId: location.id } : {}) })}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '10px 18px', borderRadius: 99, background: 'var(--brand-tint)', color: 'var(--brand-ink)', fontWeight: 700, fontSize: 13.5 }}>
               <Icon name="clock" size={15} color="var(--brand-ink)" />{t('Vai alla lista d’attesa', 'Go to waiting list')}
             </button>

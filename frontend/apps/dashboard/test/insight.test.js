@@ -83,3 +83,64 @@ test('C10: tutto chiuso → nessun minimo né giorno più scarico', () => {
   assert.equal(s.quietest, null);
   assert.equal(s.hi, null);
 });
+
+test('rilievo 5: incassi per metodo, prima i metodi dell\'incassato, la gift card in fondo', async () => {
+  const { methodRows, methodDetail, methodsEmpty } = await import('../src/sections/insight/paymentMethods.js');
+  const t = (it) => it;
+  const data = {
+    methods: [
+      { method: 'cash', payments: '60.00', adjustments: '-20.00', refunds: '0.00', net: '40.00' },
+      { method: 'card', payments: '140.00', adjustments: '0.00', refunds: '50.00', net: '90.00' },
+      { method: 'gift_card', payments: '25.00', adjustments: '0.00', refunds: '0.00', net: '25.00' },
+      { method: 'transfer', payments: '30.00', adjustments: '0.00', refunds: '0.00', net: '30.00' },
+    ],
+    cash_in: '160.00',
+  };
+  const rows = methodRows(data, t);
+  assert.deepEqual(rows.map((r) => [r.key, r.label, r.net, r.share]), [
+    ['cash', 'Contanti', 40, 44], ['card', 'Carta', 90, 100], ['transfer', 'Bonifico', 30, 33], ['gift_card', 'Gift card', 25, 0],
+  ]);
+  const eur = (n) => '€' + n;
+  assert.equal(methodDetail(rows[0], eur, t), 'pagamenti €60 · rettifiche −€20');
+  assert.equal(methodDetail(rows[1], eur, t), 'pagamenti €140 · rimborsi −€50');
+  assert.equal(methodDetail(rows[2], eur, t), '');
+  assert.equal(methodsEmpty(data), false);
+  assert.equal(methodsEmpty({ methods: [] }), true);
+  assert.equal(methodsEmpty(null), true);
+  assert.deepEqual(methodRows(null, t), []);
+});
+
+test('rilievi 6 e 10: servizi svolti per operatrice e per servizio', async () => {
+  const { servicesRows, servicesCountLabel } = await import('../src/sections/insight/servicesDone.js');
+  const t = (it) => it;
+  const data = {
+    total: 4,
+    by_operator: [
+      { operator_id: 1, name: 'Giulia Rossi', count: 3, revenue: '60.00' },
+      { operator_id: 2, name: 'Anna Neri', count: 1, revenue: '20.00' },
+    ],
+    by_service: [
+      { service_id: 9, name_it: 'Manicure', name_en: 'Nails', category: 'Mani', count: 3, revenue: '45.00' },
+      { service_id: 8, name_it: 'Semipermanente', name_en: '', category: 'Mani', count: 0, revenue: '35.00' },
+    ],
+  };
+  assert.deepEqual(servicesRows(data, 'operator', 'it').map((r) => [r.id, r.name, r.count, r.revenue, r.share]), [
+    [1, 'Giulia Rossi', 3, 60, 100], [2, 'Anna Neri', 1, 20, 33],
+  ]);
+  assert.deepEqual(servicesRows(data, 'service', 'en').map((r) => [r.name, r.sub, r.count, r.share]), [
+    ['Nails', 'Mani', 3, 100], ['Semipermanente', 'Mani', 0, 0],
+  ]);
+  assert.deepEqual(servicesRows(null, 'operator', 'it'), []);
+  assert.equal(servicesCountLabel(1, t), '1 servizio');
+  assert.equal(servicesCountLabel(4, t), '4 servizi');
+});
+
+test('rilievo 39: un errore del confronto sedi si vede (con «Riprova»), non lascia il riquadro vuoto', async () => {
+  const { compareView } = await import('../src/sections/insight/locationCompare.js');
+  assert.equal(compareView({ loading: true, data: null, error: null }), 'loading');
+  assert.equal(compareView({ loading: false, data: null, error: 'Errore di rete' }), 'error');
+  assert.equal(compareView({ loading: true, data: null, error: 'Errore di rete' }), 'loading'); // «Riprova» in corso
+  assert.equal(compareView({ loading: false, data: { locations: [] }, error: null }), 'data');
+  assert.equal(compareView({ loading: true, data: { locations: [] }, error: null }), 'data');
+  assert.equal(compareView({ loading: false, data: null, error: null }), 'none');
+});

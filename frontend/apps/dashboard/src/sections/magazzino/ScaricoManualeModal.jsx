@@ -3,21 +3,27 @@
 // one optional operatrice for the whole session. On submit each line is POSTed
 // sequentially to /products/{id}/unload; per-line status pending→✓/error, one failure
 // does not abort the rest, failed lines stay editable. onDone() runs after the batch.
+// Con le giacenze per sede accese (`byLocation`) una sede per tutto lo scarico,
+// e le disponibilità mostrate sono quelle della sede.
 import React, { useState } from 'react';
 import { ApiError, Icon, Avatar, apiErrorText } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkModal } from '../../ui/index.js';
 import { fmtQty, num } from './lib.js';
-import { NumBox, inputCss } from './bits.jsx';
+import { LocationChips, NumBox, inputCss } from './bits.jsx';
 import { SCARICO_REASONS } from './AdjModal.jsx';
 import { productsApi } from '../../api/inventory.js';
+import { levelAt, locationMissing, withLocation } from './locations.js';
 
 let keySeq = 0;
 const nextKey = () => 'sc' + (keySeq++) + '_' + Date.now();
 const blankLine = () => ({ key: nextKey(), product: null, q: '', qty: 1, reason: null, status: 'idle', error: null });
 
-export default function ScaricoManualeModal({ products, onClose, onDone }) {
-  const { t, lang, fireToast, hasScope, operators } = useDash();
+export default function ScaricoManualeModal({ products, onClose, onDone, byLocation = false, defaultLocationId = null }) {
+  const { t, lang, fireToast, hasScope, operators, locations } = useDash();
+  const [locId, setLocId] = useState(defaultLocationId); // sede dello scarico (giacenze per sede)
+  const missing = locationMissing({ on: byLocation, locationId: locId }, t);
+  const stockOf = (p) => (byLocation && locId != null ? levelAt(p, locId).qty : num(p.stock_qty));
   const locked = !hasScope('inventory');
   const list = products || [];
 
@@ -33,10 +39,11 @@ export default function ScaricoManualeModal({ products, onClose, onDone }) {
   const validLines = lines.filter((l) => l.product && (parseInt(l.qty, 10) || 0) > 0 && l.reason);
   const totalUnits = validLines.reduce((s, l) => s + (parseInt(l.qty, 10) || 0), 0);
   const hasRun = lines.some((l) => l.status === 'done' || l.status === 'error');
-  const canApply = !locked && !busy && validLines.some((l) => l.status !== 'done');
+  const canApply = !locked && !busy && !missing && validLines.some((l) => l.status !== 'done');
 
+  // Con le giacenze per sede il 422 dice quale sede non ha la merce (o che manca la sede): si mostra com'è.
   const lineErr = (err) =>
-    err instanceof ApiError && err.status === 422 ? t('Giacenza insufficiente', 'Insufficient stock') : apiErrorText(err, t);
+    err instanceof ApiError && err.status === 422 && !byLocation ? t('Giacenza insufficiente', 'Insufficient stock') : apiErrorText(err, t);
 
   const apply = async () => {
     if (!canApply) return;
@@ -48,12 +55,12 @@ export default function ScaricoManualeModal({ products, onClose, onDone }) {
     for (const line of targets) {
       setLine(line.key, { status: 'pending', error: null });
       try {
-        await productsApi.unload(line.product.id, {
+        await productsApi.unload(line.product.id, withLocation({
           qty: parseInt(line.qty, 10) || 0,
           kind: line.reason.kind,
           reason: line.reason[lang],
           operator_id: opId,
-        });
+        }, { on: byLocation, locationId: locId }));
         setLine(line.key, { status: 'done', error: null });
       } catch (err) {
         failed += 1;
@@ -98,6 +105,14 @@ export default function ScaricoManualeModal({ products, onClose, onDone }) {
         </div>
       )}
 
+      {byLocation && (
+        <div style={{ marginBottom: 18 }}>
+          <div className="t-meta" style={{ marginBottom: 8 }}>{t('Sede', 'Location')}</div>
+          <LocationChips locations={locations} value={locId} onChange={setLocId} disabled={locked || busy} />
+          {missing && <div className="t-sm" style={{ color: 'var(--warn)', fontWeight: 700, marginTop: 6 }}>{missing}</div>}
+        </div>
+      )}
+
       {/* shared operatrice for the whole batch (optional) */}
       {operators.length > 0 && (
         <div style={{ marginBottom: 18 }}>
@@ -132,7 +147,7 @@ export default function ScaricoManualeModal({ products, onClose, onDone }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {lines.map((line) => {
           const st = STATUS[line.status];
-          const stock = line.product ? num(line.product.stock_qty) : 0;
+          const stock = line.product ? stockOf(line.product) : 0;
           const unit = (line.product && line.product.package_unit) || t('unità', 'units');
           const insufficient = line.product && (parseInt(line.qty, 10) || 0) > stock;
           const chosenIds = new Set(lines.filter((l) => l.product && l.key !== line.key).map((l) => l.product.id));
@@ -185,7 +200,7 @@ export default function ScaricoManualeModal({ products, onClose, onDone }) {
                                 <div style={{ flex: 1, minWidth: 0 }}>
                                   <div style={{ fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</div>
                                   <div className="t-sm" style={{ color: low ? 'var(--warn)' : 'var(--muted-2)', fontWeight: low ? 700 : 400 }}>
-                                    {[p.sku, `${fmtQty(p.stock_qty, lang)} ${p.package_unit || t('unità', 'units')}`].filter(Boolean).join(' · ')}{low ? ' · ' + t('sottoscorta', 'low stock') : ''}
+                                    {[p.sku, `${fmtQty(stockOf(p), lang)} ${p.package_unit || t('unità', 'units')}`].filter(Boolean).join(' · ')}{low ? ' · ' + t('sottoscorta', 'low stock') : ''}
                                   </div>
                                 </div>
                                 <Icon name="plus" size={15} color="var(--clay-ink)" />

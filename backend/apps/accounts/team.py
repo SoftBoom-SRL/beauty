@@ -10,9 +10,14 @@ from django.conf import settings
 from django.db import transaction
 from ninja.errors import HttpError
 
-from common.permissions import SCOPES
+from common.permissions import (
+    SCOPES,
+    allowed_location_ids,
+    require_within_my_locations,
+    within_my_locations,
+)
 
-from .sessions import user_out
+from .sessions import membership_location_ids, user_out
 
 
 def role_out(role) -> dict | None:
@@ -40,6 +45,9 @@ def member_out(membership, operator=None) -> dict:
         "role": role_out(membership.role),
         "is_owner": membership.is_owner,
         "operator": operator_brief(operator),
+        # Le sedi scritte sul membro (vuota = tutte). Si legge con
+        # `prefetch_related("locations")` nell'elenco.
+        "location_ids": sorted(location.id for location in membership.locations.all()),
     }
 
 
@@ -51,6 +59,7 @@ def invitation_out(invitation, *, with_token: bool, email_sent: bool | None = No
         "email": invitation.email,
         "role": role_out(invitation.role),
         "operator": operator_brief(invitation.operator),
+        "location_ids": sorted(invitation_location_ids(invitation) or []),
         "token": invitation.token if with_token else None,
         # il link è il codice: stessa regola
         "link": invite_link(invitation) if with_token else None,
@@ -102,6 +111,154 @@ def require_can_touch_role(ctx, role) -> None:
 def can_grant(ctx, role) -> bool:
     """Vero se chi chiama potrebbe assegnare `role` (stessa regola di `require_grantable`)."""
     return ctx.is_owner or all(s in ctx.scopes for s in (role.scopes or []))
+
+
+# ---- Profili sede: chi è limitato tocca solo ciò che sta nelle sue sedi -----------
+#
+# Una manager limitata a Nord, con «team», poteva dare il proprio ruolo alla
+# receptionist che vede tutte le sedi (che così leggeva la cassa di Sud),
+# togliere il ruolo o rimuovere dal team la receptionist di Sud, e riscrivere un
+# ruolo usato solo a Sud: lo stesso aggiramento chiuso per le sedi del membro.
+# La regola è una sola (`common.permissions.within_my_locations`); qui si dice
+# quali sedi «vede» un membro, un ruolo e un invito.
+
+OTHER_LOCATIONS_MEMBER = "Questa persona vede anche sedi a cui non hai accesso: può gestirla il titolare"
+OTHER_LOCATIONS_ROLE = "Questo ruolo è usato anche in sedi a cui non hai accesso: può modificarlo il titolare"
+OTHER_LOCATIONS_INVITATION = "Questo invito apre anche sedi a cui non hai accesso: può gestirlo il titolare"
+
+
+def invitation_location_ids(invitation) -> frozenset | None:
+    """Le sedi che vedrà chi accetta l'invito; None = tutte.
+
+    Da `locations.all()`: l'elenco degli inviti le legge con `prefetch_related`.
+    """
+    ids = frozenset(location.id for location in invitation.locations.all())
+    return ids or None
+
+
+def invitation_locations(ctx, location_ids) -> list:
+    """Le sedi da scrivere su un invito nuovo (lista vuota = tutte), con le regole di
+    `set_member_locations`: sedi del salone (400), e chi è limitato ad alcune sedi
+    invita solo dentro le sue e con almeno una (403). Così anche una manager di
+    sede invita la sua receptionist, e chi entra non vede le altre sedi.
+    """
+    from apps.core.models import Location  # lazy: core non dipende dagli account
+
+    wanted = set(location_ids or [])
+    found = list(Location.objects.filter(salon=ctx.salon, id__in=wanted).order_by("id"))
+    if len(found) != len(wanted):
+        raise HttpError(400, "Sede non valida")
+    require_within_my_locations(ctx, wanted, "Scegli le sedi dell'invito fra quelle a cui hai accesso tu")
+    return found
+
+
+def require_member_within(ctx, membership) -> None:
+    """403 se chi chiama è limitato e il membro vede anche altre sedi (o tutte, o è titolare)."""
+    require_within_my_locations(ctx, membership_location_ids(membership), OTHER_LOCATIONS_MEMBER)
+
+
+def within_invitation(ctx, invitation) -> bool:
+    """Vero se chi chiama può gestire l'invito per le sedi (vedi `require_invitation_within`)."""
+    return within_my_locations(ctx, invitation_location_ids(invitation))
+
+
+def require_invitation_within(ctx, invitation) -> None:
+    """403 se chi chiama è limitato e l'invito apre anche altre sedi (o tutte)."""
+    require_within_my_locations(ctx, invitation_location_ids(invitation), OTHER_LOCATIONS_INVITATION)
+
+
+def require_role_within(ctx, role) -> None:
+    """403 se chi chiama è limitato e il ruolo lo usa chi vede altre sedi.
+
+    Cambiare i permessi di un ruolo li cambia a tutti quelli che ce l'hanno,
+    compresi gli inviti ancora aperti.
+    """
+    from .models import Invitation, Membership
+
+    if allowed_location_ids(ctx) is None:
+        return
+    for membership in Membership.objects.filter(role=role).select_related("user", "role"):
+        require_within_my_locations(ctx, membership_location_ids(membership), OTHER_LOCATIONS_ROLE)
+    for invitation in Invitation.objects.filter(role=role, status=Invitation.Status.PENDING):
+        require_within_my_locations(ctx, invitation_location_ids(invitation), OTHER_LOCATIONS_ROLE)
+
+
+def set_member_locations(ctx, membership, location_ids) -> list:
+    """Assegna le sedi del membro (lista vuota = tutte). Restituisce le sedi scelte.
+
+    Vale la regola dei ruoli: nessuno allarga a sé o agli altri quello che non
+    ha. Chi è limitato ad alcune sedi non può togliersi il limite da solo, non
+    può dare «tutte le sedi» (sarebbe più di quanto ha lui) né sedi che non
+    vede, e non tocca la collega che ne ha di più. Il titolare vede sempre
+    tutto: scrivergli delle sedi non lo limiterebbe e confonderebbe chi legge.
+    """
+    from apps.core.models import Location  # lazy: core non dipende dagli account
+
+    if membership.is_owner:
+        raise HttpError(400, "Il titolare vede sempre tutte le sedi")
+    wanted = set(location_ids or [])
+    found = list(Location.objects.filter(salon=ctx.salon, id__in=wanted).order_by("id"))
+    if len(found) != len(wanted):
+        raise HttpError(400, "Sede non valida")
+    if not ctx.is_owner:
+        if membership.user_id == ctx.user.id:
+            raise HttpError(403, "Non puoi modificare le tue sedi")
+        if membership.role is not None:
+            require_can_touch_role(ctx, membership.role)
+        require_member_within(ctx, membership)
+        require_within_my_locations(ctx, wanted, "Puoi assegnare solo le sedi a cui hai accesso tu")
+    membership.locations.set(found)
+    return found
+
+
+def members_only_in(location, together=()) -> list[str]:
+    """Le email dei membri, e degli inviti in attesa, che hanno SOLO questa sede.
+
+    Eliminandola resterebbero senza sedi, cioè con tutte: la receptionist
+    limitata a una sede si ritroverebbe a vedere le altre senza che nessuno
+    l'abbia deciso. Lo stesso per chi accetta dopo un invito per quella sede.
+
+    `together`: gli id delle sedi eliminate insieme a questa (l'azione
+    «elimina» sull'elenco dell'admin). Contano come già andate: chi ha Nord e
+    Sud, eliminate insieme, resterebbe senza sedi anche se nessuna delle due
+    era la sua unica.
+    """
+    from django.db.models import Count, F, Q
+
+    from .models import Invitation, Membership
+
+    gone = {location.id, *together}
+    # Tutte le sue sedi (`n`) sono fra quelle che se ne vanno (`n_gone`): con
+    # la sola sede eliminata è «ha solo questa», come prima. Sottoquery e non
+    # `locations=location`: il filtro sulla stessa relazione restringerebbe
+    # anche il conteggio, che verrebbe sempre 1.
+    counts = {"n": Count("locations"), "n_gone": Count("locations", filter=Q(locations__in=gone))}
+    with_location = Membership.locations.through.objects.filter(location_id=location.id)
+    members = list(
+        Membership.objects.filter(
+            salon_id=location.salon_id,
+            is_owner=False,
+            id__in=with_location.values("membership_id"),
+        )
+        .annotate(**counts)
+        .filter(n=F("n_gone"))
+        .order_by("id")
+        .values_list("user__email", flat=True)
+    )
+    invited = Invitation.locations.through.objects.filter(location_id=location.id)
+    invitations = (
+        Invitation.objects.filter(
+            salon_id=location.salon_id,
+            # anche gli scaduti: si rimandano, e tornano validi con le sedi di allora
+            status__in=[Invitation.Status.PENDING, Invitation.Status.EXPIRED],
+            id__in=invited.values("invitation_id"),
+        )
+        .annotate(**counts)
+        .filter(n=F("n_gone"))
+        .order_by("id")
+        .values_list("email", flat=True)
+    )
+    return members + [f"{email} (invito)" for email in invitations]
 
 
 class NotOwner(Exception):

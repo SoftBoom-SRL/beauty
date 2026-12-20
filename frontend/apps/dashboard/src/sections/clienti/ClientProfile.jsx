@@ -1,6 +1,7 @@
 // ClientProfile.jsx — full client profile (ported DkClientProfile): header with
 // contact actions, editable labels, KPI stats, deposit banner, language card
-// and the 5 tabs (Storico / Scheda tecnica / Note / Wallet / Consensi).
+// and the tabs (Storico / Scheda tecnica / Note / Wallet / Consensi / Moduli e
+// salute: dichiarazione di salute, moduli firmati e «Fai firmare»).
 // I dati (caricamento, ricarico dal vivo, modifiche in coda) stanno in
 // useClientDetail.js, i pezzi della pagina in ProfileHeader, ProfileLabels e
 // ProfileCards.
@@ -11,6 +12,7 @@ import { ConfirmModal } from './components.jsx';
 import { dependentsNotice } from './helpers.js';
 import { useClientDetail } from './useClientDetail.js';
 import ProfileHeader from './ProfileHeader.jsx';
+import { BlacklistBanner, BlacklistModal } from './BlacklistBox.jsx';
 import ProfileLabels from './ProfileLabels.jsx';
 import { LanguageCard, ProfileDetails, ProfileKpis } from './ProfileCards.jsx';
 import StoricoTab from './tabs/StoricoTab.jsx';
@@ -18,6 +20,8 @@ import TechSheetTab from './tabs/TechSheetTab.jsx';
 import NotesTab from './tabs/NotesTab.jsx';
 import WalletTab from './tabs/WalletTab.jsx';
 import ConsensiTab from './tabs/ConsensiTab.jsx';
+import ModuliTab from './tabs/ModuliTab.jsx';
+import { formsTabVisible } from './consents.js';
 import { clientsApi } from '../../api/clients.js';
 
 export default function ClientProfile({ clientId, onChanged, onDeleted }) {
@@ -27,6 +31,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
   const { c, setC, failed, onWaitlist, updateClient, toastErr } = useClientDetail(clientId, onChanged);
   const [tab, setTab] = useState('storico');
   const [confirmDel, setConfirmDel] = useState(false);
+  const [askBlacklist, setAskBlacklist] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const doDelete = async () => {
@@ -77,6 +82,8 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
   // Scheda archiviata: prima non c'era modo di riattivarla, benché la conferma
   // dell'archiviazione lo promettesse (06-02). PUT {is_active: true} da solo.
   const archived = c.is_active === false;
+  // lista nera: la risposta è la scheda aggiornata (ClientOut), la lista si rilegge
+  const blacklistChanged = (res) => { setC((prev) => ({ ...prev, ...res })); onChanged && onChanged(); };
   const reactivate = () => updateClient({ is_active: true }, { msg: t(`Scheda di ${c.full_name} riattivata`, `${c.full_name}'s profile reactivated`), icon: 'check' });
   // la cliente archiviata che ha provato a rientrare (app o modulo contatti)
   const asked = archived ? (live?.events || []).find((e) => e.type === 'client.reactivation_requested' && e.payload?.client_id === c.id) : null;
@@ -87,13 +94,18 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
     ['note', t('Note', 'Notes')],
     ['voucher', 'Wallet'],
     ['consensi', t('Consensi', 'Consents')],
+    ...(formsTabVisible(hasScope) ? [['moduli', t('Moduli e salute', 'Forms & health')]] : []),
   ];
 
   return (
     <div style={{ padding: '26px 30px 40px', maxWidth: 880 }}>
       <ProfileHeader c={c} onWaitlist={onWaitlist} canWrite={canWrite} archived={archived}
         openEdit={openEdit} onArchive={() => setConfirmDel(true)} onOpenClient={setSelClient}
+        onBlacklist={() => setAskBlacklist(true)}
         t={t} lang={lang} fireToast={fireToast} />
+
+      <BlacklistBanner c={c} canWrite={canWrite} onChanged={blacklistChanged} t={t} fireToast={fireToast} toastErr={toastErr} />
+      <BlacklistModal c={c} open={askBlacklist} onClose={() => setAskBlacklist(false)} onChanged={blacklistChanged} t={t} fireToast={fireToast} toastErr={toastErr} />
 
       {archived && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px', background: 'var(--paper-2)', border: '1px solid var(--hair)', borderRadius: 12, margin: '-6px 0 18px' }}>
@@ -137,6 +149,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
       {tab === 'note' && <NotesTab clientId={c.id} />}
       {tab === 'voucher' && <WalletTab c={c} />}
       {tab === 'consensi' && <ConsensiTab c={c} updateClient={updateClient} canWrite={canWrite} />}
+      {tab === 'moduli' && formsTabVisible(hasScope) && <ModuliTab c={c} />}
 
       {confirmDel && (
         <ConfirmModal t={t}

@@ -166,4 +166,11 @@ def members(salon, *, status: str | None = None, days: int | None = None, client
         qs = qs.filter(expires_on__lt=today).order_by("-expires_on", "id")
     elif status:
         raise HttpError(400, "Stato non valido: active, expiring o expired")
-    return [membership_out(m, today) for m in qs]
+    memberships = list(qs)
+    # I canali marketing di ogni iscritta (una query per tutte): il promemoria
+    # di rinnovo che n8n manda su WhatsApp non deve arrivare a chi l'ha spento.
+    # La dashboard li ignora (il suo schema non li ha).
+    from apps.consents.preferences import channel_fields  # lazy: i consensi importano il marketing
+
+    channels = channel_fields({m.client_id: m.client for m in memberships}.values())
+    return [{**membership_out(m, today), **channels.get(m.client_id, {})} for m in memberships]

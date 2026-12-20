@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import Cabin, Package, PackageItem, Service, ServiceCategory
+from .models import Cabin, Package, PackageItem, Service, ServiceCategory, ServiceLocationOverride
 
 
 @admin.register(ServiceCategory)
@@ -12,12 +12,22 @@ class ServiceCategoryAdmin(ModelAdmin):
     ordering = ("salon", "order")
 
 
+class ServiceLocationOverrideInline(TabularInline):
+    """Il listino del servizio nelle sedi che ne hanno uno diverso da quello del salone."""
+
+    model = ServiceLocationOverride
+    extra = 0
+
+
 @admin.register(Service)
 class ServiceAdmin(ModelAdmin):
     list_display = ("name_it", "salon", "category", "duration_min", "price", "active", "order")
     list_filter = ("salon", "category", "active")
     search_fields = ("name_it", "name_en")
     ordering = ("salon", "category__order", "order")
+    inlines = [ServiceLocationOverrideInline]
+    # gli id e basta: la tendina elencherebbe i servizi di tutti i saloni
+    raw_id_fields = ("addon_for",)
 
 
 class PackageItemInline(TabularInline):
@@ -35,6 +45,6 @@ class PackageAdmin(ModelAdmin):
 
 @admin.register(Cabin)
 class CabinAdmin(ModelAdmin):
-    list_display = ("name", "salon", "quantity", "active", "order")
+    list_display = ("name", "salon", "location", "quantity", "active", "order")
     list_filter = ("salon", "active")
     search_fields = ("name",)

@@ -1,23 +1,66 @@
 // PerformancePanel.jsx — linguetta «Performance» della scheda operatrice
-// (StaffPage): incasso, vendite e clienti del mese, andamento su 6 mesi.
-import { Icon } from '@youty/shared';
-import { HIDDEN, eur, monthShort, perfStats } from './lib.js';
+// (StaffPage): incasso, vendite, servizi svolti e clienti del mese, andamento
+// su 6 mesi, occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
+import { useEffect, useRef, useState } from 'react';
+import { Icon, toastApiError } from '@youty/shared';
+import { useDash } from '../../ctx.jsx';
+import { staffApi } from '../../api/staff.js';
+import LocationSelect from '../../ui/LocationSelect.jsx';
+import { chosenLocation } from '../../ui/locationFilter.js';
+import { HIDDEN, eur, monthShort, occupancyStats, perfStats } from './lib.js';
+import { performanceParams, servicesStats } from './performance.js';
+
+/* Con più sedi la Performance si legge anche sede per sede (rilievo 38): la
+ * serie di tutte le sedi arriva dalla scheda (`perf`), quella di una sede si
+ * chiede qui quando la si sceglie. «Tutte le sedi» di serie, come in Analisi;
+ * con una sede il selettore non c'è e la linguetta è quella di sempre.
+ * Con la sede anche l'occupazione è di lì: le visite di quella sede sui suoi
+ * turni di quella sede, come Analisi per sede. */
+export default function PerformancePanel({ perf: allPerf, operatorId, ...rest }) {
+  const { locations, fireToast, t } = useDash();
+  const [locId, setLocId] = useState(null);
+  const filterLoc = operatorId ? chosenLocation(locations, locId) : null;
+  const [byLoc, setByLoc] = useState(null);   // { loc, rows } della sede scelta
+  const seq = useRef(0);
+  useEffect(() => {
+    if (!filterLoc) return;
+    const my = ++seq.current;
+    staffApi.performance(operatorId, performanceParams(locations, filterLoc))
+      .then((rows) => { if (my === seq.current) setByLoc({ loc: filterLoc, rows }); })
+      .catch((err) => { if (my === seq.current) { toastApiError(err, fireToast, t); setLocId(null); } });
+  }, [operatorId, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const perf = filterLoc ? (byLoc?.loc === filterLoc ? byLoc.rows : null) : allPerf;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} style={{ alignSelf: 'flex-end' }} />
+      {perf == null
+        ? <div className="skel" style={{ height: 320, borderRadius: 16 }} />
+        : <PerformanceBody perf={perf} t={t} {...rest} />}
+    </div>
+  );
+}
 
 /* ================= Performance (hand-rolled bar chart, port of prototype) ================= */
-export default function PerformancePanel({ perf, clients, color, hourlyCost, rev, t, lang }) {
+function PerformanceBody({ perf, clients, color, hourlyCost, rev, t, lang }) {
   const { hidden, max, last, delta, avg } = perfStats(perf);
   const chartH = 150;
   const cur = perf[perf.length - 1] || {};
   const salesThisMonth = perf[perf.length - 1] ? perf[perf.length - 1].sales_count : 0;
 
+  const occ = occupancyStats(perf);
+  const done = servicesStats(perf);
   const metrics = [
     { label: t('Incasso mese', 'Month revenue'), value: rev(hidden ? null : last) },
     // L'incasso diviso: trattamenti e vendita di prodotti (gift card e pacchetti restano solo nel totale).
     { label: t('Di cui servizi', 'Of which services'), value: rev(hidden ? null : Number(cur.services_revenue) || 0) },
     { label: t('Di cui prodotti', 'Of which products'), value: rev(hidden ? null : Number(cur.products_revenue) || 0) },
     { label: t('Vendite (mese)', 'Sales (month)'), value: salesThisMonth },
+    // i trattamenti fatti da lei nelle visite chiuse, anche senza incasso (non gli scontrini)
+    ...(done.known ? [{ label: t('Servizi svolti (mese)', 'Services done (month)'), value: done.last }] : []),
     { label: t('Clienti serviti', 'Clients served'), value: clients ? clients.length : '—' },
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
+    // con un server che non la manda ancora (o un mese senza turni) resta «—»
+    ...(occ.known ? [{ label: t('Occupazione mese', 'Month occupancy'), value: occ.last == null ? '—' : `${occ.last}%` }] : []),
   ];
 
   return (
@@ -35,6 +78,27 @@ export default function PerformancePanel({ perf, clients, color, hourlyCost, rev
           ))}
         </div>
       </div>
+
+      {/* occupazione mese per mese: non è un dato di cassa, la vede chi vede la scheda */}
+      {occ.known && (
+        <div className="dk-card" data-occupancy="" style={{ padding: '16px 20px' }}>
+          <div className="t-meta" style={{ marginBottom: 12 }}>{t('Occupazione dell’agenda · 6 mesi', 'Calendar occupancy · 6 months')}</div>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, height: 84 }}>
+            {perf.map((p, i) => {
+              const pct = p.occupancy_pct;
+              const isLast = i === perf.length - 1;
+              return (
+                <div key={p.month} title={pct == null ? t('Nessun turno nel mese', 'No shifts in the month') : `${pct}% · ${Math.round((p.booked_min || 0) / 60)}h / ${Math.round((p.shift_min || 0) / 60)}h`}
+                  style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}>
+                  <span className="t-sm tabnum" style={{ fontSize: 10.5, fontWeight: 700, color: isLast ? color : 'var(--muted-2)' }}>{pct == null ? '—' : `${pct}%`}</span>
+                  <div style={{ width: '100%', maxWidth: 38, height: Math.max(2, ((pct || 0) / 100) * 48) + 'px', borderRadius: '6px 6px 0 0', background: isLast ? color : 'color-mix(in srgb, ' + color + ' 30%, var(--paper-2))' }} />
+                  <span className="t-sm" style={{ fontSize: 10.5, color: isLast ? 'var(--ink)' : 'var(--muted-2)' }}>{monthShort(p.month, lang)}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {hidden ? (
         /* Il fatturato mese per mese di un'operatrice è un dato di cassa: senza

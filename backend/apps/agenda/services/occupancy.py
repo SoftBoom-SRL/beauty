@@ -2,7 +2,9 @@
 
 Le finestre lavorabili arrivano da `staff.services.shift_windows(operator, date)`
 -> list[tuple[int, int]] (minuti), già al netto di pause pranzo e assenze; le
-fasce di apertura da `staff.services.opening_windows(salon, date)`.
+fasce di apertura da `staff.services.opening_windows(salon, date)`. Con la sede
+della visita (o della ricerca) entrambe sono quelle di quella sede: i turni
+legati a un'altra sede non contano, e valgono gli orari della sede.
 """
 
 import datetime as dt
@@ -91,7 +93,8 @@ class CabinLoad:
 
     Una cabina da `quantity` postazioni è libera in [start, end) finché, in ogni
     istante, le visite sovrapposte sono meno della capienza. Senza cabine nel
-    salone (il caso di sempre) è vuota e dice sempre «libera».
+    salone (il caso di sempre) è vuota e dice sempre «libera»; lo stesso per una
+    cabina di un'altra sede, che lì non c'è (vedi `_cabin_load`).
     """
 
     def __init__(self, quantity: dict[int, int], spans: dict[int, list[tuple[int, int]]]):
@@ -116,6 +119,7 @@ def _cabin_load(
     day: dt.date,
     exclude_appointment_id: int | None = None,
     ignore_client_id: int | None = None,
+    location=None,
 ) -> CabinLoad:
     """Le cabine del salone e le visite che le occupano in quel giorno.
 
@@ -123,12 +127,40 @@ def _cabin_load(
     anche mentre l'operatrice è libera. Si legge anche il giorno prima, come per
     le operatrici (`_busy_map`). `ignore_client_id`: i gesti dello staff
     ammettono due trattamenti della stessa cliente nella stessa cabina.
+
+    Cabine per sede (`Cabin.location`): una cabina senza sede vale ovunque e
+    la occupa ogni visita, come sempre. Una cabina con sede vincola solo le
+    prenotazioni in quella sede (`location`) e la occupano solo le visite di
+    quella sede: con una «Cabina laser» a Milano e una a Monza, la visita di
+    Milano rendeva occupato anche il laser di Monza. Una visita (o una ricerca)
+    senza sede conta per la sede predefinita, quella su cui prenota l'app.
+
+    Quale cabina occupa la voce di una visita lo dice il listino della sede
+    della visita (`catalog.services.terms_for`): la cabina scelta per quella
+    sede nei «Prezzi per sede», altrimenti quella del servizio (senza sede,
+    quella del servizio, come il prezzo). Con una «Cabina laser» per sede un
+    solo servizio «Laser» le vincola tutte e due; prima puntava a una sola, e
+    nell'altra sede due laser alla stessa ora passavano.
     """
     from apps.catalog.models import Cabin  # lazy
+    from apps.catalog.services import cabin_for  # lazy
 
-    quantity = dict(
-        Cabin.objects.filter(salon=salon, active=True).values_list("id", "quantity")
+    cabins = list(
+        Cabin.objects.filter(salon=salon, active=True).values_list("id", "quantity", "location_id")
     )
+    home = None
+    if any(cabin_location for _id, _qty, cabin_location in cabins):
+        # solo se qualche cabina ha una sede: il salone di sempre non paga la query
+        from apps.core.services import default_location  # lazy
+
+        fallback = default_location(salon)
+        home = fallback.id if fallback is not None else None
+    here = getattr(location, "pk", location) or home
+    # le cabine che ci sono dove si prenota: quelle di tutte le sedi e quelle di qui
+    quantity = {
+        cabin_id: qty for cabin_id, qty, cabin_location in cabins if cabin_location in (None, here)
+    }
+    cabin_location_of = {cabin_id: cabin_location for cabin_id, _qty, cabin_location in cabins}
     if not quantity:
         return CabinLoad({}, {})
     spans: dict[int, list[tuple[int, int]]] = defaultdict(list)
@@ -138,7 +170,8 @@ def _cabin_load(
             salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
         )
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
-        .prefetch_related("items__service")
+        # il listino per sede dei servizi, per la cabina di ogni voce (una query)
+        .prefetch_related("items__service__location_overrides")
     )
     if exclude_appointment_id:
         appointments = appointments.exclude(id=exclude_appointment_id)
@@ -148,13 +181,26 @@ def _cabin_load(
         start_day, offset = day_and_minute(appointment.start)
         if start_day != day:
             offset -= 1440
+        visit_location = appointment.location_id or home
         for item in appointment.items.all():
             length = item.duration_min + item.soak_min
-            cabin_id = item.service.cabin_id
-            if cabin_id in quantity and length and offset + length > 0:
+            cabin_id = cabin_for(item.service, appointment.location_id)
+            counts = cabin_id in quantity and cabin_location_of[cabin_id] in (None, visit_location)
+            if counts and length and offset + length > 0:
                 spans[cabin_id].append((offset, offset + length))
             offset += length
     return CabinLoad(quantity, spans)
+
+
+def cabins_at(services, location) -> list:
+    """La cabina di ogni servizio nella sede della visita (`catalog.services.terms_for`).
+
+    Per i controlli su una visita già fatta (spostamento, stacco): la cabina è
+    quella che il servizio occupa oggi in quella sede, come in prenotazione.
+    """
+    from apps.catalog.services import cabin_for  # lazy
+
+    return [cabin_for(service, location) for service in services]
 
 
 def _busy_maps(
@@ -182,11 +228,12 @@ def _busy_maps(
     return busy, same_client_busy
 
 
-def _shift_windows_memo(day: dt.date):
+def _shift_windows_memo(day: dt.date, location=None):
     """`windows_of(operatrice)`: le sue finestre di turno del giorno, lette una volta sola.
 
     `shift_windows` si importa a ogni chiamata, come ovunque: i test la
-    sostituiscono in `apps.staff.services`.
+    sostituiscono in `apps.staff.services`. `location`: la sede della visita,
+    dove valgono solo i turni di lì (e quelli senza sede).
     """
     from apps.staff.services import shift_windows  # lazy
 
@@ -194,7 +241,9 @@ def _shift_windows_memo(day: dt.date):
 
     def windows_of(operator):
         if operator.id not in cache:
-            cache[operator.id] = shift_windows(operator, day)
+            cache[operator.id] = (
+                shift_windows(operator, day) if location is None else shift_windows(operator, day, location)
+            )
         return cache[operator.id]
 
     return windows_of
@@ -206,7 +255,7 @@ def _operators_qs(salon, location=None):
     qs = (
         Operator.objects.filter(salon=salon, active=True)
         .select_related("salon__settings")
-        .prefetch_related("shifts", "absences")
+        .prefetch_related("shifts", "absences", "shift_overrides")
     )
     if location is not None:
         # Operatrici della sede richiesta + quelle senza sede assegnata.
@@ -224,32 +273,48 @@ def bookable_operator_ids(salon, location=None) -> set[int]:
     return set(_operators_qs(salon, location).values_list("id", flat=True))
 
 
-def _bookable_service(salon, service_id, *, keep_ids=()):
+UNAVAILABLE_AT_LOCATION_MESSAGE = "Servizio non disponibile in questa sede"
+
+
+def _bookable_service(salon, service_id, *, keep_ids=(), location=None):
     """Servizio del salone, attivo. 404 se non esiste o è stato disattivato.
 
     `keep_ids` elenca i servizi già presenti su una visita esistente: quelli
     restano validi anche se il listino li ha ritirati, altrimenti spostare un
     appuntamento diventerebbe impossibile il giorno in cui si toglie un servizio.
+
+    Con una sede (`location`) il servizio porta con sé il listino di quella sede
+    (`catalog.services.terms_for` lo legge senza altre query), e se lì non si
+    prenota è un 400 — salvo, come sopra, per i servizi già sulla visita. Senza
+    sede il listino del salone, come sempre.
     """
     from apps.catalog.models import Service  # lazy
+    from apps.catalog.services import available_at, overrides_for_location  # lazy
 
-    service = Service.objects.filter(id=service_id, salon=salon).first()
+    services = Service.objects.filter(id=service_id, salon=salon)
+    if location is not None:
+        services = services.prefetch_related(overrides_for_location(location))
+    service = services.first()
     if service is None:
         raise HttpError(404, "Servizio non trovato")
-    if not service.active and service.id not in set(keep_ids or ()):
+    keep = set(keep_ids or ())
+    if not service.active and service.id not in keep:
         raise HttpError(404, "Servizio non più disponibile")
+    if location is not None and service.id not in keep and not available_at(service, location):
+        raise HttpError(400, UNAVAILABLE_AT_LOCATION_MESSAGE)
     return service
 
 
-def _opening_bands(salon, day: dt.date):
+def _opening_bands(salon, day: dt.date, location=None):
     """Fasce di apertura del giorno, fuse quando si toccano; None se non configurate.
 
     Due righe contigue (9–13 e 13–19) sono un'apertura sola: la cliente che
-    comincia alle 12:30 non esce alle 13.
+    comincia alle 12:30 non esce alle 13. `location`: gli orari di quella sede
+    (i suoi, o quelli del salone).
     """
     from apps.staff.services import opening_windows  # lazy
 
-    bounds = opening_windows(salon, day)
+    bounds = opening_windows(salon, day) if location is None else opening_windows(salon, day, location)
     if bounds is None:
         return None
     return merge_intervals(bounds)
@@ -292,6 +357,7 @@ def _ensure_within_opening(
     force: bool,
     start_min: int | None = None,
     windows=None,
+    location=None,
 ) -> None:
     """La catena, POSA COMPRESA, deve finire entro la chiusura del centro.
 
@@ -303,10 +369,11 @@ def _ensure_within_opening(
     `start_min` (inizio della catena) e `windows` (finestre delle sue
     operatrici) stringono il limite come in `_chain_deadline`: la fascia in cui
     si comincia, o il turno se il salone non ha orari. Chi non li passa ottiene
-    il controllo di prima, sull'ultima chiusura della giornata.
+    il controllo di prima, sull'ultima chiusura della giornata. `location`: la
+    chiusura è quella della sede della visita.
     """
     if force:
         return
-    deadline = _chain_deadline(_opening_bands(salon, day), start_min, windows)
+    deadline = _chain_deadline(_opening_bands(salon, day, location), start_min, windows)
     if deadline is not None and end_min > deadline[0]:
         raise HttpError(409, deadline[1])

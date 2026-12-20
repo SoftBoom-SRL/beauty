@@ -2,6 +2,12 @@
 // Ogni pagamento arrivato quel giorno (anche saldi di conti vecchi e caparre),
 // i totali per metodo e la divisione con/senza scontrino. Il denaro si conta
 // quando arriva, con la stessa regola del riepilogo in agenda (`cash_in`).
+// I movimenti di cassa manuali del titolare (± «Rettifiche») stanno a parte,
+// già dentro «Incassato»; solo il titolare li registra («Movimento di cassa»)
+// e legge il registro delle rettifiche («Rettifiche»). Anche i rimborsi fatti
+// quel giorno su vendite di giorni prima (un ordine online pagato il 28 e
+// rimborsato il 10: la vendita resta il 28, il denaro esce il 10) stanno a
+// parte, già tolti da «Incassato».
 import { useEffect, useState } from 'react';
 import { Icon, fmtTime, todayStr, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -9,21 +15,35 @@ import { inputCss, methodLabel, money, payMethods } from './lib.js';
 import { salesApi } from '../../api/sales.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
+import CashMovementModal from './CashMovementModal.jsx';
+import CorrectionsModal from './CorrectionsModal.jsx';
+import LocationSelect from '../../ui/LocationSelect.jsx';
+import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 
 export default function RegisterTab() {
-  const { t, lang, fireToast, hasScope } = useDash();
+  const { t, lang, fireToast, hasScope, session, locations, locationId } = useDash();
+  const isOwner = !!session?.is_owner;
   const [day, setDay] = useState(todayStr());
+  /* Con più sedi la cassa si legge sede per sede (rilievo 33): la receptionist
+   * di Nord confronta il cassetto con la cassa di Nord, non con la somma delle
+   * sedi. «Tutte le sedi» di serie, come in Analisi; con una sede nulla cambia. */
+  const [locId, setLocId] = useState(null);
+  const filterLoc = chosenLocation(locations, locId);
   const [data, setData] = useState(null);
+  const [movementOpen, setMovementOpen] = useState(false);
+  const [correctionsOpen, setCorrectionsOpen] = useState(false);
+  // Cambia dopo un movimento registrato: la cassa del giorno si rilegge.
+  const [reloadKey, setReloadKey] = useState(0);
   const req = useLatestRequest();
 
   useEffect(() => {
     if (!hasScope('sales') || !day) return;
     const seq = req.begin();
     setData(null);
-    salesApi.register(day)
+    salesApi.register(day, locationFilterParams(locations, filterLoc))
       .then((r) => { if (req.isLatest(seq)) setData(r); })
       .catch((err) => { if (req.isLatest(seq)) toastApiError(err, fireToast, t); });
-  }, [day]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [day, reloadKey, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!hasScope('sales')) {
     return (
@@ -43,6 +63,12 @@ export default function RegisterTab() {
     [t('Senza scontrino', 'Without receipt'), money(data.no_receipt, lang), t('pagamenti del giorno', 'payments of the day'), 'alert'],
   ] : [];
   const methods = data ? payMethods(t).filter(([k]) => Number(data.by_method[k] || 0) !== 0) : [];
+  // Movimenti manuali del titolare: un server di prima non manda il campo (0).
+  const adjustments = data ? Number(data.adjustments || 0) : 0;
+  const movements = data?.movements || [];
+  // Rimborsi di vendite di altri giorni: un server di prima non manda i campi (0, []).
+  const saleRefunded = data ? Number(data.sale_refunded || 0) : 0;
+  const refunds = data?.refunds || [];
 
   return (
     <div style={{ maxWidth: 900 }}>
@@ -50,7 +76,18 @@ export default function RegisterTab() {
         <div className="t-sm" style={{ color: 'var(--muted)', flex: 1, minWidth: 220 }}>
           {t('Tutti i pagamenti arrivati nel giorno: conti, vendite da banco, saldi e caparre.', 'Every payment received that day: bills, counter sales, balances and deposits.')}
         </div>
+        <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} />
         <input type="date" value={day} max={todayStr()} onChange={(e) => setDay(e.target.value)} style={inputCss} aria-label={t('Giorno', 'Day')} />
+        {isOwner && (
+          <button className="dk-btn dk-btn--ghost" style={{ height: 36, fontSize: 12.5 }} onClick={() => setMovementOpen(true)} disabled={!day}>
+            <Icon name="wallet" size={14} />{t('Movimento di cassa', 'Cash movement')}
+          </button>
+        )}
+        {isOwner && (
+          <button className="dk-btn dk-btn--ghost" style={{ height: 36, fontSize: 12.5 }} onClick={() => setCorrectionsOpen(true)}>
+            <Icon name="list" size={14} />{t('Rettifiche', 'Corrections')}
+          </button>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 14 }}>
@@ -77,7 +114,19 @@ export default function RegisterTab() {
               {t('Caparre restituite', 'Deposits refunded')} <b className="t-num">−{money(data.refunded, lang)}</b>
             </span>
           )}
-          {!methods.length && <span className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('Nessun incasso in questo giorno.', 'No payments on this day.')}</span>}
+          {adjustments !== 0 && (
+            <span className="dk-pill" style={{ padding: '6px 12px', fontSize: 13, cursor: 'default', color: adjustments < 0 ? 'var(--danger)' : 'var(--ink)' }}
+              title={Object.entries(data.adjustments_by_method || {}).map(([k, v]) => `${methodLabel(k, t)} ${money(v, lang)}`).join(' · ')}>
+              {t('Rettifiche', 'Adjustments')} <b className="t-num">{adjustments > 0 ? '+' : '−'}{money(Math.abs(adjustments), lang)}</b>
+            </span>
+          )}
+          {saleRefunded > 0 && (
+            <span data-sale-refunded className="dk-pill" style={{ padding: '6px 12px', fontSize: 13, cursor: 'default', color: 'var(--danger)' }}
+              title={Object.entries(data.sale_refunds_by_method || {}).map(([k, v]) => `${methodLabel(k, t)} ${money(v, lang)}`).join(' · ')}>
+              {t('Rimborsi', 'Refunds')} <b className="t-num">−{money(saleRefunded, lang)}</b>
+            </span>
+          )}
+          {!methods.length && adjustments === 0 && saleRefunded === 0 && <span className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('Nessun incasso in questo giorno.', 'No payments on this day.')}</span>}
         </div>
       )}
 
@@ -106,6 +155,68 @@ export default function RegisterTab() {
           ))}
         </div>
       )}
+
+      {/* rimborsi di vendite di altri giorni: la vendita resta nel suo giorno, il denaro esce oggi */}
+      {refunds.length > 0 && (
+        <div data-register-refunds style={{ marginTop: 18 }}>
+          <div className="t-meta" style={{ marginBottom: 8 }}>{t('Rimborsi', 'Refunds')}</div>
+          <div className="dk-card" style={{ overflow: 'hidden' }}>
+            {refunds.map((r, i) => (
+              <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 18px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                <span className="t-num t-sm" style={{ color: 'var(--muted)', width: 44, flexShrink: 0 }}>{fmtTime(r.created_at)}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {r.client_name || r.reason || t('Rimborso', 'Refund')}
+                  </div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--danger)' }}>{r.reason || t('Rimborso', 'Refund')}</span>
+                    {r.sale_id ? ' · #' + r.sale_id : ''}
+                  </div>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-2)', background: 'var(--surface-2)', padding: '4px 10px', borderRadius: 99, flexShrink: 0 }}>
+                  {methodLabel(r.method, t)}
+                </span>
+                <span className="t-num" style={{ fontSize: 15, fontWeight: 800, width: 80, textAlign: 'right', flexShrink: 0, color: 'var(--danger)' }}>
+                  −{money(Math.abs(Number(r.amount)), lang)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* movimenti di cassa manuali del titolare: entrate e uscite fuori dalle vendite */}
+      {movements.length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          <div className="t-meta" style={{ marginBottom: 8 }}>{t('Movimenti di cassa', 'Cash movements')}</div>
+          <div className="dk-card" style={{ overflow: 'hidden' }}>
+            {movements.map((m, i) => (
+              <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 18px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                <span className="t-num t-sm" style={{ color: 'var(--muted)', width: 44, flexShrink: 0 }}>{fmtTime(m.created_at)}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.reason}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--warn)' }}>{t('Rettifica', 'Adjustment')}</span>
+                    {m.created_by_name ? ' · ' + m.created_by_name : ''}
+                  </div>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-2)', background: 'var(--surface-2)', padding: '4px 10px', borderRadius: 99, flexShrink: 0 }}>
+                  {methodLabel(m.method, t)}
+                </span>
+                <span className="t-num" style={{ fontSize: 15, fontWeight: 800, width: 80, textAlign: 'right', flexShrink: 0, color: Number(m.amount) < 0 ? 'var(--danger)' : 'var(--ink)' }}>
+                  {Number(m.amount) < 0 ? '−' : '+'}{money(Math.abs(Number(m.amount)), lang)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {movementOpen && (
+        <CashMovementModal day={day} locations={locations} defaultLocationId={filterLoc || locationId} fireToast={fireToast} t={t}
+          onClose={() => setMovementOpen(false)} onDone={() => setReloadKey((k) => k + 1)} />
+      )}
+      {correctionsOpen && <CorrectionsModal onClose={() => setCorrectionsOpen(false)} fireToast={fireToast} t={t} lang={lang} />}
     </div>
   );
 }

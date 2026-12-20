@@ -1,5 +1,8 @@
 // Profilo.jsx — identity + contacts (GET/PUT /api/auth/client/me), language
 // toggle, WhatsApp reminders toggle, waitlist summary, loyalty snapshot, logout.
+// «Privacy e consensi» apre Consensi.jsx qui dentro (moduli da firmare,
+// canali delle promozioni, dichiarazione di salute), solo se il salone l'ha
+// accesa (Impostazioni → Moduli e consensi): spenta, il Profilo è quello di prima.
 import React from 'react';
 import { Icon, Toggle, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
@@ -7,6 +10,10 @@ import { getMe, getWaitlist, getWallet, setMarketingConsent, updateMe } from '..
 import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import Consensi from './Consensi.jsx';
+import { getConsentSettings } from '../api/consents.js';
+import { consentsEntryVisible } from '../lib/consents.js';
+import { useShop } from '../hooks/useShop.js';
 
 export default function Profilo() {
   const { t, lang, setLang, brand, client, setView, fireToast, logout } = useApp();
@@ -15,12 +22,20 @@ export default function Profilo() {
   // arrivano si legge 0, senza toast. Il conto si fa appena arriva la risposta.
   const waitlist = useApiData(() => getWaitlist().then((l) => (l || []).filter((w) => w.status === 'active').length), []);
   const loyalty = useApiData(() => getWallet().then((w) => (w?.loyalty || []).reduce((s, p) => s + Number(p.points || 0), 0)), []);
+  // «I miei ordini» solo se il salone ha il negozio aperto (null = chiuso o non si sa).
+  const shop = useShop();
   const wlCount = waitlist.error ? 0 : waitlist.data;
   const points = loyalty.error ? 0 : loyalty.data;
   const [saving, setSaving] = React.useState(false);
   const [consentBusy, setConsentBusy] = React.useState(false);
   // La lingua toccata mentre un altro salvataggio era in corso (vedi chooseLang).
   const [langQueued, setLangQueued] = React.useState(null);
+  // «Privacy e consensi», aperta dentro il Profilo. All'apertura il Profilo
+  // chiede solo se il salone l'ha accesa (spenta di serie: niente voce, come
+  // prima); la pagina carica i suoi dati quando la cliente la apre. Senza
+  // risposta la voce non c'è, senza toast.
+  const consentsApp = useApiData(() => getConsentSettings(), []);
+  const [consentsOpen, setConsentsOpen] = React.useState(false);
 
   /* `onFail(prev)`: dopo che la scheda è tornata com'era (`prev`). */
   const saveMe = async (patch, localToo, onFail) => {
@@ -93,6 +108,14 @@ export default function Profilo() {
     }
   };
 
+  // Al ritorno si rilegge la scheda: il consenso alle promozioni cambiato là
+  // dentro deve vedersi anche nell'interruttore qui sotto.
+  const closeConsents = () => {
+    setConsentsOpen(false);
+    getMe().then(setMe).catch(() => {});
+  };
+  if (consentsOpen) return <Consensi onBack={closeConsents} />;
+
   const firstName = me?.first_name || client?.first_name || '';
   const lastName = me?.last_name || '';
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
@@ -150,6 +173,19 @@ export default function Profilo() {
           </div>
           <Icon name="chevR" size={20} color="var(--brand-on)" />
         </button>
+        {shop && (
+          <button className="press card" onClick={() => setView('ordini', { from: 'profilo' })}
+            style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 14, padding: 16, marginBottom: 10 }}>
+            <div style={{ width: 44, height: 44, borderRadius: 13, background: 'var(--brand-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <Icon name="tag" size={22} color="var(--brand-ink)" />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{t('I miei ordini', 'My orders')}</div>
+              <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>{t('Gli acquisti dal negozio del salone', 'Your purchases from the salon shop')}</div>
+            </div>
+            <Icon name="chevR" size={20} color="var(--muted-2)" />
+          </button>
+        )}
 
         {/* preferences */}
         <div className="t-meta" style={{ margin: '18px 0 10px' }}>{t('Preferenze', 'Preferences')}</div>
@@ -182,6 +218,16 @@ export default function Profilo() {
             </div>
           )}
         </div>
+
+        {/* privacy e consensi: moduli firmati e da firmare, canali, salute (se il salone l'ha accesa) */}
+        {consentsEntryVisible(consentsApp.data) && (
+          <button className="press card" onClick={() => setConsentsOpen(true)}
+            style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+            <Icon name="lock" size={18} color="var(--brand)" />
+            <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Privacy e consensi', 'Privacy & consents')}</span>
+            <Icon name="chevR" size={16} color="var(--muted)" />
+          </button>
+        )}
 
         {/* uscita: prima la home, poi il logout (vedi logout in ctx.jsx, 16-09) */}
         <button className="press"

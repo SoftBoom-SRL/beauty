@@ -218,6 +218,42 @@ def opening_hours_text(week: dict) -> str:
     return " · ".join(parts)
 
 
+def location_opening_week(location) -> dict | None:
+    """Gli orari propri della sede (Impostazioni → Sedi), None se segue quelli del salone.
+
+    Stanno in `SalonSettings.location_opening_hours`, per id di sede: vedi il
+    modello per il perché.
+    """
+    salon_settings = getattr(location.salon, "settings", None)
+    return (getattr(salon_settings, "location_opening_hours", None) or {}).get(str(location.pk)) or None
+
+
+def set_location_opening_hours(location, week) -> dict | None:
+    """Dà alla sede orari di apertura suoi, o la rimette su quelli del salone.
+
+    `week` nel formato di `opening_hours_week`; None o {} = come il salone.
+    Ritorna gli orari salvati (None = come il salone). ValueError con il
+    messaggio per l'utente se non sono validi. Sotto lock sulla riga delle
+    impostazioni: due sedi salvate insieme non si cancellano a vicenda.
+    """
+    from django.db import transaction
+
+    cleaned = normalize_opening_hours_week(week)
+    with transaction.atomic():
+        salon_settings = (
+            SalonSettings.objects.select_for_update().filter(salon_id=location.salon_id).first()
+            or SalonSettings.objects.create(salon_id=location.salon_id)
+        )
+        hours = dict(salon_settings.location_opening_hours or {})
+        if cleaned:
+            hours[str(location.pk)] = cleaned
+        else:
+            hours.pop(str(location.pk), None)
+        salon_settings.location_opening_hours = hours or None
+        salon_settings.save(update_fields=["location_opening_hours", "updated_at"])
+    return cleaned or None
+
+
 # ---- Salone e sede predefinita ---------------------------------------------------
 
 
@@ -254,6 +290,22 @@ def default_location(salon):
     return salon.locations.filter(is_default=True).first() or salon.locations.first()
 
 
+def online_locations(salon) -> list:
+    """Le sedi in cui si prenota dalla web app: la predefinita per prima, poi
+    quelle che il titolare ha reso prenotabili online (`bookable_online`).
+
+    Senza scelte del titolare c'è solo la predefinita, e l'app prenota lì come
+    ha sempre fatto: un salone che aveva già più sedi non si ritrova un passo
+    «Scegli la sede» che nessuno ha deciso, con visite che nascono in una sede
+    che la reception non guarda.
+    """
+    main = default_location(salon)
+    if main is None:
+        return []
+    others = salon.locations.filter(bookable_online=True).exclude(pk=main.pk).order_by("id")
+    return [main, *others]
+
+
 def make_only_default_location(salon, location) -> None:
     """La sede predefinita è UNA: le altre vanno azzerate nella stessa transazione.
 
@@ -266,3 +318,70 @@ def make_only_default_location(salon, location) -> None:
     Location.objects.filter(salon=salon, is_default=True).exclude(pk=location.pk).update(
         is_default=False
     )
+
+
+def location_delete_blocker(location, *, deleting=()) -> str | None:
+    """Perché la sede non si può eliminare, o None se si può.
+
+    La regola unica di ogni punto che elimina sedi: l'API (`DELETE
+    /api/core/locations/{id}`, che risponde 400 con questo messaggio) e
+    l'admin di Django. Stava dentro l'endpoint, e da /admin/ la sede si
+    eliminava senza nessuno di questi controlli. Si ferma se:
+    - è l'ultima sede del salone (con `deleting`, gli id delle altre sedi
+      eliminate insieme dall'admin: tutte le sedi di un salone in un colpo
+      lasciavano il salone senza sede, e l'app clienti senza dove prenotare);
+    - è l'unica sede di qualche membro (o di un invito in attesa, vedi
+      `accounts.team.members_only_in`), che resterebbe senza sedi, cioè con
+      tutte: si chiede prima di assegnargliene un'altra, invece di allargarle
+      l'accesso in silenzio. Con `deleting` contano anche le sedi eliminate
+      insieme: chi ha Nord e Sud, tolte in un colpo dall'admin, restava senza;
+    - è collegata a Treatwell (con qualunque collegamento: uno per sede), o ha
+      cabine sue: senza sede tornerebbero «per tutte le sedi» (SET_NULL), le
+      visite di ogni altra sede partirebbero verso la venue Treatwell di questa
+      e la sua cabina laser vincolerebbe anche le altre. Lo si decide prima.
+    """
+    together = set(deleting) - {location.pk}
+    others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *together})
+    if not others.exists():
+        return "Il salone resterebbe senza sedi" if together else "Impossibile eliminare l'unica sede"
+    from apps.accounts.team import members_only_in  # lazy: core non dipende dagli account
+
+    only_here = members_only_in(location, together)
+    if only_here and together:
+        return (
+            "Con le altre sedi eliminate insieme resterebbero senza sedi " + ", ".join(only_here)
+            + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarle"
+        )
+    if only_here:
+        return (
+            "Questa sede è l'unica di " + ", ".join(only_here)
+            + ": assegna loro un'altra sede (Impostazioni → Team) prima di eliminarla"
+        )
+    from apps.catalog.models import Cabin  # lazy: core non dipende dal catalogo
+    from apps.treatwell.models import TreatwellConnection  # lazy
+
+    linked = TreatwellConnection.objects.filter(salon_id=location.salon_id, location=location).first()
+    if linked is not None and not linked.is_primary:
+        # Il collegamento di una sede aggiunta dopo la prima (un collegamento per
+        # sede): «scegli un'altra sede» era un vicolo cieco, perché le altre sedi
+        # hanno già il loro collegamento (409). Quello si toglie.
+        return (
+            "Questa sede ha un suo collegamento a Treatwell: toglilo prima "
+            "(Impostazioni → Collegamento agenda esterna → Sedi collegate), poi eliminala"
+        )
+    if linked is not None:
+        return (
+            "Questa sede è collegata a Treatwell: scegli prima un'altra sede per il collegamento "
+            "(Impostazioni → Collegamento agenda esterna), poi eliminala"
+        )
+    cabins = list(
+        Cabin.objects.filter(salon_id=location.salon_id, location=location)
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    if cabins:
+        return (
+            "Le cabine " + ", ".join(cabins) + " sono di questa sede: "
+            "spostale in un'altra sede o eliminale (Servizi → Cabine) prima di eliminarla"
+        )
+    return None

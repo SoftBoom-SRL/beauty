@@ -96,6 +96,7 @@ export const Icon = () => null;
 export const NumInput = () => null;
 export const PhoneInput = () => null;
 export const Toggle = () => null;
+export const SignaturePad = () => null;
 // il controllo vero del numero (il selettore cliente lo usa creando una scheda)
 export { isPlausiblePhone } from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'phone.js'))};
 export const statusMeta = (s) => ({ label: String(s || ''), color: '#999' });

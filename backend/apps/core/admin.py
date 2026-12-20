@@ -12,7 +12,12 @@ from .models import (
     Salon,
     SalonSettings,
 )
-from .services import make_only_default_location, normalize_opening_hours_week, opening_hours_text
+from .services import (
+    location_delete_blocker,
+    make_only_default_location,
+    normalize_opening_hours_week,
+    opening_hours_text,
+)
 
 
 @admin.register(Salon)
@@ -44,6 +49,25 @@ class LocationAdmin(ModelAdmin):
             if obj.is_default:
                 make_only_default_location(obj.salon, obj)
 
+    def get_deleted_objects(self, objs, request):
+        """Le sedi che non si possono eliminare compaiono fra gli oggetti «protetti».
+
+        Le regole sono quelle dell'API (`location_delete_blocker`): da qui la
+        sede si eliminava senza controlli, con le sue cabine che tornavano «per
+        tutte le sedi» e i membri limitati a lei che si ritrovavano con tutte.
+        Con un oggetto protetto Django mostra il motivo e non elimina niente,
+        sia dalla pagina della sede sia dall'azione «elimina» sull'elenco.
+        """
+        deleted, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        objs = list(objs)
+        ids = [loc.pk for loc in objs]
+        blocked = []
+        for loc in objs:
+            reason = location_delete_blocker(loc, deleting=ids)
+            if reason:
+                blocked.append(f"{loc.name}: {reason}")
+        return deleted, model_count, perms_needed, [*protected, *blocked]
+
 
 class SalonSettingsAdminForm(forms.ModelForm):
     """Gli orari scritti da /admin/ passano dalla stessa validazione dell'API.
@@ -61,7 +85,31 @@ class SalonSettingsAdminForm(forms.ModelForm):
                 'Es. {"0": [["09:00", "13:00"], ["14:00", "19:00"]], …, "6": []} — '
                 "0 = lunedì … 6 = domenica, lista vuota = chiuso; {} = orari non impostati."
             ),
+            "location_opening_hours": (
+                'Orari propri delle sedi, per id di sede: {"12": {"0": [["09:00", "19:00"]], …}}. '
+                "Una sede che non c'è segue gli orari del salone. Si cambiano da Impostazioni → Sedi."
+            ),
         }
+
+    def clean_location_opening_hours(self):
+        """Ogni sede con gli stessi controlli degli orari del salone: un formato
+        sbagliato mandava in errore (500) agenda e disponibilità di quella sede."""
+        value = self.cleaned_data.get("location_opening_hours")
+        if not value:
+            return None
+        if not isinstance(value, dict):
+            raise forms.ValidationError("Orari delle sedi non validi: serve {\"<id sede>\": {orari}}")
+        out = {}
+        for key, week in value.items():
+            if not str(key).isdigit():
+                raise forms.ValidationError(f"Sede non valida: {key}")
+            try:
+                cleaned = normalize_opening_hours_week(week)
+            except ValueError as exc:
+                raise forms.ValidationError(f"Sede {key}: {exc}")
+            if cleaned:
+                out[str(key)] = cleaned
+        return out or None
 
     def clean_opening_hours_week(self):
         value = self.cleaned_data.get("opening_hours_week")

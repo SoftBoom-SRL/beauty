@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toastApiError } from '@youty/shared';
 import * as agendaApi from '../agendaApi.js';
 import { useLatest } from './useLatest.js';
+import { useDash } from '../../../ctx.jsx';
+import { posLocationParams } from '../../../app/locationAccess.js';
 
 /** Ritorna i dati (dayData null = primo caricamento → scheletro) e i ricarichi:
  *  fetchDay (solo la giornata; rifiuta se la GET fallisce), fetchUndo (rende
@@ -42,7 +44,16 @@ export function useAgendaData({ date, locationId, t, fireToast }) {
    * sovrascrivere quello che nel frattempo ha fatto un'altra postazione. */
   // restituisce anche la pila letta: serve a trovare la voce del gesto appena fatto (undoAfter)
   const fetchUndo = useCallback(() => agendaApi.getUndoStack().then((list) => { setUndoStack(list); return list; }).catch(() => null), []);
-  const fetchSummary = useCallback(() => agendaApi.getTodaySummary().then(setSummary).catch(() => {}), []);
+  /* Il riepilogo di cassa: con più sedi quello della sede che si guarda in
+   * agenda, non la somma di tutte (rilievo 33); con una sede com'era, senza
+   * `location_id`. Una risposta della sede di prima arrivata dopo il cambio si
+   * scarta. */
+  const { salon } = useDash();
+  const cashLocationId = posLocationParams(salon, locationId).location_id ?? null;
+  const cashLocRef = useLatest(cashLocationId);
+  const fetchSummary = useCallback(() => agendaApi.getTodaySummary(cashLocationId)
+    .then((s) => { if (cashLocationId === cashLocRef.current) setSummary(s); })
+    .catch(() => {}), [cashLocationId, cashLocRef]);
   const fetchReleased = useCallback(() => agendaApi.getReleased().then(setReleased).catch(() => {}), []);
   const refetchAll = useCallback(() => { fetchDay().catch(() => {}); fetchWaitlist(); fetchSummary(); fetchReleased(); fetchUndo(); }, [fetchDay, fetchWaitlist, fetchSummary, fetchReleased, fetchUndo]);
   /* Le callback date ai modali (onMutate, onCreated) vivono quanto il modale,

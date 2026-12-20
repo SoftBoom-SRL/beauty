@@ -6,6 +6,7 @@ from ninja import Schema
 from pydantic import Field
 
 from apps.marketing.gift_cards import MAX_SESSIONS
+from common.money import MAX_MONEY
 
 # Visite in più in un conto unico: mani e piedi, magari una piega. Un tetto di
 # sanità, come quelli sulle righe: nessuna cliente ne fa dieci in un giorno.
@@ -78,6 +79,9 @@ class CheckoutIn(SaleIn):
 
 class PosIn(SaleIn):
     client_id: Optional[int] = None
+    # La sede in cui si vende (facoltativa): senza, la vendita resta senza sede,
+    # com'era, e la vedono tutte le sedi.
+    location_id: Optional[int] = None
 
 
 class SettleIn(Schema):
@@ -149,6 +153,33 @@ class RegisterPaymentOut(PaymentOut):
     is_deposit: bool = False
 
 
+class CashMovementOut(Schema):
+    """Un movimento di cassa manuale del titolare (voce «Rettifiche» della cassa)."""
+
+    id: int
+    day: date_type
+    # Positivo = denaro entrato, negativo = denaro uscito.
+    amount: Decimal
+    method: str
+    reason: str
+    location_id: Optional[int] = None
+    created_by_name: str = ""
+    created_at: datetime
+
+
+class SaleRefundOut(Schema):
+    """Rimborso di una vendita di un giorno precedente: denaro uscito il giorno di `created_at`."""
+
+    id: int
+    sale_id: Optional[int] = None
+    amount: Decimal
+    method: str
+    reason: str = ""
+    client_name: str = ""
+    location_id: Optional[int] = None
+    created_at: datetime
+
+
 class DayRegisterOut(Schema):
     """La cassa di un giorno: i pagamenti arrivati e i loro totali."""
 
@@ -161,16 +192,45 @@ class DayRegisterOut(Schema):
     no_receipt: Decimal
     refunded: Decimal
     payments: list[RegisterPaymentOut]
+    # Movimenti di cassa manuali del titolare in quel giorno: il totale (già
+    # dentro `cash_in`), i totali per metodo (fuori da `by_method`, che resta
+    # dei soli pagamenti) e l'elenco. Senza movimenti 0, {} e [].
+    adjustments: Decimal = Decimal("0.00")
+    adjustments_by_method: dict[str, Decimal] = {}
+    movements: list[CashMovementOut] = []
+    # Rimborsi fatti quel giorno su vendite di giorni prima (ordini online
+    # rimborsati dopo il giorno del pagamento): denaro uscito, già tolto da
+    # `cash_in`, fuori da `by_method`. Senza rimborsi 0, {} e [].
+    sale_refunded: Decimal = Decimal("0.00")
+    sale_refunds_by_method: dict[str, Decimal] = {}
+    refunds: list[SaleRefundOut] = []
+
+
+class OnlineOrderRefOut(Schema):
+    """L'ordine del negozio online da cui nasce una vendita."""
+
+    id: int
+    code: str
+    status: str
 
 
 class SaleDetailOut(SaleOut):
     lines: list[SaleLineOut]
     payments: list[PaymentOut]
+    # Perché i pagamenti non si possono rettificare (`POST /{id}/correct-payments`,
+    # solo il titolare); vuoto = si può. `corrected`: rettificati almeno una volta.
+    correction_blocker: str = ""
+    corrected: bool = False
     # Conto unico: le altre visite chiuse con questa vendita (oltre ad `appointment_id`).
     covered_appointment_ids: list[int] = []
     # Perché il conto non si può annullare dalla cassa (`POST /{id}/void`);
     # vuoto = si può (solo il titolare).
     void_blocker: str = ""
+    # La vendita di un ordine del negozio online (apps.shop): {id, code, status}.
+    online_order: Optional[OnlineOrderRefOut] = None
+    # I rimborsi della vendita fatti in un giorno successivo (vedi SaleRefundOut),
+    # dal primo; senza rimborsi [].
+    refunds: list[SaleRefundOut] = []
 
 
 class VoidOut(Schema):
@@ -234,6 +294,10 @@ class TodaySummaryOut(Schema):
     settled: Decimal = Decimal("0.00")
     # Abbuoni sul venduto di oggi: mai entrati, già tolti da `cash_in`.
     written_off: Decimal = Decimal("0.00")
+    # Movimenti di cassa manuali del titolare di oggi (± «Rettifiche»): già in `cash_in`.
+    adjustments: Decimal = Decimal("0.00")
+    # Rimborsi fatti oggi su vendite di giorni prima: denaro uscito, già tolto da `cash_in`.
+    sale_refunded: Decimal = Decimal("0.00")
     cash_in: Decimal = Decimal("0.00")
 
 
@@ -317,3 +381,62 @@ class SalesNotesOut(Schema):
     total: Decimal
     by_operator: list[SalesNoteOperatorTotalOut]
     items: list[SalesNoteOut]
+
+
+# ---- Rettifiche di cassa (titolare) ------------------------------------------
+
+
+class CorrectionPaymentIn(Schema):
+    """Una riga dei pagamenti corretti: metodo di cassa e importo."""
+
+    method: str  # cash | card | transfer | other (le gift card non si toccano)
+    amount: Decimal = Field(..., gt=0, le=MAX_MONEY)
+
+
+class CorrectPaymentsIn(Schema):
+    """Metodo o ripartizione corretti dei pagamenti di una vendita chiusa.
+
+    `payments` sostituisce i pagamenti `payment_ids` (di serie tutti quelli in
+    contanti, carta, bonifico o altro, che devono essere dello stesso giorno) e
+    deve sommare quanto loro: il totale incassato non cambia.
+    """
+
+    payments: list[CorrectionPaymentIn] = Field(..., min_length=1, max_length=10)
+    payment_ids: list[int] = Field(default_factory=list, max_length=50)
+    reason: str = Field(..., max_length=300)
+
+
+class CashMovementIn(Schema):
+    """Movimento di cassa manuale: denaro entrato (+) o uscito (−) fuori da una vendita."""
+
+    amount: Decimal = Field(..., ge=-MAX_MONEY, le=MAX_MONEY)
+    method: str  # cash | card | transfer | other
+    reason: str = Field(..., max_length=300)
+    # Il giorno della cassa (di serie oggi, nel fuso del salone); non nel futuro.
+    day: Optional[date_type] = None
+    location_id: Optional[int] = None
+
+
+class CorrectionOut(Schema):
+    """Una rettifica del registro: chi, quando, perché, e la fotografia di prima e dopo.
+
+    `kind` payments: `before`/`after` = {sale_id, day, payments:[{id, method,
+    amount, at}]}; movement: `after` = {adjustment_id, day, amount, method,
+    location_id}.
+    """
+
+    id: int
+    kind: str
+    sale_id: Optional[int] = None
+    adjustment_id: Optional[int] = None
+    day: Optional[date_type] = None
+    before: dict
+    after: dict
+    reason: str
+    actor_name: str = ""
+    created_at: datetime
+
+
+class CorrectionListOut(Schema):
+    count: int
+    items: list[CorrectionOut]

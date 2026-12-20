@@ -10,7 +10,7 @@ import { afterEach, test } from 'node:test';
 
 import { isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
 import {
-  addonGroups, bookingRows, explainSlot, insertAddonRow, isAddonItem, isAddonRow, itemBlocks, nextTimedIndex,
+  addonGroups, addonMinutes, addonsForService, addsTime, bookingRows, explainSlot, insertAddonRow, isAddonItem, isAddonRow, itemBlocks, nextTimedIndex,
   prevTimedIndex, removeRowWithAddons, setRowOperator, visitSpines,
 } from '../src/sections/agenda/lib.js';
 import { dayDragContext, skillVerdict } from '../src/sections/agenda/lib/drag.js';
@@ -225,7 +225,7 @@ const SERVICES = [
   { id: 9, name_it: 'Nail art', duration_min: 15, soak_min: 0, price: '10.00', category_id: 1, is_addon: true },
 ];
 
-function newBooking(prefill, giftCards = []) {
+function newBooking(prefill, giftCards = [], { services = SERVICES, operators = OPS, locationId = null } = {}) {
   installDom();
   const calls = { get: [], post: [] };
   globalThis.__api = {
@@ -240,8 +240,8 @@ function newBooking(prefill, giftCards = []) {
     put: () => Promise.resolve({}), patch: () => Promise.resolve({}), del: () => Promise.resolve({}),
   };
   globalThis.__dash = {
-    t, lang: 'it', services: SERVICES, serviceCategories: [], operators: OPS, fireToast: spy(),
-    hasScope: () => true, settings: { slot_interval_min: 15 }, agendaPick: null, setAgendaPick: spy(), setTab: spy(), locationId: null,
+    t, lang: 'it', services, serviceCategories: [], operators, fireToast: spy(),
+    hasScope: () => true, settings: { slot_interval_min: 15 }, agendaPick: null, setAgendaPick: spy(), setTab: spy(), locationId,
   };
   const m = mount(NewApptModal, { prefill, onClose: spy(), onCreated: spy() });
   mounted.push(m);
@@ -304,7 +304,7 @@ test('nuova prenotazione: la nail art già pagata ha l\'icona del suo tipo e il 
 
 /* ---- dettaglio ------------------------------------------------------------ */
 
-function detail(appt) {
+function detail(appt, extraServices = []) {
   installDom();
   const calls = { get: [], put: [] };
   globalThis.__api = {
@@ -319,7 +319,7 @@ function detail(appt) {
     patch: () => Promise.resolve({}), del: () => Promise.resolve({}),
   };
   globalThis.__dash = {
-    t, lang: 'it', operators: OPS, opColors: {}, services: SERVICES.concat([{ id: 8, name_it: 'Scrub', duration_min: 10, soak_min: 0, price: '8.00', category_id: 1, is_addon: true }]),
+    t, lang: 'it', operators: OPS, opColors: {}, services: SERVICES.concat([{ id: 8, name_it: 'Scrub', duration_min: 10, soak_min: 0, price: '8.00', category_id: 1, is_addon: true }], extraServices),
     serviceCategories: [], settings: { slot_interval_min: 15, cancel_min_hours: 24 }, session: { is_owner: true },
     fireToast: spy(), openModal: spy(), setTab: spy(), setDeepLink: spy(), setSelClient: spy(), hasScope: () => true,
   };
@@ -364,4 +364,161 @@ test('dettaglio: la nail art sta sotto il taglio, senza orari, e se ne aggiunge 
     { id: 412, service_id: 9, operator_id: 1, duration_min: 0, soak_min: 0 },
     { service_id: 8, operator_id: null, duration_min: 0, soak_min: 0 },
   ]);
+});
+
+/* ---- aggiuntivi che allungano e listino per sede ----------------------------
+ * «Capelli lunghi +15'»: si aggiunge col «+» come la nail art, ma la visita si
+ * allunga del suo tempo, e lo dice. In una sede con un listino suo, prezzi e
+ * servizi sono quelli della sede: il server scrive quelli sulla visita. */
+
+const LONG = { id: 11, name_it: 'Capelli lunghi', duration_min: 15, soak_min: 0, price: '8.00', category_id: 1, is_addon: true, addon_adds_time: true };
+const OPS_LONG = OPS.map((o) => (o.id === 1 ? { ...o, service_ids: [...o.service_ids, 11] } : o));
+
+test('quanto aggiunge un aggiuntivo: niente quelli di sempre, il suo tempo quelli che allungano', () => {
+  assert.deepEqual([addsTime(LONG), addonMinutes(LONG)], [true, 15]);
+  const nail = SERVICES.find((s) => s.id === 9);
+  assert.deepEqual([addsTime(nail), addonMinutes(nail)], [false, 0]);
+  // il segno vale solo per un aggiuntivo
+  assert.equal(addonMinutes({ ...SERVICES[0], addon_adds_time: true }), 0);
+  assert.equal(addonMinutes(undefined), 0);
+});
+
+test('nuova prenotazione: l\'aggiuntivo che allunga dice «+15 min» e la durata lo conta', async () => {
+  const g = newBooking(
+    { clientId: 7, clientName: 'Maria Russo', serviceIds: [3], date: DAY, start: at(600), operatorId: 1 }, [],
+    { services: [...SERVICES, LONG], operators: OPS_LONG },
+  );
+  await settle(g);
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  const chip = g.button('+ Capelli lunghi');
+  assert.ok(textOf(chip).includes('+15 min'), textOf(chip));
+  assert.equal(textOf(g.button('+ Nail art')).includes('min'), false, 'la nail art non aggiunge tempo');
+  chip.props.onClick();
+  await settle(g);
+  const row = find(g.m.tree, (el) => el.props?.['data-addon-row'] != null);
+  assert.equal(textOf(find(row, (el) => el.props?.['data-addon-time'])), '+15 min');
+  assert.ok(textOf(g.m.tree).includes('1 servizio + 1 aggiuntivo · 45m'), 'il taglio (30\') più i 15\'');
+  g.button('Crea prenotazione').props.onClick();
+  await settle(g);
+  const create = g.calls.post.find((p) => p.url === '/api/agenda/appointments');
+  assert.deepEqual(create.body.items, [{ service_id: 3, operator_id: 1 }, { service_id: 11, operator_id: 1 }]);
+});
+
+test('dettaglio: l\'aggiuntivo che allunga dice «+15 min» anche nel suggerimento', async () => {
+  // Il suggerimento diceva «si fa durante il servizio, aggiunge il prezzo e non
+  // il tempo» accanto a «+15 min»: due cose opposte sulla stessa riga.
+  const appt = {
+    id: 41, status: 'confirmed', operator_id: 1, start: at(600), total_duration_min: 30, total_price: '45.00',
+    client: { id: 7, full_name: 'Maria Russo' }, note: '', deposit_status: 'none', deposit_amount: '0.00',
+    items: [
+      { id: 411, service_id: 3, service_name: 'Taglio', operator_id: 1, operator_name: 'Anna', duration_min: 30, soak_min: 0, price: '35.00', order: 0 },
+      { id: 412, service_id: 9, service_name: 'Nail art', operator_id: 1, operator_name: 'Anna', duration_min: 0, soak_min: 0, price: '10.00', order: 1 },
+    ],
+    updated_at: '2026-09-20T08:00:00.000000+00:00',
+  };
+  const g = detail(appt, [LONG]);
+  await flush(); g.m.render();
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  g.button('+ Capelli lunghi').props.onClick();
+  g.m.render();
+  const titles = findAll(g.m.tree, (el) => el.props?.['data-addon-row'] != null)
+    .map((row) => find(row, (el) => el.type === 'span' && el.props?.title)?.props.title);
+  assert.deepEqual(titles, [
+    'Aggiuntivo: si fa durante il servizio, aggiunge il prezzo e non il tempo',
+    'Aggiuntivo: allunga la visita di 15 min, subito dopo il servizio',
+  ]);
+});
+
+test('nuova prenotazione in una sede col suo listino: il prezzo della sede, e niente servizi che lì non si fanno', async () => {
+  const local = SERVICES.map((s) => (
+    s.id === 3 ? { ...s, location_prices: [{ location_id: 2, price: '30.00', duration_min: null, available: true }] }
+      : s.id === 4 ? { ...s, location_prices: [{ location_id: 2, price: null, duration_min: null, available: false }] }
+        : s
+  ));
+  const g = newBooking({ clientId: 7, clientName: 'Maria Russo', serviceIds: [3], date: DAY, start: at(600), operatorId: 1 }, [], { services: local, locationId: 2 });
+  await settle(g);
+  const pills = findAll(g.m.tree, (el) => el.type === 'button' && el.props.className === 'dk-pill' && el.props.title?.includes('€'));
+  assert.deepEqual(pills.map((p) => textOf(p)), ['Taglio'], 'il colore lì non si prenota');
+  assert.ok(textOf(g.m.tree).includes('Crea prenotazione · €30,00'));
+  // in un'altra sede, il listino del salone
+  const other = newBooking({ clientId: 7, clientName: 'Maria Russo', serviceIds: [3], date: DAY, start: at(600), operatorId: 1 }, [], { services: local, locationId: 1 });
+  await settle(other);
+  assert.ok(textOf(other.m.tree).includes('Crea prenotazione · €35,00'));
+});
+
+/* ---- aggiuntivi legati ai loro servizi (`addon_for`) -------------------------------
+ * «Capelli lunghi +15'» si proponeva anche sotto la manicure, e il server dava a
+ * una parrucchiera un quarto d'ora dopo la manicure. Legato ai suoi servizi
+ * (scheda del servizio, «Si aggiunge a») compare solo sotto di loro; senza
+ * servizi legati sotto tutti, come prima. */
+
+const LONG_CUT = { ...LONG, addon_for: [3] };
+
+test('un aggiuntivo legato si propone solo sotto i suoi servizi', () => {
+  const nail = SERVICES.find((s) => s.id === 9);
+  assert.deepEqual(addonsForService([nail, LONG_CUT], 4).map((a) => a.id), [9]);
+  assert.deepEqual(addonsForService([nail, LONG_CUT], 3).map((a) => a.id), [9, 11]);
+  assert.deepEqual(addonsForService([{ ...LONG, addon_for: [] }], 4).map((a) => a.id), [11], 'vuoto = sotto tutti');
+  assert.deepEqual(addonsForService(undefined, 3), []);
+});
+
+test('nuova prenotazione: sotto il colore niente «Capelli lunghi», sotto il taglio sì', async () => {
+  const g = newBooking(
+    { clientId: 7, clientName: 'Maria Russo', serviceIds: [4], date: DAY, start: at(600), operatorId: 1 }, [],
+    { services: [...SERVICES, LONG_CUT], operators: OPS_LONG },
+  );
+  await settle(g);
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  assert.ok(g.button('+ Nail art'));
+  assert.equal(g.button('+ Capelli lunghi'), null);
+});
+
+test('dettaglio: il «+» sotto il colore non propone «Capelli lunghi»', async () => {
+  const appt = {
+    id: 41, status: 'confirmed', operator_id: 1, start: at(600), total_duration_min: 60, total_price: '60.00',
+    client: { id: 7, full_name: 'Maria Russo' }, note: '', deposit_status: 'none', deposit_amount: '0.00',
+    items: [
+      { id: 411, service_id: 4, service_name: 'Colore', operator_id: 1, operator_name: 'Anna', duration_min: 60, soak_min: 30, price: '60.00', order: 0 },
+    ],
+    updated_at: '2026-09-20T08:00:00.000000+00:00',
+  };
+  const g = detail(appt, [LONG_CUT]);
+  await flush(); g.m.render();
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  assert.ok(g.button('+ Scrub'));
+  assert.equal(g.button('+ Capelli lunghi'), null);
+});
+
+test('scheda del servizio: «Si aggiunge a» c\u2019è per un aggiuntivo, e i servizi scelti partono col salvataggio', async () => {
+  installDom();
+  const onSave = spy(() => Promise.resolve());
+  const m = mount(SvcEditModal, {
+    service: { ...LONG, active: true, order: 0, addon_for: [] },
+    services: [...SERVICES, LONG, { id: 12, name_it: 'Piega vecchia', is_addon: false, archived_at: '2026-01-01T00:00:00Z' }],
+    categories: [{ id: 1, name_it: 'Capelli', color: '#FDE2E4', order: 0 }], operators: [], canTeam: false, canPricing: true,
+    onSave, onClose: spy(), onCatColor: spy(), t, lang: 'it',
+  });
+  const box = () => find(m.tree, (el) => el.props?.['data-addon-for']);
+  const pills = () => findAll(box(), (el) => el.type === 'button');
+  // i servizi veri, non gli aggiuntivi né quelli archiviati
+  assert.deepEqual(pills().map((b) => textOf(b)), ['Tutti i servizi', 'Taglio', 'Colore']);
+  assert.equal(pills()[0].props['aria-pressed'], true, 'nessuno scelto = tutti');
+  pills()[1].props.onClick();
+  m.render();
+  assert.deepEqual(pills().map((b) => b.props['aria-pressed']), [false, true, false]);
+  const foot = find(m.tree, (el) => el.props?.foot).props.foot;
+  find(foot, (el) => el.type === 'button' && textOf(el).includes('Salva')).props.onClick();
+  await Promise.resolve();
+  assert.deepEqual(onSave.calls.at(-1)[0].addon_for, [3]);
+  // un servizio vero non ha «Si aggiunge a»
+  const plain = mount(SvcEditModal, {
+    service: { ...SERVICES[0], active: true, order: 0 }, services: SERVICES,
+    categories: [{ id: 1, name_it: 'Capelli', color: '#FDE2E4', order: 0 }], operators: [], canTeam: false, canPricing: true,
+    onSave, onClose: spy(), onCatColor: spy(), t, lang: 'it',
+  });
+  assert.equal(find(plain.tree, (el) => el.props?.['data-addon-for']), null);
 });

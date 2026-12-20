@@ -347,6 +347,26 @@ Il suo URL — `https://beautyclients.yourang.ai/bellezza-mia` — è già attiv
 Niente DNS, niente domini in Coolify, niente rebuild, niente certificati. Era
 esattamente il passo manuale che questa scelta elimina.
 
+### Un nuovo centro dello stesso titolare: una sede, non un salone
+
+Per avere **un solo numero WhatsApp e un solo assistente vocale** su tutti i
+centri, una nuova apertura si crea come **sede** del salone che c'è già
+(dashboard → *Impostazioni → Sedi*), non come salone a sé. Le sedi di un salone
+condividono clienti, listino (con i prezzi per sede), automazioni e
+l'organizzazione Yourang: numero WhatsApp, assistente vocale e web app sono gli
+stessi. Perché le clienti prenotino nella sede nuova dalla web app e al telefono
+va accesa *Prenotabile dall'app delle clienti*: da lì l'app chiede «Scegli la
+sede», l'assistente chiede in quale venire (cassetto dell'assistente →
+*Aggiorna su Yourang*), e i messaggi dicono la sede (`location` negli eventi,
+«Sede» e «Indirizzo della sede» fra i valori dei modelli WhatsApp). Chi lavora
+solo lì riceve un profilo sede (membro con le sue sedi).
+
+Un salone separato (creato da `/admin/` o con `create_salon`, e raggiunto col
+profilo Master che passa da un salone all'altro) ha invece clienti, listino e
+incassi a sé, e **deve avere una sua organizzazione Yourang**: la stessa
+organizzazione non si collega a due saloni (409 «scollegalo prima»), quindi
+avrà un altro numero WhatsApp e un altro assistente.
+
 ### Sessioni
 
 Tutti i saloni condividono l'origin, quindi il localStorage. La chiave di sessione
@@ -405,6 +425,12 @@ Eventi da selezionare su entrambi: `checkout.session.completed`,
 Gli eventi `refund.*` non sono facoltativi: portano ogni rimborso con il suo
 stato, e senza di loro una caparra con un rimborso ancora in corso (o fallito)
 può risultare detraibile per l'importo sbagliato al checkout.
+Per il negozio online (app `shop`, spento finché un titolare non lo accende)
+servono anche, sull'endpoint degli account collegati, `checkout.session.expired`,
+`checkout.session.async_payment_succeeded` e `checkout.session.async_payment_failed`:
+senza il primo un ordine abbandonato resta «in attesa di pagamento» nella lista
+del salone (i pezzi tornano comunque liberi alla scadenza del link), senza gli
+altri due un pagamento con un metodo differito non si chiude da solo.
 Solo sull'endpoint degli account collegati vanno aggiunti anche
 `account.updated` e `account.application.deauthorized`. Il primo dice quando
 Stripe attiva (o sospende) l'account di un salone: senza, il salone resta «in
@@ -506,6 +532,23 @@ plugin installato, poi il semaforo del plugin diventa verde.
 Le scritture su Treatwell (prenotazioni dell'assistente vocale, dell'app e della
 dashboard) partono spente per ogni salone: le accende il titolare dal pannello,
 dopo aver controllato l'abbinamento di operatrici e servizi.
+
+**Più sedi, una venue Treatwell per sede.** Un salone con più sedi, ognuna con il
+suo salone su Treatwell, collega ogni sede a parte: nel pannello compare «Sedi
+collegate» → «Collega un'altra sede» solo con più sedi, e solo dopo aver scelto la
+sede del collegamento che c'è già (non «tutte le sedi»). Ogni sede ha il suo
+computer della reception con il plugin (o un profilo di Chrome a sé), la sua
+chiave, il suo abbinamento e le sue scritture, spente. Il plugin già installato
+(3.1.0) non va aggiornato né ricollegato: per chi ha una sede sola non cambia
+niente. **Il secondo collegamento non è ancora stato provato dal vivo**: prima di
+accenderne le scritture va provato con un salone vero (il login del plugin sulla
+venue giusta, una prenotazione presa su Treatwell che entra nella sede giusta, una
+presa qui che esce solo sulla venue della sua sede, una disdetta nei due versi).
+La migrazione `treatwell.0005_collegamenti_per_sede` è solo additiva (colonne
+nuove con default, vincoli che ogni salone rispetta già) e su PostgreSQL toglie
+soltanto il vincolo unico sul salone, senza riscrivere la tabella né toccare la
+chiave esterna verso i saloni; si torna indietro finché nessun salone ha due
+collegamenti.
 
 **Se Treatwell cambia qualcosa** non si tocca il plugin nei saloni: le chiamate e
 la loro sequenza stanno in `apps/treatwell/driver.py`, login, canale in tempo

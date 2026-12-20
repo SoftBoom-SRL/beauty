@@ -20,6 +20,7 @@ from .deposits import close_deposit_link_after_commit, manual_deposit_amount, ma
 from .freed_slots import _appointment_spans, _sync_freed_slots, emit_with_freed_slots
 from .locking import _lock_and_reload, _lock_row, lock_salon
 from .messages import _event_payload, _withdraw_deposit_messages, appointment_event_key, deposit_paid_payload, emit_appointment_event
+from .occupancy import cabins_at
 from .resolution import _validate_segments
 
 
@@ -369,15 +370,22 @@ def restore_released(appointment: Appointment, *, actor=None, force: bool = Fals
     _lock_row(appointment)
     if not (appointment.status == Appointment.Status.CANCELLED and appointment.auto_released):
         raise HttpError(400, "L'appuntamento non è stato liberato automaticamente")
-    items = list(appointment.items.select_related("operator"))
+    items = list(appointment.items.select_related("operator", "service"))
     if not items:
         raise HttpError(400, "Appuntamento senza servizi")
     if not force:
+        # Con la sede della visita: turni e orari sono quelli di lì e la cabina
+        # del servizio è quella della sede. Senza, una visita a Mare alle 20
+        # (Mare aperta fino alle 22, il salone fino alle 19) non tornava più
+        # («finirebbe dopo la chiusura»), e una cabina presa nel frattempo da
+        # un'altra visita veniva occupata due volte.
         _validate_segments(
             appointment.salon,
             appointment.start,
             [(it.duration_min, it.soak_min, it.operator) for it in items],
             exclude_appointment_id=appointment.id,
+            cabin_ids=cabins_at([it.service for it in items], appointment.location),
+            location=appointment.location,
         )
     appointment.status = Appointment.Status.CONFIRMED
     appointment.auto_released = False

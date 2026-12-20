@@ -111,6 +111,21 @@ class Client(models.Model):
     is_active = models.BooleanField(default=True)
     # Contatto Yourang collegato (sync). Vuoto = non ancora sincronizzato.
     yourang_contact_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    # Lista nera: da quando (null = non c'è), perché e chi l'ha messa. La
+    # cliente non prenota più da sola (app, assistente vocale), non entra in
+    # lista d'attesa né riceve gli annunci dei posti liberi; lo staff vede il
+    # segno e può ancora prenotarla, dopo una conferma (clients.blacklist).
+    # Colonne nuove nullable o con db_default: il codice di prima, che gira
+    # sullo schema nuovo durante il deploy, non le conosce e non deve rompersi.
+    blacklisted_at = models.DateTimeField(null=True, blank=True)
+    blacklist_reason = models.CharField(max_length=255, blank=True, default="", db_default="")
+    blacklisted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")

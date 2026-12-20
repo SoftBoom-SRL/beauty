@@ -80,6 +80,10 @@ class Appointment(TimeStampedModel):
     )
     deposit_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     note = models.TextField(blank=True)
+    # Nota scritta DALLA cliente quando prenota (web app, assistente vocale):
+    # «arrivo con il passeggino», «ho le unghie rovinate». Separata da `note`,
+    # che resta la nota interna dello staff e alla cliente non si mostra mai.
+    client_note = models.TextField(blank=True, default="", db_default="")
     flexible = models.BooleanField(default=False)
     created_via = models.CharField(
         max_length=10, choices=CreatedVia.choices, default=CreatedVia.DASHBOARD
@@ -211,6 +215,13 @@ class AppointmentService(models.Model):
     soak_min = models.PositiveIntegerField(default=0)
     price = models.DecimalField(max_digits=10, decimal_places=2)
     order = models.PositiveSmallIntegerField(default=0)
+    # L'operatrice l'ha scelta chi prenota (True) o l'ha assegnata il sistema
+    # con «prima disponibile» (False)? Il salone lo vuole sapere sul blocco e
+    # nelle statistiche: chi viene per Giulia non è come chi prende chi c'è.
+    # None = visita nata prima di questo campo, o arrivata da un canale che non
+    # lo dice (sync Yourang, Treatwell, import): non lo sappiamo, nessun segno.
+    # Spostare o cambiare a mano l'operatrice lo lascia com'è.
+    operator_requested = models.BooleanField(null=True, blank=True, default=None)
 
     class Meta:
         ordering = ["order", "id"]
@@ -322,6 +333,17 @@ class WaitlistEntry(models.Model):
     )
     operator = models.ForeignKey(  # null = qualsiasi operatrice
         "staff.Operator",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="waitlist_entries",
+    )
+    # La sede in cui la cliente vuole venire; null = qualsiasi sede, come tutte
+    # le iscrizioni di prima. Senza, il posto liberato in una sede veniva
+    # proposto anche a chi aspettava nell'altra (rilievo #1). Sparita la sede,
+    # l'iscrizione torna «qualsiasi sede» invece di sparire.
+    location = models.ForeignKey(
+        "core.Location",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

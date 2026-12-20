@@ -12,9 +12,17 @@ import { COLW, apptRevenue, firstName, fmtMoney, initialsOf, lastName, opColumnT
 /** `col`: il colore dell'operatrice; `isTarget`: la colonna d'arrivo del
  *  trascinamento; `picker`: l'operatrice col selettore del colore aperto;
  *  `colW`: la larghezza minima della colonna (zoom di lato); `grip`: i
- *  gestori della maniglia sul bordo destro (useGridWidth), o null. */
-export default function OperatorHeaderCell({ row, col, isTarget, opFirsts, showRevenue, t, lang, picker, setPicker, setOpColor, opPalette, colW = COLW, grip = null, last = false }) {
+ *  gestori della maniglia sul bordo destro (useGridWidth), o null.
+ *  `onOpenDay({ x, y })`: avatar e nome aprono «Orario di questo giorno»
+ *  (solo a chi ha il permesso «team»; null = la testata resta com'era). */
+export default function OperatorHeaderCell({ row, col, isTarget, opFirsts, showRevenue, t, lang, picker, setPicker, setOpColor, opPalette, colW = COLW, grip = null, last = false, onOpenDay = null }) {
   const o = row.operator;
+  const dayProps = onOpenDay ? {
+    role: 'button', tabIndex: 0, 'data-open-day': '',
+    title: t('Orario di questo giorno', 'Hours for this day'),
+    onClick: (e) => { const r = e.currentTarget.getBoundingClientRect(); onOpenDay({ x: r.left, y: r.bottom + 8 }); },
+    onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); onOpenDay({ x: r.left, y: r.bottom + 8 }); } },
+  } : {};
   const cnt = row.appointments.length;
   const rev = apptRevenue(row.appointments);   // il no-show non entra, come nel mese
   const onShift = (row.windows || []).length > 0;
@@ -31,11 +39,11 @@ export default function OperatorHeaderCell({ row, col, isTarget, opFirsts, showR
           cavallo dello spazio fra due colonne; l'ultima dentro la testata,
           o sporgendo faceva scorrere di lato anche con tutte in vista. */}
       <div className="dk-ophead__row">
-      <div style={{ position: 'relative', flexShrink: 0 }}>
+      <div {...dayProps} style={{ position: 'relative', flexShrink: 0, cursor: onOpenDay ? 'pointer' : undefined }}>
         <Avatar initials={initialsOf(o.name)} size={26} color={col} ring />
         <span title={onShift ? t('In turno', 'On shift') : t('Non in turno', 'Off today')} style={{ position: 'absolute', bottom: -1, right: -1, width: 9, height: 9, borderRadius: 99, background: onShift ? 'var(--ok)' : 'var(--faint)', border: '2px solid var(--surface)' }} />
       </div>
-      <div className="dk-ophead__text" style={{ minWidth: 0, flex: 1, lineHeight: 1.15 }}>
+      <div className="dk-ophead__text" {...dayProps} style={{ minWidth: 0, flex: 1, lineHeight: 1.15, cursor: onOpenDay ? 'pointer' : undefined }}>
         <div title={o.name} style={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap', color: 'var(--ink)', letterSpacing: '-0.01em', overflow: 'hidden', textOverflow: 'ellipsis' }}>{opDisplay(firstName(o.name), lastName(o.name), opFirsts)}</div>
         <div className="tabnum dk-ophead__meta" style={{ color: 'var(--muted)', fontSize: 11, fontWeight: 500, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {onShift || cnt

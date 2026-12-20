@@ -8,7 +8,7 @@ con tutte le app installate quel ramo non si prendeva mai. Chi può vedere gli
 incassi lo decide api.py (`_sees_cash`), non queste funzioni.
 """
 
-from datetime import date as date_cls
+from datetime import date as date_cls, timedelta
 from decimal import Decimal
 
 from django.db.models import Count, Max, Min, Q, Sum
@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.agenda.models import Appointment, AppointmentService
 from apps.sales.models import SaleLine
+from common.permissions import location_q
 
 # Tetto ai mesi della serie di rendimento: il parametro arriva dalla query
 # string di un GET senza scope richiesto, e senza limite superiore
@@ -47,12 +48,19 @@ def month_revenue(operator, on_date: date_cls | None = None) -> Decimal:
     return total or Decimal("0")
 
 
-def month_revenue_by_operator(operators, on_date: date_cls | None = None) -> dict[int, Decimal]:
+def month_revenue_by_operator(
+    operators, on_date: date_cls | None = None, location_ids=None
+) -> dict[int, Decimal]:
     """Incasso del mese per OGNI operatrice, in una sola query.
 
     La lista operatrici resta aperta tutto il giorno sul banco: chiamare
     `month_revenue` una volta per riga significava una query per operatrice a
     ogni ricarica (e altrettante per contarne le clienti di oggi).
+
+    `location_ids` (None = tutte): solo le vendite di quelle sedi e quelle
+    senza sede, come `performance_series`. La cassiera limitata a Nord vedeva
+    nell'incasso del mese di Giulia, che gira su tutte le sedi, anche le
+    vendite di Sud, e il numero non tornava con la sua performance.
     """
     ids = [op.pk for op in operators]
     if not ids:
@@ -64,13 +72,14 @@ def month_revenue_by_operator(operators, on_date: date_cls | None = None) -> dic
             sale__created_at__year=on_date.year,
             sale__created_at__month=on_date.month,
         )
+        .filter(location_q(location_ids, "sale__location"))
         .values("operator_id")
         .annotate(total=Sum("amount"))
     )
     return {row["operator_id"]: row["total"] or Decimal("0") for row in rows}
 
 
-def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dict[int, int]:
+def today_clients_by_operator(operators, on_date: date_cls | None = None, location_ids=None) -> dict[int, int]:
     """Visite di giornata per OGNI operatrice, in due query per l'intera lista.
 
     Conta chi fa un servizio qualsiasi della visita, non solo l'operatrice
@@ -81,6 +90,10 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
     cliente nella giornata (come clients.services.visit_days): due appuntamenti
     della stessa cliente con la stessa operatrice, la mattina e il pomeriggio
     o prenotati come due servizi in contemporanea, sono una cliente, non due.
+
+    `location_ids` (None = tutte): solo le visite di quelle sedi e quelle senza
+    sede, come `month_revenue_by_operator`. Per Giulia, che gira su tutte le
+    sedi, la cassiera limitata a Nord contava anche le clienti di Sud.
     """
     ids = [op.pk for op in operators]
     if not ids:
@@ -89,6 +102,7 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
     excluded = ["cancelled", "no_show"]
     pairs = set(
         Appointment.objects.filter(operator_id__in=ids, start__date=on_date)
+        .filter(location_q(location_ids))
         .exclude(status__in=excluded)
         .values_list("operator_id", "client_id")
     )
@@ -96,6 +110,7 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
         AppointmentService.objects.filter(
             operator_id__in=ids, appointment__start__date=on_date
         )
+        .filter(location_q(location_ids, "appointment__location"))
         .exclude(appointment__status__in=excluded)
         .values_list("operator_id", "appointment__client_id")
     )
@@ -105,8 +120,43 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None) -> dic
     return counts
 
 
-def performance_series(operator, months: int = 6) -> list[dict]:
-    """Serie mensile {month, revenue, sales_count} sugli ultimi `months` mesi (incluso quello corrente).
+def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict[str, int]:
+    """{"YYYY-MM": servizi svolti} dell'operatrice dal giorno `since`.
+
+    Un servizio svolto è una riga di visita (`AppointmentService`) fatta da LEI
+    in una visita chiusa, nel mese dell'inizio della visita (fuso del salone):
+    anche dentro la visita di una collega, e anche senza incasso (seduta di un
+    pacchetto, omaggio). «Vendite (mese)» contava gli scontrini, non i
+    trattamenti: colore, taglio e piega fatti da lei in una visita valevano 1, e
+    le sedute già pagate 0 (rilievi 6 e 10). Contano solo i trattamenti
+    principali: un aggiuntivo (`Service.is_addon`, «Capelli lunghi +15'» sul
+    colore) non è un trattamento in più, e il colore con i capelli lunghi
+    valeva due servizi. `location_ids` (None = tutte): le visite di quelle sedi
+    e quelle senza sede.
+    """
+    rows = (
+        AppointmentService.objects.filter(
+            operator=operator,
+            appointment__status=Appointment.Status.CLOSED,
+            appointment__start__date__gte=since,
+            service__is_addon=False,
+        )
+        .filter(location_q(location_ids, "appointment__location"))
+        .annotate(month=TruncMonth("appointment__start"))
+        .values("month")
+        .annotate(n=Count("id"))
+    )
+    return {row["month"].strftime("%Y-%m"): row["n"] for row in rows if row["month"] is not None}
+
+
+def performance_series(operator, months: int = 6, location_ids=None) -> list[dict]:
+    """Serie mensile {month, revenue, sales_count, services_count} sugli ultimi `months` mesi
+    (incluso quello corrente). `services_count`: i servizi svolti nel mese
+    (`services_done_by_month`, senza gli aggiuntivi), non gli scontrini.
+
+    `location_ids` (None = tutte) conta solo le vendite di quelle sedi e quelle
+    senza sede, come il resto dei dati per sede (`common.permissions.location_q`):
+    un'operatrice che lavora in due sedi si guarda sede per sede.
 
     `months` è limitato a `MAX_PERFORMANCE_MONTHS`: prima accettava qualunque
     intero e faceva una query di aggregazione PER MESE, quindi bastava un GET
@@ -131,6 +181,7 @@ def performance_series(operator, months: int = 6) -> list[dict]:
             operator=operator,
             sale__created_at__date__gte=date_cls(first_year, first_month, 1),
         )
+        .filter(location_q(location_ids, "sale__location"))
         .annotate(month=TruncMonth("sale__created_at"))
         .values("month")
         .annotate(
@@ -153,6 +204,7 @@ def performance_series(operator, months: int = 6) -> list[dict]:
             row["products_revenue"] or Decimal("0"),
         )
 
+    done = services_done_by_month(operator, date_cls(first_year, first_month, 1), location_ids)
     series = []
     for y, m in month_starts:
         key = f"{y:04d}-{m:02d}"
@@ -160,6 +212,7 @@ def performance_series(operator, months: int = 6) -> list[dict]:
         series.append({
             "month": key, "revenue": revenue, "sales_count": sales_count,
             "services_revenue": services, "products_revenue": products,
+            "services_count": done.get(key, 0),
         })
     return series
 
@@ -223,3 +276,76 @@ def served_clients(operator, q: str = "") -> list[dict]:
             }
         )
     return result
+
+
+def occupancy_series(operator, months: int = 6, location_ids=None) -> list[dict]:
+    """Occupazione dell'operatrice mese per mese: minuti prenotati / minuti di turno.
+
+    La stessa regola dell'occupazione del salone in Analisi
+    (`insights.services`): al numeratore i minuti dei servizi che fa LEI (anche
+    dentro la visita di una collega) negli stati che occupano la poltrona,
+    l'intero mese compreso il prenotato dei giorni che vengono; al
+    denominatore le sue finestre di turno da `shift_windows`, con assenze,
+    orari del giorno e del centro. Un mese senza turni (prima dell'arrivo, o
+    senza pattern) ha `occupancy_pct` null, non 0: «nessun dato» non è «vuota».
+
+    `location_ids` (None = tutte), come Analisi per sede: al numeratore le
+    visite di quelle sedi e quelle senza sede, al denominatore, per chi gira fra
+    le sedi, i turni di quelle sedi (`insights.services._operator_shift_minutes`).
+    Con la sede scelta in Performance incassi e servizi erano di quella sede e
+    l'occupazione di tutte. Senza sedi, o senza turni legati a una sede, il
+    conto è quello di prima.
+
+    `operator` con turni, assenze e orari del giorno già letti: si guardano
+    fino a 36 mesi di giorni.
+    """
+    # lazy: la regola è quella di Analisi, che a sua volta legge `shift_windows`
+    # da apps.staff.services (i test la sostituiscono lì)
+    from apps.insights.services import _OCCUPIED_STATUSES, _operator_shift_minutes
+
+    months = min(max(1, int(months)), MAX_PERFORMANCE_MONTHS)
+    places = sorted(location_ids) if location_ids is not None else None
+    today = timezone.localdate()
+    month_starts: list[date_cls] = []
+    y, m = today.year, today.month
+    for _ in range(months):
+        month_starts.append(date_cls(y, m, 1))
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+    month_starts.reverse()
+
+    booked = {
+        row["month"].strftime("%Y-%m"): row["total"] or 0
+        for row in (
+            AppointmentService.objects.filter(
+                operator=operator,
+                appointment__status__in=_OCCUPIED_STATUSES,
+                appointment__start__date__gte=month_starts[0],
+            )
+            .filter(location_q(location_ids, "appointment__location"))
+            .annotate(month=TruncMonth("appointment__start"))
+            .values("month")
+            .annotate(total=Sum("duration_min"))
+        )
+        if row["month"] is not None
+    }
+
+    series = []
+    for first in month_starts:
+        key = first.strftime("%Y-%m")
+        next_month = date_cls(first.year + (first.month == 12), first.month % 12 + 1, 1)
+        shift_min = 0
+        day = first
+        while day < next_month:
+            shift_min += _operator_shift_minutes(operator, day, places)
+            day += timedelta(days=1)
+        booked_min = int(booked.get(key, 0))
+        series.append({
+            "month": key,
+            "booked_min": booked_min,
+            "shift_min": shift_min,
+            # come `_safe_pct` di Analisi: una cifra decimale, al massimo 100
+            "occupancy_pct": round(min(booked_min / shift_min * 100, 100.0), 1) if shift_min else None,
+        })
+    return series

@@ -40,6 +40,15 @@ class MeOut(Schema):
     salon: SalonBriefOut
     scopes: list[str]
     is_owner: bool
+    location_ids: Optional[list[int]] = Field(
+        None,
+        description="Sedi di cui si vedono i dati operativi (agenda, cassa, staff, analisi); "
+        "null = tutte le sedi (il titolare, e chi non ha sedi assegnate)",
+    )
+    salons_count: int = Field(
+        1, description="In quanti saloni entra l'utente: con più di uno si cambia salone "
+        "con POST /staff/switch-salon"
+    )
 
 
 class StaffAuthOut(MeOut):
@@ -76,10 +85,37 @@ class MemberOut(Schema):
     is_owner: bool
     # la sua scheda Staff, se è collegata (Operator.user)
     operator: Optional[OperatorBriefOut] = None
+    location_ids: list[int] = Field(
+        [], description="Sedi assegnate al membro; vuota = tutte le sedi (il titolare le vede sempre tutte)"
+    )
 
 
 class MemberRoleIn(Schema):
     role_id: Optional[int] = None  # None = rimuove il ruolo
+
+
+class MemberLocationsIn(Schema):
+    """Le sedi del membro: lista vuota = tutte le sedi (com'è per chi non ne ha mai avute)."""
+
+    location_ids: list[int] = []
+
+
+class SalonChoiceOut(Schema):
+    """Un salone in cui l'utente entra, per il selettore della dashboard."""
+
+    id: int
+    name: str
+    slug: str
+    is_owner: bool
+    role: Optional[str] = Field(None, description="Nome del ruolo; null per il titolare senza ruolo")
+    current: bool = Field(False, description="È il salone della sessione da cui si chiede")
+
+
+class SwitchSalonIn(Schema):
+    salon_id: int
+    # Il refresh della sessione da cui si parte: se c'è, si chiude (come nel
+    # rinnovo), così il cambio non lascia un secondo accesso vivo per 30 giorni.
+    refresh: Optional[str] = None
 
 
 # ---- Inviti ------------------------------------------------------------------
@@ -90,6 +126,11 @@ class InvitationIn(Schema):
     role_id: int
     # la scheda Staff da collegare a chi accetta (facoltativa)
     operator_id: Optional[int] = None
+    location_ids: Optional[list[int]] = Field(
+        None,
+        description="Le sedi che vedrà chi accetta; assente o vuota = tutte (com'era). Chi è "
+        "limitato ad alcune sedi deve indicarne almeno una, fra le sue.",
+    )
 
 
 class InvitationOut(Schema):
@@ -97,6 +138,7 @@ class InvitationOut(Schema):
     email: str
     role: RoleOut
     operator: Optional[OperatorBriefOut] = None
+    location_ids: list[int] = Field([], description="Le sedi che vedrà chi accetta; vuota = tutte")
     # None per chi non potrebbe concedere il ruolo dell'invito (e per gli inviti
     # non più accettabili): il codice È l'account, vedi `list_invitations`.
     token: Optional[UUID] = None
@@ -141,6 +183,13 @@ class InvitationPreviewOut(Schema):
     has_account: bool
     # …e ha una password (chi entra con Yourang no: accetta con la sessione)
     has_password: bool
+    location_names: list[str] = Field(
+        default_factory=list,
+        description=(
+            "I nomi delle sedi a cui dà accesso l'invito (solo i nomi); vuoto se vale per "
+            "tutte le sedi o il salone ne ha una sola"
+        ),
+    )
 
 
 # ---- Cliente (web app) -------------------------------------------------------

@@ -43,7 +43,8 @@ Le app, con i moduli di dominio principali:
 
 - **core** — salone, sedi, impostazioni, regole della caparra, registro attività.
   `services.py` (`log_activity`, `emit_event`, `get_salon_by_slug`,
-  `default_location`), `outbox.py` (consegna degli eventi a Yourang: claim,
+  `default_location`, `location_delete_blocker`: quando una sede non si può
+  eliminare, per API e admin), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle
   impostazioni), `views.py` (lo stream SSE).
@@ -58,10 +59,19 @@ Le app, con i moduli di dominio principali:
   (ricerca senza accenti), `importer.py` (import CSV), `labels.py`
   (etichette), `records.py` (note, allegati, schede tecniche), `history.py`
   (storico unificato), `hook.py` (form pubblico dei contatti).
+  `blacklist.py` (lista nera: metterla, toglierla, il rifiuto neutro per app
+  e assistente vocale); in `services.py` anche `first_visit_days` (il segno
+  «Nuova», con la regola delle visite di `client_stats`).
 - **staff** — operatrici. `services.py` (disponibilità: `shift_windows`,
-  `opening_windows`), `operators.py` (scheda, turni, assenze), `stats.py` (KPI).
-- **catalog** — servizi, categorie, pacchetti; `services.py` (righe dei
-  pacchetti, ordine delle categorie, listino pubblico).
+  `opening_windows`, `planned_windows`, con la sede facoltativa per i turni
+  e gli orari di apertura per sede), `operators.py` (scheda, turni,
+  assenze), `days.py` (l'orario di un giorno cambiato dall'agenda, visite
+  fuori turno), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
+  contratti, malattia mascherata a chi non ha «team»), `stats.py` (KPI,
+  occupazione per operatrice).
+- **catalog** — servizi, categorie, pacchetti, cabine; `services.py` (righe dei
+  pacchetti, ordine delle categorie, listino per sede con l'aiuto unico
+  `terms_for` / `price_for` / `duration_for`, listino pubblico).
 - **agenda** — appuntamenti, disponibilità, pause, lista d'attesa, caparre,
   «torna indietro». `services/` è un package, un modulo per argomento:
   `timegrid` (minuti e istanti), `locking` (lock salone → riga),
@@ -71,7 +81,8 @@ Le app, con i moduli di dominio principali:
   (arrivo, inizio, no-show, annullamento), `deposits` / `deposit_holds` /
   `refunds` / `refund_ledger` (caparra, scadenze, rimborsi), `messages` /
   `freed_slots` / `undo_messages` (messaggi a Yourang, annunci alla lista
-  d'attesa), `pauses`, `waitlist`, `margin`. `undo.py` è il registro del
+  d'attesa), `pauses`, `waitlist`, `margin`, `history` (lo storico di una
+  visita dalle righe del registro attività). `undo.py` è il registro del
   «torna indietro», `presenters.py` la forma delle risposte, `api/` un modulo
   per risorsa.
 - **sales** — cassa. `services.py` (l'unico che scrive vendite, righe e
@@ -79,12 +90,20 @@ Le app, con i moduli di dominio principali:
   `deposits.py` (la caparra vista dalla cassa), `stripe_service.py` (il
   gateway Stripe: tutte e sole le chiamate a Stripe), `stripe_webhooks.py`
   (gli eventi che arrivano da Stripe), `reports.py` (riepilogo di giornata e
-  storico), `serializers.py`.
+  storico), `serializers.py`, `corrections.py` (rettifiche del titolare:
+  pagamenti di un conto chiuso a parità di totale, movimenti di cassa manuali,
+  con il loro registro append-only), `voiding.py` (annullo di un conto chiuso
+  per sbaglio), `refunds.py` (rimborso in un giorno successivo a quello della
+  vendita: la vendita resta, il denaro esce dalla cassa di oggi).
 - **marketing** — `codes.py` (codici e mascheramento), `coupons.py`,
   `gift_cards.py`, `loyalty.py`, `communications.py`, `consent.py`,
   `wallet.py` (il portafoglio della cliente).
 - **inventory** — `services.py` (movimenti di magazzino), `orders.py` (ordini
-  ai fornitori), `csv_load.py` (carico da CSV).
+  ai fornitori), `csv_load.py` (carico da CSV), `alerts.py` (avvisi di sotto
+  scorta: registro, evento `stock.low`, email facoltativa del titolare),
+  `locations.py` (giacenze per sede, spente di serie: accensione e
+  spegnimento, riga della sede, giacenza che vende il negozio online),
+  `signals.py` (la sede eliminata lascia la merce alla predefinita).
 - **automations** — regole eseguite da Yourang; `services.py` (definizione e
   invio).
 - **insights** — KPI e grafici; `periods.py` (periodi e intervalli di date).
@@ -92,15 +111,38 @@ Le app, con i moduli di dominio principali:
   `connection.py` (collegamento, token, webhook), `login.py` («Accedi con
   Yourang»), `webhooks.py` (smistamento degli eventi in arrivo), `sync.py`
   (sincronizzazione di contatti, catalogo, eventi), `client.py` (client HTTP),
-  `voice.py` (l'agente vocale che prenota al telefono).
+  `voice.py` (l'agente vocale che prenota al telefono; con più sedi la sede
+  scelta dalla cliente).
+- **consents** — moduli da firmare (privacy, consenso informato per
+  trattamento, marketing) con le versioni, firme elettroniche semplici,
+  dichiarazione di salute, preferenze marketing per canale e registro dei
+  consensi. `app_settings.py` (gli interruttori della web app, spenti di
+  serie: «Privacy e consensi» e la dichiarazione di salute dall'app),
+  `documents.py` (versioni: una firmata non cambia più),
+  `signatures.py` (firma, PNG controllato, revoca, flag della scheda allineati),
+  `health.py` (dichiarazione e revisioni), `preferences.py` (canali, registro
+  `ConsentEvent`, consenso principale passando da `marketing.consent`),
+  `checks.py` (cosa manca da firmare per una visita o per la cliente),
+  `presenters.py`.
 - **treatwell** — collegamento con Treatwell Pro tramite il plugin Chrome, che
   esegue soltanto: `driver.py` (tutto ciò che si sa delle API di Treatwell),
   `plugin_config.py` (configurazione mandata al plugin), `consumers.py` (il
   WebSocket, processo ASGI), `listener.py` (LISTEN/NOTIFY), `inbound.py` (da
   Treatwell all'agenda), `outbound.py` (dall'agenda a Treatwell: differenze →
   operazioni), `schedule.py` (turni su Treatwell, per i conflitti), `signals.py`
-  (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`,
-  `pairing.py` (codice → chiave, venue fissata per salone).
+  (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`
+  (abbinamenti, e la sede del collegamento: `location_for`, `serves`),
+  `pairing.py` (codice → chiave, venue fissata per collegamento), `services.py`
+  (il pannello). Un collegamento per sede (`TreatwellConnection`, FK sul
+  salone): abbinamenti, visite collegate e coda sono del collegamento
+  (`conn.ref_source`, `conn.owned()`); il primo è quello di sempre e le sue
+  righe restano senza `connection`.
+- **shop** — negozio online, spento di serie: `services.py` (impostazioni,
+  vetrina, pezzi tenuti dagli ordini in attesa), `orders.py` (carrello →
+  ordine → link Stripe, stati, annullo e rimborso), `payments.py` (eventi Stripe
+  degli ordini: pagato → vendita con `sales.services`, scaduto, esaurito →
+  rimborso), `notify.py` (eventi `shop.*` per Yourang, mail al salone),
+  `presenters.py`. Le chiamate a Stripe stanno in `sales/stripe_service.py`.
 
 ### 1.2 `backend/common/`
 
@@ -114,10 +156,20 @@ Le app, con i moduli di dominio principali:
 | `intervals.py` | `merge_intervals` (turni, aperture, occupazioni) |
 | `validation.py` | colore esadecimale, validazione delle categorie |
 | `phone.py` | normalizzazione dei telefoni in E.164, `phone_key` |
-| `media.py` | upload e URL firmati dei file |
+| `media.py` | upload e URL firmati dei file; `delete_files_with_rows` toglie dal disco i file di una riga cancellata (anche in cascata), dopo il commit |
 | `conditions.py` | valutatore delle condizioni E/O (regole caparra, automazioni) |
 | `utils.py` | `salon_get`, `human_code` |
 | `testing/` | aiuti comuni ai test (vedi §3.7) |
+
+Sedi (profili sede): un membro può vedere solo alcune sedi (`Membership.locations`,
+vuoto = tutte). Ogni endpoint che legge dati operativi (visite, vendite, operatrici,
+pause, analisi) passa dagli aiuti di `permissions.py`: `location_scope` per le viste
+col filtro `location_id`, `location_q` per il filtro (le sedi più ciò che non ha
+sede), `visible_or_404` per un oggetto letto per id. Le clienti non si filtrano.
+Per le scritture su ciò che dà accesso a più sedi (membri, ruoli, inviti,
+operatrici, collegamenti Treatwell) chi è limitato passa da `require_within_my_locations`: tocca solo
+ciò che sta per intero nelle sue sedi, e «tutte» (vuoto, operatrice senza sede)
+non è mai dentro.
 
 ## 2. Regole che valgono ovunque
 
@@ -243,7 +295,16 @@ sessione, `nav` per la barra in basso), le chiamate in `api/client.js` lette con
 (il riferimento del reperto nel docstring della classe, se ce n'è uno). Le basi
 e gli aiuti comuni ai test di un'app stanno nel suo `tests/base.py`; quelli
 comuni a tutte le app in `common/testing` (`aware`, `post_json`, `put_json`,
-`bearer`, `client_bearer`, `staff_context`). `tests/__init__.py` resta vuoto.
+`bearer`, `client_bearer`, `staff_context`, `postgres_row_locks`).
+`tests/__init__.py` resta vuoto.
+
+- SQLite ignora `select_for_update`, PostgreSQL no: un lock con
+  `select_related` su una FK che può essere vuota (LEFT OUTER JOIN) in
+  produzione è un errore («FOR UPDATE cannot be applied to the nullable side
+  of an outer join»). Si blocca solo la riga principale con
+  `select_for_update(of=("self",))`, e il test del percorso gira dentro
+  `with postgres_row_locks():`, che applica la regola di PostgreSQL anche su
+  SQLite. La CI fa girare la suite anche su PostgreSQL 16.
 
 - `mock.patch` va sul modulo in cui il codice sotto test cerca il nome (quello
   che lo chiama), non su quello che lo definisce. Una patch su un percorso che

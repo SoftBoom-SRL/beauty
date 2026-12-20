@@ -15,7 +15,8 @@ export const yourangApi = {
 
 /* Assistente vocale (prenotazioni al telefono): il backend installa da sé gli
  * strumenti sull'org Yourang. Tutte e tre rispondono
- * { active, created_at, connected, needs_reconnect }. */
+ * { active, created_at, connected, needs_reconnect, tools, tools_outdated }
+ * (`tools_outdated`: più sedi, strumenti di quando ce n'era una: reinstallare). */
 export const voiceApi = {
   status: () => api.get('/api/integrations/voice/assistant'),
   install: () => api.post('/api/integrations/voice/assistant'),
@@ -34,17 +35,26 @@ export const automationKeyApi = {
 
 /* Collegamento Treatwell Pro (/api/treatwell): il plugin Chrome del computer
  * della reception tiene allineata l'agenda con Treatwell. `status` risponde
- * { paired, online, treatwell_logged_in, writes_enabled, ops, … }; `pairing`
- * { code, expires_at }, il codice di 6 cifre da dare al plugin. */
+ * { paired, online, treatwell_logged_in, writes_enabled, ops, connection_id,
+ * connections, … }; `pairing` { code, expires_at }, il codice di 6 cifre da dare
+ * al plugin. Con più sedi collegate (un collegamento per sede) le chiamate del
+ * pannello dicono su quale collegamento lavorano (`connectionId`, in
+ * ?connection_id=); senza, il server usa il primo del salone, come prima. */
+const onConnection = (connectionId) => (connectionId == null ? undefined : { params: { connection_id: connectionId } });
 export const treatwellApi = {
-  status: () => api.get('/api/treatwell/status'),
-  pairing: () => api.post('/api/treatwell/pairing'),
-  disconnect: () => api.del('/api/treatwell/connection'),
-  setWrites: (enabled) => api.put('/api/treatwell/settings', { writes_enabled: enabled }),
+  status: (connectionId) => api.get('/api/treatwell/status', onConnection(connectionId)),
+  pairing: (connectionId) => api.post('/api/treatwell/pairing', undefined, onConnection(connectionId)),
+  disconnect: (connectionId) => api.del('/api/treatwell/connection', onConnection(connectionId)),
+  setWrites: (enabled, connectionId) => api.put('/api/treatwell/settings', { writes_enabled: enabled }, onConnection(connectionId)),
+  /* la sede collegata al gestionale (null = non scelta, come finora): risponde lo stato */
+  setLocation: (locationId, connectionId) => api.put('/api/treatwell/location', { location_id: locationId }, onConnection(connectionId)),
   /* what: 'import' (operatrici, servizi, rubrica) | 'catalog' | 'resync' */
-  request: (what) => api.post('/api/treatwell/request', { what }),
-  mapping: () => api.get('/api/treatwell/mapping'),
-  saveMapping: (body) => api.put('/api/treatwell/mapping', body),
-  ops: () => api.get('/api/treatwell/ops'),
+  request: (what, connectionId) => api.post('/api/treatwell/request', { what }, onConnection(connectionId)),
+  mapping: (connectionId) => api.get('/api/treatwell/mapping', onConnection(connectionId)),
+  saveMapping: (body, connectionId) => api.put('/api/treatwell/mapping', body, onConnection(connectionId)),
+  ops: (connectionId) => api.get('/api/treatwell/ops', onConnection(connectionId)),
   retryOp: (id) => api.post(`/api/treatwell/ops/${id}/retry`),
+  /* un'altra sede collegata a un'altra venue: risponde lo stato del collegamento nuovo */
+  addConnection: (locationId) => api.post('/api/treatwell/connections', { location_id: locationId }),
+  removeConnection: (connectionId) => api.del(`/api/treatwell/connections/${connectionId}`),
 };

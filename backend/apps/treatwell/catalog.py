@@ -30,7 +30,12 @@ _COLORS = ["#A5B4FC", "#FBCFE8", "#BBF7D0", "#FDE68A", "#BAE6FD", "#DDD6FE", "#F
 
 
 def save_catalog(conn: TreatwellConnection, catalog: dict) -> dict:
-    """Tiene l'elenco di Treatwell (solo nomi e id) e abbina per nome ciò che si può."""
+    """Tiene l'elenco di Treatwell (solo nomi e id) e abbina per nome ciò che si può.
+
+    Gli abbinamenti sono del collegamento (`conn.ref_source`); per una sede
+    collegata dopo la prima le operatrici candidate sono quelle della sua sede o
+    senza sede (`mapping.auto_match`).
+    """
     conn.catalog = {
         "staff": [
             {"id": s["id"], "name": s.get("name") or "", "first_name": s.get("first_name") or ""}
@@ -43,7 +48,9 @@ def save_catalog(conn: TreatwellConnection, catalog: dict) -> dict:
         "updated_at": timezone.now().isoformat(),
     }
     conn.save(update_fields=["catalog", "updated_at"])
-    return mapping.auto_match(conn.salon, conn.catalog)
+    return mapping.auto_match(
+        conn.salon, conn.catalog, source=conn.ref_source, location=None if conn.is_primary else conn.location
+    )
 
 
 def _minutes(hhmm) -> int | None:
@@ -80,9 +87,10 @@ def import_catalog(conn: TreatwellConnection, catalog: dict, actor=None) -> dict
     portale ancora da fare). Le operatrici già abbinate non si toccano.
     """
     salon = conn.salon
+    source = conn.ref_source
     save_catalog(conn, catalog)
     counts = {"operators": 0, "categories": 0, "services": 0}
-    staff_map = mapping.current(salon, mapping.STAFF)
+    staff_map = mapping.current(salon, mapping.STAFF, source=source)
     operators: dict[int, Operator] = {}
     order = Operator.objects.filter(salon=salon).count()
     for i, staff in enumerate(catalog.get("staff") or []):
@@ -92,18 +100,23 @@ def import_catalog(conn: TreatwellConnection, catalog: dict, actor=None) -> dict
         first = (staff.get("first_name") or staff.get("name") or "Operatrice").strip()
         op = Operator.objects.create(
             salon=salon,
+            # Lavora nel salone di Treatwell: la sede collegata, se è scelta
+            # (senza, nessuna sede, come prima: lavora ovunque).
+            location=conn.location,
             first_name=first[:80],
             last_name=(staff.get("last_name") or "").strip()[:80],
             color=_COLORS[i % len(_COLORS)],
             order=order + i,
         )
         _shifts(op, staff.get("time_table"))
-        mapping.link(salon, mapping.STAFF, staff["id"], op)
+        mapping.link(salon, mapping.STAFF, staff["id"], op, source=source)
         operators[staff["id"]] = op
         counts["operators"] += 1
 
     categories: dict[str, ServiceCategory] = {c.name_it: c for c in ServiceCategory.objects.filter(salon=salon)}
-    service_map = mapping.current(salon, mapping.SERVICE)
+    # Con una seconda sede i servizi con lo stesso nome li ha già abbinati
+    # `save_catalog`: il listino è del salone, non si duplica per sede.
+    service_map = mapping.current(salon, mapping.SERVICE, source=source)
     for i, svc in enumerate(catalog.get("services") or []):
         staff_rows = svc.get("staff") or []
         if svc["id"] in service_map:
@@ -125,7 +138,7 @@ def import_catalog(conn: TreatwellConnection, catalog: dict, actor=None) -> dict
                 price=svc.get("price") or 0,
                 order=i,
             )
-            mapping.link(salon, mapping.SERVICE, svc["id"], service)
+            mapping.link(salon, mapping.SERVICE, svc["id"], service, source=source)
             counts["services"] += 1
         for row in staff_rows:
             op = operators.get(row.get("staff_id"))
@@ -162,6 +175,6 @@ def import_customers(conn: TreatwellConnection, customers: list[dict]) -> dict:
             continue
         client = find_client_by_phone(salon, c["phone"])
         if client is not None:
-            mapping.link(salon, mapping.CUSTOMER, c["id"], client)
+            mapping.link(salon, mapping.CUSTOMER, c["id"], client, source=conn.ref_source)
             linked += 1
     return {k: result.get(k) for k in ("created", "updated", "skipped", "linked")} | {"mapped": linked}

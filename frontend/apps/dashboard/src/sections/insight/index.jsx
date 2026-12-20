@@ -8,6 +8,8 @@
 //   has no scope filter on the insights endpoints.
 // - AI suggestion cards (INSIGHTS mock) replaced by one static "fase 2" card.
 // - Analyst drawer wired to POST /api/insights/ask which 501s until fase 2.
+// - Con più sedi: filtro della sede (location_id su ogni chiamata; «Tutte» =
+//   i numeri di sempre) e «Confronto sedi» (GET /api/insights/by-location).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EmptyState, Icon, fmtDateIt, fmtEurOrZero, apiErrorText } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -16,19 +18,23 @@ import KpiBand from './KpiBand.jsx';
 import { BarTrend, CategoryBars, OccupancyByWeekday, NewVsReturning, ClientsByCategory } from './Charts.jsx';
 import AskYoutyPanel from './AskYoutyPanel.jsx';
 import AnalystDrawer from './AnalystDrawer.jsx';
+import LocationCompare from './LocationCompare.jsx';
+import PaymentMethodsCard from './PaymentMethodsCard.jsx';
+import ServicesDoneCard from './ServicesDoneCard.jsx';
 import { insightsApi } from '../../api/insights.js';
+import { locationParams } from '../../app/locationAccess.js';
 
 const GRANULARITY = { month: 'day', quarter: 'week', year: 'month' };
 
 export default function InsightSection() {
-  const { t, lang, hasScope, clientCategories, fireToast, setDrawer } = useDash();
+  const { t, lang, hasScope, clientCategories, fireToast, setDrawer, locations = [] } = useDash();
 
   /* Il permesso «Analisi dati» si assegnava dall'editor dei ruoli ma la sezione
    * restava del solo titolare: la Manager a cui era stato dato trovava
    * «Funzione riservata al titolare». Ora vale come sul server (C11); hasScope
    * include già il titolare. */
   if (!hasScope('insights')) return <OwnerLock t={t} />;
-  return <InsightOwner t={t} lang={lang} clientCategories={clientCategories} fireToast={fireToast} setDrawer={setDrawer} />;
+  return <InsightOwner t={t} lang={lang} clientCategories={clientCategories} fireToast={fireToast} setDrawer={setDrawer} locations={locations} />;
 }
 
 /* ---------------- lock state (senza il permesso «Analisi dati») ---------------- */
@@ -49,8 +55,22 @@ function OwnerLock({ t }) {
 }
 
 /* ---------------- owner view ---------------- */
-function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
+function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locations }) {
   const [period, setPeriod] = useState('month');
+  /* Sede delle analisi: null = tutte (i numeri di sempre). Il filtro e il
+   * confronto si vedono solo con più di una sede (fra quelle che si vedono). */
+  const multiLocation = locations.length > 1;
+  const [locId, setLocId] = useState(null);
+  const activeLocId = multiLocation && locations.some((l) => l.id === locId) ? locId : null;
+  const [compare, setCompare] = useState(null);
+  const [compareLoading, setCompareLoading] = useState(false);
+  // l'errore del confronto (testo) e il «Riprova», che rilegge
+  const [compareError, setCompareError] = useState(null);
+  const [compareTry, setCompareTry] = useState(0);
+  /* Il confronto si apre a richiesta: comparso da solo in cima, spingeva in
+   * basso i KPI di sempre e, con le vendite al banco storiche senza sede
+   * contate in ogni riga, faceva sembrare uguali due sedi diverse. */
+  const [compareOpen, setCompareOpen] = useState(false);
   const [mode, setMode] = useState('period');   // 'period' | 'custom'
   const [rFrom, setRFrom] = useState('');        // data iniziale intervallo (YYYY-MM-DD)
   const [rTo, setRTo] = useState('');            // data finale intervallo
@@ -65,6 +85,11 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
   const [series, setSeries] = useState([]);
   const [byCategory, setByCategory] = useState([]);
   const [weekday, setWeekday] = useState([]);
+  /* Incassi per metodo di pagamento del periodo e della sede (rilievo 5). Un
+   * server di prima non ha l'endpoint: allora il riquadro non c'è, il resto sì. */
+  const [methods, setMethods] = useState(null);
+  /* Servizi svolti per operatrice e per servizio (rilievi 6 e 10), come sopra. */
+  const [servicesDone, setServicesDone] = useState(null);
 
   const [favs, setFavs] = useState(loadFavs);
   const toggleFav = useCallback((k) => {
@@ -90,38 +115,55 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
     let alive = true;
     setLoading(true);
     setLoadError(null);
-    const base = isCustom ? { date_from: applied.from, date_to: applied.to } : { period };
+    const loc = locationParams(activeLocId);
+    const base = { ...(isCustom ? { date_from: applied.from, date_to: applied.to } : { period }), ...loc };
     // Confronto solo per i periodi standard (per un intervallo libero non è
     // definito), e alla pari: dall'inizio del periodo a oggi contro lo stesso
     // tratto del periodo precedente, non contro il precedente intero (08-07).
     const cmp = isCustom ? null : comparisonRanges(period);
     Promise.all([
       insightsApi.kpis(base),
-      cmp ? insightsApi.kpis(cmp.current).catch(() => null) : null,
-      cmp ? insightsApi.kpis(cmp.previous).catch(() => null) : null,
+      cmp ? insightsApi.kpis({ ...cmp.current, ...loc }).catch(() => null) : null,
+      cmp ? insightsApi.kpis({ ...cmp.previous, ...loc }).catch(() => null) : null,
       insightsApi.revenueSeries({ ...base, granularity }),
       insightsApi.revenueByCategory(base),
       insightsApi.occupancyByWeekday(base),
-    ]).then(([k, ck, pk, rs, rc, ow]) => {
+      insightsApi.paymentMethods(base).catch(() => null),
+      insightsApi.services(base).catch(() => null),
+    ]).then(([k, ck, pk, rs, rc, ow, pm, sd]) => {
       if (!alive) return;
       // senza uno dei due tratti le frecce non si mostrano: meglio nessuna
       // freccia che un confronto fra un periodo parziale e uno intero
       setKpis(k); setCurCmpKpis(ck && pk ? ck : null); setPrevKpis(ck && pk ? pk : null);
       setCmpRange(cmp ? cmp.previous : null);
-      setSeries(rs || []); setByCategory(rc || []); setWeekday(ow || []);
+      setSeries(rs || []); setByCategory(rc || []); setWeekday(ow || []); setMethods(pm || null); setServicesDone(sd || null);
     }).catch((err) => {
       if (!alive) return;
       /* Se la richiesta fallisce (per esempio un intervallo oltre il limite)
        * restavano a video i numeri della richiesta precedente sotto il titolo
        * «intervallo scelto» (15-15): si svuota tutto e si dice perché. */
       setKpis(null); setCurCmpKpis(null); setPrevKpis(null); setCmpRange(null);
-      setSeries([]); setByCategory([]); setWeekday([]);
+      setSeries([]); setByCategory([]); setWeekday([]); setMethods(null); setServicesDone(null);
       const msg = apiErrorText(err, t);
       setLoadError(msg);
       fireToast({ msg, icon: 'alert' });
     }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [period, mode, applied, granularity, isCustom, fireToast, t]);
+  }, [period, mode, applied, granularity, isCustom, activeLocId, fireToast, t]);
+
+  /* Confronto sedi: stesso periodo, tutte le sedi che si vedono, a prescindere
+   * dal filtro (è il confronto). Un errore qui non copre il resto della pagina. */
+  useEffect(() => {
+    if (!multiLocation || !compareOpen || (mode === 'custom' && !applied)) { setCompare(null); setCompareError(null); return undefined; }
+    let alive = true;
+    setCompareLoading(true);
+    setCompareError(null);
+    insightsApi.byLocation(isCustom ? { date_from: applied.from, date_to: applied.to } : { period })
+      .then((data) => { if (alive) setCompare(data); })
+      .catch((err) => { if (alive) { setCompare(null); setCompareError(apiErrorText(err, t)); } })
+      .finally(() => { if (alive) setCompareLoading(false); });
+    return () => { alive = false; };
+  }, [multiLocation, compareOpen, period, mode, applied, isCustom, compareTry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // fmtEur(0) says "Gratis" (price convention) — for KPI money we want "€0".
   // Niente arrotondamento all'euro prima di formattare: con i centesimi a
@@ -203,7 +245,29 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
           </div>
         )}
         <div style={{ flex: 1 }} />
+        {/* sede: solo con più sedi; «Tutte» = i numeri di tutto il salone, come sempre */}
+        {multiLocation && (
+          <label data-insight-location style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Icon name="mapPin" size={15} color="var(--muted)" />
+            <select value={activeLocId ?? ''} onChange={(e) => setLocId(e.target.value ? Number(e.target.value) : null)}
+              style={{ ...dateCss, fontWeight: 600, cursor: 'pointer' }}>
+              <option value="">{t('Tutte le sedi', 'All locations')}</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </label>
+        )}
+        {multiLocation && (
+          <button type="button" data-compare-toggle className="dk-btn dk-btn--ghost" aria-pressed={compareOpen}
+            onClick={() => setCompareOpen((o) => !o)} style={{ padding: '6px 11px', fontSize: 12.5 }}>
+            <Icon name="grid" size={14} />{compareOpen ? t('Chiudi confronto', 'Close comparison') : t('Confronta le sedi', 'Compare locations')}
+          </button>
+        )}
       </div>
+
+      {multiLocation && compareOpen && (compareLoading || compare || compareError) && (
+        <LocationCompare data={compare} loading={compareLoading} error={compareError}
+          onRetry={() => setCompareTry((n) => n + 1)} eur={eur} t={t} onPick={setLocId} />
+      )}
 
       {loading ? <InsightSkeleton /> : loadError ? (
         <div className="dk-card" style={{ padding: '36px 24px' }}>
@@ -253,6 +317,12 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer }) {
                 </div>
                 <BarTrend points={series} granularity={granularity} lang={lang} t={t} valueKey="sales_count" format={(v) => String(v)} />
               </div>
+
+              {/* Incassi per metodo: contanti, carta, bonifico… del periodo e della sede scelti */}
+              {methods && <PaymentMethodsCard data={methods} eur={eur} t={t} />}
+
+              {/* Servizi svolti per operatrice e per servizio, nel periodo e nella sede scelti */}
+              {servicesDone && <ServicesDoneCard data={servicesDone} eur={eur} t={t} lang={lang} />}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                 <div className="dk-card" style={{ padding: 20 }}>

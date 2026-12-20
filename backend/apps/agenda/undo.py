@@ -41,7 +41,7 @@ from .services.deposits import close_deposit_link_after_commit, renew_deposit_li
 from .services.freed_slots import _appointment_spans, _chain_spans, _spans_minus, emit_with_freed_slots
 from .services.locking import lock_salon
 from .services.messages import _event_payload, _withdraw_deposit_messages
-from .services.occupancy import _busy_map
+from .services.occupancy import _busy_map, cabins_at
 from .services.resolution import _validate_segments
 from .services.timegrid import _overlaps, day_and_minute
 from .services.undo_messages import revert_held_events
@@ -126,6 +126,8 @@ def appointment_snapshot(appointment: Appointment) -> dict:
                 "soak_min": item.soak_min,
                 "price": _money(item.price),
                 "order": item.order,
+                # Rifatta la riga, il segno «richiesta/assegnata» torna com'era.
+                "operator_requested": item.operator_requested,
             }
             for item in appointment.items.all().order_by("order", "id")
         ],
@@ -337,7 +339,12 @@ def _ensure_slot_free(snap: dict, appointment: Appointment) -> None:
     «Indietro» rimetteva due clienti con la stessa operatrice alla stessa ora.
     Le visite della stessa cliente non contano (come nei gesti dello staff), e
     un appuntamento che era già stato messo lì forzando resta una scelta fatta.
+    Turni, orari e cabine sono quelli della sede della visita, come nello
+    spostamento: con quelli del salone una visita a Mare alle 20 (Mare aperta
+    fino alle 22) non tornava più, e la cabina presa nel frattempo da un'altra
+    visita veniva occupata due volte.
     """
+    from apps.catalog.models import Service  # lazy
     from apps.staff.models import Operator  # lazy
 
     if snap.get("forced") or snap.get("status") in Appointment.INACTIVE_STATUSES:
@@ -355,6 +362,7 @@ def _ensure_slot_free(snap: dict, appointment: Appointment) -> None:
     if not _spans_minus(wanted, held):
         return
     operators = Operator.objects.in_bulk({it["operator_id"] for it in items})
+    services = Service.objects.in_bulk({it["service_id"] for it in items})
     try:
         _validate_segments(
             appointment.salon,
@@ -362,6 +370,8 @@ def _ensure_slot_free(snap: dict, appointment: Appointment) -> None:
             [(it["duration_min"], it["soak_min"], operators[it["operator_id"]]) for it in items],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id,
+            cabin_ids=cabins_at([services[it["service_id"]] for it in items], appointment.location),
+            location=appointment.location,
         )
     except HttpError as err:
         if err.status_code != 409:
@@ -404,6 +414,7 @@ def _restore_appointment(snap: dict) -> Appointment:
                 soak_min=item["soak_min"],
                 price=Decimal(item["price"]),
                 order=item["order"],
+                operator_requested=item.get("operator_requested"),
             )
         return appointment
     # Ogni servizio torna com'era nella SUA riga, con lo stesso id: un
@@ -420,6 +431,10 @@ def _restore_appointment(snap: dict) -> Appointment:
             "price": Decimal(item["price"]),
             "order": item["order"],
         }
+        # Una voce scritta prima di questo campo non lo porta: il segno resta
+        # quello che c'è.
+        if "operator_requested" in item:
+            values["operator_requested"] = item["operator_requested"]
         row = existing.get(item["id"])
         if row is None:
             AppointmentService.objects.create(id=item["id"], appointment=appointment, **values)

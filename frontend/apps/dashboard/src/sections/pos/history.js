@@ -7,6 +7,12 @@ import { toCents } from './money.js';
  *  vendita: un saldo di un conto lasciato da pagare. Giorni del salone. */
 export const paidLater = (p, sale) => !!(p?.created_at && sale?.created_at) && toDateStr(p.created_at) !== toDateStr(sale.created_at);
 
+/** I rimborsi della vendita fatti in un giorno successivo (ordini online
+ *  rimborsati dopo il pagamento), dal primo; [] senza, anche da un server di
+ *  prima che non manda il campo. La vendita resta nel suo giorno: senza questa
+ *  riga nello Storico sembrava ancora pagata e basta. */
+export const saleRefunds = (sale) => (Array.isArray(sale?.refunds) ? sale.refunds : []);
+
 /** Importo della riga PRIMA del buono sconto, come su uno scontrino: righe,
  *  poi «Buono −X», poi il totale. Il server ora scrive `amount` al netto della
  *  quota di buono della riga (`coupon_share`), così le righe sommano il totale

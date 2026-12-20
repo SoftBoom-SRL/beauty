@@ -3,7 +3,7 @@
 import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, todayStr } from '@youty/shared';
 
 /* ---- availability / absence meta — ported from prototype AVAIL_STATUS ----
- * Keys follow the API: absence type ∈ vacation | holiday | other, plus the
+ * Keys follow the API: absence type ∈ vacation | holiday | sick | training | other | permit, plus the
  * synthetic work / off states used by the today-status pill. */
 export const AVAIL_META = {
   work:     { it: 'Lavorativa',    en: 'Working',  c: '#3F9D6B', bg: 'rgba(63,157,107,0.14)' },
@@ -11,6 +11,13 @@ export const AVAIL_META = {
   vacation: { it: 'Ferie',         en: 'Vacation', c: '#5FAEC9', bg: 'rgba(95,174,201,0.16)' },
   holiday:  { it: 'Festività',     en: 'Holiday',  c: '#B26A4F', bg: 'rgba(178,106,79,0.16)' },
   other:    { it: 'Altro',         en: 'Other',    c: '#8A5A6E', bg: 'rgba(138,90,110,0.14)' },
+  // malattia e formazione: prima finivano in «Altro». Chi non ha il permesso
+  // «team» riceve la malattia già come «other» dal server (dato sanitario).
+  sick:     { it: 'Malattia',      en: 'Sick leave', c: '#C2410C', bg: 'rgba(194,65,12,0.12)' },
+  training: { it: 'Formazione',    en: 'Training', c: '#4F6BB2', bg: 'rgba(79,107,178,0.14)' },
+  // il permesso (a ore o a giornata): l'unico che scala il monte ore di
+  // permesso del riepilogo HR. «Festività» resta per festività e chiusure.
+  permit:   { it: 'Permesso',      en: 'Leave',    c: '#A5802B', bg: 'rgba(165,128,43,0.15)' },
   // fuori dal rapporto di lavoro (prima di «nel team dal», dopo «fino al»)
   out:      { it: 'Non in team',   en: 'Not on the team', c: '#9A98A0', bg: 'repeating-linear-gradient(135deg, var(--paper-2) 0 4px, transparent 4px 8px)' },
 };
@@ -37,7 +44,17 @@ export function dayShort(dateStr, lang) {
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
 }
-export const ABSENCE_TYPES = ['vacation', 'holiday', 'other'];
+/** «Giovedì 18 dicembre» / «Thursday 18 December»: una data pura, già nel
+ *  giorno del salone (il pannello dell'orario del giorno). */
+export function dayLong(dateStr, lang) {
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  const s = new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+// I tre pulsanti di sempre (Ferie, Festività, Altro) restano al loro posto, i
+// nuovi in coda: con «Malattia» al terzo posto la reception, abituata a
+// toccare il terzo per «Altro», registrava come malattia un'assenza qualunque.
+export const ABSENCE_TYPES = ['vacation', 'holiday', 'other', 'sick', 'training', 'permit'];
 
 /* ---- weekday / month labels (weekday 0 = Monday, as the API) ----
  * Le tabelle sono quelle di @youty/shared: qui le coppie [it, en] dei giorni
@@ -104,12 +121,23 @@ export function parseRange(str) {
 export function fmtRange(a, b) { return `${minCompact(a)}–${minCompact(b)}`; }
 
 /* ---- weekly pattern ↔ editor rows ----
- * Editor model: weeks = [{ days: [{ hours: "9–19"|"", brk: "13–14"|"" } × 7] }]
- * API model:    shifts = [{ week_index, weekday, start_min, end_min, break_start_min?, break_end_min? }]
+ * Editor model: weeks = [{ days: [{ hours: "9–19"|"", brk: "13–14"|"", loc: id|null, rows? } × 7] }]
+ * API model:    shifts = [{ week_index, weekday, start_min, end_min, break_start_min?, break_end_min?, location_id? }]
+ * `loc`: la sede in cui vale il turno di quel giorno (null = in tutte le sue
+ * sedi, com'era sempre). Anna lunedì-mercoledì al Centro e giovedì-sabato a
+ * Mare: senza, risultava prenotabile in tutte e due tutti i giorni.
+ * `rows`: solo per un giorno con righe in sedi diverse (Centro la mattina, Mare
+ * il pomeriggio, oggi possibile solo via API). L'editor ha una sede per
+ * giorno: il giorno si riduceva alla sede della prima riga e, salvando, il
+ * pomeriggio passava in silenzio al Centro. Quel giorno ora è «più sedi»: non
+ * si modifica dall'editor e torna al server com'era (`rows`, tali e quali).
  */
 
-const emptyDay = () => ({ hours: '', brk: '' });
+const emptyDay = () => ({ hours: '', brk: '', loc: null });
 export const emptyWeek = () => ({ days: Array.from({ length: 7 }, emptyDay) });
+
+/** Vero per un giorno con righe in sedi diverse: «più sedi», da non toccare. */
+export const isMixedDay = (day) => Array.isArray(day?.rows);
 
 /** WeeklyShiftOut[] + cycle_weeks → editor weeks. Multiple rows on the same
  *  (week, day) — split shifts — are merged into span + first gap as break. */
@@ -125,6 +153,19 @@ export function weeksFromShifts(shifts, cycleWeeks) {
     const [wi, di] = key.split(':').map(Number);
     rows.sort((a, b) => a.start_min - b.start_min);
     const day = weeks[wi].days[di];
+    day.loc = rows[0].location_id ?? null;
+    if (new Set(rows.map((r) => r.location_id ?? null)).size > 1) {
+      // più sedi: le righe restano quelle del server (vedi `rows` qui sopra);
+      // orario e pausa sotto servono solo al calendario della scheda.
+      day.loc = null;
+      day.rows = rows.map((r) => ({
+        start_min: r.start_min,
+        end_min: r.end_min,
+        break_start_min: r.break_start_min ?? null,
+        break_end_min: r.break_end_min ?? null,
+        location_id: r.location_id ?? null,
+      }));
+    }
     if (rows.length === 1) {
       const r = rows[0];
       day.hours = fmtRange(r.start_min, r.end_min);
@@ -145,6 +186,11 @@ export function shiftsFromWeeks(weeks, t) {
   const rows = [];
   weeks.forEach((w, wi) => {
     w.days.forEach((d, di) => {
+      if (isMixedDay(d)) {
+        // il giorno su più sedi torna com'era, riga per riga
+        d.rows.forEach((r) => rows.push({ week_index: wi, weekday: di, ...r }));
+        return;
+      }
       const label = t(WEEKDAYS[di][0], WEEKDAYS[di][1]) + (weeks.length > 1 ? ` · ${t('sett.', 'wk')} ${wi + 1}` : '');
       const range = parseRange(d.hours);
       if (range === undefined) throw new Error(t(`Orario non valido (${label})`, `Invalid hours (${label})`));
@@ -167,10 +213,63 @@ export function shiftsFromWeeks(weeks, t) {
         end_min: end,
         break_start_min: brk ? brk[0] : null,
         break_end_min: brk ? brk[1] : null,
+        location_id: d.loc ?? null,
       });
     });
   });
   return rows;
+}
+
+/** La scelta della sede per giorno nell'editor dei turni serve solo con più
+ *  sedi e per chi gira fra le sedi (scheda «Tutte le sedi»); resta visibile
+ *  anche se qualche giorno ha già una sede, per poterla togliere. */
+export function showShiftLocations(locations, operatorLocationId, weeks) {
+  if ((locations || []).length < 2) return false;
+  if (operatorLocationId == null) return true;
+  return (weeks || []).some((w) => (w.days || []).some((d) => d.loc != null || isMixedDay(d)));
+}
+
+/** «9–13 Centro · 14–19 Mare»: le fasce di un giorno su più sedi, ognuna con
+ *  la sua sede (`locations`: le sedi che chi guarda vede; le altre sono «altra
+ *  sede», null è «tutte le sedi»). */
+export function mixedDayLabel(day, locations, t) {
+  return (day?.rows || []).map((r) => {
+    const place = r.location_id == null ? t('tutte le sedi', 'all locations')
+      : (locations || []).find((l) => l.id === r.location_id)?.name || t('altra sede', 'other location');
+    const brk = r.break_start_min != null && r.break_end_min != null
+      ? ` (${t('pausa', 'break')} ${fmtRange(r.break_start_min, r.break_end_min)})` : '';
+    return `${fmtRange(r.start_min, r.end_min)}${brk} ${place}`;
+  }).join(' · ');
+}
+
+/** Vero per un giorno del pattern legato a una sede che chi guarda non vede
+ *  (`locations` sono le sedi visibili, `useDash().locations`): chi vede solo il
+ *  Centro riscrive i turni di chi gira fra le sedi, ma quelli di Mare li cambia
+ *  chi vede Mare (il server risponderebbe 403). Per chi vede tutte le sedi mai. */
+export function shiftDayLocked(day, locations) {
+  return day?.loc != null && !(locations || []).some((l) => l.id === day.loc);
+}
+
+/** I parametri delle chiamate dell'orario di un giorno dall'agenda: la sede
+ *  della vista, se c'è (senza, la chiamata di sempre). */
+export function dayViewParams(locationId) {
+  return locationId ? { location_id: locationId } : undefined;
+}
+
+/** Il corpo del PUT dell'orario di un giorno: la sede solo se il pannello la fa
+ *  scegliere; senza, il server tiene quella che c'era (o quella dei turni). */
+export function dayOverrideBody(windows, note, force, place) {
+  const body = { windows, note, force };
+  if (place !== undefined) body.location_id = place;
+  return body;
+}
+
+/** Le sedi che si possono scegliere per un giorno: tutte per chi gira, la sua
+ *  per chi è di una sede (più quella già scritta, se diversa). */
+export function shiftLocationOptions(locations, operatorLocationId, current = null) {
+  const all = locations || [];
+  if (operatorLocationId == null) return all;
+  return all.filter((l) => l.id === operatorLocationId || l.id === current);
 }
 
 /* ---- quale settimana del ciclo è quella in corso ----
@@ -363,6 +462,17 @@ export function perfStats(perf) {
   return { hidden, values, max, last, prev, delta, avg };
 }
 
+/** L'occupazione della serie di rendimento: `known` = il server la manda
+ *  (una dashboard aperta durante il deploy parla ancora col server di prima,
+ *  che non ha `occupancy_pct`: allora il riquadro non compare); `last` = il
+ *  mese in corso (null se senza turni). */
+export function occupancyStats(perf) {
+  const rows = perf || [];
+  const known = rows.some((p) => 'occupancy_pct' in p);
+  const last = rows.length ? rows[rows.length - 1].occupancy_pct ?? null : null;
+  return { known, last };
+}
+
 /** € per ricavi e costi: lo 0 dev'essere «€0», non il «Gratis» di fmtEur
  *  (convenzione dei listini servizi), e un valore che manca conta zero.
  *  I centesimi si scrivono sempre: senza minimumFractionDigits un costo orario
@@ -389,3 +499,111 @@ export function todayStatus(op, t, lang) {
 }
 
 export { nameIn as svcLabel } from '@youty/shared';
+
+/* ---- l'orario di un giorno (pannello dell'agenda) ----
+ * Si scrive come nel pattern settimanale: «9–19» e la pausa «13–14». Al
+ * server vanno le finestre in minuti, con il buco della pausa. */
+
+/** («9–19», «13–14») → { ok: true, windows: [{ start_min, end_min }, …] }
+ *  oppure { ok: false, reason } con reason ∈ empty | hours | break | break_out. */
+export function dayWindowsFromText(hours, brk) {
+  const range = parseRange(hours);
+  if (range === null) return { ok: false, reason: 'empty' };
+  if (range === undefined) return { ok: false, reason: 'hours' };
+  const pause = parseRange(brk);
+  if (pause === undefined) return { ok: false, reason: 'break' };
+  const [a, b] = range;
+  if (!pause) return { ok: true, windows: [{ start_min: a, end_min: b }] };
+  if (!(a < pause[0] && pause[1] < b)) return { ok: false, reason: 'break_out' };
+  return { ok: true, windows: [{ start_min: a, end_min: pause[0] }, { start_min: pause[1], end_min: b }] };
+}
+
+/** Finestre «HH:MM» del server → { hours, brk } per riempire il modulo:
+ *  dall'inizio della prima alla fine dell'ultima, e il primo buco come pausa. */
+export function dayTextFromWindows(windows) {
+  const ws = (windows || []).map(([a, b]) => [hm(a), hm(b)]);
+  if (!ws.length) return { hours: '', brk: '' };
+  const hours = fmtRange(ws[0][0], ws[ws.length - 1][1]);
+  const brk = ws.length > 1 ? fmtRange(ws[0][1], ws[1][0]) : '';
+  return { hours, brk };
+}
+
+/** Che cosa vale quel giorno (GET /api/staff/{id}/days/{date}), in una
+ *  parola: { kind, label } con kind ∈ out | absent | rest | override | pattern | off. */
+export function dayStatus(day, t, lang) {
+  if (!day) return null;
+  if (day.out_of_team) return { kind: 'out', label: outLabel(day.out_of_team, t) };
+  if (day.absence) {
+    const meta = AVAIL_META[day.absence.type] || AVAIL_META.other;
+    return { kind: 'absent', label: t('Assente', 'Away') + ': ' + meta[lang === 'en' ? 'en' : 'it'] };
+  }
+  if (day.override) {
+    return day.override.windows.length
+      ? { kind: 'override', label: t('Orario di questo giorno', 'Hours for this day') + ': ' + fmtWindows(day.windows) }
+      : { kind: 'rest', label: t('Riposo solo questo giorno', 'Day off for this day only') };
+  }
+  if (day.windows.length) return { kind: 'pattern', label: t('Turno del pattern', 'Pattern shift') + ': ' + fmtWindows(day.windows) };
+  return { kind: 'off', label: t('Non in turno', 'Not on shift') };
+}
+
+/* ---- area HR: riepilogo dell'anno ---- */
+
+/** Un numero del riepilogo («6», «7,5», «61,25»): senza zeri inutili. */
+export function hrNum(value, lang) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { maximumFractionDigits: 2 });
+}
+
+/** Il residuo: null se il monte non è gestito (allora non si mostra), e
+ *  `over` quando è sotto zero (godute più del monte). */
+export function residualOf(value) {
+  if (value == null) return null;
+  const n = Number(value);
+  return { value: n, over: n < 0 };
+}
+
+/** Le tipologie di contratto, con le parole della scheda. */
+export const CONTRACT_KINDS = [
+  ['permanent', 'Tempo indeterminato', 'Permanent'],
+  ['fixed_term', 'Tempo determinato', 'Fixed-term'],
+  ['apprenticeship', 'Apprendistato', 'Apprenticeship'],
+  ['part_time', 'Part-time', 'Part-time'],
+  ['freelance', 'Collaborazione', 'Freelance'],
+  ['other', 'Altro', 'Other'],
+];
+
+/** Il modulo di un contratto → il corpo per POST/PUT: vuoti a null, numeri
+ *  con il punto («24,5» → «24.5»). Lancia Error con il messaggio per chi
+ *  compila se manca l'inizio o la fine viene prima. */
+export function contractBody(form, t) {
+  const num = (v) => {
+    const s = String(v ?? '').trim().replace(',', '.');
+    if (!s) return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) throw new Error(t('Numero non valido: ' + v, 'Invalid number: ' + v));
+    return s;
+  };
+  if (!form.start_date) throw new Error(t('Serve la data di inizio', 'The start date is required'));
+  if (form.end_date && form.end_date < form.start_date) throw new Error(t('La fine viene prima dell’inizio', 'The end comes before the start'));
+  return {
+    kind: form.kind || 'permanent',
+    start_date: form.start_date,
+    end_date: form.end_date || null,
+    weekly_hours: num(form.weekly_hours),
+    level: String(form.level || '').trim(),
+    ccnl: String(form.ccnl || '').trim(),
+    gross_monthly_salary: num(form.gross_monthly_salary),
+    note: String(form.note || '').trim(),
+  };
+}
+
+/* ---- dall'agenda alla scheda: «Turni settimanali e assenze in Staff» ----
+ * Il pannello dell'orario del giorno porta alla scheda dell'operatrice, sulla
+ * linguetta dei turni, con il deepLink del contesto. */
+export const staffShiftsLink = (operatorId) => `staff-shifts:${operatorId}`;
+/** L'id dell'operatrice di un deepLink «staff-shifts:7»; null per ogni altro. */
+export function staffShiftsIdOf(link) {
+  const m = /^staff-shifts:(\d+)$/.exec(String(link || ''));
+  return m ? Number(m[1]) : null;
+}

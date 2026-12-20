@@ -17,7 +17,7 @@ from common import ratelimit
 from common.phone import find_client_by_phone
 
 from .models import Client, ClientCategory
-from .profiles import notify_marketing
+from .profiles import notify_marketing, record_consent
 
 logger = logging.getLogger("youty.clients")
 
@@ -87,6 +87,11 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
                 )
                 return
         else:
+            # Il consenso dato dal modulo è il primo del registro, con la fonte
+            # e l'IP di chi l'ha compilato (rilievo 13).
+            record_consent(client, "privacy", True, source="form", ip=ip or None)
+            if data.marketing:
+                record_consent(client, "marketing", True, source="form", ip=ip or None)
             mark_as_hook_lead(salon, client)
             return
 
@@ -106,6 +111,7 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
     # "Da form" non va messa a chi è già cliente.
     stored = client.consents or {}
     marketing_before = bool(stored.get("marketing"))
+    privacy_before = bool(stored.get("privacy"))
     client.consents = {
         **stored,
         "privacy": True,
@@ -123,9 +129,11 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
         client.last_name = data.last_name.strip()
         fields.append("last_name")
     client.save(update_fields=fields)
+    if not privacy_before:
+        record_consent(client, "privacy", True, source="form", ip=ip or None)
     if bool(client.consents["marketing"]) != marketing_before:
         # Consenso ridato dopo una revoca: Yourang deve togliere il blocco.
-        notify_marketing("marketing_consent_changed", client, accepted=True)
+        notify_marketing("marketing_consent_changed", client, accepted=True, source="form", ip=ip or None)
     # Con il suo id la scheda aperta in dashboard si ricarica: senza, la
     # reception continuava a vedere i consensi di prima (06-10).
     log_activity(

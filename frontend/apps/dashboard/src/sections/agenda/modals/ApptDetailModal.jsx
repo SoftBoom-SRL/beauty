@@ -14,6 +14,7 @@ import DkConfirm from '../../../ui/DkConfirm.jsx';
 import FlowSteps from '../FlowSteps.jsx';
 import { useDash } from '../../../ctx.jsx';
 import { serviceColor } from '../../../ui/palette.js';
+import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
   isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
@@ -29,11 +30,14 @@ import { useDepositActions } from '../hooks/useDepositActions.js';
 import { useMoveFromPanel } from '../hooks/useMoveFromPanel.js';
 import DetailFooter from './detail/DetailFooter.jsx';
 import ClientMetaBar from './detail/ClientMetaBar.jsx';
+import ConsentAlert from './detail/ConsentAlert.jsx';
 import WhoWhenCard from './detail/WhoWhenCard.jsx';
 import DepositCard from './detail/DepositCard.jsx';
 import AddDepositCard from './detail/AddDepositCard.jsx';
 import NoteEditor from './detail/NoteEditor.jsx';
 import MarginSection from './detail/MarginSection.jsx';
+import ClientNoteCard from './detail/ClientNoteCard.jsx';
+import HistorySection from './detail/HistorySection.jsx';
 import ServicesReadOnly from './detail/ServicesReadOnly.jsx';
 import ServicesEditor from './detail/ServicesEditor.jsx';
 import ReasonPicker from './detail/ReasonPicker.jsx';
@@ -177,11 +181,16 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     if (!Number.isFinite(m) || m === startMin) return;
     applyMove({ startMin: Math.max(0, Math.min(LAST_START_MIN, m)) });
   };
-  const svcOf = (id) => (services || []).find((s) => s.id === id);
+  // Il listino della sede della visita (app/locationPrices.js): una voce
+  // aggiunta prende prezzo e durata della sede, come la scrive il server. Il
+  // pannello manda la durata che mostra: col listino del salone, il servizio
+  // aggiunto in una sede con una durata sua sarebbe nato con l'altra.
+  const visitServices = servicesAt(services, appt.location_id ?? null);
+  const svcOf = (id) => visitServices.find((s) => s.id === id);
   // «Aggiungi servizio» offre i servizi veri; gli aggiuntivi (nail art) si
   // aggiungono col «+» sotto il servizio durante il quale si fanno
-  const activeServices = (services || []).filter((s) => s.active !== false && !isAddonService(s));
-  const addonServices = (services || []).filter((s) => s.active !== false && isAddonService(s));
+  const activeServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && !isAddonService(s));
+  const addonServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
   const eligibleOps = (serviceId) => operators.filter((op) => (op.service_ids || []).includes(serviceId));
@@ -548,6 +557,8 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       />
       {/* client meta bar */}
       <ClientMetaBar appt={appt} sm={sm} clientDetail={clientDetail} t={t} lang={lang} openClient={openClient} />
+      {/* consensi informati da firmare e allergie dichiarate: solo avvisi, niente si blocca */}
+      <ConsentAlert appt={appt} />
 
       {/* Una colonna: il pannello è stretto e le due colonne del vecchio modale
           restavano sbilanciate, una piena e una mezza vuota. `order` mette per
@@ -581,9 +592,13 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
 
           {/* note edit → PUT /appointments/{id} (vedi NoteEditor) */}
           <NoteEditor appt={appt} t={t} itemsEditable={itemsEditable} note={note} setNote={setNote} noteDirty={noteDirty} />
+          {/* la nota lasciata dalla cliente prenotando: accanto, non dentro, la nota interna */}
+          <ClientNoteCard appt={appt} t={t} />
 
           {/* margin — behind a small toggle */}
           <MarginSection showMargin={showMargin} setShowMargin={setShowMargin} margin={margin} t={t} lang={lang} />
+          {/* storico della visita — anche lui dietro un interruttore */}
+          <HistorySection apptId={appt.id} version={appt.updated_at} t={t} fireToast={fireToast} />
         </div>
 
         {/* che cosa si fa */}

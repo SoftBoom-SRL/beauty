@@ -101,6 +101,12 @@ class ClientOut(Schema):
     stripe_payment_method_id: str
     deposit_always: bool
     is_active: bool
+    # Lista nera (clients.blacklist): la cliente non prenota da sola (app,
+    # assistente vocale) e non riceve gli annunci dei posti liberi; lo staff la
+    # può ancora prenotare. `blacklisted_at` null = non in lista nera.
+    blacklisted: bool = False
+    blacklisted_at: Optional[datetime] = None
+    blacklist_reason: str = ""
 
 
     @staticmethod
@@ -112,6 +118,10 @@ class ClientOut(Schema):
         return getattr(obj, "age", None)
 
     @staticmethod
+    def resolve_blacklisted(obj):
+        return bool(getattr(obj, "blacklisted_at", None))
+
+    @staticmethod
     def resolve_contact(obj):
         if not getattr(obj, "contact_client_id", None):
             return None
@@ -120,15 +130,23 @@ class ClientOut(Schema):
 
 
 class ClientListOut(ClientOut):
-    """Una riga dell'elenco clienti: la scheda e quanto deve ancora al salone."""
+    """Una riga dell'elenco clienti: la scheda, quanto deve ancora al salone e se è nuova."""
 
     # Totale ancora da saldare (sales.dues). null per chi non ha il permesso
     # «vendite»: è un dato di cassa, e nascosto non vuol dire zero.
     amount_due: Optional[Decimal] = None
+    # «Nuova»: in salone non è ancora venuta — nessun giorno con una visita
+    # chiusa o un passaggio al banco, la regola delle visite di `client_stats`
+    # (e della regola caparra «Prima visita»). Calcolato, non scritto.
+    is_new: bool = False
 
     @staticmethod
     def resolve_amount_due(obj):
         return getattr(obj, "amount_due", None)
+
+    @staticmethod
+    def resolve_is_new(obj):
+        return bool(getattr(obj, "is_new", False))
 
 
 class ReliabilityBasisOut(Schema):
@@ -161,6 +179,12 @@ class ClientDetailOut(ClientOut):
     def resolve_dependents(obj):
         rows = obj.dependents.filter(is_active=True).order_by("first_name", "last_name", "id")
         return [{"id": d.id, "full_name": d.full_name, "phone": d.phone} for d in rows]
+
+
+class BlacklistIn(Schema):
+    """Il motivo della lista nera, per lo staff (alla cliente non arriva mai)."""
+
+    reason: str = Field("", max_length=255)
 
 
 class ClientArchiveOut(Schema):

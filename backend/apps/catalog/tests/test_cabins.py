@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from django.http import Http404
+from django.test import TestCase
 from ninja.errors import HttpError
 
 from apps.core.models import Salon
@@ -54,3 +55,31 @@ class CabinApiTests(CatalogTestCase):
                     price=Decimal("10"), cabin_id=foreign.id,
                 ),
             )
+
+
+class DeletingTheCabinLocationTests(TestCase):
+    """Eliminare la sede di una cabina la rendeva «di tutte le sedi» (SET_NULL), e la
+    cabina laser di Nord vincolava anche le prenotazioni del Centro: ora si chiede prima."""
+
+    def setUp(self):
+        from apps.accounts.models import Membership, User
+        from apps.core.models import Location
+        from common.testing import bearer
+
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.nord = Location.objects.create(salon=self.salon, name="Nord")
+        owner = User.objects.create_user(email="titolare@parlour.it", password="x-Segreta-1")
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        self.auth = bearer(owner, self.salon)
+
+    def test_a_location_with_its_cabins_is_not_deleted(self):
+        cabin = Cabin.objects.create(salon=self.salon, name="Cabina laser", location=self.nord)
+        res = self.client.delete(f"/api/core/locations/{self.nord.id}", **self.auth)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Cabina laser", res.json()["detail"])
+        cabin.refresh_from_db()
+        self.assertEqual(cabin.location, self.nord)
+        # spostata la cabina, la sede si elimina come prima
+        Cabin.objects.filter(pk=cabin.pk).update(location=self.centro)
+        self.assertEqual(self.client.delete(f"/api/core/locations/{self.nord.id}", **self.auth).status_code, 200)

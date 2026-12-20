@@ -9,12 +9,15 @@ import { useDash } from '../../ctx.jsx';
 import { Pager, SkelRows } from './bits.jsx';
 import { ordersApi } from '../../api/inventory.js';
 import OrderCard from './OrderCard.jsx';
+import { defaultMoveLocation } from './locations.js';
 import { useResource } from '../../hooks/useResource.js';
 
 const PAGE = 20;
 
-export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared, liveTick }) {
-  const { t, lang, fireToast, salon } = useDash();
+export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared, liveTick, byLocation }) {
+  const { t, lang, fireToast, salon, locations, locationId } = useDash();
+  // Giacenze per sede: la consegna propone la sede attiva della postazione.
+  const receiveLocationId = defaultMoveLocation({ selected: null, activeId: locationId, locations });
 
   const [statusF, setStatusF] = useState('all');
   const [offset, setOffset] = useState(0);
@@ -93,7 +96,8 @@ export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared
           {items.map((o) => (
             <OrderCard key={o.id} order={o} prodById={prodById} supplier={supById.get(o.supplier_id)} salonName={salon?.name}
               canWrite={canWrite} t={t} lang={lang} fireToast={fireToast}
-              onChanged={replaceOrder} onStockChanged={refreshShared} />
+              onChanged={replaceOrder} onStockChanged={refreshShared}
+              byLocation={byLocation} locations={locations} defaultLocationId={receiveLocationId} />
           ))}
         </div>
       )}

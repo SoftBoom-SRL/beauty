@@ -9,6 +9,7 @@ from apps.core.services import emit_event, log_activity
 
 from ..models import WaitlistEntry
 from .addons import ADDON_ALONE_MESSAGE
+from .occupancy import _bookable_service
 
 
 def mark_contacted(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:
@@ -25,15 +26,21 @@ def mark_contacted(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:
 
 
 def join_waitlist(
-    salon, client, service, operator, *, preference: str, exact_days: list, exact_time
+    salon, client, service, operator, *, preference: str, exact_days: list, exact_time, location=None
 ) -> WaitlistEntry:
     """Iscrive la cliente (dall'app) per quel servizio; 400 se preferenza o giorni non vanno.
 
     Non per un aggiuntivo (422): da solo non si prenota, e lo slot che gli
-    annunceremmo non lo potrebbe prendere.
+    annunceremmo non lo potrebbe prendere. `location`: la sede scelta (già
+    controllata con `availability.booking_location`); None = qualsiasi sede.
+    Un servizio che in quella sede non si prenota è il 400 della prenotazione
+    dalla web app (`occupancy._bookable_service`): l'iscrizione nasceva lo
+    stesso e non riceveva mai un posto.
     """
     if service.is_addon:
         raise HttpError(422, ADDON_ALONE_MESSAGE)
+    if location is not None:
+        _bookable_service(salon, service.id, location=location)
     if preference not in WaitlistEntry.Preference.values:
         raise HttpError(400, "Preferenza non valida")
     if any(not isinstance(d, int) or d < 0 or d > 6 for d in exact_days):
@@ -47,6 +54,7 @@ def join_waitlist(
         preference=preference,
         exact_days=exact_days,
         exact_time=exact_time,
+        location=location,
     )
     log_activity(
         salon,

@@ -2,7 +2,8 @@
 // KPI header, filters (kind, dates, text, operator, «da saldare»), expandable rows loading
 // GET /api/sales/{id}. Un conto con qualcosa da saldare ha il suo segno e, aperto, «Salda»
 // (POST /api/sales/{id}/settle): il denaro entra nella cassa del giorno in cui arriva.
-// Il titolare annulla da qui un conto chiuso per sbaglio (VoidSale).
+// Il titolare annulla da qui un conto chiuso per sbaglio (VoidSale) o ne
+// rettifica i pagamenti a parità di totale (CorrectPayments).
 import { useEffect, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
@@ -11,17 +12,20 @@ import {
   centsToApi, centsToEur, emptyPayments, inputCss, methodLabel, money, opName, paymentsError, resolvePayments,
   saleDateLabel, toCents,
 } from './lib.js';
-import { lineGrossCents, paidLater, saleLineLabel } from './history.js';
+import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from './history.js';
 import { salesApi } from '../../api/sales.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import VoidSale from './VoidSale.jsx';
+import CorrectPayments from './CorrectPayments.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
+import LocationSelect from '../../ui/LocationSelect.jsx';
+import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 
 const LIMIT = 50;
 
 export default function HistoryTab() {
-  const { t, lang, operators, services, fireToast, hasScope, session } = useDash();
+  const { t, lang, operators, services, fireToast, hasScope, session, locations } = useDash();
   const isOwner = !!session?.is_owner;
 
   /* ---- filters ---- */
@@ -32,6 +36,9 @@ export default function HistoryTab() {
   const [dateTo, setDateTo] = useState('');
   const [dueOnly, setDueOnly] = useState(false);   // solo i conti con qualcosa da saldare
   const [receipt, setReceipt] = useState('');      // '' tutte · 'true' con scontrino · 'false' senza
+  // la sede (solo con più sedi; «Tutte le sedi» di serie, come in Analisi: rilievo 33)
+  const [locId, setLocId] = useState(null);
+  const filterLoc = chosenLocation(locations, locId);
   const qDeb = useDebounced(q, 300);
 
   /* ---- data ---- */
@@ -49,6 +56,7 @@ export default function HistoryTab() {
   const params = (offset) => ({
     kind: kind || null, date_from: dateFrom || null, date_to: dateTo || null,
     q: qDeb || null, operator_id: opId || null, due: dueOnly ? 1 : null, receipt: receipt || null, limit: LIMIT, offset,
+    ...locationFilterParams(locations, filterLoc),
   });
 
   /* Biglietto della richiesta in corso (useLatestRequest): ogni fetch ne
@@ -72,7 +80,7 @@ export default function HistoryTab() {
         toastApiError(err, fireToast, t);
       })
       .finally(() => { if (req.isLatest(seq)) setLoading(false); });
-  }, [kind, dateFrom, dateTo, qDeb, opId, dueOnly, receipt, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kind, dateFrom, dateTo, qDeb, opId, dueOnly, receipt, reloadKey, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onVoided = (id) => {
     setDetails((d) => { const next = { ...d }; delete next[id]; return next; });
@@ -198,6 +206,8 @@ export default function HistoryTab() {
           style={{ ...inputCss, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + (dueOnly ? 'var(--ink)' : 'var(--hair)'), fontWeight: dueOnly ? 800 : 600 }}>
           <Icon name={dueOnly ? 'check' : 'clock'} size={14} color={dueOnly ? 'var(--ink)' : 'var(--muted)'} />{t('Da saldare', 'Left to pay')}
         </button>
+        {/* in coda, per non spostare i filtri di sempre */}
+        <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} />
       </div>
 
       <div className="t-sm" style={{ color: 'var(--muted-2)', marginBottom: 10 }}>
@@ -313,7 +323,18 @@ export default function HistoryTab() {
                               {paidLater(p, det) ? ' · ' + t('saldo', 'balance') + ' ' + saleDateLabel(p.created_at, lang) : ''}
                             </span>
                           ))}
+                          {/* i pagamenti sono stati rettificati dal titolare: il registro dice da cosa a cosa */}
+                          {det.corrected && (
+                            <span className="t-sm" style={{ fontWeight: 700, color: 'var(--warn)' }}>{t('Rettificati', 'Corrected')}</span>
+                          )}
                         </div>
+                        {/* rimborsata in un altro giorno: la vendita resta qui, il denaro è uscito quel giorno */}
+                        {saleRefunds(det).map((r) => (
+                          <div key={'r' + r.id} className="t-sm" style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '0 0 10px', color: 'var(--danger)', fontWeight: 700 }}>
+                            <span>{t('Rimborsata', 'Refunded')} · {saleDateLabel(r.created_at, lang)} · {methodLabel(r.method, t)}{r.reason ? ' · ' + r.reason : ''}</span>
+                            <span className="t-num">−{money(r.amount, lang)}</span>
+                          </div>
+                        ))}
                         {/* l'abbuono resta scritto: la differenza lasciata perdere chiudendo il conto */}
                         {Number(det.written_off) > 0 && (
                           <div className="t-sm" style={{ display: 'flex', justifyContent: 'space-between', padding: '0 0 10px', color: 'var(--ok)', fontWeight: 700 }}>
@@ -348,6 +369,10 @@ export default function HistoryTab() {
                           </div>
                         )}
                       </div>
+                    )}
+                    {isOwner && det && det !== 'loading' && det !== 'error' && (
+                      <CorrectPayments key={'c' + det.id} sale={det} fireToast={fireToast} t={t}
+                        onCorrected={(res) => setDetails((d) => ({ ...d, [s.id]: res }))} />
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (
                       <VoidSale key={det.id} sale={det} onVoided={onVoided} fireToast={fireToast} t={t} lang={lang} />

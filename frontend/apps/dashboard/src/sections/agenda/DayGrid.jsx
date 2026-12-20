@@ -24,6 +24,7 @@ import {
   dayDragContext, opFirstName, visitVerdict, validateDrag, bestSnap, snapStart, dragReach, resizeStep, dragDy, dropIntent,
   itemPosition, pausePosition, verdictTone,
 } from './lib/drag.js';
+import { withLocationHours } from './lib/grid.js';
 import { useGridZoom } from './hooks/useGridZoom.js';
 import { useGridWidth } from './hooks/useGridWidth.js';
 import { useScrollMemo } from './hooks/useScrollMemo.js';
@@ -44,9 +45,10 @@ export default function DayGrid({
   rows, allRows, date, nowMin, colorOf, itemColor, pending, canWrite, showRevenue,
   picker, setPicker, setOpColor, opPalette, pickMode, ghost, zoom = 1, onZoom, widthZoom = 1, onWidthZoom, widthApi, scrollMemo,
   onHover, onLeave, onOpenAppt, onSlotMenu, onInvalidDrop, onDropOnDate, onDragChange, onSplitItem,
-  onMoveAppt, onResizeItem, onMovePause, onResizePause, onDeletePause,
+  onMoveAppt, onResizeItem, onMovePause, onResizePause, onDeletePause, onOpenShiftDay = null,
 }) {
-  const { t, lang, settings, modal, operators: allOperators, services: allServices } = useDash();
+  const { t, lang, settings, modal, operators: allOperators, services: allServices, location } = useDash();
+  const hours = withLocationHours(settings, location);   // gli orari della sede della vista
   /* Appuntamento aperto nel pannello di dettaglio: il suo blocco resta cerchiato
    * in agenda, così si vede sempre su cosa si sta intervenendo. */
   const openApptId = openApptIdOf(modal);
@@ -64,7 +66,7 @@ export default function DayGrid({
    * l'ombra dell'appuntamento aperto: dayGridRange) dice dove si apre e che
    * cosa riempie lo schermo con «Adatta». */
   const { start: G0, end: G1 } = GRID_DAY;
-  const work = dayGridRange(allRows || rows, openingFor(settings, date), ghost);
+  const work = dayGridRange(allRows || rows, openingFor(hours, date), ghost);
   const marks = gridMarks(step, G0, G1);             // ora piena / mezz'ora / quarti (solo passo 15)
   const gridH = (G1 - G0) * pxm;
   /* `rows` = le colonne da disegnare (le operatrici spente nel filtro «Team» non ci
@@ -445,6 +447,7 @@ export default function DayGrid({
               grip={onWidthZoom ? gripProps((i + 1) * COLW, i * 6, fitWidth) : null}
               opFirsts={opFirsts} showRevenue={showRevenue} t={t} lang={lang}
               picker={picker} setPicker={setPicker} setOpColor={setOpColor} opPalette={opPalette}
+              onOpenDay={onOpenShiftDay && !row.operator.inactive ? (pos) => onOpenShiftDay({ opId: row.operator.id, name: row.operator.name, date, ...pos }) : null}
             />
           ))}
         </div>

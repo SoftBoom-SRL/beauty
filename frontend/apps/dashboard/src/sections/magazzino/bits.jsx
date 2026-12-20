@@ -81,3 +81,25 @@ export const inputCss = {
   width: '100%', border: '1px solid var(--hair)', borderRadius: 10, outline: 'none',
   fontSize: 14.5, padding: '10px 12px', fontFamily: 'var(--sans)', background: 'var(--surface)', boxSizing: 'border-box',
 };
+
+/** Scelta della sede di un movimento (giacenze per sede accese): una pastiglia
+ *  per sede, quella scelta con bordo e spunta. `locations` = le sedi che la
+ *  persona vede; `allLabel` aggiunge in testa la voce «tutte» (valore 'all'). */
+export function LocationChips({ locations, value, onChange, allLabel, disabled }) {
+  const opts = [...(allLabel ? [{ id: 'all', name: allLabel }] : []), ...(locations || [])];
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+      {opts.map((loc) => {
+        const on = value === loc.id;
+        return (
+          <button key={loc.id} type="button" disabled={disabled} onClick={() => onChange(loc.id)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 13px', borderRadius: 99, fontSize: 13, fontWeight: on ? 700 : 600, cursor: disabled ? 'default' : 'pointer', border: '1.5px solid ' + (on ? 'var(--clay)' : 'var(--hair)'), background: on ? 'var(--clay-tint)' : 'var(--surface)', color: on ? 'var(--clay-ink)' : 'var(--ink-2)' }}>
+            {loc.id !== 'all' && <Icon name="mapPin" size={13} color={on ? 'var(--clay-ink)' : 'var(--muted-2)'} />}
+            {loc.name}
+            {on && <Icon name="check" size={13} color="var(--clay-ink)" stroke={2.6} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

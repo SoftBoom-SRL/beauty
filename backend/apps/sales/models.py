@@ -249,3 +249,122 @@ class SalesNote(models.Model):
 
     def __str__(self):
         return f"{self.operator_name or '—'} · € {self.amount}"
+
+
+class CashAdjustment(models.Model):
+    """Movimento di cassa manuale del titolare: denaro entrato o uscito fuori da una vendita.
+
+    La cassa del giorno contava solo i pagamenti delle vendite: un fondo cassa
+    che mancava, una spesa pagata con i contanti del cassetto o un incasso
+    scritto altrove non avevano un posto, e la cassa non tornava con il
+    cassetto. Il movimento entra nella cassa del suo giorno (`day`) come voce
+    «Rettifiche», separata dal venduto (`reports.cash_movements`). Non si
+    modifica né si cancella: uno sbagliato si compensa con uno di segno opposto.
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="+")
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # Il giorno della cassa in cui conta, nel fuso del salone (anche un giorno passato).
+    day = models.DateField()
+    # Positivo = denaro entrato, negativo = denaro uscito.
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    method = models.CharField(max_length=10, choices=Payment.Method.choices)
+    reason = models.CharField(max_length=300)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-day", "-id"]
+        indexes = [models.Index(fields=["salon", "day"], name="sales_cashadj_salon_day_idx")]
+
+    def __str__(self):
+        return f"Movimento di cassa {self.day} · € {self.amount}"
+
+
+class CashCorrection(models.Model):
+    """Registro delle rettifiche di cassa del titolare: una riga per rettifica, mai cambiata.
+
+    Le rettifiche toccano soldi già contati (la cassa di un giorno chiuso, i
+    totali per metodo): chi controlla i conti deve poter sapere sempre chi ha
+    cambiato cosa, quando e perché. `before` e `after` sono la fotografia dei
+    pagamenti prima e dopo (o il movimento registrato); la riga resta anche se
+    la vendita viene poi annullata (`sale` torna NULL, l'id resta nel JSON).
+    """
+
+    class Kind(models.TextChoices):
+        # Metodo o ripartizione dei pagamenti di una vendita chiusa, a parità di totale.
+        PAYMENTS = "payments"
+        # Movimento di cassa manuale (`CashAdjustment`).
+        MOVEMENT = "movement"
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    sale = models.ForeignKey(Sale, on_delete=models.SET_NULL, null=True, blank=True, related_name="corrections")
+    adjustment = models.ForeignKey(
+        CashAdjustment, on_delete=models.SET_NULL, null=True, blank=True, related_name="corrections"
+    )
+    before = models.JSONField(default=dict, blank=True)
+    after = models.JSONField(default=dict, blank=True)
+    reason = models.CharField(max_length=300)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # Il nome resta anche se l'utente viene tolto dal team, come nel registro attività.
+    actor_name = models.CharField(max_length=120, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["salon", "-created_at"], name="sales_cashcorr_salon_idx")]
+
+    def __str__(self):
+        return f"Rettifica {self.kind} #{self.pk}"
+
+
+class SaleRefund(models.Model):
+    """Denaro restituito per una vendita in un giorno successivo: ESCE dalla cassa del giorno del rimborso.
+
+    Il rimborso di un ordine del negozio online annullava la vendita (cancellata
+    con i suoi pagamenti): l'incasso spariva a posteriori dal giorno e dal mese
+    del pagamento, magari già chiusi e passati al commercialista, e il giorno
+    del rimborso non mostrava nessuna uscita. Stripe invece mostra +50 il giorno
+    del pagamento e −50 quello del rimborso, e la cassa non si riconciliava più.
+    Ora la vendita resta nel suo giorno e il rimborso è un movimento a sé, con la
+    SUA data, come una caparra restituita (`DepositRefund`): la cassa del giorno,
+    i totali per metodo e gli insight del periodo lo contano come denaro uscito.
+    Nello stesso giorno di cassa la vendita si annulla come sempre.
+
+    `location` è la sede della vendita, copiata: la cassa di una sede conta il
+    rimborso anche se la vendita non c'è più. La chiave (unica per salone)
+    impedisce che due richieste insieme registrino due volte lo stesso rimborso.
+    """
+
+    salon = models.ForeignKey("core.Salon", on_delete=models.CASCADE, related_name="+")
+    sale = models.ForeignKey(Sale, on_delete=models.SET_NULL, null=True, blank=True, related_name="refunds")
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    key = models.CharField(max_length=120)
+    # Positivo: quanto è uscito.
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    method = models.CharField(max_length=10, choices=Payment.Method.choices)
+    reason = models.CharField(max_length=300, blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # Quando il denaro è uscito: è il giorno di cassa in cui conta.
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["salon", "created_at"], name="sales_salerefund_salon_idx")]
+        constraints = [
+            models.UniqueConstraint(fields=["salon", "key"], name="uniq_sale_refund_salon_key"),
+        ]
+
+    def __str__(self):
+        return f"Rimborso vendita · € {self.amount}"

@@ -1,25 +1,42 @@
 from typing import Optional
 
-from django.db.models import Case, F, IntegerField, ProtectedError, Q, Value, When
+from decimal import Decimal
+
+from django.db.models import (
+    Case, DecimalField, F, IntegerField, OuterRef, Prefetch, ProtectedError, Q, Subquery, Value, When,
+)
+from django.db.models.functions import Coalesce
 from django.utils.dateparse import parse_date
 from ninja import File, Form, Router
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 from ninja.pagination import LimitOffsetPagination, paginate
 
+from apps.core.models import Location
 from apps.core.services import emit_event, log_activity
 from common.auth import staff_auth
 from common.media import stored_upload_name
-from common.permissions import require_scope
+from common.permissions import location_q, location_scope, require_location, require_owner, require_scope
 from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_SMALL_INT, validate_category_in
 
+from . import alerts, locations
 from .csv_load import load_rows
-from .models import STOCK_WARNING_FACTOR, Product, ProductCategory, PurchaseOrder, StockMovement, Supplier
+from .models import (
+    STOCK_WARNING_FACTOR,
+    Product,
+    ProductCategory,
+    PurchaseOrder,
+    StockLevel,
+    StockMovement,
+    Supplier,
+)
 from .schemas import (
     LoadCsvIn,
     LoadCsvOut,
+    LocationStockSettingsIn,
+    LocationStockSettingsOut,
     MovementOut,
     OrderOut,
     OrderReceiveIn,
@@ -32,6 +49,9 @@ from .schemas import (
     ProductLoadIn,
     ProductOut,
     ProductUnloadIn,
+    StockAlertSettingsIn,
+    StockAlertSettingsOut,
+    StockLevelThresholdIn,
     SupplierIn,
     SupplierOut,
 )
@@ -42,7 +62,7 @@ from .orders import (
     supplier_order_payload,
     update_draft_order,
 )
-from .services import MAX_LOAD_QTY, UNLOAD_KINDS, apply_movement, save_product
+from .services import MAX_LOAD_QTY, UNLOAD_KINDS, apply_movement, save_product, transfer_stock
 
 router = Router(tags=["inventory"])
 
@@ -67,6 +87,43 @@ INVOICE_MAX_BYTES = 15 * 1024 * 1024
 
 def _products_qs(ctx):
     return Product.objects.filter(salon=ctx.salon).select_related("category", "supplier")
+
+
+def _with_levels(qs):
+    """Le righe per sede in una query sola (vuote con le giacenze per sede spente)."""
+    return qs.prefetch_related(
+        Prefetch("stock_levels", queryset=StockLevel.objects.select_related("location").order_by("location_id"))
+    )
+
+
+def _stock_location(ctx, location_id, what: str = "del movimento"):
+    """La sede di un movimento a mano: obbligatoria con le giacenze per sede, ignorata senza.
+
+    Spente (il caso di ogni salone che non le ha scelte) torna None e il
+    movimento va come sempre. Accese, la sede deve essere del salone (404) e
+    fra quelle di chi chiama (403): chi lavora a Mare muove solo la merce di Mare.
+    """
+    if not locations.stock_by_location(ctx.salon.id):
+        return None
+    if not location_id:
+        raise HttpError(422, f"Scegli la sede {what}")
+    location = salon_get(Location, ctx, location_id)
+    require_location(ctx, location.id)
+    return location
+
+
+def _level_filters(qs, location_id):
+    """Stato scorte e ordinamento sulla giacenza della sede `location_id`.
+
+    Una sede senza riga ha zero; la sua scorta minima è quella della riga, se
+    scritta, altrimenti quella del prodotto (`locations.effective_threshold`).
+    """
+    level = StockLevel.objects.filter(product=OuterRef("pk"), location_id=location_id)
+    money = DecimalField(max_digits=10, decimal_places=2)
+    return qs.annotate(
+        level_qty=Coalesce(Subquery(level.values("qty")[:1]), Value(Decimal("0")), output_field=money),
+        level_min=Coalesce(Subquery(level.values("min_threshold")[:1]), F("min_threshold"), output_field=money),
+    )
 
 
 def _apply_product_payload(product: Product, ctx, data: ProductIn) -> Product:
@@ -106,9 +163,23 @@ def list_products(
     usage: str = "",
     stock_state: str = "",
     include_inactive: bool = False,
+    location_id: Optional[int] = None,
 ):
+    """I prodotti del magazzino, quelli sotto soglia per primi.
+
+    `location_id` (con le giacenze per sede accese): `stock_state` e l'ordine
+    guardano la giacenza di quella sede, con la sua scorta minima; spente non
+    conta. Chi è limitato ad alcune sedi chiede solo le sue (403).
+    """
     ctx = request.auth
-    qs = _products_qs(ctx)
+    qs = _with_levels(_products_qs(ctx))
+    by_level = False
+    if location_id and locations.stock_by_location(ctx.salon.id):
+        location = salon_get(Location, ctx, location_id)
+        require_location(ctx, location.id)  # 403 se la sede non è fra quelle di chi chiama
+        qs = _level_filters(qs, location.id)
+        by_level = True
+    stock, minimum = ("level_qty", "level_min") if by_level else ("stock_qty", "min_threshold")
     if not include_inactive:
         qs = qs.filter(active=True)
     if q:
@@ -122,20 +193,20 @@ def list_products(
     if usage:
         qs = qs.filter(usage=usage)
     if stock_state == "low":
-        qs = qs.filter(stock_qty__lte=F("min_threshold"))
+        qs = qs.filter(**{f"{stock}__lte": F(minimum)})
     elif stock_state == "warning":
-        qs = qs.filter(
-            stock_qty__gt=F("min_threshold"),
-            stock_qty__lte=F("min_threshold") * STOCK_WARNING_FACTOR,
-        )
+        qs = qs.filter(**{
+            f"{stock}__gt": F(minimum),
+            f"{stock}__lte": F(minimum) * STOCK_WARNING_FACTOR,
+        })
     elif stock_state == "ok":
-        qs = qs.filter(stock_qty__gt=F("min_threshold") * STOCK_WARNING_FACTOR)
+        qs = qs.filter(**{f"{stock}__gt": F(minimum) * STOCK_WARNING_FACTOR})
     # default: prodotti sotto soglia prima. L'id in coda rende l'ordine univoco:
     # con due omonimi (marche diverse) a cavallo fra due pagine, LIMIT/OFFSET su
     # PostgreSQL poteva ripeterne uno e saltare l'altro (09-10).
     return qs.annotate(
         below_threshold=Case(
-            When(stock_qty__lte=F("min_threshold"), then=Value(0)),
+            When(**{f"{stock}__lte": F(minimum)}, then=Value(0)),
             default=Value(1),
             output_field=IntegerField(),
         )
@@ -160,6 +231,22 @@ def create_product(request, data: ProductIn):
 @router.get("/products/{int:product_id}", auth=staff_auth, response=ProductOut)
 def get_product(request, product_id: int):
     return salon_get(Product, request.auth, product_id)
+
+
+@router.put(
+    "/products/{int:product_id}/stock-levels/{int:location_id}", auth=staff_auth, response=ProductOut
+)
+def set_stock_level_threshold(request, product_id: int, location_id: int, data: StockLevelThresholdIn):
+    """La scorta minima del prodotto in una sede (null = quella del prodotto): da lì
+    partono gli avvisi di sotto scorta della sede. Solo con le giacenze per sede
+    accese (422); chi è limitato ad alcune sedi tocca solo le sue (403)."""
+    ctx = request.auth
+    require_scope(ctx, "inventory")
+    product = salon_get(Product, ctx, product_id)
+    location = salon_get(Location, ctx, location_id)
+    require_location(ctx, location.id)
+    locations.set_level_threshold(product, location, data.min_threshold, actor=ctx.user)
+    return salon_get(Product, ctx, product_id)
 
 
 @router.put("/products/{int:product_id}", auth=staff_auth, response=ProductOut)
@@ -213,6 +300,7 @@ def load_product(
         raise HttpError(422, "La quantità da caricare deve essere positiva")
     if data.qty > MAX_LOAD_QTY:
         raise HttpError(422, f"Quantità fuori scala: {data.qty}")
+    location = _stock_location(ctx, data.location_id)
     if invoice is not None:
         invoice.name = _invoice_upload_name(invoice)
     movement = apply_movement(
@@ -222,19 +310,30 @@ def load_product(
         reason=data.reason,
         author=ctx.user,
         invoice=invoice,
+        location=location,
     )
+    _log_movement(ctx, "stock.loaded", f"Carico {product.name}: +{data.qty}", product, movement, data.qty)
+    return movement
+
+
+def _log_movement(ctx, kind: str, summary: str, product, movement, qty) -> None:
+    """La riga del registro di un carico o scarico a mano; con la sede, se il movimento ne ha una."""
+    where = movement.location
     log_activity(
         ctx.salon,
-        "stock.loaded",
-        f"Carico {product.name}: +{data.qty}",
+        kind,
+        summary + (f" a {where.name}" if where is not None else ""),
         actor=ctx.user,
-        payload={"product_id": product.id, "movement_id": movement.id, "qty": float(data.qty)},
+        location=where,
+        payload={"product_id": product.id, "movement_id": movement.id, "qty": float(qty)},
     )
-    return movement
 
 
 @router.post("/products/{int:product_id}/unload", auth=staff_auth, response=MovementOut)
 def unload_product(request, product_id: int, data: ProductUnloadIn):
+    """Scarico a mano (uso interno, rettifica, trasferimento). Con le giacenze per
+    sede accese chiede la sede, e il trasferimento sposta la merce nella sede
+    `to_location_id` senza cambiare il totale (ritorna il movimento in uscita)."""
     ctx = request.auth
     require_scope(ctx, "inventory")
     product = salon_get(Product, ctx, product_id)
@@ -247,6 +346,14 @@ def unload_product(request, product_id: int, data: ProductUnloadIn):
         from apps.staff.models import Operator
 
         operator = salon_get(Operator, ctx, data.operator_id)
+    location = _stock_location(ctx, data.location_id)
+    if location is not None and data.kind == StockMovement.Kind.TRANSFER:
+        # Con le giacenze per sede il trasferimento è fra due sedi: la merce non
+        # esce dal salone. Chi è limitato ad alcune sedi trasferisce fra le sue.
+        to_location = _stock_location(ctx, data.to_location_id, "di arrivo del trasferimento")
+        return transfer_stock(
+            product, location, to_location, data.qty, reason=data.reason, author=ctx.user, operator=operator,
+        )
     movement = apply_movement(
         product,
         kind=data.kind,
@@ -254,14 +361,9 @@ def unload_product(request, product_id: int, data: ProductUnloadIn):
         reason=data.reason,
         author=ctx.user,
         operator=operator,
+        location=location,
     )
-    log_activity(
-        ctx.salon,
-        "stock.unloaded",
-        f"Scarico {product.name}: -{data.qty} ({data.kind})",
-        actor=ctx.user,
-        payload={"product_id": product.id, "movement_id": movement.id, "qty": float(data.qty)},
-    )
+    _log_movement(ctx, "stock.unloaded", f"Scarico {product.name}: -{data.qty} ({data.kind})", product, movement, data.qty)
     return movement
 
 
@@ -278,7 +380,8 @@ def load_csv(request, data: LoadCsvIn):
     """
     ctx = request.auth
     require_scope(ctx, "inventory")
-    outcome = load_rows(ctx, data.rows, data.supplier_id)
+    location = _stock_location(ctx, data.location_id, "in cui entra la merce")
+    outcome = load_rows(ctx, data.rows, data.supplier_id, location=location)
     loaded, created, errors = outcome["loaded"], outcome["created"], outcome["errors"]
     log_activity(
         ctx.salon,
@@ -318,15 +421,26 @@ def _filter_movements(qs, kind: str, date_from: str, date_to: str):
     return qs.order_by("-created_at", "-id")
 
 
+def _movements_in_my_locations(ctx, qs, location_id):
+    """Chi è limitato ad alcune sedi vede i movimenti delle sue e quelli senza sede
+    (tutti, finché le giacenze per sede sono spente); `location_id` ne sceglie una."""
+    return qs.filter(location_q(location_scope(ctx, location_id)))
+
+
 @router.get("/products/{int:product_id}/movements", auth=staff_auth, response=list[MovementOut])
 @paginate(LimitOffsetPagination)
 def list_product_movements(
-    request, product_id: int, kind: str = "", date_from: str = "", date_to: str = ""
+    request, product_id: int, kind: str = "", date_from: str = "", date_to: str = "",
+    location_id: Optional[int] = None,
 ):
+    """I movimenti di un prodotto, dal più recente (`kind`, `date_from`/`date_to` per filtrare).
+    `location_id` (facoltativo, 403 se non è fra le sedi di chi chiama): i movimenti di
+    quella sede e quelli senza sede; senza, chi vede solo alcune sedi vede le sue e quelli
+    senza sede."""
     ctx = request.auth
     product = salon_get(Product, ctx, product_id)
-    qs = product.movements.select_related("product", "author", "operator")
-    return _filter_movements(qs, kind, date_from, date_to)
+    qs = product.movements.select_related("product", "author", "operator", "location")
+    return _filter_movements(_movements_in_my_locations(ctx, qs, location_id), kind, date_from, date_to)
 
 
 @router.get("/movements", auth=staff_auth, response=list[MovementOut])
@@ -337,12 +451,17 @@ def list_movements(
     date_from: str = "",
     date_to: str = "",
     product_id: Optional[int] = None,
+    location_id: Optional[int] = None,
 ):
+    """Lo storico dei movimenti di magazzino, dal più recente (`kind`, `date_from`/`date_to`,
+    `product_id` per filtrare). `location_id` (facoltativo, 403 se non è fra le sedi di chi
+    chiama): i movimenti di quella sede e quelli senza sede; senza, chi vede solo alcune
+    sedi vede le sue e quelli senza sede."""
     ctx = request.auth
-    qs = StockMovement.objects.filter(salon=ctx.salon).select_related("product", "author", "operator")
+    qs = StockMovement.objects.filter(salon=ctx.salon).select_related("product", "author", "operator", "location")
     if product_id:
         qs = qs.filter(product_id=product_id)
-    return _filter_movements(qs, kind, date_from, date_to)
+    return _filter_movements(_movements_in_my_locations(ctx, qs, location_id), kind, date_from, date_to)
 
 
 # ---- Fornitori ---------------------------------------------------------------
@@ -536,8 +655,9 @@ def receive_order_view(request, order_id: int, data: OrderReceiveIn):
     ctx = request.auth
     require_scope(ctx, "inventory")
     order = salon_get(PurchaseOrder, ctx, order_id)
+    location = _stock_location(ctx, data.location_id, "in cui entra la merce")
     order, discrepancies = receive_order(
-        order, [row.dict() for row in data.lines], author=ctx.user
+        order, [row.dict() for row in data.lines], author=ctx.user, location=location
     )
     log_activity(
         ctx.salon,
@@ -560,3 +680,50 @@ def receive_order_view(request, order_id: int, data: OrderReceiveIn):
         },
     )
     return {"order": order, "discrepancies": discrepancies}
+
+
+# ---- Avvisi di sotto scorta (titolare) ------------------------------------------
+
+
+@router.get("/alert-settings", auth=staff_auth, response=StockAlertSettingsOut)
+def get_alert_settings(request):
+    """Le impostazioni degli avvisi di sotto scorta (solo il titolare): l'email è
+    spenta finché lui non la accende. Registro attività ed evento `stock.low`
+    per Yourang partono comunque."""
+    ctx = request.auth
+    require_owner(ctx)
+    return alerts.alert_settings_out(ctx.salon)
+
+
+@router.put("/alert-settings", auth=staff_auth, response=StockAlertSettingsOut)
+def update_alert_settings(request, data: StockAlertSettingsIn):
+    """Accende o spegne l'email degli avvisi di sotto scorta e ne sceglie i destinatari
+    (solo il titolare; al massimo 5, vuoto = i titolari). Indirizzo non valido → 422."""
+    ctx = request.auth
+    require_owner(ctx)
+    return alerts.save_alert_settings(
+        ctx.salon, email_enabled=data.email_enabled, recipients=data.recipients, actor=ctx.user
+    )
+
+
+# ---- Giacenze per sede (titolare) ------------------------------------------------
+
+
+@router.get("/location-stock", auth=staff_auth, response=LocationStockSettingsOut)
+def get_location_stock(request):
+    """Le giacenze per sede sono accese? Lo legge chiunque entri nel magazzino: con
+    l'interruttore acceso i movimenti a mano chiedono la sede."""
+    return locations.settings_out(request.auth.salon)
+
+
+@router.put("/location-stock", auth=staff_auth, response=LocationStockSettingsOut)
+def update_location_stock(request, data: LocationStockSettingsIn):
+    """Accende o spegne le giacenze per sede (solo il titolare). Accendendo, la
+    giacenza di oggi di ogni prodotto va nella sede predefinita (422 con una sede
+    sola); spegnendo resta il totale e si cancellano le righe per sede, con le loro
+    scorte minime."""
+    ctx = request.auth
+    require_owner(ctx)
+    if data.enabled:
+        return locations.enable(ctx.salon, actor=ctx.user)
+    return locations.disable(ctx.salon, actor=ctx.user)

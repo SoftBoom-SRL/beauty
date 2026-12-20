@@ -27,16 +27,17 @@ def client_appointments_qs(salon, client):
 
 def client_appointments(ctx, client) -> list[dict]:
     """Visite della cliente (passate e future) in ordine cronologico, come le serializza l'agenda."""
-    from apps.agenda.presenters import _appointment_out, gift_index  # lazy: riuso serializzazione esistente
+    from apps.agenda.presenters import _appointment_out, first_visit_index, gift_index  # lazy: riuso serializzazione esistente
 
     appointments = client_appointments_qs(ctx.salon, client).order_by("start")
     # Indice delle gift card calcolato una volta sola: senza, _appointment_out
     # ne interroga una per appuntamento (più una SELECT sul salone, che non era
     # in select_related). Una cliente con 80 visite costava 160 query in più.
     gifts = gift_index(ctx.salon, [client.id])
+    first_days = first_visit_index(ctx.salon, [client.id])
     # `viewer`: chi non ha i permessi marketing o vendite vede i codici delle
     # gift card mascherati, come in agenda (contratto C21).
-    return [_appointment_out(a, gifts, viewer=ctx) for a in appointments]
+    return [_appointment_out(a, gifts, viewer=ctx, first_days=first_days) for a in appointments]
 
 
 def _covered_by(appointment, sales_by_id) -> dict | None:
@@ -57,7 +58,7 @@ def build_history(ctx, client) -> dict:
     `ctx` decide cosa si vede: senza il permesso «vendite» niente incassi
     (`sales_hidden`), e i codici delle gift card mascherati come in agenda.
     """
-    from apps.agenda.presenters import _appointment_out, gift_index  # lazy: riuso serializzazione
+    from apps.agenda.presenters import _appointment_out, first_visit_index, gift_index  # lazy: riuso serializzazione
     from django.db.models import Prefetch
 
     from apps.sales.models import Payment, Sale, SaleLine  # lazy
@@ -82,6 +83,7 @@ def build_history(ctx, client) -> dict:
     # Una lista sola: la stessa query girava due volte, e l'indice delle gift
     # card va calcolato una volta per tutte (vedi `client_appointments`).
     gifts = gift_index(ctx.salon, [client.id])
+    first_days = first_visit_index(ctx.salon, [client.id])
     all_sales = (
         list(
             Sale.objects.filter(salon=ctx.salon, client=client)
@@ -136,7 +138,7 @@ def build_history(ctx, client) -> dict:
                 "kind": "visit",
                 "date": a.start,
                 "upcoming": a.start >= now and a.status in ("confirmed", "checked_in", "in_progress"),
-                "appointment": _appointment_out(a, gifts, viewer=ctx),
+                "appointment": _appointment_out(a, gifts, viewer=ctx, first_days=first_days),
                 "operator_name": a.operator.full_name if a.operator_id else "",
                 "sale": sale_with_detail(sale) if sale else None,
                 "deposit_sale": sale_out(deposit) if deposit else None,

@@ -11,7 +11,7 @@ from ninja.errors import HttpError
 from apps.core.services import log_activity
 from common import ratelimit
 from common.auth import create_staff_tokens, staff_auth
-from common.permissions import require_scope
+from common.permissions import location_reach, require_scope, require_within_my_locations, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -23,6 +23,7 @@ from ..schemas import (
     InvitationOut,
     InvitationPreviewOut,
     InvitationTokenIn,
+    MemberLocationsIn,
     MemberOut,
     MemberRoleIn,
     RoleIn,
@@ -33,12 +34,18 @@ from ..sessions import session_payload
 from ..team import (
     NotOwner,
     can_grant,
+    invitation_locations,
     invitation_out,
     make_owner,
     member_out,
     require_can_touch_role,
     require_grantable,
+    require_invitation_within,
+    require_member_within,
+    require_role_within,
+    set_member_locations,
     validate_scopes,
+    within_invitation,
 )
 
 router = Router()
@@ -80,6 +87,7 @@ def list_members(request):
     memberships = (
         Membership.objects.filter(salon=ctx.salon)
         .select_related("user", "role")
+        .prefetch_related("locations")
         .order_by("id")
     )
     operators = _operators_by_user(ctx.salon)
@@ -106,6 +114,10 @@ def set_member_role(request, member_id: int, data: MemberRoleIn):
         # già vietato (10-05, 15-02).
         if membership.role is not None:
             require_can_touch_role(ctx, membership.role)
+        # Chi vede solo alcune sedi non cambia i permessi di chi ne vede altre:
+        # dando il proprio ruolo alla receptionist di tutte le sedi le apriva
+        # la cassa di Sud (rilievo 16).
+        require_member_within(ctx, membership)
     if role is not None:
         require_grantable(ctx, role.scopes or [])
     membership.role = role
@@ -117,6 +129,27 @@ def set_member_role(request, member_id: int, data: MemberRoleIn):
         f"{role.name if role else 'nessuno'}",
         actor=ctx.user,
         payload={"membership_id": membership.id, "role_id": role.id if role else None},
+    )
+    return _member(membership)
+
+
+@router.post("/members/{int:member_id}/locations", auth=staff_auth, response=MemberOut)
+def set_member_locations_view(request, member_id: int, data: MemberLocationsIn):
+    """Le sedi di cui il membro vede e tocca i dati operativi (agenda, cassa,
+    operatrici, analisi). Lista vuota = tutte le sedi, com'è per chi non ne ha
+    mai avute. Le clienti restano condivise. Chi è limitato ad alcune sedi
+    assegna solo quelle (403 altrimenti); il titolare non si limita (400)."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    membership = salon_get(Membership, ctx, member_id)
+    chosen = set_member_locations(ctx, membership, data.location_ids)
+    name = membership.user.get_full_name() or membership.user.email
+    log_activity(
+        ctx.salon,
+        "team.locations_assigned",
+        f"Sedi di {name}: " + (", ".join(loc.name for loc in chosen) if chosen else "tutte"),
+        actor=ctx.user,
+        payload={"membership_id": membership.id, "location_ids": [loc.id for loc in chosen]},
     )
     return _member(membership)
 
@@ -163,6 +196,8 @@ def remove_member(request, member_id: int):
     # lui: toglierebbe al salone accessi che non era autorizzato a concedere.
     if membership.role is not None:
         require_can_touch_role(ctx, membership.role)
+    # Né chi lavora in sedi che non vede (rilievo 16).
+    require_member_within(ctx, membership)
     email = membership.user.email
     # Fuori dal team, la sua scheda Staff non resta legata a un accesso che
     # non c'è più (la scheda rimane: turni e storico sono del salone).
@@ -216,6 +251,8 @@ def update_role(request, role_id: int, data: RoleIn):
     validate_scopes(data.scopes)
     role = salon_get(Role, ctx, role_id)
     require_can_touch_role(ctx, role)
+    # Un ruolo usato anche in altre sedi cambia i permessi anche lì (rilievo 16).
+    require_role_within(ctx, role)
     # La dashboard li presenta come «permessi non modificabili» a tutti, il
     # titolare compreso, ma l'API li riscriveva: con una chiamata diretta chi
     # aveva team+agenda+clienti toglieva l'agenda al ruolo «Operatrice» e a
@@ -244,6 +281,7 @@ def delete_role(request, role_id: int):
     require_scope(ctx, "team")
     role = salon_get(Role, ctx, role_id)
     require_can_touch_role(ctx, role)
+    require_role_within(ctx, role)
     if role.is_system:
         raise HttpError(400, "I ruoli di sistema non sono eliminabili")
     name = role.name
@@ -256,10 +294,12 @@ def delete_role(request, role_id: int):
 
 
 def _invitation_of(ctx, invitation_id: int) -> Invitation:
-    """L'invito del salone che chi chiama può gestire (chi può concedere il suo ruolo)."""
+    """L'invito del salone che chi chiama può gestire: chi può concedere il suo
+    ruolo e, se è limitato ad alcune sedi, solo un invito dentro le sue."""
     invitation = salon_get(Invitation, ctx, invitation_id)
     if not can_grant(ctx, invitation.role):
         raise HttpError(403, "Questo invito dà permessi che tu non hai: può gestirlo il titolare")
+    require_invitation_within(ctx, invitation)
     return invitation
 
 
@@ -274,7 +314,8 @@ def list_invitations(request):
     diventava Manager lui (10-01). A chi può assegnare quel ruolo invece non
     toglie nulla vederlo: un invito per sé potrebbe crearlo comunque. Il link
     serve quando la mail non parte (server SMTP non configurato): lo manda il
-    titolare.
+    titolare. Per chi è limitato ad alcune sedi, anche l'invito deve stare
+    dentro le sue: il codice di un invito per tutte le sedi gli apriva le altre.
     """
     ctx = request.auth
     require_scope(ctx, "team")
@@ -286,9 +327,12 @@ def list_invitations(request):
                 invitation.status == Invitation.Status.PENDING
                 and invitation.expires_at > now
                 and can_grant(ctx, invitation.role)
+                and within_invitation(ctx, invitation)
             ),
         )
-        for invitation in Invitation.objects.filter(salon=ctx.salon).select_related("role", "operator")
+        for invitation in Invitation.objects.filter(salon=ctx.salon)
+        .select_related("role", "operator")
+        .prefetch_related("locations")
     ]
 
 
@@ -296,10 +340,17 @@ def list_invitations(request):
 def create_invitation(request, data: InvitationIn):
     """Invita una persona: le arriva una mail col link (se il server SMTP è
     configurato) e chi invita riceve il link da mandare a mano. Con
-    `operator_id` chi accetta si ritrova collegata a quella scheda Staff. Un
-    invito ancora aperto alla stessa email viene sostituito."""
+    `operator_id` chi accetta si ritrova collegata a quella scheda Staff. Con
+    `location_ids` vede solo quelle sedi (assente o vuota = tutte). Un invito
+    ancora aperto alla stessa email viene sostituito. Chi è limitato ad alcune
+    sedi invita solo dentro le sue e con almeno una sede (403 altrimenti)."""
     ctx = request.auth
     require_scope(ctx, "team")
+    # Chi vede solo alcune sedi invita solo dentro le sue: senza sedi la
+    # persona che entra le vedrebbe tutte, e una manager limitata a Monza
+    # (invitando anche un suo secondo indirizzo) si apriva agenda, cassa e
+    # analisi di Milano.
+    locations = invitation_locations(ctx, data.location_ids)
     role = salon_get(Role, ctx, data.role_id)
     # L'invito è l'altra strada per fabbricarsi permessi: chi invita sceglie
     # l'email, quindi l'account che nasce è suo a tutti gli effetti.
@@ -308,8 +359,14 @@ def create_invitation(request, data: InvitationIn):
     if data.operator_id is not None:
         from apps.staff.models import Operator  # lazy: lo staff dipende dagli account
 
-        operator = salon_get(Operator, ctx, data.operator_id)
-    invitation, sent = inv.create_invitation(ctx, data.email, role, operator)
+        operator = visible_or_404(ctx, salon_get(Operator, ctx, data.operator_id))
+        # Accettando, l'invito scrive sulla sua scheda: chi è limitato collega
+        # solo le operatrici delle sue sedi, come da PUT /api/staff/{id}.
+        require_within_my_locations(
+            ctx, location_reach(operator.location_id),
+            "Quest'operatrice lavora anche in sedi a cui non hai accesso: può collegarla chi le vede tutte",
+        )
+    invitation, sent = inv.create_invitation(ctx, data.email, role, operator, locations)
     # Chi l'ha appena creato ha superato `require_grantable`: il codice è suo.
     return invitation_out(invitation, with_token=True, email_sent=sent)
 
@@ -337,7 +394,8 @@ def revoke_invitation(request, invitation_id: int):
 @router.get("/invitations/preview", response=InvitationPreviewOut)
 def preview_invitation(request, token: str):
     """La pagina dell'invito (senza login): salone, ruolo, email, se è ancora
-    valido e se c'è già un account con quell'email."""
+    valido, se c'è già un account con quell'email e i nomi delle sedi a cui dà
+    accesso (`location_names`, vuoto = tutte le sedi o una sede sola)."""
     _limit_public(request, "preview")
     return inv.preview(token)
 

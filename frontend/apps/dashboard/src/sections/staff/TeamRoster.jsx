@@ -24,8 +24,26 @@ export function mondayStr(dateStr) {
 }
 const shiftDays = (dateStr, n) => { const d = parseISO(dateStr); d.setDate(d.getDate() + n); return toDateStr(d); };
 
-/** La casella di un'operatrice in un giorno: che cosa dice e di che colore. */
-export function cellLook(cell, day, t, lang) {
+/** La casella di un'operatrice in un giorno: che cosa dice e di che colore.
+ *  Un giorno con l'orario cambiato dall'agenda (`shift_override`) lo dice nel
+ *  suggerimento e ha `override: true`: senza, sembrava un turno del pattern.
+ *  `placeName(id)` (con più sedi e la vista su tutte): la sede dei suoi turni
+ *  legati a una sede (`location_ids`), sotto l'orario; senza, com'era. */
+export function cellLook(cell, day, t, lang, placeName = null) {
+  const look = withPlace(baseCellLook(cell, day, t, lang), cell, placeName);
+  if (!cell.shift_override || look.kind === 'closed' || look.kind === 'out' || look.kind === 'absence') return look;
+  const base = look.tip || (look.kind === 'work' ? fmtWindows(cell.windows) : look.lines[0]);
+  return { ...look, override: true, tip: `${base} · ${t('orario cambiato solo per questo giorno', 'hours changed for this day only')}` };
+}
+
+function withPlace(look, cell, placeName) {
+  if (!placeName || look.kind !== 'work' || !(cell.location_ids || []).length) return look;
+  const where = cell.location_ids.map(placeName).filter(Boolean).join(' · ');
+  if (!where) return look;
+  return { ...look, where, lines: [...look.lines, where], tip: `${look.tip || fmtWindows(cell.windows)} · ${where}` };
+}
+
+function baseCellLook(cell, day, t, lang) {
   if (day.opening && !day.opening.length) return { kind: 'closed', bg: 'var(--paper-2)', c: 'var(--muted-2)', lines: ['—'] };
   // prima di «nel team dal» o dopo «fino al»: niente turno, e non è riposo
   if (cell.out_of_team) return { kind: 'out', bg: AVAIL_META.out.bg, c: AVAIL_META.out.c, lines: [cell.out_of_team === 'after' ? t('Uscita', 'Left') : t('Non ancora', 'Not yet')], tip: outLabel(cell.out_of_team, t) };
@@ -42,7 +60,11 @@ export function cellLook(cell, day, t, lang) {
 
 /** `top` = la scelta fra le viste dello Staff; `onOpen(id)` apre la scheda. */
 export default function TeamRoster({ top = null, onOpen }) {
-  const { t, lang, fireToast, hasScope, locationId, opColors } = useDash();
+  const { t, lang, fireToast, hasScope, locationId, opColors, locations } = useDash();
+  // con più sedi e la vista su tutte, la casella dice dove lavora quel giorno
+  const placeName = !locationId && (locations || []).length > 1
+    ? (id) => (locations.find((l) => l.id === id) || {}).name
+    : null;
   const canEdit = hasScope('team');
   const today = todayStr();
   const [start, setStart] = useState(() => mondayStr(today));
@@ -186,15 +208,15 @@ export default function TeamRoster({ top = null, onOpen }) {
                   </td>
                   {days.map((d) => {
                     const cell = d.cells[row];
-                    const look = cellLook(cell, d, t, lang);
+                    const look = cellLook(cell, d, t, lang, placeName);
                     const tip = look.tip || (cell.absence ? `${look.lines[0]}${cell.absence.note ? ' · ' + cell.absence.note : ''}` : look.kind === 'work' ? fmtWindows(cell.windows) : look.lines[0]);
                     // fuori dal rapporto di lavoro un'assenza non ha senso: la cella non apre niente
                     const out = look.kind === 'out';
                     return (
                       <td key={d.date} style={{ padding: 3, borderBottom: '1px solid var(--hair-2)', borderLeft: (parseISO(d.date).getDay() === 1) ? '2px solid var(--line-strong)' : '1px solid var(--hair-2)', background: d.date === today ? 'color-mix(in srgb, var(--clay) 6%, transparent)' : 'transparent' }}>
-                        <button type="button" data-cell={`${o.id}:${d.date}`} data-kind={look.kind} title={tip}
+                        <button type="button" data-cell={`${o.id}:${d.date}`} data-kind={look.kind} data-override={look.override ? '' : undefined} title={tip}
                           onClick={out ? undefined : (e) => openCell(e, o, d)}
-                          style={{ width: '100%', minHeight: 40, borderRadius: 8, border: pop && pop.opId === o.id && pop.date === d.date ? '1.5px solid var(--ink)' : '1px solid transparent', background: look.bg, color: look.c, cursor: out ? 'default' : 'pointer', padding: '3px 2px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+                          style={{ width: '100%', minHeight: 40, borderRadius: 8, border: pop && pop.opId === o.id && pop.date === d.date ? '1.5px solid var(--ink)' : look.override ? `1px dashed ${look.c}` : '1px solid transparent', background: look.bg, color: look.c, cursor: out ? 'default' : 'pointer', padding: '3px 2px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
                           {look.lines.map((l, k) => <span key={k} className="tabnum" style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.15, whiteSpace: 'nowrap' }}>{l}</span>)}
                         </button>
                       </td>

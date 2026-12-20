@@ -1,5 +1,7 @@
 // CabinsModal.jsx — elenco delle cabine del salone (/api/catalog/cabins):
-// nome e postazioni (quante visite insieme), attiva/in pausa, elimina.
+// nome e postazioni (quante visite insieme), attiva/in pausa, elimina; con più
+// sedi, la sede in cui sta la cabina («Tutte le sedi» = com'era prima: ogni
+// visita del salone la occupa).
 import { useState } from 'react';
 import { Icon, Toggle } from '@youty/shared';
 import { DkModal } from '../../ui/index.js';
@@ -7,7 +9,8 @@ import { cabinsApi } from '../../api/catalog.js';
 
 const box = { border: '1px solid var(--hair)', borderRadius: 10, background: 'var(--surface)', fontFamily: 'var(--sans)' };
 
-export default function CabinsModal({ cabins, canEdit, onChanged, onError, onClose, t }) {
+export default function CabinsModal({ cabins, locations = [], canEdit, onChanged, onError, onClose, t }) {
+  const multiSite = locations.length > 1;
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -49,6 +52,14 @@ export default function CabinsModal({ cabins, canEdit, onChanged, onError, onClo
               style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, width: '100%' }} />
             <span className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('posti', 'seats')}</span>
           </div>
+          {multiSite && (
+            <select data-cabin-location value={c.location_id ?? ''} disabled={!canEdit || busy} aria-label={t('Sede della cabina', 'Cabin location')}
+              onChange={(e) => save(c, { location_id: e.target.value ? Number(e.target.value) : null })}
+              style={{ ...box, padding: '8px 8px', fontSize: 13, maxWidth: 140 }}>
+              <option value="">{t('Tutte le sedi', 'All locations')}</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          )}
           <Toggle on={c.active} label={t('Attiva', 'Active')} onChange={(v) => { if (canEdit && !busy) save(c, { active: v }); }} />
           {canEdit && (
             <button type="button" disabled={busy} aria-label={t('Elimina cabina', 'Delete cabin')}

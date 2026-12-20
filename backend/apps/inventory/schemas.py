@@ -7,7 +7,7 @@ from pydantic import Field
 
 from common.media import signed_media_url
 from common.money import MAX_MONEY
-from common.permissions import has_scope
+from common.permissions import allowed_location_ids, has_scope
 
 
 # ---- Fornitori ---------------------------------------------------------------
@@ -90,7 +90,29 @@ class ProductIn(Schema):
     active: bool = True
 
 
+class StockLevelOut(Schema):
+    """La giacenza di una sede (solo con le giacenze per sede accese).
+
+    `min_threshold` null = vale la scorta minima del prodotto; `stock_state`
+    è calcolato con la soglia che vale per la sede. Una sede che non compare
+    ha giacenza zero.
+    """
+
+    location_id: int
+    location_name: str
+    qty: Decimal
+    min_threshold: Optional[Decimal] = None
+    stock_state: str
+
+
 class ProductOut(Schema):
+    """Un prodotto del magazzino. `stock_qty` è la giacenza totale del salone.
+
+    `stock_levels`: con le giacenze per sede accese, la giacenza di ogni sede
+    che chi chiama vede (chi è limitato ad alcune sedi vede solo le sue; il
+    totale resta visibile a tutti); spente, è vuoto.
+    """
+
     id: int
     name: str
     sku: str
@@ -111,10 +133,30 @@ class ProductOut(Schema):
     reorder_qty: Decimal
     stock_state: str
     active: bool
+    stock_levels: list[StockLevelOut] = []
 
     @staticmethod
     def resolve_category_name(obj):
         return obj.category.name if obj.category_id else None
+
+    @staticmethod
+    def resolve_stock_levels(obj, context=None):
+        from .locations import effective_threshold, level_state
+
+        auth = getattr((context or {}).get("request"), "auth", None)
+        allowed = allowed_location_ids(auth) if auth is not None else None
+        out = []
+        for level in obj.stock_levels.all():
+            if allowed is not None and level.location_id not in allowed:
+                continue
+            out.append({
+                "location_id": level.location_id,
+                "location_name": level.location.name,
+                "qty": level.qty,
+                "min_threshold": level.min_threshold,
+                "stock_state": level_state(level.qty, effective_threshold(level, obj)),
+            })
+        return out
 
     @staticmethod
     def resolve_supplier_name(obj):
@@ -122,17 +164,54 @@ class ProductOut(Schema):
 
 
 class ProductLoadIn(Schema):
-    """Body form-data del carico (l'eventuale fattura viaggia come file)."""
+    """Body form-data del carico (l'eventuale fattura viaggia come file).
+
+    `location_id`: la sede in cui entra la merce, obbligatoria con le giacenze
+    per sede accese (422 senza); spente, non conta.
+    """
 
     qty: Decimal
     reason: str = Field("", max_length=255)  # come la colonna del movimento
+    location_id: Optional[int] = None
 
 
 class ProductUnloadIn(Schema):
+    """Scarico a mano. Con le giacenze per sede accese `location_id` (la sede da
+    cui esce la merce) è obbligatoria, e la causale `transfer` vuole anche
+    `to_location_id`: la merce passa da una sede all'altra e il totale non cambia.
+    Spente, le due sedi non contano e `transfer` scarica come sempre."""
+
     qty: Decimal
     kind: str  # internal_use / adjustment / transfer
     reason: str = Field("", max_length=255)  # come la colonna del movimento
     operator_id: Optional[int] = None
+    location_id: Optional[int] = None
+    to_location_id: Optional[int] = None
+
+
+class StockLevelThresholdIn(Schema):
+    """La scorta minima di una sede; null = quella del prodotto (il campo va mandato)."""
+
+    # numeric(10,2) come la colonna; una scorta minima negativa non ha senso.
+    # Obbligatorio anche se può essere null: un corpo vuoto non deve azzerare
+    # la soglia scritta dal titolare.
+    min_threshold: Optional[Decimal] = Field(..., ge=0, le=MAX_MONEY)
+
+
+class LocationStockSettingsIn(Schema):
+    """Accende o spegne le giacenze per sede."""
+
+    enabled: bool
+
+
+class LocationStockSettingsOut(Schema):
+    """Le giacenze per sede: accese o no (spente di serie), quante sedi ha il
+    salone (si accendono solo con più di una) e la sede predefinita, quella in
+    cui va la giacenza di oggi all'accensione."""
+
+    enabled: bool
+    locations_count: int
+    default_location_id: Optional[int] = None
 
 
 class CsvRowIn(Schema):
@@ -148,6 +227,8 @@ class CsvRowIn(Schema):
 class LoadCsvIn(Schema):
     rows: list[CsvRowIn]
     supplier_id: Optional[int] = None
+    # La sede in cui entra la merce: obbligatoria con le giacenze per sede accese.
+    location_id: Optional[int] = None
 
 
 class CsvRowResultOut(Schema):
@@ -180,11 +261,18 @@ class MovementOut(Schema):
     invoice_url: Optional[str] = None
     author_name: str = ""
     operator_name: str = ""
+    # La sede del movimento: solo con le giacenze per sede accese, altrimenti null.
+    location_id: Optional[int] = None
+    location_name: str = ""
     created_at: datetime
 
     @staticmethod
     def resolve_product_name(obj):
         return obj.product.name
+
+    @staticmethod
+    def resolve_location_name(obj):
+        return obj.location.name if obj.location_id else ""
 
     @staticmethod
     def resolve_invoice_url(obj, context=None):
@@ -277,6 +365,8 @@ class OrderReceiveLineIn(Schema):
 
 class OrderReceiveIn(Schema):
     lines: list[OrderReceiveLineIn]
+    # La sede in cui entra la merce: obbligatoria con le giacenze per sede accese.
+    location_id: Optional[int] = None
 
 
 class DiscrepancyOut(Schema):
@@ -291,3 +381,29 @@ class DiscrepancyOut(Schema):
 class OrderReceiveOut(Schema):
     order: OrderOut
     discrepancies: list[DiscrepancyOut]
+
+
+# ---- Avvisi di sotto scorta --------------------------------------------------
+
+
+class StockAlertSettingsIn(Schema):
+    """Email degli avvisi di sotto scorta: accesa o spenta, e a chi.
+
+    `recipients` vuoto = le email dei titolari del salone.
+    """
+
+    email_enabled: bool = False
+    recipients: list[str] = Field(default_factory=list, max_length=5)
+
+
+class StockAlertSettingsOut(Schema):
+    """Le impostazioni degli avvisi di sotto scorta (spente se il titolare non le ha mai toccate).
+
+    `owner_emails`: dove va l'email se `recipients` è vuoto; `email_available`:
+    il server ha un servizio email configurato (senza, le email non partono).
+    """
+
+    email_enabled: bool
+    recipients: list[str]
+    owner_emails: list[str]
+    email_available: bool

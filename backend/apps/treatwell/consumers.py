@@ -22,6 +22,10 @@ portale → plugin
 
 Multi-salone: il salone è quello della chiave del plugin; la venue di Treatwell si
 fissa al primo collegamento e un login di un'altra venue viene rifiutato.
+Più sedi: ogni sede collegata ha il suo collegamento, la sua chiave e il suo
+plugin (un computer per sede). Il protocollo è lo stesso: la chiave dice il
+collegamento, e ognuno esegue solo le operazioni della sua venue. Con più sedi
+collegate il nome nel benvenuto è «salone · sede».
 Nessuna richiesta a intervalli verso Treatwell: le modifiche arrivano dal canale
 in tempo reale; la coda delle operazioni si legge quando cambia (NOTIFY) e, per
 sicurezza, una volta al minuto dal database del portale.
@@ -57,7 +61,8 @@ BATCH = 200
 
 @database_sync_to_async
 def _authenticate(key):
-    return pairing.authenticate(key)
+    conn = pairing.authenticate(key)
+    return (conn, pairing.display_name(conn)) if conn else (None, "")
 
 
 @database_sync_to_async
@@ -92,8 +97,11 @@ def _save(conn_id, **fields):
 
 
 @database_sync_to_async
-def _claim(salon_id):
-    return outbound.claim(salon_id)
+def _claim(conn_id):
+    # Solo le operazioni di questo collegamento: quelle di un'altra sede le
+    # esegue il plugin della sua venue.
+    conn = TreatwellConnection.objects.get(pk=conn_id)
+    return outbound.claim(conn.salon_id, conn=conn)
 
 
 @database_sync_to_async
@@ -217,7 +225,7 @@ class BridgeConsumer(AsyncJsonWebsocketConsumer):
         if content.get("type") != "hello":
             await self.close(code=4001)
             return
-        conn = await _authenticate(content.get("key"))
+        conn, name = await _authenticate(content.get("key"))
         if conn is None:
             await self.send_json({"type": "error", "code": "bad_key", "message": "Plugin non collegato a questo portale: rifai il collegamento dalla dashboard"})
             await self.close(code=4003)
@@ -226,7 +234,7 @@ class BridgeConsumer(AsyncJsonWebsocketConsumer):
         listener.register(self.salon_id, self)
         tw = content.get("treatwell") or {}
         await _set_presence(self.conn_id, online=True, treatwell=tw, version=content.get("version"))
-        await self.send_json({"type": "welcome", "salon": {"id": conn.salon_id, "name": conn.salon.name}, "config": PLUGIN_CONFIG})
+        await self.send_json({"type": "welcome", "salon": {"id": conn.salon_id, "name": name}, "config": PLUGIN_CONFIG})
         self._tasks.append(asyncio.ensure_future(self._pump()))
         await self._on_status(tw)
 
@@ -336,12 +344,18 @@ class BridgeConsumer(AsyncJsonWebsocketConsumer):
                 for ask in await _take_requests(self.conn_id):
                     await self._request(ask.get("what"))
                 await self._run_ops()
+            except TreatwellConnection.DoesNotExist:
+                # Il collegamento della sede è stato tolto dalla dashboard: il
+                # plugin dimentica la chiave, come per una chiave revocata.
+                await self.send_json({"type": "error", "code": "bad_key", "message": "Collegamento tolto dalla dashboard"})
+                await self.close(code=4003)
+                return
             except Exception:  # noqa: BLE001 — si riprova al prossimo giro
                 logger.exception("Treatwell: giro della coda non riuscito (salone %s)", self.salon_id)
 
     async def _run_ops(self):
         while True:
-            ops = await _claim(self.salon_id)
+            ops = await _claim(self.conn_id)
             if not ops:
                 return
             for op in ops:

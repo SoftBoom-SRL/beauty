@@ -75,6 +75,12 @@ class Location(TimeStampedModel):
     address = models.CharField(max_length=255, blank=True)
     phone = models.CharField(max_length=40, blank=True)
     is_default = models.BooleanField(default=False)
+    # Sede in cui le clienti prenotano anche dalla web app. La predefinita lo è
+    # sempre; le altre solo se il titolare lo sceglie: le sedi già esistenti
+    # (create per la cassa, o che la reception non segue) non devono comparire
+    # da sole nel passo «Scegli la sede» dell'app. `db_default`: il codice di
+    # prima, durante il deploy, crea sedi senza conoscere il campo.
+    bookable_online = models.BooleanField(default=False, db_default=False)
 
     def __str__(self):
         return f"{self.salon.name} · {self.name}"
@@ -105,6 +111,14 @@ class SalonSettings(TimeStampedModel):
     # Orari del centro per giorno: {"0": [["09:00","13:00"],["14:00","19:00"]], …, "6": []}
     # (0 = lunedì; lista vuota = chiuso). Fonte unica per agenda, app cliente e impostazioni.
     opening_hours_week = models.JSONField(default=dict, blank=True)
+    # Orari propri delle sedi che non seguono quelli del salone (Impostazioni →
+    # Sedi): {"<id della sede>": {"0": [["09:00","13:00"]], …}}, stesso formato
+    # di `opening_hours_week`. Una sede che non c'è (o null, il codice di prima
+    # durante un deploy) segue gli orari del salone. Stanno qui e non sulla
+    # sede perché `staff.services.shift_windows` li legge per ogni operatrice e
+    # ogni giorno: le impostazioni del salone le ha già lette (select_related),
+    # una sede no, e la vista mese avrebbe pagato una query per operatrice.
+    location_opening_hours = models.JSONField(null=True, blank=True)
     # "max_revenue" (default): la disponibilità proposta alle clienti evita i buchi
     # invendibili (slot adiacenti a prenotazioni e bordi turno); "free": tutti gli orari.
     agenda_fill = models.CharField(
@@ -122,6 +136,12 @@ class SalonSettings(TimeStampedModel):
     # dell'appuntamento c'è un bottone solo invece di due. `db_default`: vedi
     # automation_delay_seconds.
     checkin_starts_treatment = models.BooleanField(default=False, db_default=False)
+    # Il segno «Nuova» (agenda, scheda, elenco clienti e filtro «Nuove»). Si
+    # basa sulle visite chiuse in cassa e sui passaggi al banco: un salone che
+    # usa solo l'agenda, o che ha importato la rubrica, vedrebbe «Nuova» su
+    # clienti di sempre. Spento di serie: lo accende il titolare quando lo
+    # storico in Youty è affidabile. `db_default`: vedi sopra.
+    new_client_badge = models.BooleanField(default=False, db_default=False)
     # Informativa privacy del SALONE: il titolare del trattamento dei dati delle
     # clienti è il salone, non la piattaforma. Mostrata nel form pubblico /<slug>/hook.
     privacy_policy_url = models.URLField(blank=True, default="")

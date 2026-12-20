@@ -7,7 +7,7 @@
 // disegnano attaccati (`joinTop`/`joinBottom`), come un blocco solo.
 // Senza hook: i test lo disegnano chiamandolo come una funzione.
 import { Icon, statusMeta, timeLabel } from '@youty/shared';
-import { DK_START, PXM, addonGroups, blockLook, hasNote, initialsOf } from '../lib.js';
+import { DK_START, PXM, addonGroups, blockLook, hasNote, initialsOf, isBlacklisted, isNewClient, noteTitle } from '../lib.js';
 import { creditIcon, creditsTitle } from '../../fedelta/credits.js';
 
 /** Da quanti px di altezza un blocco stretto scrive il nome per lungo. */
@@ -57,7 +57,11 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
   const doneMark = a.status === 'closed' && !cont;
   // la nota: una volta per visita, sul primo servizio (come la caparra)
   const noteMark = !cont && (!isPart || a.part === 1) && hasNote(a);
-  const flags = !!(depositDue || gifts.length || doneMark || noteMark);
+  // lista nera e «Nuova»: anche loro una volta per visita, sul primo servizio
+  const firstPart = !cont && (!isPart || a.part === 1);
+  const blackMark = firstPart && isBlacklisted(a);
+  const newMark = firstPart && isNewClient(a);
+  const flags = !!(depositDue || gifts.length || doneMark || noteMark || blackMark || newMark);
   const sm = statusMeta(a.status, t);
   // arrivata / in corso: il pallino accanto al nome, come in vista giorno
   const showStatusDot = !cont && (a.status === 'checked_in' || a.status === 'in_progress');
@@ -139,7 +143,13 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
               <Icon name="check" size={8} color="#FFFFFF" stroke={3.4} />
             </span>
           )}
-          {noteMark && <span data-note="" title={a.note} style={{ display: 'grid' }}><Icon name="message" size={10} color={ink.sub} stroke={2.2} /></span>}
+          {blackMark && (
+            <span data-blacklist="" title={t('Cliente in lista nera', 'Blacklisted client')} style={{ width: 12, height: 12, borderRadius: 99, background: 'var(--danger)', display: 'grid', placeItems: 'center', boxShadow: '0 0 0 1.5px var(--surface)' }}>
+              <Icon name="lock" size={8} color="#FFFFFF" stroke={2.6} />
+            </span>
+          )}
+          {newMark && <span data-new="" title={t('Nuova cliente: prima visita in salone', 'New client: first visit')} style={{ display: 'grid' }}><Icon name="star" size={10} color={ink.sub} stroke={2.2} /></span>}
+          {noteMark && <span data-note="" title={noteTitle(a, t)} style={{ display: 'grid' }}><Icon name="message" size={10} color={ink.sub} stroke={2.2} /></span>}
           {depositDue && <span title={t('Caparra da versare', 'Deposit due')} style={{ width: 6, height: 6, borderRadius: 99, background: 'var(--warn)' }} />}
           {/* il trattamento già pagato col suo tipo: regalo, pagato in
               anticipo, pacchetto (e le sedute nel tooltip) */}

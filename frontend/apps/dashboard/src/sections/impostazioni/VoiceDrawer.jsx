@@ -11,7 +11,7 @@ import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import { useDash } from '../../ctx.jsx';
 import { voiceApi } from '../../api/integrations.js';
-import { VOICE_TOOLS, toggleTool } from './voiceTools.js';
+import { VOICE_TOOLS, needsToolsUpdate, toggleTool } from './voiceTools.js';
 
 export default function VoiceDrawer({ onClose, onChange, onReconnect }) {
   const { t, fireToast } = useDash();
@@ -66,6 +66,20 @@ export default function VoiceDrawer({ onClose, onChange, onReconnect }) {
           {t('L’agente Yourang legge servizi e orari liberi e prenota, sposta o annulla per la cliente, come dall’app: stessa disponibilità, caparra e preavviso. Tocca solo gli appuntamenti del numero della cliente. Non devi configurare niente su Yourang.',
              'The Yourang agent reads services and free times and books, reschedules or cancels for the client, just like the app: same availability, deposit and notice. It only touches appointments for the client’s own number. Nothing to set up on Yourang.')}
         </div>
+
+        {/* più sedi, strumenti di quando ce n'era una: l'agente prenota solo
+            nella principale finché non si reinstalla (non si aggiornano da soli) */}
+        {needsToolsUpdate(status) && (
+          <div className="dk-card" data-voice-outdated style={{ padding: 12, marginBottom: 14, background: 'var(--warn-tint)', borderColor: 'var(--warn)' }}>
+            <div className="t-sm" style={{ lineHeight: 1.55 }}>
+              {t('Il salone ha più sedi: aggiorna l’assistente perché la cliente possa scegliere in quale venire. Finché non lo aggiorni, prenota nella sede principale.',
+                'The salon has more than one location: update the assistant so the client can choose where to go. Until you do, it books in the main location.')}
+            </div>
+            <button className="dk-btn dk-btn--soft" style={{ marginTop: 8 }} disabled={busy} onClick={() => run('on')}>
+              {t('Aggiorna su Yourang', 'Update on Yourang')}
+            </button>
+          </div>
+        )}
 
         {reconnect ? (
           <>

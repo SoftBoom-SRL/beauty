@@ -17,7 +17,9 @@ export const DAYS = [['Lunedì', 'Monday'], ['Martedì', 'Tuesday'], ['Mercoled�
 const DEFAULT_DAY = [['09:00', '13:00'], ['14:00', '19:00']];
 
 export default function HoursDrawer({ onClose }) {
-  const { t, session, settings, reload, fireToast } = useDash();
+  const { t, session, settings, reload, fireToast, locations } = useDash();
+  // le sedi con orari propri (Impostazioni → Sedi) non seguono questi
+  const ownHours = (locations || []).filter((l) => l.opening_hours_week).map((l) => l.name);
   const isOwner = !!session?.is_owner;
   const initial = settings?.opening_hours_week && Object.keys(settings.opening_hours_week).length
     ? settings.opening_hours_week
@@ -61,6 +63,12 @@ export default function HoursDrawer({ onClose }) {
         sub={t('Quando il centro è aperto al pubblico. I turni delle singole operatrici si impostano in Staff.', 'When the salon is open to the public. Individual staff shifts are set under Staff.')} />
       <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '16px 22px 22px' }}>
         {!isOwner && <LockNote t={t} msg={t('Solo il titolare può modificare gli orari.', 'Only the owner can edit the hours.')} />}
+        {ownHours.length > 0 && (
+          <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 12 }}>
+            {t(`Con orari propri (Impostazioni → Sedi): ${ownHours.join(', ')}. Questi orari valgono per le altre sedi.`,
+              `With their own hours (Settings → Locations): ${ownHours.join(', ')}. These hours apply to the other locations.`)}
+          </div>
+        )}
         {isNew && isOwner && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '10px 12px', background: 'var(--clay-tint)', borderRadius: 12, marginBottom: 14 }}>
             <Icon name="info" size={15} color="var(--clay-ink)" />

@@ -16,7 +16,7 @@ import datetime as dt
 from collections import defaultdict
 from decimal import Decimal
 
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, F, Max, Min, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -53,8 +53,15 @@ def _billed_sales(client: Client):
     """
     from apps.sales.models import Sale  # lazy
 
+    return _billed(Sale.objects.filter(client=client))
+
+
+def _billed(sales):
+    """`_billed_sales` su un insieme qualunque di vendite (di una cliente, di un salone)."""
+    from apps.sales.models import Sale  # lazy
+
     return (
-        Sale.objects.filter(client=client)
+        sales
         # La vendita-caparra è l'anticipo di un conto che, al checkout, la
         # contiene già per intero (`deposit_deducted`): sommarla la conta due
         # volte. Se la visita non c'è stata, non è comunque una spesa per
@@ -75,8 +82,14 @@ def _counter_visits(billed):
     abituale chi in salone non c'era mai stata. Lo stesso vale per un pacchetto
     di sedute pagato in anticipo: le visite saranno le sedute, non l'acquisto.
     L'incasso invece resta nella spesa totale: quei soldi il salone li ha presi.
+
+    Nemmeno l'ordine del negozio online (`apps.shop`, vendita senza
+    appuntamento) è una visita: la cliente l'ha pagato da casa, e la data della
+    vendita è quella del pagamento, non di un passaggio in salone. Contarlo
+    toglieva il segno «Nuova» e la caparra «Prima visita» a chi in salone non
+    era mai venuta.
     """
-    counter = billed.filter(appointment__isnull=True)
+    counter = billed.filter(appointment__isnull=True, shop_order__isnull=True)
     not_visits = (
         counter.annotate(
             lines_total=Count("lines"),
@@ -131,6 +144,66 @@ def visit_days(client: Client, *, counter_sales: bool = True) -> tuple[set, dt.d
     return days, last
 
 
+def new_client_badge_on(salon) -> bool:
+    """Il titolare ha acceso il segno «Nuova» (`SalonSettings.new_client_badge`)?
+
+    Spento di serie: la regola delle visite conta quelle chiuse in cassa e i
+    passaggi al banco, e un salone che usa solo l'agenda (o che ha importato la
+    rubrica) vedrebbe «Nuova» su tutte le clienti di sempre.
+    """
+    from apps.core.models import SalonSettings  # lazy
+
+    return bool(SalonSettings.objects.filter(salon=salon).values_list("new_client_badge", flat=True).first())
+
+
+def first_visit_days(salon, client_ids) -> dict[int, dt.date]:
+    """{cliente: il primo giorno in cui è venuta in salone}, per tante clienti in due query.
+
+    La stessa regola di `visit_days` (e quindi di `client_stats`, della regola
+    caparra «Prima visita» e di `integrations.voice.is_new_client`): conta un
+    giorno con una visita chiusa o con un passaggio al banco che sia una visita.
+    Chi non compare non è mai venuta. Serve al segno «Nuova» dell'agenda e
+    dell'elenco clienti, che lo chiedono per una pagina intera di righe:
+    `visit_days` per ognuna farebbe due query a riga.
+    """
+    from apps.agenda.models import Appointment  # lazy
+    from apps.sales.models import Sale  # lazy
+
+    ids = {cid for cid in client_ids if cid}
+    if not ids:
+        return {}
+    firsts: dict[int, dt.datetime] = {}
+    closed = (
+        Appointment.objects.filter(salon=salon, client_id__in=ids, status=Appointment.Status.CLOSED)
+        .order_by()
+        .values("client_id")
+        .annotate(first=Min("start"))
+    )
+    counter = (
+        _counter_visits(_billed(Sale.objects.filter(salon=salon, client_id__in=ids)))
+        .order_by()
+        .values("client_id")
+        .annotate(first=Min("created_at"))
+    )
+    for row in list(closed) + list(counter):
+        when = row["first"]
+        if when is not None and (row["client_id"] not in firsts or when < firsts[row["client_id"]]):
+            firsts[row["client_id"]] = when
+    return {cid: timezone.localdate(when) for cid, when in firsts.items()}
+
+
+def never_visited(salon):
+    """Q delle clienti mai venute in salone (`first_visit_days` vuoto): il filtro «Nuove»."""
+    from apps.agenda.models import Appointment  # lazy
+    from apps.sales.models import Sale  # lazy
+
+    closed = Appointment.objects.filter(salon=salon, status=Appointment.Status.CLOSED).values("client_id")
+    counter = _counter_visits(_billed(Sale.objects.filter(salon=salon, client__isnull=False))).values(
+        "client_id"
+    )
+    return ~Q(id__in=closed) & ~Q(id__in=counter)
+
+
 def client_stats(client: Client) -> dict:
     """Aggregati della cliente: visite, spesa totale, ultima visita.
 
@@ -141,11 +214,17 @@ def client_stats(client: Client) -> dict:
     chiedere la caparra dopo la prima caparra pagata, a chi in salone non era
     ancora venuta.
     """
+    from apps.sales.models import SaleRefund  # lazy
+
     billed = _billed_sales(client)
     days, last = visit_days(client)
+    # Un ordine online rimborsato in un giorno successivo resta una vendita (la
+    # cassa del giorno del pagamento non cambia), ma i soldi la cliente li ha
+    # riavuti: prima la vendita si cancellava e la spesa scendeva da sola.
+    refunded = SaleRefund.objects.filter(sale__in=billed).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     return {
         "visits": len(days),
-        "total_spent": billed.aggregate(total=Sum("total"))["total"] or Decimal("0"),
+        "total_spent": (billed.aggregate(total=Sum("total"))["total"] or Decimal("0")) - refunded,
         "last_visit": last,
     }
 

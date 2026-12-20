@@ -1,11 +1,14 @@
 // ConsensiTab.jsx — GDPR consents (consents JSON: privacy / marketing /
 // card_charge) + whatsapp_reminders, all persisted via PUT /api/clients/{id}.
+// Sotto, con il permesso clienti, i canali del marketing e il registro dei
+// consensi (ChannelPrefs, /api/consents).
 import { Icon, Toggle } from '@youty/shared';
 import { useDash } from '../../../ctx.jsx';
 import { consentStamp, dateTimeLabel } from '../helpers.js';
+import ChannelPrefs from '../ChannelPrefs.jsx';
 
 export default function ConsensiTab({ c, updateClient, canWrite }) {
-  const { t, lang } = useDash();
+  const { t, lang, hasScope } = useDash();
   const consents = c.consents || {};
 
   // Solo il flag toccato (C15): il server lo fonde con quelli salvati e ne
@@ -74,6 +77,8 @@ export default function ConsensiTab({ c, updateClient, canWrite }) {
           {t('Modificabili a mano: i consensi possono arrivare anche da modulo cartaceo firmato in salone.', 'Editable by hand: consents may also come from a paper form signed in the salon.')}
         </span>
       </div>
+
+      {hasScope('clients') && <ChannelPrefs c={c} canWrite={canWrite} />}
     </div>
   );
 }

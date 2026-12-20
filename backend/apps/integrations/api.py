@@ -33,12 +33,12 @@ from .schemas import (
     AuthorizeOut,
     AutomationKeyOut,
     ExchangeIn,
-    StatusOut,
     VoiceAppointmentIn,
     VoiceCancelIn,
     VoiceRescheduleIn,
     VoiceStatusOut,
     VoiceToolsIn,
+    YourangStatusOut,
 )
 
 logger = logging.getLogger("youty.integrations")
@@ -154,7 +154,7 @@ def oauth_exchange(request, data: ExchangeIn):
     return {"mode": "connect", "status": _status_out(conn)}
 
 
-@router.get("/yourang/status", auth=staff_auth, response=StatusOut)
+@router.get("/yourang/status", auth=staff_auth, response=YourangStatusOut)
 def status(request):
     conn = YourangConnection.objects.filter(salon=request.auth.salon).first()
     return _status_out(conn)
@@ -239,24 +239,42 @@ def webhook(request):
 
 
 @router.get("/voice/services", auth=voice.voice_auth)
-def voice_services(request):
-    """Servizi prenotabili: id, nome, categoria, durata in minuti e prezzo."""
-    return voice.refused(request.auth, "list_services") or voice.services_reply(request.auth)
+def voice_services(request, location: str = ""):
+    """Servizi prenotabili: id, nome, categoria, durata in minuti, prezzo e `addon`
+    (aggiuntivo: non si prenota da solo). Per gli aggiuntivi anche `addon_for`, gli
+    id dei servizi a cui si applicano (vuoto = a tutti).
+
+    `location` (facoltativo, saloni con più sedi): il nome della sede, da `list_locations`.
+    """
+    return voice.refused(request.auth, "list_services") or voice.services_reply(request.auth, location)
+
+
+@router.get("/voice/locations", auth=voice.voice_auth)
+def voice_locations(request):
+    """Sedi del salone (nome, indirizzo, telefono, `main` per la principale).
+
+    Installato su Yourang solo per i saloni con più sedi: il nome si passa come
+    `location` a servizi, disponibilità e prenotazione.
+    """
+    return voice.locations_reply(request.auth)
 
 
 @router.get("/voice/availability", auth=voice.voice_auth)
 def voice_availability(
-    request, date: str = "", services: str = "", appointment_id: str = "", customer_phone: str = ""
+    request, date: str = "", services: str = "", appointment_id: str = "", customer_phone: str = "",
+    location: str = "",
 ):
     """Orari liberi («HH:MM») in quel giorno per i servizi indicati (id separati da virgola),
     o per spostare l'appuntamento `appointment_id`.
 
     Con `customer_phone`, per una cliente mai venuta in salone i servizi riservati alle
     clienti nuove si cercano solo fra le operatrici scelte dal salone.
+    `location` (facoltativo, saloni con più sedi): il nome della sede; senza, la
+    principale. Per spostare non conta: si resta nella sede della visita.
     `times` vuoto: salone pieno o chiuso. `date_label` è la data da leggere alla cliente.
     """
     return voice.refused(request.auth, "check_availability") or voice.availability_reply(
-        request.auth, date, services, appointment_id, customer_phone
+        request.auth, date, services, appointment_id, customer_phone, location
     )
 
 
@@ -265,7 +283,9 @@ def voice_book(request, data: VoiceAppointmentIn):
     """Prenota per la cliente al telefono (trovata o creata dal numero).
 
     `success: false` con `error`: `unavailable` (orario preso, proporre
-    `alternatives`) o `invalid_request` (correggere quanto dice `message`).
+    `alternatives`), `invalid_request` (correggere quanto dice `message`) o
+    `not_allowed` (la cliente deve contattare il salone: `message` lo dice
+    con garbo). `client_note`, facoltativa, è la nota della cliente per il salone.
     """
     return voice.refused(request.auth, "create_appointment") or voice.booking_reply(request.auth, data)
 
@@ -362,7 +382,11 @@ def automation_visits(request, start: str, end: str):
     Per ogni visita: `sale_id`, `appointment_id`, `closed_at` (ISO), cliente
     (`client_id`, `client_name`, `phone`, `lang`, `wa`, `marketing`),
     `services` (nomi), `total` e `first_visit` (true se è la prima visita
-    incassata della cliente). Le vendite al banco non ci sono.
+    incassata della cliente), più i canali marketing (`marketing_channels`
+    {whatsapp, email, sms, phone: bool}, tutti true se la cliente non ha mai
+    scelto, e `marketing_whatsapp` / `marketing_email` / `marketing_sms` /
+    `marketing_phone`: consenso E canale, pronti da usare). Le vendite al banco
+    non ci sono.
     Uso tipico: ogni ora, la finestra dell'ora appena passata, per mandare la
     richiesta di recensione a chi è alla prima visita.
     """
@@ -375,7 +399,10 @@ def automation_birthdays(request, date: str = None):
 
     Stessa chiave degli appuntamenti. Per ogni cliente: `client_id`,
     `client_name`, `phone`, `lang`, `wa`, `marketing` (consenso ai messaggi
-    promozionali) e `birthday` ('AAAA-MM-GG', o '--MM-GG' se l'anno non è noto).
+    promozionali), `birthday` ('AAAA-MM-GG', o '--MM-GG' se l'anno non è noto)
+    e i canali marketing come nelle visite (`marketing_channels`,
+    `marketing_whatsapp`… : per gli auguri su WhatsApp si guarda
+    `marketing_whatsapp`).
     Il 28 febbraio degli anni non bisestili ci sono anche le nate il 29.
     Uso tipico: ogni mattina alle 9, senza parametri.
     """
@@ -390,7 +417,8 @@ def automation_exclusive_cards(request, status: str = None, days: int = None):
     scadono entro `days` giorni, 30 se manca) o `expired`; senza, tutte. Per
     ogni iscritta: `client_id`, `client_name`, `phone`, `lang`, `wa`,
     `marketing`, `started_on`, `expires_on` (AAAA-MM-GG, compreso), `active`,
-    `days_left` (negativo se scaduta), `renewals`.
+    `days_left` (negativo se scaduta), `renewals` e i canali marketing come
+    nelle visite (`marketing_channels`, `marketing_whatsapp`…).
     Uso tipico: ogni mattina `?status=expiring&days=7`.
     """
     from apps.marketing import exclusive  # lazy: il marketing non serve al resto del modulo

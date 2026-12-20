@@ -16,7 +16,15 @@ from django.conf import settings as django_settings
 from django.utils import timezone
 
 from common.auth import client_auth, staff_auth
-from common.permissions import require_owner, require_scope
+from common.permissions import (
+    allowed_location_ids,
+    can_see_location,
+    location_scope,
+    require_location,
+    require_owner,
+    require_scope,
+    visible_or_404,
+)
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -25,15 +33,19 @@ from apps.agenda.schemas import AppointmentOut
 from apps.clients.models import Client
 from apps.core.services import log_activity
 
-from . import notes, reports, serializers, stripe_service, stripe_webhooks
+from . import corrections, notes, reports, serializers, stripe_service, stripe_webhooks
 from .checkout import checkout_appointment, other_visits_to_cash
 from .dues import client_amount_due, open_dues
 from .models import Sale
 from .schemas import (
+    CashMovementIn,
+    CashMovementOut,
     ChargeNoShowOut,
     CheckoutIn,
     CheckoutOut,
     ClientDuesOut,
+    CorrectionListOut,
+    CorrectPaymentsIn,
     DayRegisterOut,
     DepositLinkOut,
     PosIn,
@@ -67,7 +79,11 @@ def checkout(request, appointment_id: int, data: CheckoutIn):
     `write_off` la differenza è abbuonata e il conto si chiude."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    salon_get(Appointment, ctx, appointment_id)  # 404 fuori dal salone
+    # 404 fuori dal salone, o in una sede che chi chiama non vede (anche per le
+    # visite aggiunte al conto unico)
+    visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+    for extra_id in data.extra_appointment_ids:
+        visible_or_404(ctx, salon_get(Appointment, ctx, extra_id))
     payload = data.dict()
     sale = checkout_appointment(ctx.salon, appointment_id, payload, actor=ctx.user)
     return {"sale": serializers.sale_detail(sale), "breakdown": serializers.operator_breakdown(sale)}
@@ -81,8 +97,11 @@ def checkout_other_visits(request, appointment_id: int):
 
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
-    visits = list(other_visits_to_cash(ctx.salon, appointment))
+    appointment = visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+    visits = [
+        visit for visit in other_visits_to_cash(ctx.salon, appointment)
+        if can_see_location(ctx, visit.location_id)
+    ]
     gifts = gift_index(ctx.salon, [appointment.client_id])
     return [_appointment_out(visit, gifts, viewer=ctx) for visit in visits]
 
@@ -94,10 +113,17 @@ def pos_sale(request, data: PosIn):
     client = None
     if data.client_id:
         client = salon_get(Client, ctx, data.client_id)
+    location = None
+    if data.location_id:
+        from apps.core.models import Location  # lazy
+
+        location = salon_get(Location, ctx, data.location_id)
+        require_location(ctx, location.id)
     payload = data.dict()
     sale = finalize_sale(
         ctx.salon,
         kind=Sale.Kind.POS,
+        location=location,
         blocks=payload["blocks"],
         payments=payload["payments"],
         client=client,
@@ -119,30 +145,37 @@ def pos_sale(request, data: PosIn):
 @router.get("/notes", auth=staff_auth, response=SalesNotesOut)
 def list_sales_notes(request, month: str = ""):
     """Le note di vendita di un mese (`month` = AAAA-MM, default il mese in
-    corso nel fuso del salone) con il totale e i totali per operatrice."""
+    corso nel fuso del salone) con il totale e i totali per operatrice. Chi è
+    limitato ad alcune sedi vede le note delle operatrici delle sue sedi, di
+    quelle senza sede e quelle senza operatrice."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    return notes.list_notes(ctx.salon, month or timezone.localdate().strftime("%Y-%m"))
+    return notes.list_notes(
+        ctx.salon, month or timezone.localdate().strftime("%Y-%m"), allowed_location_ids(ctx)
+    )
 
 
 @router.post("/notes", auth=staff_auth, response=SalesNoteOut)
 def create_sales_note(request, data: SalesNoteIn):
     """Annota una vendita (operatrice, importo, giorno). Non è una vendita di
-    cassa: non entra in cassa né nei report."""
+    cassa: non entra in cassa né nei report. L'operatrice di una sede che chi
+    chiama non vede è un 404."""
     ctx = request.auth
     require_scope(ctx, "sales")
     return notes.create_note(
         ctx.salon, amount=data.amount, sold_on=data.sold_on or timezone.localdate(),
         operator_id=data.operator_id, label=data.label, actor=ctx.user,
+        location_ids=allowed_location_ids(ctx),
     )
 
 
 @router.delete("/notes/{int:note_id}", auth=staff_auth, response=OkOut)
 def delete_sales_note(request, note_id: int):
-    """Elimina una nota di vendita."""
+    """Elimina una nota di vendita (404 per quella di un'operatrice di una sede
+    che chi chiama non vede)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    notes.delete_note(ctx.salon, note_id, actor=ctx.user)
+    notes.delete_note(ctx.salon, note_id, actor=ctx.user, location_ids=allowed_location_ids(ctx))
     return {"ok": True}
 
 
@@ -152,7 +185,7 @@ def settle(request, sale_id: int, data: SettleIn):
     hanno la data di adesso, ed è oggi che la cassa li conta."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    salon_get(Sale, ctx, sale_id)  # 404 fuori dal salone
+    visible_or_404(ctx, salon_get(Sale, ctx, sale_id))  # 404 fuori dal salone o dalle sue sedi
     sale = settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user)
     return serializers.sale_detail(sale)
 
@@ -172,7 +205,7 @@ def void(request, sale_id: int):
     ctx = request.auth
     require_scope(ctx, "sales")
     require_owner(ctx)
-    salon_get(Sale, ctx, sale_id)  # 404 fuori dal salone
+    visible_or_404(ctx, salon_get(Sale, ctx, sale_id))  # 404 fuori dal salone o dalle sue sedi
     return void_sale(ctx.salon, sale_id, actor=ctx.user)
 
 
@@ -208,10 +241,13 @@ def list_sales(
     offset: int = Query(0, ge=0),
     due: bool = False,
     receipt: Optional[bool] = None,
+    location_id: Optional[int] = None,
 ):
     """Storico vendite con KPI {revenue, count, items_count, due_total} sul filtro corrente.
     `due=1`: solo i conti con qualcosa ancora da saldare. `receipt=1|0`: solo
-    le vendite con o senza scontrino."""
+    le vendite con o senza scontrino. `location_id`: solo le vendite di quella
+    sede e quelle senza sede (403 se non è fra le sedi di chi chiama); senza,
+    chi è limitato ad alcune sedi vede le loro."""
     ctx = request.auth
     require_scope(ctx, "sales")
     return reports.sales_history(
@@ -226,25 +262,34 @@ def list_sales(
         offset=offset,
         due=due,
         receipt=receipt,
+        location_ids=location_scope(ctx, location_id),
     )
 
 
 @router.get("/register", auth=staff_auth, response=DayRegisterOut)
-def day_register(request, date: str = ""):
+def day_register(request, date: str = "", location_id: Optional[int] = None):
     """La cassa di un giorno (`date` YYYY-MM-DD, vuoto = oggi): ogni pagamento
-    arrivato, i totali per metodo e la divisione con/senza scontrino."""
+    arrivato, i totali per metodo e la divisione con/senza scontrino.
+    `location_id` come nello storico: la sede e le vendite senza sede."""
     ctx = request.auth
     require_scope(ctx, "sales")
     day = reports._filter_day(date) or timezone.localdate()
-    return reports.day_register(ctx.salon, day)
+    return reports.day_register(ctx.salon, day, location_scope(ctx, location_id))
 
 
 @router.get("/today-summary", auth=staff_auth, response=TodaySummaryOut)
-def get_today_summary(request):
+def get_today_summary(request, location_id: Optional[int] = None):
+    """Gli incassi di oggi, il riquadro «Riepilogo di cassa» dell'agenda.
+    `location_id` (facoltativo, 403 se non è fra le sedi di chi chiama): i totali
+    di quella sede e delle vendite senza sede, come la cassa del giorno; senza,
+    quelli di tutto il salone, o delle sedi di chi ne vede solo alcune."""
     # Senza `require_scope`: è il riquadro incassi dell'agenda, che ogni
     # operatrice vede aprendo la sua giornata. Sono totali di giornata, non lo
     # scontrino di una cliente: il dettaglio, quello sì, chiede il permesso.
-    return reports.today_summary(request.auth.salon)
+    # Con più sedi l'agenda manda la sua (rilievo 33): la sede che si guarda in
+    # agenda, non la somma di tutte.
+    ctx = request.auth
+    return reports.today_summary(ctx.salon, location_scope(ctx, location_id))
 
 
 @router.get("/{int:sale_id}", auth=staff_auth, response=SaleDetailOut)
@@ -252,7 +297,7 @@ def sale_detail(request, sale_id: int):
     # L'elenco chiede il permesso «vendite» e il dettaglio no: un'operatrice
     # senza quel permesso si leggeva lo scontrino intero conoscendone l'id.
     require_scope(request.auth, "sales")
-    sale = salon_get(Sale, request.auth, sale_id)
+    sale = visible_or_404(request.auth, salon_get(Sale, request.auth, sale_id))
     return serializers.sale_detail(sale)
 
 
@@ -267,7 +312,7 @@ def sale_detail(request, sale_id: int):
 def charge_no_show(request, appointment_id: int):
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
     # L'importo torna dal servizio: è quello davvero chiesto a Stripe. Prima si
     # ricalcolava qui il totale della visita, e con una caparra trattenuta la
     # carta veniva addebitata di 70 mentre risposta e registro dicevano 100.
@@ -308,7 +353,7 @@ def deposit_link(request, appointment_id: int, resend: bool = True):
     """Crea (o rimanda) il link di pagamento della caparra alla cliente."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    appointment = salon_get(Appointment, ctx, appointment_id)
+    appointment = visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
     if appointment.deposit_status != "required":
         raise HttpError(400, "La caparra di questo appuntamento non è in attesa di pagamento")
     if appointment.status not in stripe_service.OPEN_APPOINTMENT_STATUSES:
@@ -449,3 +494,73 @@ def stripe_webhook(request):
     )
     stripe_webhooks.handle_event(event)
     return {"ok": True}
+
+
+# ---- Rettifiche di cassa (solo il titolare) -----------------------------------
+
+
+@router.post("/{int:sale_id}/correct-payments", auth=staff_auth, response=SaleDetailOut)
+def correct_payments(request, sale_id: int, data: CorrectPaymentsIn):
+    """Rettifica metodo o ripartizione dei pagamenti di una vendita chiusa (solo il titolare).
+
+    A parità di totale incassato e nello stesso giorno di cassa: cambiano solo i
+    totali per metodo. Motivo obbligatorio. Non per caparre, addebiti no-show e
+    ordini del negozio online (Stripe) né per i pagamenti con gift card: 422 con
+    il motivo (lo stesso di `correction_blocker` nel dettaglio). Resta una riga
+    nel registro delle rettifiche (GET `/corrections`) e nel registro attività.
+    """
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    require_owner(ctx)
+    salon_get(Sale, ctx, sale_id)  # 404 fuori dal salone
+    payload = data.dict()
+    sale = corrections.correct_payments(
+        ctx.salon, sale_id, payments=payload["payments"], payment_ids=payload["payment_ids"],
+        reason=payload["reason"], actor=ctx.user,
+    )
+    return serializers.sale_detail(sale)
+
+
+@router.post("/cash-movements", auth=staff_auth, response=CashMovementOut)
+def create_cash_movement(request, data: CashMovementIn):
+    """Movimento di cassa manuale (solo il titolare): denaro entrato (+) o uscito (−)
+    fuori da una vendita, nel giorno `day` (di serie oggi; non nel futuro).
+
+    Entra nella cassa del giorno come «Rettifiche» (`adjustments` di `/register`
+    e `/today-summary`, già dentro `cash_in`), mai nel venduto. Non si modifica
+    né si cancella: uno sbagliato si compensa con uno di segno opposto.
+    """
+    ctx = request.auth
+    require_scope(ctx, "sales")
+    require_owner(ctx)
+    location = None
+    if data.location_id:
+        from apps.core.models import Location  # lazy
+
+        location = salon_get(Location, ctx, data.location_id)
+    movement = corrections.record_cash_movement(
+        ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
+        location=location, actor=ctx.user,
+    )
+    return reports.movement_out(movement)
+
+
+@router.get("/corrections", auth=staff_auth, response=CorrectionListOut)
+def list_corrections(
+    request,
+    date_from: str = "",
+    date_to: str = "",
+    kind: str = "",
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    """Il registro delle rettifiche di cassa, dalla più recente (solo il titolare).
+
+    `date_from` / `date_to` (YYYY-MM-DD): il giorno in cui la rettifica è stata
+    fatta; `kind` payments | movement.
+    """
+    ctx = request.auth
+    require_owner(ctx)
+    return reports.corrections_history(
+        ctx.salon, date_from=date_from, date_to=date_to, kind=kind, limit=limit, offset=offset,
+    )

@@ -44,6 +44,11 @@ class YourangConnection(models.Model):
     )
     last_sync_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(blank=True)
+    # Gli strumenti dell'assistente vocale installati su Yourang conoscono le
+    # sedi (parametro `location` e `list_locations`, vedi voice.install). Serve
+    # a dire al titolare di reinstallarli quando il salone passa a più sedi:
+    # gli strumenti già installati non si aggiornano da soli.
+    voice_locations = models.BooleanField(default=False, db_default=False)
     connected_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

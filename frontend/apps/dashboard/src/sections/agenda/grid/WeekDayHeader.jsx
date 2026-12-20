@@ -12,7 +12,9 @@ import { shiftText } from '../lib/week.js';
  *  = i gestori della maniglia sul bordo destro (useGridWidth), o null. */
 /** `onMoney(date, rect)` / `onMoneyLeave`: la scheda dei soldi del giorno al
  *  passaggio sulla testata (DayMoneyCard), o null se gli importi sono spenti. */
-export default function WeekDayHeader({ day, index, width, isToday, isTargetDay, showRevenue, t, lang, onOpenDay, colorOf, opFirsts, setOpTip, grip = null, last = false, onMoney = null, onMoneyLeave = null }) {
+/** `onOpenOpDay({ opId, name, date, x, y })`: la sotto-colonna apre «Orario
+ *  di questo giorno» (solo con il permesso «team»; null = come prima). */
+export default function WeekDayHeader({ day, index, width, isToday, isTargetDay, showRevenue, t, lang, onOpenDay, colorOf, opFirsts, setOpTip, grip = null, last = false, onMoney = null, onMoneyLeave = null, onOpenOpDay = null }) {
   // le visite, non i blocchi: una visita a più parti si somma una volta sola
   const rev = apptRevenue(day.visits ?? day.list);   // il no-show non entra, come nel mese
   const num = parseISO(day.date).getDate();
@@ -82,8 +84,10 @@ export default function WeekDayHeader({ day, index, width, isToday, isTargetDay,
             const tip = shift ? `${full} · ${shift}` : full;
             const resting = !!o.shift && !o.shift.windows.length;
             const ink = resting ? 'var(--muted-2)' : 'var(--ink)';
+            const canOpen = !!onOpenOpDay && !o.inactive && !o.unknown;
+            const openDay = canOpen ? (e) => { const r = e.currentTarget.getBoundingClientRect(); setOpTip(null); onOpenOpDay({ opId: o.id, name, date: day.date, x: r.left, y: r.bottom + 8 }); } : undefined;
             return (
-              <div key={o.id} className="dk-wsub" title={tip} data-resting={resting ? '' : undefined} onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpTip({ name: tip, x: r.left + r.width / 2, y: r.bottom + 6 }); }} onMouseLeave={() => setOpTip(null)} style={{ flex: `${o.weight || 1} 1 0`, minWidth: 0, padding: '3px 0 4px', textAlign: 'center', borderLeft: k ? '1px solid var(--hair-2)' : 'none', borderTop: `3px solid ${resting ? `color-mix(in srgb, ${colorOf(o.id)} 40%, var(--paper))` : colorOf(o.id)}`, cursor: 'default', background: opColumnTint(colorOf(o.id), 'var(--paper)'), transition: 'flex-grow 200ms var(--ease)' }}>
+              <div key={o.id} className="dk-wsub" title={tip} data-resting={resting ? '' : undefined} onClick={openDay} onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpTip({ name: tip, x: r.left + r.width / 2, y: r.bottom + 6 }); }} onMouseLeave={() => setOpTip(null)} style={{ flex: `${o.weight || 1} 1 0`, minWidth: 0, padding: '3px 0 4px', textAlign: 'center', borderLeft: k ? '1px solid var(--hair-2)' : 'none', borderTop: `3px solid ${resting ? `color-mix(in srgb, ${colorOf(o.id)} 40%, var(--paper))` : colorOf(o.id)}`, cursor: canOpen ? 'pointer' : 'default', background: opColumnTint(colorOf(o.id), 'var(--paper)'), transition: 'flex-grow 200ms var(--ease)' }}>
                 <div className="dk-wsub__name" style={{ fontSize: 10, fontWeight: 700, color: ink, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 2px' }}>{opDisplay(o.first_name, o.last_name, opFirsts)}</div>
                 <div className="dk-wsub__ini" style={{ fontSize: 9.5, fontWeight: 800, color: ink, whiteSpace: 'nowrap', overflow: 'hidden' }}>{initialsOf(name)}</div>
               </div>

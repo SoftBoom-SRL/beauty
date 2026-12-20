@@ -13,11 +13,12 @@ from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.core.models import Location
 from apps.core.services import default_location
 from common.intervals import merge_intervals
 
 from ..models import Appointment
-from .addons import addon_operator, check_chain, is_timeless
+from .addons import addon_operator, check_addon_targets, check_chain, extension_candidates, is_timeless
 from .occupancy import (
     _bookable_service,
     _busy_map,
@@ -37,7 +38,10 @@ class PlanStep(NamedTuple):
     `soak_min` il lavoro attivo e la posa della voce; `group` (spostamento di
     una visita) è l'id dell'operatrice non più prenotabile le cui righe passano
     tutte a UNA sola collega, None altrimenti. `addon`: un aggiuntivo, senza
-    tempo, che non si cerca libero (vedi `addons`).
+    tempo, che non si cerca libero (vedi `addons`). `extends`: un aggiuntivo
+    che allunga, col suo tempo, cercato prima di tutto su chi fa il servizio
+    a cui si appoggia (`addons.extension_candidates`). `cabin_id`: la cabina
+    della voce nella sede in cui si cerca (`catalog.services.terms_for`).
     """
 
     service: object
@@ -46,9 +50,14 @@ class PlanStep(NamedTuple):
     soak_min: int
     group: int | None
     addon: bool = False
+    extends: bool = False
+    cabin_id: int | None = None
 
 
-def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_service_ids=(), any_operator: bool = False):
+def _slot_plan(
+    salon, items: list[dict], operators, *, moving: bool, keep_service_ids=(), any_operator: bool = False,
+    location=None,
+):
     """Piano della ricerca: per ogni voce un `PlanStep` (servizio, candidate, attivo, posa, gruppo).
 
     None se una voce non ha nessuna operatrice possibile: allora non c'è orario.
@@ -76,13 +85,20 @@ def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_servic
     `any_operator` (ricerca del banco): l'operatrice indicata a mano si cerca
     anche se il servizio non è fra le sue competenze, come la conferma
     (`resolution._chain_step`) gliel'assegna.
+
+    `location`: la durata di una voce nuova e la cabina di ogni voce sono quelle
+    del listino della sede (`catalog.services.terms_for`), come alla conferma;
+    un servizio che lì non si prenota è un 400. Gli aggiuntivi che allungano (`addon_adds_time`) hanno
+    il loro tempo e restano in coda al servizio (`extends`).
     """
+    from apps.catalog.services import cabin_for, duration_for  # lazy
+
     operator_by_id = {op.id: op for op in operators}
     keep = set(keep_service_ids or ())
     plan: list[PlanStep] = []
     unavailable = False
     for raw in items:
-        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep)
+        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep, location=location)
         eligible_ids = set(service.operators.values_list("id", flat=True))
         requested = raw.get("operator_id")
         eligible = [op for op in operators if op.id in eligible_ids]
@@ -110,23 +126,29 @@ def _slot_plan(salon, items: list[dict], operators, *, moving: bool, keep_servic
         if not candidates:
             unavailable = True  # nessuna operatrice idonea: mai disponibile
         raw_duration = raw.get("duration_min")
+        extends = False
         if raw_duration is not None:
             # Le righe di una visita da spostare: durata e posa scritte, anche
             # 0. Con `durata or listino` lo 0 di un aggiuntivo tornava la sua
             # durata indicativa, e la nail art occupava di nuovo un quarto d'ora.
             duration, soak = int(raw_duration), int(raw.get("soak_min") or 0)
             addon = is_timeless(duration, soak)
-        elif service.is_addon:
+        elif service.is_addon and not service.addon_adds_time:
             addon, duration, soak = True, 0, 0
         else:
-            addon, duration = False, int(service.duration_min)
+            addon, duration = False, int(duration_for(service, location))
+            extends = service.is_addon  # un aggiuntivo che allunga: col suo tempo
             soak = raw.get("soak_min")
             soak = int(service.soak_min or 0) if soak is None else int(soak)
-        plan.append(PlanStep(service, candidates, duration, soak, group, addon))
+        plan.append(PlanStep(
+            service, candidates, duration, soak, group, addon, extends, cabin_for(service, location),
+        ))
     if not moving:
         # Prima dell'esito «nessun orario»: chi chiede la sola nail art deve
-        # sapere perché, non vedere una giornata vuota.
-        check_chain(step.addon for step in plan)
+        # sapere perché, non vedere una giornata vuota. Lo stesso per un
+        # aggiuntivo sotto un servizio a cui non si applica.
+        check_chain(step.addon or step.extends for step in plan)
+        check_addon_targets([step.service for step in plan])
     return None if unavailable else plan
 
 
@@ -153,7 +175,7 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
         if plan[index].addon:
             return True  # non occupa tempo: non c'è niente da trovare libero
         start, end = positions[index]
-        cabin_id = plan[index].service.cabin_id
+        cabin_id = plan[index].cabin_id
         if cabins is not None and cabin_id and not cabins.free(cabin_id, start, end + plan[index].soak_min):
             return False
         # disponibilità automatica: la posa altrui conta come occupata
@@ -181,7 +203,8 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
         elif step.addon:
             chosen = addon_operator(step.candidates, parent)
         else:
-            chosen = next((op for op in step.candidates if free(op, index)), None)
+            candidates = extension_candidates(step.candidates, parent) if step.extends else step.candidates
+            chosen = next((op for op in candidates if free(op, index)), None)
         if chosen is None:
             return None
         assignment.append({"service_id": step.service.id, "operator_id": chosen.id})
@@ -216,13 +239,19 @@ def _search_context(
     plan = _slot_plan(
         salon, items, operators,
         moving=exclude_appointment_id is not None, keep_service_ids=keep_service_ids,
-        any_operator=any_operator,
+        any_operator=any_operator, location=location,
     )
     if plan is None:
         return None
-    windows = {op.id: shift_windows(op, day) for op in operators}
+    # Le finestre della sede in cui si cerca: un'operatrice che gira fra le
+    # sedi qui ha solo i turni di qui (e quelli senza sede), con gli orari di qui.
+    if location is None:
+        windows = {op.id: shift_windows(op, day) for op in operators}
+    else:
+        windows = {op.id: shift_windows(op, day, location) for op in operators}
     busy = _busy_map(salon, day, exclude_appointment_id=exclude_appointment_id)
-    return plan, windows, busy, _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id)
+    cabins = _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id, location=location)
+    return plan, windows, busy, cabins
 
 
 def get_free_slots(
@@ -289,7 +318,7 @@ def get_free_slots(
     first_tick = ((grid_start + step - 1) // step) * step  # allinea alla griglia
 
     now = timezone.now()
-    bands = _opening_bands(salon, date)
+    bands = _opening_bands(salon, date, location)
     slots = []
     for tick in range(first_tick, grid_end, step):
         chain = _chain_at(plan, windows, busy, tick, bands, cabins)
@@ -335,7 +364,7 @@ def slot_assignment(
     if context is None:
         return None
     plan, windows, busy, cabins = context
-    chain = _chain_at(plan, windows, busy, minute, _opening_bands(salon, day), cabins)
+    chain = _chain_at(plan, windows, busy, minute, _opening_bands(salon, day, location), cabins)
     return chain[0] if chain else None
 
 
@@ -454,6 +483,29 @@ def _visit_plan(appointment) -> tuple[list[dict], list[int]]:
 def _client_move_location(salon, appointment):
     """Sede su cui si cerca e si conferma lo spostamento dall'app: quella della visita."""
     return appointment.location or default_location(salon)
+
+
+def booking_location(salon, location_id=None):
+    """La sede su cui un canale delle clienti (web app, assistente) cerca e prenota.
+
+    Senza `location_id` è la predefinita (`default_location`), come prima che
+    si potesse scegliere: un salone con una sede sola, o la web app rimasta
+    aperta durante l'aggiornamento, non vedono differenze. Ricerca e conferma
+    devono ricevere la stessa sede, altrimenti l'app propone orari che poi
+    rifiuta con un 409 (09-03). La sede di un altro salone, o una che non
+    esiste più, è un 404: prenotare altrove in silenzio sarebbe peggio.
+    """
+    if location_id is None:
+        return default_location(salon)
+    location = Location.objects.filter(salon=salon, pk=location_id).first()
+    if location is None:
+        raise HttpError(404, "Sede non trovata")
+    # Solo le sedi che l'app propone (`online_locations`): la predefinita e
+    # quelle rese prenotabili online dal titolare. Una sede che il titolare non
+    # ha aperto alle clienti non riceve visite dall'app.
+    if not location.bookable_online and location != default_location(salon):
+        raise HttpError(400, "Questa sede non si prenota online: contatta il salone")
+    return location
 
 
 def _unbookable_operator_ids(salon, parsed: list[dict], location) -> list[int]:

@@ -10,12 +10,15 @@ import { ApiError, apiErrorText, toastApiError, Avatar, Icon, addDays, fmtDur, t
 import { useDash } from '../../../ctx.jsx';
 import { useEscLayer } from '../../../ui/layers.js';
 import { serviceColor } from '../../../ui/palette.js';
+import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import { initialsOf, firstName, fmtMoney } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
 import * as agendaApi from '../agendaApi.js';
 import { useGiftCards } from '../hooks/useGiftCards.js';
 import { relativeDateLabel } from './rules.js';
+import { clientBlacklisted } from '../lib/marks.js';
+import DkConfirm from '../../../ui/DkConfirm.jsx';
 import BookingShell, { BOOKING_PANEL_W, ReadOnlyNote } from './newappt/BookingShell.jsx';
 import DateBar from './newappt/DateBar.jsx';
 import StepLabel from './newappt/StepLabel.jsx';
@@ -28,7 +31,9 @@ const rowPrice = (row, services) => row.items.reduce((sum, it) => sum + Number((
 const noop = () => {};
 
 export default function GroupBookingDrawer({ date, onClose, onCreated }) {
-  const { t, lang, services, fireToast, hasScope, locationId } = useDash();
+  const { t, lang, services: catalog, fireToast, hasScope, locationId } = useDash();
+  // il listino della sede in cui si prenota: i totali sono quelli che le visite avranno
+  const services = servicesAt(catalog, locationId);
   const canWrite = hasScope('agenda');
   const baseDate = date || todayStr();
 
@@ -49,6 +54,10 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
 
   const [rows, setRows] = useState(() => [newRow()]);
   const [batchRunning, setBatchRunning] = useState(false);
+  /* Come «Nuova prenotazione»: una cliente in lista nera si prenota dopo una
+   * conferma. Dal gruppo passava senza avviso (la tavolata di un addio al
+   * nubilato con una cliente in lista nera per i no-show). */
+  const [askBlack, setAskBlack] = useState(null);  // nomi delle clienti in lista nera, o null
 
   /* Esc chiude, come ogni altro drawer della dashboard (vedi DkDrawer). Questo
    * pannello si disegna da sé e la scorciatoia mancava: l'unica via d'uscita
@@ -165,8 +174,13 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
   const readyPrice = rows.filter(isReady).reduce((sum, r) => sum + rowPrice(r, services), 0);
   /* Nessuna riga pronta: come in «Nuova prenotazione» il pulsante resta
    * premibile, dice che cosa manca e porta alla prima scheda da completare. */
-  const create = () => {
-    if (readyCount > 0) { createAll(); return; }
+  const create = (blackOk = false) => {
+    if (readyCount > 0) {
+      const black = rows.filter((r) => isReady(r) && clientBlacklisted(r.client)).map((r) => r.client.full_name);
+      if (black.length && !blackOk) { setAskBlack(black); return; }
+      createAll();
+      return;
+    }
     const i = rows.findIndex((r) => r.status !== 'done' && !isReady(r));
     if (i < 0) return;
     const r = rows[i];
@@ -198,6 +212,16 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
       >
         <Icon name="plus" size={16} color="var(--clay-ink)" />{t('Aggiungi cliente', 'Add client')}
       </button>
+      <DkConfirm
+        open={!!askBlack}
+        danger={false}
+        onClose={() => setAskBlack(null)}
+        onConfirm={() => { setAskBlack(null); create(true); }}
+        title={t('Cliente in lista nera', 'Blacklisted client')}
+        message={t(`${(askBlack || []).join(', ')} ${(askBlack || []).length === 1 ? 'è' : 'sono'} in lista nera. Prenotare lo stesso?`, `${(askBlack || []).join(', ')} ${(askBlack || []).length === 1 ? 'is' : 'are'} blacklisted. Book anyway?`)}
+        confirmLabel={t('Prenota lo stesso', 'Book anyway')}
+        cancelLabel={t('Annulla', 'Cancel')}
+      />
     </React.Fragment>,
     /* Il piede come quello di «Nuova prenotazione» (BookingFoot): sopra chi è
        pronta e chi no (un clic porta alla sua scheda), sotto «Annulla» e il
@@ -217,7 +241,7 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
       </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <button className="dk-btn dk-btn--ghost" onClick={onClose} disabled={batchRunning}>{t('Annulla', 'Cancel')}</button>
-        <button className="dk-btn dk-btn--clay" style={{ flex: 1 }} disabled={batchRunning} aria-disabled={readyCount === 0} onClick={create}
+        <button className="dk-btn dk-btn--clay" style={{ flex: 1 }} disabled={batchRunning} aria-disabled={readyCount === 0} onClick={() => create()}
           title={readyCount === 0 ? t('Per ogni cliente: chi è, i servizi e l’orario', 'For each client: who, the services and the time') : ''}>
           <Icon name="plus" size={17} color="#fff" />
           {batchRunning
@@ -235,14 +259,15 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
  *  A single client row: client picker + services + time picker  *
  * ============================================================= */
 function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCloseDrawer }) {
-  const { t, lang, services, serviceCategories, operators, fireToast, locationId, setTab } = useDash();
+  const { t, lang, services: catalog, serviceCategories, operators, fireToast, locationId, setTab } = useDash();
+  const services = servicesAt(catalog, locationId); // il listino della sede (app/locationPrices.js)
   const itemSeq = useRef(1);
   const locked = busy || row.status === 'creating' || row.status === 'done';
 
   // Gli aggiuntivi (nail art) no: in fila con gli altri finirebbero da soli o
   // in testa, e il server li rifiuta. Si aggiungono poi dal dettaglio della
   // visita, sotto il loro servizio.
-  const activeServices = (services || []).filter((s) => s.active !== false && !s.is_addon);
+  const activeServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && !s.is_addon);
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
@@ -362,6 +387,12 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
         <div style={{ marginBottom: 18 }}>
           <StepLabel n={1} done={!!row.client} t={t}>{t('Cliente', 'Client')}</StepLabel>
           <ClientPicker value={row.client} onChange={(c) => onPatch({ client: c })} />
+          {clientBlacklisted(row.client) && (
+            <div data-blacklist="" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 8, padding: '9px 12px', borderRadius: 10, background: 'var(--danger-tint)', color: 'var(--ink-2)', fontSize: 12.5, lineHeight: 1.4 }}>
+              <span style={{ fontWeight: 700, color: 'var(--danger)', flexShrink: 0 }}>{t('Lista nera', 'Blacklist')}</span>
+              <span>{row.client.blacklist_reason || t('Dall’app e dall’assistente non può prenotare: qui sì, dopo una conferma.', 'She can’t book from the app or the assistant: here you can, after confirming.')}</span>
+            </div>
+          )}
         </div>
 
         {/* 2. servizi e chi li fa */}

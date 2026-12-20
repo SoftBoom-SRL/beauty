@@ -3,7 +3,7 @@
 from ninja import Router
 
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import allowed_location_ids, location_q, require_scope, visible_or_404
 from common.utils import salon_get
 
 from ..models import WaitlistEntry
@@ -20,7 +20,12 @@ def list_waitlist(request):
     require_scope(ctx, "agenda")
     entries = (
         WaitlistEntry.objects.filter(salon=ctx.salon, status=WaitlistEntry.Status.ACTIVE)
-        .select_related("client", "service", "operator")
+        # chi vede solo alcune sedi: le attese per le loro operatrici, per
+        # un'operatrice senza sede o per «qualsiasi operatrice», e per le loro
+        # sedi o per «qualsiasi sede»
+        .filter(location_q(allowed_location_ids(ctx), "operator__location"))
+        .filter(location_q(allowed_location_ids(ctx), "location"))
+        .select_related("client", "service", "operator", "location")
         .order_by("created_at")
     )
     return [_waitlist_out(e) for e in entries]
@@ -31,4 +36,7 @@ def waitlist_contacted(request, entry_id: int):
     ctx = request.auth
     require_scope(ctx, "agenda")
     entry = salon_get(WaitlistEntry, ctx, entry_id)
+    if entry.operator_id:
+        visible_or_404(ctx, entry.operator)
+    visible_or_404(ctx, entry)
     return _waitlist_out(waitlist.mark_contacted(ctx.salon, entry, actor=ctx.user))

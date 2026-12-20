@@ -1,6 +1,7 @@
 // Home.jsx — branded home: cover, greeting, next-appointment card with
 // status/deposit chips + actions, empty-state variant, salon footer.
-// Data: GET /api/agenda/client/appointments → upcoming[0].
+// Data: GET /api/agenda/client/appointments → upcoming[0]; gli orari in fondo
+// con le sedi prenotabili (GET /api/agenda/public/locations, lib/hours.js).
 import React from 'react';
 import { Icon, fmtEur, fmtDur, fmtTime, statusMeta, depositMeta, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
@@ -8,9 +9,12 @@ import { headFont, headWeight } from '../theme.js';
 import { Meta } from '../components/Meta.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
-import { apptMinutes, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { relLabel, fmtDayMed } from '../lib/dates.js';
 import { mapsUrl, downloadIcs } from '../lib/links.js';
+import { useShop } from '../hooks/useShop.js';
+import { useHomeLocations } from '../hooks/useHomeLocations.js';
+import { homeHours } from '../lib/hours.js';
 
 /* La copertina della Home, col monogramma e il logo del salone. Accesso e
  * modulo contatti hanno un'altra testata, più bassa: BrandHero. */
@@ -32,13 +36,44 @@ function Cover({ brand, t }) {
   );
 }
 
-function SalonFooter({ brand, t }) {
+/* La voce del negozio online: c'è solo se il salone l'ha aperto (useShop dà
+ * null per un negozio chiuso, e allora niente, nemmeno lo spazio). Senza hook:
+ * `shop` lo legge lo schermo. */
+function ShopCard({ shop, t, setView }) {
+  if (!shop) return null;
+  return (
+    <button className="press card" onClick={() => setView('negozio')}
+      style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 14, padding: 16, marginBottom: 18 }}>
+      <div style={{ width: 44, height: 44, borderRadius: 13, background: 'var(--brand-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+        <Icon name="tag" size={22} color="var(--brand-ink)" />
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 700, fontSize: 16 }}>{t('Negozio', 'Shop')}</div>
+        <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
+          {shop.shipping_enabled
+            ? t('I prodotti del salone, ritiro in salone o a casa tua', 'Salon products, pickup or delivered to you')
+            : t('I prodotti del salone, da ritirare in salone', 'Salon products, to pick up at the salon')}
+        </div>
+      </div>
+      <Icon name="chevR" size={20} color="var(--muted-2)" />
+    </button>
+  );
+}
+
+/* `hours`: le righe degli orari (lib/hours.js, homeHours): senza orari per
+ * sede è il testo del salone, come sempre; con orari per sede quelli della
+ * sede della prossima visita, o di ogni sede col suo nome. */
+function SalonFooter({ brand, hours, t }) {
   return (
     <div style={{ marginTop: 22, paddingTop: 22, borderTop: '1px solid var(--hair)', textAlign: 'center' }}>
       <div style={{ fontFamily: headFont(brand), fontSize: 20, fontWeight: headWeight(brand) }}>{brand.name}</div>
       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 6 }}>{t('Prenotazioni online e promemoria WhatsApp', 'Online booking and WhatsApp reminders')}</div>
       {brand.address && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 4 }}>{brand.address}</div>}
-      {brand.openingHours && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 4, whiteSpace: 'pre-line' }}>{brand.openingHours}</div>}
+      {hours.map((h, i) => (
+        <div key={h.name ?? i} className="t-sm" style={{ color: 'var(--muted)', marginTop: 4, whiteSpace: 'pre-line' }}>
+          {h.name && <b style={{ color: 'var(--ink-2)' }}>{h.name}: </b>}{h.text}
+        </div>
+      ))}
       <div style={{ display: 'flex', gap: 14, justifyContent: 'center', marginTop: 12 }}>
         <a href={mapsUrl(brand)} target="_blank" rel="noopener noreferrer" title={t('Indicazioni', 'Directions')}
           style={{ width: 40, height: 40, borderRadius: 99, background: 'var(--brand-tint)', display: 'grid', placeItems: 'center', textDecoration: 'none' }}>
@@ -56,7 +91,9 @@ function SalonFooter({ brand, t }) {
 }
 
 export default function Home() {
-  const { session, setView, brand, t } = useApp();
+  const { session, setView, brand, t, lang } = useApp();
+  const shop = useShop();
+  const locations = useHomeLocations();
 
   /* ---- HOME ANONIMA ---- */
   if (!session) {
@@ -74,7 +111,8 @@ export default function Home() {
           <button className="btn btn--brand btn--block press" style={{ marginBottom: 18, height: 54 }} onClick={() => setView('prenota')}>
             <Icon name="plus" size={18} color="var(--brand-on)" />{t('Prenota ora', 'Book now')}
           </button>
-          <SalonFooter brand={brand} t={t} />
+          <ShopCard shop={shop} t={t} setView={setView} />
+          <SalonFooter brand={brand} hours={homeHours({ salonText: brand.openingHours, locations, lang, t })} t={t} />
         </div>
       </div>
     );
@@ -87,6 +125,8 @@ export default function Home() {
 function HomeLogged() {
   const { t, lang, brand, client, setView, fireToast } = useApp();
   const { data, error, reload } = useClientAppointments();
+  const shop = useShop();
+  const locations = useHomeLocations();
   React.useEffect(() => { if (error) toastApiError(error, fireToast, t); }, [error]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const next = data?.upcoming?.[0] || null;
@@ -133,6 +173,8 @@ function HomeLogged() {
                 <Meta icon="calendar" text={fmtDayMed(next.start, lang)} />
                 <Meta icon="clock" text={fmtTime(next.start) + ' · ' + fmtDur(apptMinutes(next))} />
                 {next.operator?.name && <Meta icon="user" text={next.operator.name} />}
+                {/* la sede: c'è solo con più sedi prenotabili (`location` del server) */}
+                {apptPlaceLabel(next) && <Meta icon="mapPin" text={apptPlaceLabel(next)} />}
               </div>
               {/* caparra da versare: l'orario resta bloccato solo fino alla scadenza */}
               <DepositDue appt={next} t={t} lang={lang} fireToast={fireToast} onStale={reload} />
@@ -148,7 +190,7 @@ function HomeLogged() {
                   <Icon name="calendar" size={20} color="var(--brand-ink)" />
                   <span style={{ fontSize: 11.5, fontWeight: 600, textAlign: 'center', lineHeight: 1.2 }}>{t('Aggiungi al calendario', 'Add to calendar')}</span>
                 </button>
-                <a href={mapsUrl(brand)} target="_blank" rel="noopener noreferrer" className="press"
+                <a href={mapsUrl(brand, next.location)} target="_blank" rel="noopener noreferrer" className="press"
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '12px 8px', borderRadius: 'var(--r-md)', background: 'var(--paper-2)', color: 'var(--ink-2)', textDecoration: 'none' }}>
                   <Icon name="mapPin" size={20} color="var(--brand-ink)" />
                   <span style={{ fontSize: 11.5, fontWeight: 600, textAlign: 'center', lineHeight: 1.2 }}>{t('Indicazioni', 'Directions')}</span>
@@ -190,7 +232,9 @@ function HomeLogged() {
           <Icon name="plus" size={18} color="var(--brand-on)" />{next ? t('Prenota un appuntamento', 'Book an appointment') : t('Prenota ora', 'Book now')}
         </button>
 
-        <SalonFooter brand={brand} t={t} />
+        <ShopCard shop={shop} t={t} setView={setView} />
+        <SalonFooter brand={brand} t={t}
+          hours={homeHours({ salonText: brand.openingHours, locations, visitLocationId: next?.location?.id ?? null, lang, t })} />
       </div>
     </div>
   );

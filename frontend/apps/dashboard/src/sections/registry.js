@@ -15,4 +15,5 @@ export const SECTIONS = {
   staff: lazy(() => import('./staff/index.jsx')),
   impostazioni: lazy(() => import('./impostazioni/index.jsx')),
   profile: lazy(() => import('./profile/index.jsx')),
+  negozio: lazy(() => import('./negozio/index.jsx')),
 };

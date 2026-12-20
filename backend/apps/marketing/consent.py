@@ -57,35 +57,76 @@ def drop_from_pending_sends(client) -> int:
     return touched
 
 
-def marketing_consent_changed(client, accepted: bool) -> None:
+def consent_payload(client, accepted: bool) -> dict:
+    """Il payload di CONSENT_EVENT: {client_id, phone, lang, marketing} (+ channels).
+
+    `channels` ({whatsapp, email, sms, phone}: bool) c'è solo per chi ha
+    scelto almeno un canale (apps.consents): per tutte le altre clienti
+    l'evento resta identico a prima. Yourang combina: un canale vale se
+    `marketing` è vero e il canale non è spento.
+    """
+    payload = {
+        "client_id": client.id,
+        "phone": client.phone,
+        "lang": client.lang,
+        "marketing": bool(accepted),
+    }
+    from apps.consents.preferences import stored_channels  # lazy: evita cicli
+
+    channels = stored_channels(client)
+    if channels is not None:
+        payload["channels"] = channels
+    return payload
+
+
+def _record_event(client, accepted: bool, *, source: str, actor, ip) -> None:
+    """Il cambio del consenso principale nel registro dei consensi (apps.consents)."""
+    from apps.consents.preferences import record_event  # lazy: evita cicli
+
+    record_event(client, "marketing", accepted, source=source, actor=actor, ip=ip)
+
+
+def marketing_consent_changed(client, accepted: bool, *, source: str = "", actor=None, ip=None) -> None:
     """Da chiamare dopo aver salvato il consenso marketing di una cliente.
 
     La revoca vale anche per ciò che è già in coda: la cliente esce dagli invii
     non ancora partiti, e Yourang riceve CONSENT_EVENT per quelli che ha già in
     mano. Anche il consenso ridato si notifica, così Yourang toglie il blocco.
+    Il cambio finisce anche nel registro dei consensi; `source` dice da dove
+    arriva (vuoto: dalla scheda cliente o dal modulo contatti, che non lo
+    dicono).
     """
     if not accepted:
         drop_from_pending_sends(client)
+    _record_event(client, accepted, source=source, actor=actor, ip=ip)
     # Una scheda senza numero e mai collegata a Yourang là non esiste: un
     # evento con il telefono vuoto non saprebbe a chi togliere o ridare il
     # blocco. Se invece il contatto c'era (numero tolto dopo), l'evento parte:
     # Yourang lo ritrova dal suo id.
     if not client.phone and not client.yourang_contact_id:
         return
-    emit_event(
-        client.salon,
-        CONSENT_EVENT,
-        {
-            "client_id": client.id,
-            "phone": client.phone,
-            "lang": client.lang,
-            "marketing": bool(accepted),
-        },
-    )
+    emit_event(client.salon, CONSENT_EVENT, consent_payload(client, accepted))
 
 
-def record_marketing_consent(salon, client, accepted: bool) -> None:
-    """La cliente dà o revoca il consenso marketing dall'app: lo si scrive con la data e lo si notifica."""
+def channels_changed(client) -> None:
+    """Preferenze per canale cambiate (apps.consents): Yourang riceve lo stesso evento del consenso.
+
+    Il consenso principale non cambia e la cliente non esce dagli invii in
+    coda: le comunicazioni non hanno un canale proprio, e il canale lo sceglie
+    Yourang, che con `channels` sa quali sono spenti.
+    """
+    if not client.phone and not client.yourang_contact_id:
+        return
+    accepted = bool((client.consents or {}).get("marketing"))
+    emit_event(client.salon, CONSENT_EVENT, consent_payload(client, accepted))
+
+
+def record_marketing_consent(salon, client, accepted: bool, *, source: str = "app", actor=None, ip=None) -> None:
+    """La cliente dà o revoca il consenso marketing: lo si scrive con la data e lo si notifica.
+
+    Di serie dall'app; la sezione consensi (apps.consents) la chiama anche per
+    lo staff e per la firma di un modulo marketing, con la sua `source`.
+    """
     now = timezone.now().isoformat()
     consents = dict(client.consents or {})
     was_accepted = bool(consents.get("marketing"))
@@ -103,11 +144,12 @@ def record_marketing_consent(salon, client, accepted: bool) -> None:
     # si ripete a ogni revoca, perché la cliente può essere finita in un invio
     # anche quando il consenso era stato tolto da un'altra parte.
     if not accepted or not was_accepted:
-        marketing_consent_changed(client, bool(accepted))
+        marketing_consent_changed(client, bool(accepted), source=source, actor=actor, ip=ip)
     log_activity(
         salon,
         "client.consent_updated",
         f"{client.full_name}: consenso marketing "
         + ("concesso" if accepted else "revocato"),
+        actor=actor,
         payload={"client_id": client.id, "marketing": bool(accepted)},
     )

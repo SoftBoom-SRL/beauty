@@ -4,6 +4,7 @@
 //   app/useCatalogs.js        salone, operatrici, servizi, categorie + reload
 //   app/liveFeed.js           feed live (SSE + polling) → `live`
 //   app/useActiveLocation.js  sede attiva, ricordata sulla postazione
+//   app/locationAccess.js     sedi visibili (profili sede) e selettore del salone
 //   app/useOperatorColors.js  colori delle operatrici in agenda
 //   app/BootScreens.jsx       schermata d'attesa e d'errore dell'avvio
 // Nome e percorso di questo file non cambiano: lo importano tutte le sezioni,
@@ -16,6 +17,7 @@ import { useStoredState } from './hooks/useStoredState.js';
 import { useCatalogs, useLiveCatalogs } from './app/useCatalogs.js';
 import { useLiveFeed } from './app/liveFeed.js';
 import { useActiveLocation } from './app/useActiveLocation.js';
+import { visibleLocations } from './app/locationAccess.js';
 import { OP_FALLBACK_PALETTE, useOperatorColors } from './app/useOperatorColors.js';
 import { BootError, BootSkeleton } from './app/BootScreens.jsx';
 
@@ -62,9 +64,13 @@ export function DashboardProvider({ children }) {
 
   /* ---- base data (loaded once, reloadable per collection) ---- */
   const {
-    salon, settings, locations, operators, services, serviceCategories, clientCategories,
+    salon, settings, locations: salonLocations, operators, services, serviceCategories, clientCategories,
     reload, bootLoad, booting, bootError,
   } = useCatalogs();
+  /* Profili sede: chi ha sedi assegnate vede solo le sue, ovunque si scelga una
+   * sede (selettore dell'agenda, analisi, scheda dell'operatrice, team). Per il
+   * titolare e per chi non ne ha di assegnate è lo stesso array di prima. */
+  const locations = useMemo(() => visibleLocations(salonLocations, session), [salonLocations, session]);
 
   /* ---- navigation ---- */
   const [tab, setTabRaw] = useState('agenda');

@@ -36,6 +36,10 @@ export { noShowSteps, lateCancel, cancelSteps } from './lib/flowSteps.js';
 
 export { weekDayOps } from './lib/week.js';
 
+export {
+  isBlacklisted, clientBlacklisted, isNewClient, clientNoteOf, noteTitle, operatorMark, operatorMarkMeta, groupOperatorMark, historyRows,
+} from './lib/marks.js';
+
 export { workingOperatorIds, visibleDayRows, restingIds, hiddenIdsOf, parseHiddenIds, locationOperators } from './lib/team.js';
 
 export { wantsLightText, inkOn, opColumnTint, isDone, blockLook } from './lib/colors.js';
@@ -43,8 +47,8 @@ export { wantsLightText, inkOn, opColumnTint, isDone, blockLook } from './lib/co
 // Aggiuntivi (nail art durante la manicure): voci senza tempo, etichetta del
 // servizio a cui si appoggiano (vedi lib/addons.js).
 export {
-  isAddonItem, isAddonService, isAddonRow, timedItems, addonGroups, insertAddonRow, removeRowWithAddons,
-  setRowOperator, prevTimedIndex, nextTimedIndex, bookingRows,
+  isAddonItem, isAddonService, isAddonRow, addsTime, addonMinutes, timedItems, addonGroups, insertAddonRow, removeRowWithAddons,
+  setRowOperator, prevTimedIndex, nextTimedIndex, bookingRows, addonsForService,
 } from './lib/addons.js';
 
 /** "YYYY-MM-DD" + minuti → ISO8601 dell'istante, nel fuso del SALONE.

@@ -291,6 +291,14 @@ def client_update_me(request, data: ClientMeIn):
     # all'autenticazione, cioè riportava indietro nome, consensi, etichette o
     # dati Stripe cambiati nel frattempo dal salone o dal webhook (18-07).
     client.save(update_fields=changed)
+    if "whatsapp_reminders" in changed:
+        # Conferme e promemoria WhatsApp accesi o spenti dalla cliente: nel
+        # registro dei consensi, con l'app come fonte (rilievo 13).
+        from apps.clients.profiles import record_consent  # lazy: come le altre funzioni di clients
+
+        record_consent(
+            client, "reminders", client.whatsapp_reminders, source="app", ip=ratelimit.client_ip(request)
+        )
     # La scheda aperta in dashboard si ricarica su `client.updated` con il suo
     # id: senza, la reception continuava a vedere lingua ed email di prima.
     log_activity(

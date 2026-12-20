@@ -22,7 +22,8 @@ export const getAvailability = (params) => api.get('/api/agenda/availability', {
 /* ---- colonna di destra, lista d'attesa, «torna indietro» ---- */
 export const getWaitlist = () => api.get('/api/agenda/waitlist');
 export const getReleased = () => api.get('/api/agenda/released');
-export const getTodaySummary = () => api.get('/api/sales/today-summary');
+/** Gli incassi di oggi; con `locationId` quelli di quella sede (e delle vendite senza sede). */
+export const getTodaySummary = (locationId) => api.get('/api/sales/today-summary', locationId ? { params: { location_id: locationId } } : undefined);
 export const markWaitlistContacted = (id) => api.post(`/api/agenda/waitlist/${id}/contacted`);
 export const getUndoStack = () => api.get('/api/agenda/undo');
 /** Annulla la voce `entryId`, o l'ultima di chi guarda se manca. */
@@ -46,6 +47,8 @@ export const restoreAppointment = (id, force) => api.post(`${appt(id)}/restore`,
 /** check-in, start, no-show, cancel: il comando è l'ultimo pezzo del percorso. */
 export const appointmentAction = (id, action, body, params) => api.post(`${appt(id)}/${action}`, body, params ? { params } : undefined);
 export const getMargin = (id) => api.get(`${appt(id)}/margin`);
+/** Lo storico della visita: le righe del registro attività, dalla più vecchia. */
+export const getAppointmentHistory = (id) => api.get(`${appt(id)}/history`);
 
 /* ---- caparra ---- */
 export const sendDepositLink = (id) => api.post(`/api/sales/appointments/${id}/deposit-link`, {});
@@ -65,3 +68,9 @@ export const createClient = (body) => api.post('/api/clients/', body);
 export const addClientNote = (id, body) => api.post(`/api/clients/${id}/notes`, body);
 export const reactivateClient = (id) => api.put(`/api/clients/${id}`, { is_active: true });
 export const getClientGiftCards = (clientId) => api.get('/api/marketing/gift-cards', { params: { client_id: clientId, status: 'active', payment_status: 'paid' } });
+
+/* ---- consensi (apps.consents): avvisi della visita e firma dal dettaglio ---- */
+/** { missing: [{ document_id, title_it, status, service_ids }], has_alerts, health } — solo avvisi. */
+export const getConsentCheck = (id) => api.get(`/api/consents/appointments/${id}/check`);
+/** Per «Fai firmare» dal dettaglio: i moduli in uso con lo stato della cliente e la sua dichiarazione. */
+export const getClientConsents = (clientId) => api.get(`/api/consents/clients/${clientId}`);

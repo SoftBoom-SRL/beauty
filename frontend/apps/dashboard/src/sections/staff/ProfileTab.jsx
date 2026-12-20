@@ -69,9 +69,17 @@ function EmploymentFields({ form, setForm, canTeam, firstWorkDay, t, lang }) {
 export default function ProfileTab({
   form, setForm, canTeam, canPricing, locations, initials, color, opPalette,
   services, serviceCategories, toggleSvc, onServiceCreated, t, lang, fireToast, firstWorkDay = null, operator = null, onDelete = null,
+  lockedNote = false, allLocationsChoice = true,
 }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, alignItems: 'start' }}>
+      {lockedNote && (
+        <div data-profile-locked className="t-sm" style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'flex-start', gap: 8, padding: '11px 13px', borderRadius: 12, background: 'var(--surface-2)', color: 'var(--ink-2)' }}>
+          <Icon name="lock" size={14} color="var(--muted)" style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>{t('Lavora anche in sedi a cui non hai accesso: la sua scheda la modifica chi vede tutte le sedi. Turni e assenze li gestisci tu.',
+            'She also works at locations you cannot access: her profile is edited by someone who sees all locations. You manage her shifts and time off.')}</span>
+        </div>
+      )}
       <div className="dk-card" style={{ padding: 20 }}>
         <div className="t-meta" style={{ marginBottom: 14 }}>{t('Dati anagrafici', 'Personal details')}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -101,7 +109,8 @@ export default function ProfileTab({
                 onChange={(e) => setForm((f) => ({ ...f, location_id: e.target.value ? Number(e.target.value) : null }))}
                 style={{ ...inputCss, cursor: canTeam ? 'pointer' : 'default' }}
               >
-                <option value="">{t('Tutte le sedi', 'All locations')}</option>
+                {/* «Tutte le sedi» solo a chi le vede tutte: per chi è limitato il server risponde 403 */}
+                {(allLocationsChoice || form.location_id == null) && <option value="">{t('Tutte le sedi', 'All locations')}</option>}
                 {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
             </label>

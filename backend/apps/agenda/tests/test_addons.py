@@ -19,7 +19,7 @@ from apps.core.models import OutboxEvent
 from common.testing import aware
 
 from ..models import Appointment, WaitlistEntry
-from ..services.addons import ADDON_ALONE_MESSAGE, ADDON_FIRST_MESSAGE, ADDON_SPLIT_MESSAGE
+from ..services.addons import ADDON_ALONE_MESSAGE, ADDON_FIRST_MESSAGE, ADDON_SPLIT_MESSAGE, ADDON_TARGET_MESSAGE
 from ..services.availability import _min_useful_minutes
 from ..services.occupancy import _busy_map
 from .base import RealShiftsTestBase, hm
@@ -482,3 +482,182 @@ class AddonWaitlistTests(AddonTestBase):
         freed = OutboxEvent.objects.filter(salon=self.salon, event_type="slot.freed").latest("id")
         self.assertIn(wanted.id, freed.payload["matching_waitlist"])
         self.assertNotIn(legacy.id, freed.payload["matching_waitlist"])
+
+
+class AddonThatAddsTimeTests(AddonTestBase):
+    """Aggiuntivi che allungano (`Service.addon_adds_time`): la variante «Capelli
+    lunghi +15'» di un servizio. Prima c'erano solo aggiuntivi senza tempo, e la
+    variante o non allungava la visita (e la colonna risultava libera un quarto
+    d'ora di troppo) o andava prenotata come un servizio a sé, assegnabile a
+    chiunque fosse libera."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.long_hair = Service.objects.create(
+            salon=cls.salon, category=cls.cat, name_it="Capelli lunghi", duration_min=15,
+            price=Decimal("8.00"), is_addon=True, addon_adds_time=True,
+        )
+        cls.giulia.services.add(cls.long_hair)
+        cls.marta.services.add(cls.long_hair)
+
+    def test_the_variant_lengthens_the_visit_with_the_same_operator(self):
+        body = self.visit([item(self.man60, self.marta), item(self.long_hair)])
+        self.assertEqual(self.rows(body["id"]), [(self.man60.id, 60, 0), (self.long_hair.id, 15, 0)])
+        self.assertEqual([i["operator_id"] for i in body["items"]], [self.marta.id, self.marta.id])
+        self.assertEqual(body["total_duration_min"], 75)
+        self.assertEqual(parse_datetime(body["end"]), aware(self.day, 11, 15))
+        self.assertEqual(Decimal(body["total_price"]), Decimal("48.00"))
+
+    def test_without_the_switch_an_addon_still_takes_no_time(self):
+        """Il caso di sempre: `addon_adds_time` falso di serie, la nail art resta a 0."""
+        self.assertFalse(Service.objects.get(id=self.nail_art.id).addon_adds_time)
+        body = self.visit([item(self.man60, self.giulia), item(self.nail_art)])
+        self.assertEqual(body["total_duration_min"], 60)
+
+    def test_it_stays_with_the_operator_of_the_service_even_if_she_is_busy_after(self):
+        # Giulia ha Bea alle 11: i 15' in più non passano in silenzio a Marta
+        self.book(self.bea, self.giulia, aware(self.day, 11), [(self.cut30, 30, 0)])
+        res = self.create([item(self.man60, self.giulia), item(self.long_hair)])
+        self.assertEqual(res.status_code, 409, res.content)
+        starts = [hm(s["start"]) for s in self.slots([item(self.man60, self.giulia), item(self.long_hair)])]
+        self.assertIn("09:45", starts)
+        self.assertNotIn("10:00", starts)
+
+    def test_search_and_booking_agree_on_who_does_it(self):
+        self.book(self.bea, self.giulia, aware(self.day, 10), [(self.man60, 60, 0)])
+        slots = {hm(s["start"]): s for s in self.slots([item(self.man60), item(self.long_hair)])}
+        self.assertEqual([a["operator_id"] for a in slots["10:00"]["assignment"]], [self.marta.id, self.marta.id])
+        body = self.visit([item(self.man60), item(self.long_hair)])
+        self.assertEqual([i["operator_id"] for i in body["items"]], [self.marta.id, self.marta.id])
+
+    def test_who_cannot_do_it_hands_it_to_a_free_colleague(self):
+        self.marta.services.remove(self.long_hair)
+        body = self.visit([item(self.man60, self.marta), item(self.long_hair)])
+        self.assertEqual([i["operator_id"] for i in body["items"]], [self.marta.id, self.giulia.id])
+
+    def test_alone_or_first_is_refused(self):
+        for items, message in (
+            ([item(self.long_hair)], ADDON_ALONE_MESSAGE),
+            ([item(self.long_hair), item(self.man60)], ADDON_FIRST_MESSAGE),
+        ):
+            res = self.create(items, force=True)
+            self.assertEqual(res.status_code, 422, res.content)
+            self.assertEqual(res.json()["detail"], message)
+
+    def test_adding_it_in_the_panel_takes_the_listed_time(self):
+        """Il pannello manda le righe degli aggiuntivi a 0 minuti."""
+        visit = self.visit([item(self.man60, self.giulia)])
+        main = visit["items"][0]
+        res = self.put_items(visit, [
+            {"id": main["id"], **item(self.man60, self.giulia)},
+            item(self.long_hair, None, duration_min=0, soak_min=0),
+        ])
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual([(i["duration_min"], i["operator_id"]) for i in body["items"]], [(60, self.giulia.id), (15, self.giulia.id)])
+        self.assertEqual(body["total_duration_min"], 75)
+
+    def test_the_duration_of_the_location_applies(self):
+        from apps.catalog.models import ServiceLocationOverride
+        from apps.core.models import Location
+
+        location = Location.objects.create(salon=self.salon, name="Periferia")
+        ServiceLocationOverride.objects.create(service=self.long_hair, location=location, duration_min=20)
+        res = self.create([item(self.man60, self.giulia), item(self.long_hair)], location_id=location.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.rows(res.json()["id"]), [(self.man60.id, 60, 0), (self.long_hair.id, 20, 0)])
+
+
+class AddonForItsServicesTests(AddonTestBase):
+    """Aggiuntivi legati ai loro servizi (`Service.addon_for`).
+
+    L'aggiuntivo «Capelli lunghi +15'» (lo fanno le parrucchiere) compariva
+    anche sotto la manicure: scelto lì, la prenotazione passava e dava a una
+    parrucchiera un quarto d'ora dopo la manicure. Legato ai suoi servizi, sotto
+    un altro è un 422; senza servizi legati vale per tutti, come prima.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.long_hair = Service.objects.create(
+            salon=cls.salon, category=cls.cat, name_it="Capelli lunghi", duration_min=15,
+            price=Decimal("8.00"), is_addon=True, addon_adds_time=True,
+        )
+        cls.giulia.services.add(cls.long_hair)
+        cls.long_hair.addon_for.set([cls.cut30, cls.color30s20])
+
+    def refused(self, res):
+        self.assertEqual(res.status_code, 422, res.content)
+        self.assertEqual(
+            res.json()["detail"], ADDON_TARGET_MESSAGE.format(addon="Capelli lunghi", service="Manicure"),
+        )
+
+    def test_under_its_own_service_it_is_booked(self):
+        body = self.visit([item(self.cut30, self.giulia), item(self.long_hair)])
+        self.assertEqual(self.rows(body["id"]), [(self.cut30.id, 30, 0), (self.long_hair.id, 15, 0)])
+
+    def test_under_another_service_it_is_refused_even_forcing(self):
+        self.refused(self.create([item(self.man60, self.giulia), item(self.long_hair)], force=True))
+        self.assertFalse(Appointment.objects.filter(salon=self.salon).exists())
+
+    def test_from_the_client_app_too(self):
+        res = self.post(
+            "/api/agenda/client/appointments",
+            {"items": [item(self.man60), item(self.long_hair)], "start": aware(self.day, 10).isoformat()},
+            self.client_auth(self.anna),
+        )
+        self.refused(res)
+
+    def test_the_search_says_why(self):
+        with self.assertRaises(HttpError) as caught:
+            self.slots([item(self.man60), item(self.long_hair)])
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertTrue(self.slots([item(self.cut30), item(self.long_hair)]))
+
+    def test_it_leans_on_the_last_service_not_on_another_addon(self):
+        """Dopo la nail art (aggiuntivo della manicure) «Capelli lunghi» si appoggia ancora alla manicure."""
+        self.refused(self.create([item(self.man60, self.giulia), item(self.nail_art), item(self.long_hair)]))
+        body = self.visit([item(self.man60, self.giulia), item(self.cut30, self.giulia), item(self.long_hair)])
+        self.assertEqual(len(body["items"]), 3)
+
+    def test_adding_it_in_the_panel_under_another_service_is_refused(self):
+        visit = self.visit([item(self.man60, self.giulia)])
+        main = visit["items"][0]
+        self.refused(self.put_items(visit, [
+            {"id": main["id"], **item(self.man60, self.giulia)}, item(self.long_hair, None, duration_min=0),
+        ]))
+
+    def test_rows_already_on_the_visit_stay(self):
+        """Prenotata prima che il titolare legasse l'aggiuntivo: la visita resta modificabile."""
+        self.long_hair.addon_for.clear()
+        visit = self.visit([item(self.man60, self.giulia), item(self.long_hair)])
+        self.long_hair.addon_for.set([self.cut30])
+        main, extra = visit["items"]
+        res = self.put_items(visit, [
+            {"id": main["id"], **item(self.man60, self.giulia), "duration_min": 70},
+            {"id": extra["id"], **item(self.long_hair, self.giulia)},
+        ])
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_without_linked_services_it_goes_under_any_service_as_before(self):
+        self.long_hair.addon_for.clear()
+        body = self.visit([item(self.man60, self.giulia), item(self.long_hair)])
+        self.assertEqual(len(body["items"]), 2)
+        # e gli aggiuntivi di sempre, mai legati, non cambiano
+        self.assertEqual(len(self.visit([item(self.man60, self.giulia), item(self.nail_art)], hour=14)["items"]), 2)
+
+    def test_the_import_from_another_system_is_not_refused(self):
+        """Le visite importate sono già state concordate altrove."""
+        from ..services.importer import import_visits
+
+        result = import_visits(self.salon, [{
+            "first_name": "Anna", "last_name": "R", "phone": self.anna.phone, "email": "",
+            "start": aware(self.day, 10), "note": "",
+            "items": [
+                {"service_id": self.man60.id, "operator_id": self.giulia.id, "duration_min": 60, "price": None},
+                {"service_id": self.long_hair.id, "operator_id": self.giulia.id, "duration_min": 15, "price": None},
+            ],
+        }])
+        self.assertEqual((result["created"], result["errors"]), (1, []))

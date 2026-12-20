@@ -1,27 +1,57 @@
 // usePrenota.js — lo stato e le azioni della prenotazione (schermo Prenota):
-// servizi scelti, operatrici idonee, orari del giorno con la guardia sulle
-// risposte superate, regali già pagati, il codice via SMS di chi non ha la
-// sessione e il POST dell'appuntamento a prova di secondo tentativo.
+// la sede (con più sedi), servizi scelti, operatrici idonee, orari del giorno
+// con la guardia sulle risposte superate, regali già pagati, il codice via SMS
+// di chi non ha la sessione e il POST dell'appuntamento a prova di secondo
+// tentativo.
 import React from 'react';
 import { ApiError, SALON_SLUG, isPlausiblePhone, toDateStr, toastApiError } from '@youty/shared';
 import { createAppointment, getAppointments, getAvailability, getPublicAvailability, getWallet } from '../../api/client.js';
 import { useOtpFlow } from '../../hooks/useOtpFlow.js';
-import { usePublicOperators, usePublicServices } from '../../hooks/usePublicCatalog.js';
+import { usePublicLocations, usePublicOperators, usePublicServices } from '../../hooks/usePublicCatalog.js';
 import { useTodayKey } from '../../hooks/useTodayKey.js';
 import { sameBooking } from '../../lib/appointments.js';
-import { svcMinutes } from '../../lib/catalog.js';
+import { visitMinutes } from '../../lib/catalog.js';
 import { nextDays } from '../../lib/dates.js';
 import { toastSlotTaken } from '../../lib/errors.js';
+import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../../lib/locations.js';
 import { giftServiceCards } from '../../lib/wallet.js';
-import { addonsOf, bookingItems, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
+import { addonsOf, bookingItems, keepOffered, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
+import { bookingBody } from './note.js';
 import { STEP } from './steps.js';
 
 /** `app`: t, lang, session e fireToast dal contesto. Restituisce quello che
  *  disegnano i passi (vedi index.jsx). */
 export function usePrenota({ t, lang, session, fireToast }) {
-  const { cats, error: catError } = usePublicServices(SALON_SLUG);
-  const { operators } = usePublicOperators(SALON_SLUG);
+  /* La sede: solo con più sedi, e allora listino, operatrici, orari e
+   * prenotazione sono quelli della sede scelta. Finché resta null le chiamate
+   * sono quelle di sempre e il backend usa la sede principale: con una sede
+   * sola non cambia niente. */
+  const [locationId, setLocationId] = React.useState(null);
+  const { cats, error: catError } = usePublicServices(SALON_SLUG, locationId);
+  const { operators } = usePublicOperators(SALON_SLUG, locationId);
+  const { locations, error: locError } = usePublicLocations(SALON_SLUG);
   const [step, setStep] = React.useState(STEP.CHOICE);  // vedi steps.js
+  const [locationConfirmed, setLocationConfirmed] = React.useState(false);
+  // Con un errore sulle sedi si prenota nella principale, come prima.
+  const multiLocation = !locError && hasLocationChoice(locations);
+  // Proposta: quella dell'ultima volta su questo telefono, o la principale.
+  React.useEffect(() => {
+    if (multiLocation && locationId === null) setLocationId(pickLocation(locations, recallLocation(SALON_SLUG)));
+  }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps -- si propone una volta, quando arrivano
+  const location = multiLocation ? locations.find((l) => l.id === locationId) || null : null;
+  const chooseLocation = (id) => setLocationId(id);
+  const confirmLocation = () => {
+    if (location) rememberLocation(SALON_SLUG, location.id);
+    setLocationConfirmed(true);
+    setStep(STEP.SERVICE);
+  };
+  // «Prenota nell'app» porta alla sede solo con più sedi: con una sede sola (e
+  // finché le sedi non sono arrivate) si va ai servizi come sempre. Se le sedi
+  // arrivano quando la cliente è già ai servizi, si torna a chiedergliela.
+  const startBooking = () => setStep(multiLocation ? STEP.LOCATION : STEP.SERVICE);
+  React.useEffect(() => {
+    if (multiLocation && !locationConfirmed && step === STEP.SERVICE) setStep(STEP.LOCATION);
+  }, [multiLocation, locationConfirmed, step]);
   const [serviceIds, setServiceIds] = React.useState([]);
   const [dayIdx, setDayIdx] = React.useState(0);
   const [operatorId, setOperatorId] = React.useState(null); // null = "prima disponibile"
@@ -30,6 +60,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const [booking, setBooking] = React.useState(false);
   const [booked, setBooked] = React.useState(null);     // AppointmentOut on success
   const [ident, setIdent] = React.useState({ first_name: '', last_name: '', phone: '' });
+  const [clientNote, setClientNote] = React.useState('');  // «Note per il salone», facoltative
   const [otp, setOtp] = React.useState('');
   // Il codice via SMS di chi prenota senza sessione: i rifiuti noti sotto il
   // campo, gli altri errori nel toast (vedi useOtpFlow).
@@ -72,13 +103,27 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const svcs = serviceIds.map((id) => allSvcs.find((s) => s.id === id)).filter(Boolean);
   const s = svcs[0];
   /* Aggiuntivi (nail art durante la manicure): da soli non si prenotano, si
-   * offrono sotto il servizio scelto e non ne allungano il tempo. `serviceIds`
-   * è la fila della richiesta: ogni servizio seguito dai suoi (addons.js). */
+   * offrono sotto il servizio scelto e non ne allungano il tempo (tranne
+   * quelli che la allungano, `addon_adds_time`). `serviceIds` è la fila della
+   * richiesta: ogni servizio seguito dai suoi (addons.js). */
   const isAddon = (id) => !!allSvcs.find((sv) => sv.id === id)?.is_addon;
   const addonSvcs = allSvcs.filter((sv) => sv.is_addon);
   const mainIds = serviceIds.filter((id) => !isAddon(id));
+  /* Cambiata la sede arriva il suo listino: i servizi scelti che lì non si
+   * prenotano si tolgono, e la cliente lo legge. Chi è un aggiuntivo si
+   * ricorda dai listini già visti: quello nuovo non ha più i servizi tolti. */
+  const knownAddons = React.useRef(new Set());
+  React.useEffect(() => {
+    if (!cats) return;
+    allSvcs.forEach((sv) => { if (sv.is_addon) knownAddons.current.add(sv.id); });
+    if (!serviceIds.length) return;
+    const kept = keepOffered(serviceIds, (id) => allSvcs.some((sv) => sv.id === id), (id) => knownAddons.current.has(id));
+    if (kept.length === serviceIds.length) return;
+    setServiceIds(kept);
+    fireToast({ msg: t('Alcuni servizi scelti non si prenotano in questa sede: li abbiamo tolti', 'Some chosen services cannot be booked at this location: we removed them'), icon: 'info' });
+  }, [allSvcs]); // eslint-disable-line react-hooks/exhaustive-deps -- si controlla quando arriva un listino
   // Lavoro + posa: è il tempo che la cliente passa in salone (C4, 09-07).
-  const dur = svcs.filter((sv) => !sv.is_addon).reduce((sum, sv) => sum + svcMinutes(sv), 0);
+  const dur = svcs.reduce((sum, sv) => sum + visitMinutes(sv), 0);
   const price = svcs.reduce((sum, sv) => sum + Number(sv.price || 0), 0);
   const toggleSvc = (id) => setServiceIds((l) => toggleMain(l, id, isAddon));
   const toggleAddon = (mainId, addonId) => setServiceIds((l) => toggleAddonIn(l, mainId, addonId, isAddon));
@@ -123,8 +168,8 @@ export function usePrenota({ t, lang, session, fireToast }) {
       // un CGNAT la griglia si svuotava per tutte insieme. Stessa risposta,
       // senza il contatore condiviso.
       const list = session
-        ? await getAvailability({ date: toDateStr(days[dIdx]), items })
-        : await getPublicAvailability({ salon: SALON_SLUG, date: toDateStr(days[dIdx]), items });
+        ? await getAvailability(withLocation({ date: toDateStr(days[dIdx]), items }, locationId))
+        : await getPublicAvailability(withLocation({ salon: SALON_SLUG, date: toDateStr(days[dIdx]), items }, locationId));
       if (seq !== slotsReq.current) return;
       setSlots(list);
     } catch (err) {
@@ -132,7 +177,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
       setSlots([]);
       toastApiError(err, fireToast, t);
     }
-  }, [days, session, JSON.stringify(items)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [days, session, locationId, JSON.stringify(items)]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (step === STEP.TIME) loadSlots(dayIdx); }, [step, dayIdx, loadSlots]);
 
   /* ---- creazione dell'appuntamento, a prova di secondo tentativo ----
@@ -156,13 +201,15 @@ export function usePrenota({ t, lang, session, fireToast }) {
     } catch { return null; }
   };
   const createAppointmentOnce = async () => {
-    const attempt = slot.start + '|' + [...serviceIds].sort((a, b) => a - b).join(',');
+    // Anche la sede: stesso orario e stessi servizi in un'altra sede non sono
+    // la stessa prenotazione.
+    const attempt = slot.start + '|' + [...serviceIds].sort((a, b) => a - b).join(',') + '|' + (locationId || '');
     if (postedFor.current === attempt) {
       const existing = await findBooked(slot.start, serviceIds);
       if (existing) return existing;
     }
     postedFor.current = attempt;
-    return createAppointment({ items, start: slot.start });
+    return createAppointment(withLocation(bookingBody(items, slot.start, clientNote), locationId));
   };
 
   /* La prenotazione, uguale da «Conferma» con la sessione e dopo il codice
@@ -263,9 +310,10 @@ export function usePrenota({ t, lang, session, fireToast }) {
   };
 
   return {
-    step, setStep, cats, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
+    step, setStep, startBooking, locations, multiLocation, location, chooseLocation, confirmLocation,
+    cats, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
     dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots,
-    booking, booked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days,
+    booking, booked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
     giftFor, giftedSelected, svcs, s, dur, price, eligibleOperators, splitVisit, selectedOperator,
     confirm, sendBookingOtp, registerAndOtp, verifyAndBook,
   };

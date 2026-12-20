@@ -143,3 +143,28 @@ test('nota e cliente flessibile anche per ogni cliente del gruppo, e vanno con l
   assert.equal(g.calls.post[0].body.note, 'Arriva con la sorella');
   assert.equal(g.calls.post[0].body.flexible, true);
 });
+
+test('una cliente in lista nera: il segno sotto la scelta e una conferma prima di creare', async () => {
+  // Dal gruppo la prenotazione passava senza la domanda di «Nuova prenotazione».
+  const g = setup();
+  find(g.row.tree, (el) => el.type?.name === 'ClientPicker').props.onChange({ id: 7, full_name: 'Maria Russo', blacklisted: true, blacklist_reason: 'Tre no-show' });
+  g.render();
+  assert.ok(textOf(find(g.row.tree, (el) => el.props?.['data-blacklist'] != null)).includes('Tre no-show'));
+  g.pill('Taglio').props.onClick();
+  g.render();
+  await flush();
+  g.render();
+  const chip = findAll(g.row.tree, (el) => el.type?.name === 'SlotChip')[0];
+  chip.type(chip.props).props.onClick();
+  g.render();
+  g.createBtn().props.onClick();
+  g.render();
+  assert.equal(g.calls.post.length, 0, 'prima si chiede');
+  const confirm = find(g.m.tree, (el) => el.props?.title === 'Cliente in lista nera');
+  assert.equal(confirm.props.open, true);
+  assert.equal(confirm.props.message, 'Maria Russo è in lista nera. Prenotare lo stesso?');
+  confirm.props.onConfirm();
+  await flush();
+  assert.equal(g.calls.post.length, 1);
+  assert.equal(g.calls.post[0].body.client_id, 7);
+});

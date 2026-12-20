@@ -1,0 +1,339 @@
+// Consensi.jsx — «Privacy e consensi», dal Profilo: i moduli da firmare (firma
+// col dito nel riquadro, o la spunta per quelli che non chiedono la firma), i
+// moduli firmati con il testo e la data, le comunicazioni promozionali per
+// canale con la revoca in un tocco, la dichiarazione di salute (allergie,
+// sensibilità, controindicazioni: solo se il salone la raccoglie dall'app,
+// altrimenti `health` arriva null). Si apre dentro il Profilo (`onBack` torna
+// lì), che mostra la voce solo se il salone l'ha accesa. Dati da
+// /api/consents/client/… (api/consents.js); logica pura in lib/consents.js.
+import React from 'react';
+import { Icon, SignaturePad, Toggle, fmtTime, mediaUrl, toastApiError } from '@youty/shared';
+import { useApp } from '../ctx.jsx';
+import { useApiData } from '../hooks/useApiData.js';
+import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import { fmtDayMed } from '../lib/dates.js';
+import {
+  getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
+} from '../api/consents.js';
+import {
+  appSignBody, asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+} from '../lib/consents.js';
+
+const fieldCss = {
+  width: '100%', boxSizing: 'border-box', border: '1px solid var(--hair)', borderRadius: 12, padding: '10px 12px',
+  fontSize: 15, fontFamily: 'inherit', background: 'var(--surface, #fff)', color: 'var(--ink)', resize: 'vertical',
+};
+
+const HEALTH_LABELS = (t) => ({
+  allergies: t('Allergie', 'Allergies'),
+  sensitivities: t('Sensibilità (pelle, prodotti…)', 'Sensitivities (skin, products…)'),
+  contraindications: t('Controindicazioni o patologie', 'Contraindications or conditions'),
+  medications: t('Farmaci che assumi', 'Medications you take'),
+  notes: t('Altro da sapere', 'Anything else'),
+});
+const PREGNANCY = (t) => [
+  ['', t('Preferisco non dirlo', 'Prefer not to say')],
+  ['no', t('No', 'No')],
+  ['pregnant', t('Sono in gravidanza', 'I am pregnant')],
+  ['breastfeeding', t('Sto allattando', 'I am breastfeeding')],
+];
+
+export default function Consensi({ onBack }) {
+  const { t, lang, brand, fireToast } = useApp();
+  const [tick, setTick] = React.useState(0);
+  const { data, error, setData } = useApiData(getConsents, [tick], { onError: (e) => toastApiError(e, fireToast, t) });
+  const [open, setOpen] = React.useState(null); // { kind: 'doc' | 'sig' | 'health', id? }
+  const [busy, setBusy] = React.useState(false);
+  const reload = () => setTick((n) => n + 1);
+
+  const setPrefs = async (body, okMsg) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const prefs = await updateConsentPreferences(body);
+      setData((d) => (d ? { ...d, preferences: prefs } : d));
+      fireToast({ msg: okMsg, icon: 'check' });
+    } catch (err) { toastApiError(err, fireToast, t); }
+    finally { setBusy(false); }
+  };
+
+  if (open?.kind === 'doc') {
+    return <DocSign id={open.id} health={data?.health} onBack={() => setOpen(null)} onSigned={() => { setOpen(null); reload(); }} />;
+  }
+  if (open?.kind === 'sig') return <SignedDoc id={open.id} onBack={() => setOpen(null)} />;
+  if (open?.kind === 'health') {
+    return <HealthForm health={data?.health} onBack={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); }} />;
+  }
+
+  const pending = toSign(data?.documents);
+  const signed = signedList(data?.signatures);
+  const prefs = data?.preferences;
+  const health = data?.health;
+
+  return (
+    <div style={{ paddingBottom: 30 }}>
+      <ClientSubHead brand={brand} title={t('Privacy e consensi', 'Privacy & consents')} onBack={onBack} />
+      <div style={{ padding: '4px 22px' }} className="stagger">
+        {!data && !error && <div className="skel" style={{ height: 160, borderRadius: 'var(--r-md)', marginBottom: 20 }} />}
+        {!data && error && (
+          <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginBottom: 20 }}>
+            {t('Pagina non disponibile in questo momento.', 'Page not available right now.')}
+          </div>
+        )}
+
+        {pending.length > 0 && (
+          <React.Fragment>
+            <div className="t-meta" style={{ marginBottom: 10 }}>{t('Da firmare', 'To sign')}</div>
+            {pending.map((d) => (
+              <button key={d.document_id} className="press card" onClick={() => setOpen({ kind: 'doc', id: d.document_id })}
+                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: 16, marginBottom: 10 }}>
+                <Icon name="edit" size={20} color="var(--brand)" />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>{(lang === 'en' && d.title_en) || d.title_it}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
+                    {d.status === 'outdated' ? t('Aggiornato: rileggi e firma di nuovo', 'Updated: read and sign again') : t('Leggi e firma', 'Read and sign')}
+                  </div>
+                </div>
+                <Icon name="chevR" size={18} color="var(--muted)" />
+              </button>
+            ))}
+            <div style={{ height: 10 }} />
+          </React.Fragment>
+        )}
+
+        {prefs && (
+          <React.Fragment>
+            <div className="t-meta" style={{ marginBottom: 10 }}>{t('Offerte e promozioni', 'Offers and promotions')}</div>
+            <div className="card" style={{ padding: 4, marginBottom: 8, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px' }}>
+                <Icon name="gift" size={18} color="var(--brand)" />
+                <span style={{ flex: 1, fontSize: 14.5, fontWeight: 600 }}>{t('Ricevo offerte e novità', 'I get offers and news')}</span>
+                <Toggle on={prefs.marketing} label={t('Offerte e promozioni', 'Offers and promotions')}
+                  onChange={(v) => setPrefs({ marketing: v }, v ? t('Riceverai offerte e novità dal salone', 'You will receive offers and news from the salon') : t('Non riceverai più offerte e promozioni', 'You will no longer receive offers and promotions'))} />
+              </div>
+              {channelRows(prefs, t).map((row) => (
+                <div key={row.channel} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 13px 11px 43px', borderTop: '1px solid var(--hair)', opacity: row.disabled ? 0.5 : 1 }}>
+                  <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{row.label}</span>
+                  <Toggle on={row.on && !row.disabled} label={row.label}
+                    onChange={(v) => (row.disabled ? null : setPrefs({ channels: { [row.channel]: v } }, v ? t(`${row.label}: attivato`, `${row.label}: on`) : t(`${row.label}: revocato`, `${row.label}: off`)))} />
+                </div>
+              ))}
+            </div>
+            <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 20, lineHeight: 1.45 }}>
+              {t('Puoi cambiare idea quando vuoi: vale subito, anche per i messaggi già programmati. Conferme e promemoria degli appuntamenti non sono promozioni.', 'You can change your mind any time: it applies at once, even to messages already scheduled. Appointment confirmations and reminders are not promotions.')}
+            </div>
+          </React.Fragment>
+        )}
+
+        {health && (
+          <React.Fragment>
+            <div className="t-meta" style={{ marginBottom: 10 }}>{t('La tua salute', 'Your health')}</div>
+            <button className="press card" onClick={() => setOpen({ kind: 'health' })}
+              style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: 16, marginBottom: 20 }}>
+              <Icon name="heart" size={20} color="var(--brand)" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{t('Allergie e controindicazioni', 'Allergies and contraindications')}</div>
+                <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {health.declared
+                    ? (health.allergies || health.contraindications || health.sensitivities || t('Nessuna allergia dichiarata', 'No allergies declared'))
+                    : t('Dicci se hai allergie: il trattamento sarà più sicuro', 'Tell us about any allergies: your treatment will be safer')}
+                </div>
+              </div>
+              <Icon name="chevR" size={18} color="var(--muted)" />
+            </button>
+          </React.Fragment>
+        )}
+
+        {signed.length > 0 && (
+          <React.Fragment>
+            <div className="t-meta" style={{ marginBottom: 10 }}>{t('Firmati', 'Signed')}</div>
+            <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+              {signed.map((s, i) => (
+                <button key={s.id} className="press" onClick={() => setOpen({ kind: 'sig', id: s.id })}
+                  style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                  <Icon name="check" size={18} color="var(--ok, #3F9D58)" />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14.5 }}>{(lang === 'en' && s.document_title_en) || s.document_title_it}</div>
+                    <div className="t-sm" style={{ color: 'var(--muted)' }}>{fmtDayMed(s.signed_at, lang)} · {fmtTime(s.signed_at)}</div>
+                  </div>
+                  <Icon name="chevR" size={16} color="var(--muted)" />
+                </button>
+              ))}
+            </div>
+          </React.Fragment>
+        )}
+
+        {data && !pending.length && !signed.length && (
+          <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginBottom: 20 }}>
+            {t('Nessun modulo da firmare.', 'No forms to sign.')}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* Leggere e firmare un modulo. */
+function DocSign({ id, health, onBack, onSigned }) {
+  const { t, lang, brand, client, fireToast } = useApp();
+  const { data: doc } = useApiData(() => getConsentDocument(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
+  const [pad, setPad] = React.useState({ valid: false, png: null });
+  const [accepted, setAccepted] = React.useState(false);
+  const [name, setName] = React.useState([client?.first_name, client?.last_name].filter(Boolean).join(' '));
+  const [hForm, setHForm] = React.useState(() => healthForm(health));
+  const [busy, setBusy] = React.useState(false);
+  const labels = HEALTH_LABELS(t);
+
+  const submit = async () => {
+    if (busy) return;
+    const problem = signProblem(doc, { valid: pad.valid, accepted }, t);
+    if (problem) { fireToast({ msg: problem, icon: 'info' }); return; }
+    setBusy(true);
+    try {
+      const changes = asksHealthAtSigning(doc, health) ? healthChanges(hForm, health) : null;
+      if (changes) delete changes.expected_updated_at;
+      await signConsent(appSignBody(doc, { lang, name, png: pad.png, accepted, health: changes }));
+      fireToast({ msg: t('Grazie, modulo firmato', 'Thank you, form signed'), icon: 'check' });
+      onSigned();
+    } catch (err) {
+      toastApiError(err, fireToast, t);
+      if (err?.status === 409) onBack();   // il modulo è stato aggiornato: si rilegge
+    } finally { setBusy(false); }
+  };
+
+  const text = doc ? docText(doc, lang) : null;
+  return (
+    <div style={{ paddingBottom: 40 }}>
+      <ClientSubHead brand={brand} title={text ? text.title : t('Modulo', 'Form')} onBack={onBack} />
+      <div style={{ padding: '4px 22px' }}>
+        {!doc && <div className="skel" style={{ height: 240, borderRadius: 'var(--r-md)' }} />}
+        {doc && (
+          <React.Fragment>
+            <div className="card" style={{ padding: 18, whiteSpace: 'pre-wrap', fontSize: 15, lineHeight: 1.6, marginBottom: 14, boxShadow: 'none', border: '1px solid var(--hair)' }}>{text.body}</div>
+            {text.warnings && (
+              <div style={{ display: 'flex', gap: 10, padding: '13px 14px', background: 'var(--warn-tint)', borderRadius: 'var(--r-md)', marginBottom: 16 }}>
+                <Icon name="alert" size={18} color="var(--warn)" />
+                <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.5 }}>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>{t('Avvertenze e controindicazioni', 'Warnings and contraindications')}</div>
+                  {text.warnings}
+                </div>
+              </div>
+            )}
+
+            {asksHealthAtSigning(doc, health) && (
+              <div style={{ marginBottom: 16 }}>
+                <div className="t-meta" style={{ marginBottom: 8 }}>{t('Conferma o aggiorna', 'Confirm or update')}</div>
+                {['allergies', 'sensitivities', 'contraindications', 'medications'].map((f) => (
+                  <label key={f} style={{ display: 'block', marginBottom: 10 }}>
+                    <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{labels[f]}</div>
+                    <textarea rows={2} maxLength={2000} value={hForm[f]} placeholder={t('Nessuna', 'None')} onChange={(e) => setHForm((h) => ({ ...h, [f]: e.target.value }))} style={fieldCss} />
+                  </label>
+                ))}
+                <label style={{ display: 'block' }}>
+                  <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{t('Gravidanza o allattamento', 'Pregnancy or breastfeeding')}</div>
+                  <select value={hForm.pregnancy} onChange={(e) => setHForm((h) => ({ ...h, pregnancy: e.target.value }))} style={fieldCss}>
+                    {PREGNANCY(t).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </label>
+              </div>
+            )}
+
+            <label style={{ display: 'block', marginBottom: 12 }}>
+              <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{t('Nome e cognome', 'Full name')}</div>
+              <input value={name} maxLength={160} onChange={(e) => setName(e.target.value)} style={fieldCss} />
+            </label>
+
+            {doc.requires_signature ? (
+              <SignaturePad height={180} onChange={setPad} labels={{ clear: t('Cancella', 'Clear'), hint: t('Firma qui col dito', 'Sign here with your finger') }} />
+            ) : (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 14px', background: 'var(--paper-2)', borderRadius: 'var(--r-md)' }}>
+                <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} style={{ width: 20, height: 20 }} />
+                <span style={{ fontWeight: 600, fontSize: 14.5 }}>{t('Ho letto e accetto', 'I have read and accept')}</span>
+              </label>
+            )}
+
+            <button className="btn btn--brand btn--block press" style={{ marginTop: 18 }} aria-disabled={busy} onClick={submit}>
+              {t('Firma', 'Sign')}
+            </button>
+            <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 10, lineHeight: 1.45, textAlign: 'center' }}>
+              {t('Firma elettronica semplice: salviamo il testo firmato con data, ora e dispositivo.', 'Simple electronic signature: we keep the signed text with date, time and device.')}
+            </div>
+          </React.Fragment>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* Un modulo firmato: testo, data e la sua firma (esportato per i test). */
+export function SignedDoc({ id, onBack }) {
+  const { t, lang, brand, fireToast } = useApp();
+  const { data: sig } = useApiData(() => getConsentSignature(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
+  const text = sig ? docText(sig.document, sig.lang || lang) : null;
+  return (
+    <div style={{ paddingBottom: 40 }}>
+      <ClientSubHead brand={brand} title={text ? text.title : t('Modulo firmato', 'Signed form')} onBack={onBack} />
+      <div style={{ padding: '4px 22px' }}>
+        {!sig && <div className="skel" style={{ height: 240, borderRadius: 'var(--r-md)' }} />}
+        {sig && (
+          <React.Fragment>
+            <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 10 }}>
+              {t('Firmato il', 'Signed on')} {fmtDayMed(sig.signed_at, lang)} · {fmtTime(sig.signed_at)} · v{sig.document_version}
+            </div>
+            <div className="card" style={{ padding: 18, whiteSpace: 'pre-wrap', fontSize: 15, lineHeight: 1.6, marginBottom: 14, boxShadow: 'none', border: '1px solid var(--hair)' }}>{text.body}</div>
+            {text.warnings && <div style={{ whiteSpace: 'pre-wrap', padding: '12px 14px', background: 'var(--warn-tint)', borderRadius: 'var(--r-md)', marginBottom: 14, fontSize: 14 }}>{text.warnings}</div>}
+            {/* relativa (/media/…?t=…): va chiesta al dominio dell'API, non a quello dell'app */}
+            {sig.image_url && <img src={mediaUrl(sig.image_url)} alt={t('La tua firma', 'Your signature')} style={{ display: 'block', maxWidth: '100%', maxHeight: 160, background: '#fff', border: '1px solid var(--hair)', borderRadius: 12 }} />}
+          </React.Fragment>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* La dichiarazione di salute. */
+function HealthForm({ health, onBack, onSaved }) {
+  const { t, brand, fireToast } = useApp();
+  const [form, setForm] = React.useState(() => healthForm(health));
+  const [busy, setBusy] = React.useState(false);
+  const labels = HEALTH_LABELS(t);
+
+  const save = async () => {
+    if (busy) return;
+    const body = healthChanges(form, health);
+    if (!body) { onBack(); return; }
+    setBusy(true);
+    try {
+      await updateHealth(body);
+      fireToast({ msg: t('Grazie, salvato', 'Thank you, saved'), icon: 'check' });
+      onSaved();
+    } catch (err) {
+      toastApiError(err, fireToast, t);
+      if (err?.status === 412) onSaved();   // cambiata dal salone nel frattempo: si rilegge
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ paddingBottom: 40 }}>
+      <ClientSubHead brand={brand} title={t('Allergie e controindicazioni', 'Allergies and contraindications')} onBack={onBack} />
+      <div style={{ padding: '4px 22px' }}>
+        <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 14, lineHeight: 1.5 }}>
+          {t('Le vede solo il personale del salone, per fare i trattamenti in sicurezza. Puoi aggiornarle quando vuoi.', 'Only the salon staff can see them, to carry out treatments safely. You can update them any time.')}
+        </div>
+        {['allergies', 'sensitivities', 'contraindications', 'medications', 'notes'].map((f) => (
+          <label key={f} style={{ display: 'block', marginBottom: 12 }}>
+            <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{labels[f]}</div>
+            <textarea rows={2} maxLength={2000} value={form[f]} placeholder={t('Nessuna', 'None')} onChange={(e) => setForm((h) => ({ ...h, [f]: e.target.value }))} style={fieldCss} />
+          </label>
+        ))}
+        <label style={{ display: 'block', marginBottom: 18 }}>
+          <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{t('Gravidanza o allattamento', 'Pregnancy or breastfeeding')}</div>
+          <select value={form.pregnancy} onChange={(e) => setForm((h) => ({ ...h, pregnancy: e.target.value }))} style={fieldCss}>
+            {PREGNANCY(t).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <button className="btn btn--brand btn--block press" aria-disabled={busy} onClick={save}>{t('Salva', 'Save')}</button>
+      </div>
+    </div>
+  );
+}

@@ -9,6 +9,7 @@ import { useDash } from '../../ctx.jsx';
 import BookingsOptimPage from './BookingsOptimPage.jsx';
 import ActivityLogPage from './ActivityLogPage.jsx';
 import LocationsPage from './LocationsPage.jsx';
+import ConsentDocsPage from './ConsentDocsPage.jsx';
 import BrandDrawer from './BrandDrawer.jsx';
 import HoursDrawer, { dayLabel, todayRanges } from './HoursDrawer.jsx';
 import TeamDrawer from './TeamDrawer.jsx';
@@ -21,7 +22,7 @@ import ExclusiveDrawer from './ExclusiveDrawer.jsx';
 import VoiceDrawer from './VoiceDrawer.jsx';
 import AutomationKeyDrawer from './AutomationKeyDrawer.jsx';
 import TreatwellDrawer from './TreatwellDrawer.jsx';
-import { linkState } from './treatwell.js';
+import { overallLinkState } from './treatwell.js';
 import { CopyField } from './lib.jsx';
 import { outboxApi } from '../../api/core.js';
 import { automationKeyApi, treatwellApi, voiceApi, yourangApi } from '../../api/integrations.js';
@@ -63,7 +64,7 @@ export default function ImpostazioniSection() {
   // Il titolare li ha tutti (hasScope): il permesso serve al tecnico che lo aiuta.
   const canYourang = hasScope('integrations');
 
-  const [page, setPage] = useState(null);           // 'bookings' | 'log' | 'sedi'
+  const [page, setPage] = useState(null);           // 'bookings' | 'log' | 'sedi' | 'moduli'
   const [pwOpen, setPwOpen] = useState(false);
   const [logPeriod, setLogPeriod] = useState('all');
   const [brandOpen, setBrandOpen] = useState(false);
@@ -142,6 +143,7 @@ export default function ImpostazioniSection() {
   if (page === 'bookings') return <BookingsOptimPage onBack={() => setPage(null)} />;
   if (page === 'log') return <ActivityLogPage key={logPeriod} onBack={() => { setPage(null); setLogPeriod('all'); }} initialPeriod={logPeriod} />;
   if (page === 'sedi') return <LocationsPage onBack={() => setPage(null)} />;
+  if (page === 'moduli') return <ConsentDocsPage onBack={() => setPage(null)} />;
 
   const defaultLoc = locations.find((l) => l.is_default) || locations[0];
   const langLabel = { it: 'Italiano', en: 'English' };
@@ -269,6 +271,12 @@ export default function ImpostazioniSection() {
           sub={t('Iscrizione annuale a pagamento con sconto sui prodotti', 'Paid yearly membership with a discount on products')}
           value={settings?.exclusive_card?.enabled ? t('Attiva', 'On') : t('Off', 'Off')}
           onClick={() => setExclusiveOpen(true)} />
+        {/* Moduli da firmare (privacy, consenso informato, marketing): finché
+            non se ne crea uno, la scheda cliente resta com'era. */}
+        <Row icon="edit" label={t('Moduli e consensi', 'Forms & consents')}
+          sub={t('Privacy, consenso informato per trattamento e marketing, firmati sul tablet o dall’app', 'Privacy, per-treatment informed consent and marketing, signed on the tablet or in the app')}
+          locked={!hasScope('clients')}
+          onClick={hasScope('clients') ? () => setPage('moduli') : lockToast} />
       </Group>
 
       {/* YOURANG — connessione OAuth + sync (permesso «integrations»; il titolare ce l'ha).
@@ -310,7 +318,7 @@ export default function ImpostazioniSection() {
             onClick={() => setAutoKeyOpen(true)} />
           <Row icon="calendar" label={t('Collegamento agenda esterna', 'External calendar link')} tag="Plugin"
             sub={t('L’agenda allineata con il gestionale della reception, tramite il plugin per Chrome: istruzioni e download', 'The calendar kept in sync with the front-desk software through the Chrome plugin: instructions and download')}
-            value={{ unpaired: t('Non collegato', 'Not connected'), offline: t('Plugin spento', 'Plugin off'), no_login: t('Serve login', 'Login needed'), ok: t('Collegato', 'Connected') }[linkState(treatwell)] || ''}
+            value={{ unpaired: t('Non collegato', 'Not connected'), offline: t('Plugin spento', 'Plugin off'), no_login: t('Serve login', 'Login needed'), ok: t('Collegato', 'Connected') }[overallLinkState(treatwell)] || ''}
             onClick={() => setTreatwellOpen(true)} />
         </Group>
       )}

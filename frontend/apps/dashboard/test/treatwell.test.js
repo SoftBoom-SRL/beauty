@@ -1,11 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TREATWELL_EXTENSION_ID, browserKind, compareVersions, installSteps, linkState, mappingChanges, opLabel,
-  pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
+  TREATWELL_EXTENSION_ID, addConnectionState, browserKind, compareVersions, connectionLabel, connectionRows,
+  hasLocationChoice, installSteps, linkState, locationHint, locationOptions, mappingChanges, opLabel,
+  overallLinkState, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
 } from '../src/sections/impostazioni/treatwell.js';
 
 const t = (it) => it;
+
+test('la sede collegata: la scelta c’è solo con più sedi, e si dice cosa succede', () => {
+  const locs = [{ id: 1, name: 'Centro', is_default: true }, { id: 2, name: 'Mare', is_default: false }];
+  assert.equal(hasLocationChoice([locs[0]]), false);
+  assert.equal(hasLocationChoice(locs), true);
+  assert.deepEqual(locationOptions(locs, t).map((o) => [o.value, o.label]), [
+    [null, 'Non scelta (come finora)'], [1, 'Centro · principale'], [2, 'Mare'],
+  ]);
+  // non scelta: come finora, e cosa cambierebbe
+  assert.match(locationHint({ location_id: null }, locs, t), /arrivano nella sede principale.*tutte le sedi/);
+  assert.match(locationHint({}, locs, t), /tutte le sedi/);
+  assert.match(locationHint({ location_id: 2 }, locs, t), /arrivano in Mare; sul gestionale si scrivono solo le visite di Mare\. .*restano allineate/);
+  assert.match(locationHint({ location_id: 1 }, locs, t), /le visite di Centro e quelle senza sede/);
+  for (const id of [null, 1, 2]) assert.doesNotMatch(locationHint({ location_id: id }, locs, t), /treatwell/i);
+});
 
 test('lo stato del collegamento: non collegato, spento, senza login, a posto', () => {
   assert.equal(linkState(null), 'loading');
@@ -78,4 +94,53 @@ test('il pannello parla con il plugin di questo Chrome; senza plugin non si bloc
   assert.equal(await pingPlugin(chromeWithout), null);
   assert.equal(await sendCodeToPlugin('123456', 'https://api', chromeWithout), false);
   assert.equal(await pingPlugin(undefined), null);
+});
+
+test('più sedi collegate: un collegamento per sede, e «Collega un’altra sede» solo quando serve', () => {
+  const locs = [{ id: 1, name: 'Centro', is_default: true }, { id: 2, name: 'Mare' }, { id: 3, name: 'Monte' }];
+  const ok = { paired: true, online: true, treatwell_logged_in: true };
+  // Una sede sola, o un collegamento solo non ancora fatto: niente di nuovo.
+  assert.equal(addConnectionState({ connections: [{ id: 9, location_id: null, ...ok }] }, [locs[0]], t).show, false);
+  assert.equal(addConnectionState({ connections: [{ id: 9, location_id: null, paired: false }] }, locs, t).show, false);
+  assert.equal(addConnectionState({}, locs, t).show, false);
+  // Il collegamento di sempre vale per tutte le sedi: prima se ne sceglie la sede.
+  const allLocations = addConnectionState({ connections: [{ id: 9, location_id: null, ...ok }] }, locs, t);
+  assert.equal(allLocations.show, true);
+  assert.match(allLocations.blocked, /Prima scegli la sede/);
+  // Con la sua sede: si collegano le altre, non quella.
+  const centre = addConnectionState({ connections: [{ id: 9, location_id: 1, ...ok }] }, locs, t);
+  assert.deepEqual([centre.blocked, centre.free.map((l) => l.name)], ['', ['Mare', 'Monte']]);
+  // Tutte collegate: il pulsante sparisce.
+  const all = locs.map((l, i) => ({ id: 10 + i, location_id: l.id, ...ok }));
+  assert.equal(addConnectionState({ connections: all }, locs, t).show, false);
+});
+
+test('l’elenco dei collegamenti dice sede e stato di ognuno; la scelta della sede non propone quelle prese', () => {
+  const locs = [{ id: 1, name: 'Centro', is_default: true }, { id: 2, name: 'Mare' }, { id: 3, name: 'Monte' }];
+  const status = {
+    connection_id: 11,
+    connections: [
+      { id: 10, primary: true, location_id: 1, paired: true, online: true, treatwell_logged_in: true, ops: { pending: 0, blocked: 1, failed: 1 } },
+      { id: 11, primary: false, location_id: 2, paired: false, online: false },
+    ],
+  };
+  assert.deepEqual(connectionRows(status, locs, t).map((r) => [r.label, r.state, r.tone, r.selected, r.problems]), [
+    ['Centro', 'ok', 'ok', false, 2], ['Mare', 'unpaired', 'muted', true, 0],
+  ]);
+  assert.equal(connectionLabel({ location_id: null }, locs, t), 'Tutte le sedi');
+  // Con più collegamenti niente «non scelta», e il Centro è già dell’altro.
+  assert.deepEqual(locationOptions(locs, t, status).map((o) => o.value), [2, 3]);
+  // Con uno solo resta tutto come prima.
+  assert.deepEqual(locationOptions(locs, t, { connection_id: 10, connections: [status.connections[0]] }).map((o) => o.value), [null, 1, 2, 3]);
+  assert.deepEqual(locationOptions(locs, t).map((o) => o.value), [null, 1, 2, 3]);
+});
+
+test('la riga in Impostazioni: con più sedi lo stato che chiede attenzione, con una come prima', () => {
+  const ok = { paired: true, online: true, treatwell_logged_in: true };
+  assert.equal(overallLinkState({ ...ok, connections: [{ id: 1, ...ok }] }), 'ok');
+  assert.equal(overallLinkState({ paired: false, connections: [] }), 'unpaired');
+  assert.equal(overallLinkState(null), 'loading');
+  assert.equal(overallLinkState({ ...ok, connections: [{ id: 1, ...ok }, { id: 2, paired: false }] }), 'unpaired');
+  assert.equal(overallLinkState({ ...ok, connections: [{ id: 1, ...ok }, { id: 2, paired: true, online: false }] }), 'offline');
+  assert.equal(overallLinkState({ ...ok, connections: [{ id: 1, ...ok }, { id: 2, ...ok }] }), 'ok');
 });

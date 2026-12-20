@@ -42,9 +42,10 @@ log del backend.
 | `InvitePage.jsx` | `/invito/<codice>`: chi è invitata entra nel team (fuori dalla shell, come i popup) |
 | `ctx.jsx` | il contesto (`DashboardProvider`, `useDash`, `useLive`): una facciata che mette insieme i pezzi di `app/` |
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, colori delle operatrici, schermate di avvio |
-| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations) |
+| `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`; che cosa tocca chi è limitata: `withinMyLocations`, `canEditOperator`; le sedi di un invito), selettore del salone (`salons_count`) e chiave della dashboard (`dashboardKey`: persona e salone) |
+| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop) |
 | `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useStoredState`, `useOnModalClosed` |
-| `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), …; `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `layers.js` è lo stack unico del tasto Esc |
+| `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), …; `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |
 | `modals/` | `registry.js` (nome → modale) e `DkModals.jsx` (chi li apre) |
 | `oauth/` | finestre di collegamento a Yourang e Stripe (`popup.js`) |
@@ -69,10 +70,17 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 
 **Web app clienti** (`apps/client-app/src`): `routes.js` (tutte le viste, con
 `personal` e `nav`), `ctx.jsx` (brand, sessione, vista corrente), `api/client.js`
-(una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, …), `lib/`
-(funzioni pure: date nel fuso del salone, appuntamenti, catalogo, portafoglio,
-link), `components/`, `screens/` (la prenotazione è divisa per passi in
-`screens/prenota/`), `theme.js`.
+(una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, `useShop`
+e `useCart` del negozio online, `useHomeLocations` per gli orari della Home, …),
+`lib/` (funzioni pure: date nel fuso del salone, appuntamenti, catalogo,
+portafoglio, link, carrello in `shop.js`, orari delle sedi in `hours.js`),
+`components/`, `screens/` (la prenotazione è divisa per passi in
+`screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
+nella Home solo se il salone l'ha aperto; `Consensi` è «Privacy e consensi»,
+aperta dentro il Profilo solo se il salone l'ha accesa in Impostazioni → Moduli
+e consensi: moduli da firmare col dito, firmati, canali delle promozioni e, con
+il suo interruttore, la dichiarazione di salute; chiamate in `api/consents.js`,
+logica pura in `lib/consents.js`), `theme.js`.
 
 **Pacchetto condiviso** (`packages/shared/src`): `api.js` (client HTTP),
 `apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `staffAuth.js` /

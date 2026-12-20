@@ -9,7 +9,7 @@ import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { Meta } from '../components/Meta.jsx';
 import { MissingAppt } from '../components/MissingAppt.jsx';
 import { SuccessScreen } from '../components/SuccessScreen.jsx';
-import { apptMinutes, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { fmtDayMed } from '../lib/dates.js';
 
 export default function Annulla() {
@@ -93,6 +93,7 @@ export default function Annulla() {
             <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
             <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />
             {appt.operator?.name && <Meta icon="user" text={appt.operator.name} />}
+            {apptPlaceLabel(appt) && <Meta icon="mapPin" text={apptPlaceLabel(appt)} />}
           </div>
           {dm && (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 12, padding: '5px 12px', borderRadius: 99, background: 'var(--paper-2)', color: dm.color, fontWeight: 700, fontSize: 12.5 }}>

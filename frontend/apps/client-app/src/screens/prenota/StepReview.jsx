@@ -7,10 +7,11 @@ import { catIcon, svcLangName } from '../../lib/catalog.js';
 import { fmtDayMed } from '../../lib/dates.js';
 import { coveredSummary, treatmentIcon } from '../../lib/wallet.js';
 import { StepBar } from './parts.jsx';
+import { CLIENT_NOTE_MAX } from './note.js';
 import { STEP } from './steps.js';
 
 export function renderReview(p) {
-  const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, confirm, setStep } = p;
+  const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, confirm, setStep, clientNote, setClientNote, location } = p;
   const covered = coveredSummary(giftedSelected, t);
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -43,6 +44,8 @@ export function renderReview(p) {
             <DetailRow icon="calendar" label={t('Quando', 'When')} value={slot ? fmtDayMed(slot.start, lang) + ' · ' + timeLabel(minutesOfDay(slot.start)) : '—'} />
             <DetailRow icon="clock" label={t('Durata', 'Duration')} value={fmtDur(dur)} />
             <DetailRow icon="user" label={t('Operatrice', 'Stylist')} value={selectedOperator ? `${selectedOperator.first_name} ${selectedOperator.last_name}` : t('Prima disponibile', 'First available')} />
+            {/* con più sedi: dove andare */}
+            {location && <DetailRow icon="mapPin" label={t('Sede', 'Location')} value={location.name} />}
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--hair)' }}>
             <span style={{ fontWeight: 700, fontSize: 15 }}>{t('Totale', 'Total')}</span>
@@ -62,6 +65,16 @@ export function renderReview(p) {
               </div>
             </div>
           )}
+        </div>
+        {/* facoltativa: la legge lo staff nel dettaglio della visita */}
+        <div style={{ marginBottom: 14 }}>
+          <label htmlFor="client-note" style={{ display: 'block', fontSize: 13, fontWeight: 700, color: 'var(--ink-2)', marginBottom: 6 }}>
+            {t('Note per il salone', 'Notes for the salon')} <span style={{ fontWeight: 500, color: 'var(--muted)' }}>{t('(facoltative)', '(optional)')}</span>
+          </label>
+          <textarea id="client-note" className="ca-input" rows={2} maxLength={CLIENT_NOTE_MAX} value={clientNote || ''}
+            onChange={(e) => setClientNote(e.target.value)}
+            placeholder={t('Es. arrivo con qualche minuto di ritardo', 'E.g. I may be a few minutes late')}
+            style={{ resize: 'vertical', fontSize: 15 }} />
         </div>
         <div className="t-sm" style={{ color: 'var(--muted)', display: 'flex', alignItems: 'flex-start', gap: 7 }}>
           <Icon name="check" size={14} color="var(--ok)" stroke={2.4} />

@@ -5,6 +5,8 @@ from typing import Optional
 from ninja import Field, Schema
 from pydantic import field_validator
 
+from apps.core.services import location_opening_week
+
 # Servizi per richiesta. La ricerca di disponibilità prova ogni slot della
 # giornata per ogni servizio: senza tetto una sola richiesta con qualche
 # centinaio di voci tiene occupato un worker e interroga il database migliaia di
@@ -93,9 +95,19 @@ class AppointmentCreateIn(Schema):
     _start_aware = aware_start_validator()
 
 
+# La nota che la cliente lascia al salone prenotando (app, assistente vocale).
+MAX_CLIENT_NOTE = 500
+
+
 class ClientAppointmentCreateIn(Schema):
     items: list[ItemIn] = Field(..., max_length=MAX_ITEMS_PER_REQUEST)
     start: dt.datetime
+    # «Note per il salone», facoltativa: finisce in `client_note`, accanto (non
+    # dentro) la nota interna dello staff.
+    client_note: str = Field("", max_length=MAX_CLIENT_NOTE)
+    # La sede scelta nell'app (`/public/locations`). Assente = la predefinita,
+    # come prima: l'app di prima dell'aggiornamento non la manda.
+    location_id: Optional[int] = None
 
     _start_aware = aware_start_validator()
 
@@ -211,6 +223,9 @@ class WaitlistIn(Schema):
     preference: str = "any"
     exact_days: list[int] = []
     exact_time: Optional[dt.time] = None
+    # La sede in cui la cliente vuole venire (`/public/locations`). Assente =
+    # qualsiasi sede, come prima: l'app di prima dell'aggiornamento non la manda.
+    location_id: Optional[int] = None
 
 
 # ---- Output ----------------------------------------------------------------
@@ -220,6 +235,8 @@ class ClientMiniOut(Schema):
     id: int
     full_name: str
     phone: str
+    # In lista nera (clients.blacklist): lo staff la prenota dopo una conferma.
+    blacklisted: bool = False
 
 
 class ItemOut(Schema):
@@ -233,6 +250,9 @@ class ItemOut(Schema):
     price: Decimal
     order: int
     cabin_name: str = ""
+    # L'operatrice l'ha scelta chi prenota (true) o il sistema con «prima
+    # disponibile» (false); null = non si sa (visite di prima, sync, import).
+    operator_requested: Optional[bool] = None
 
 
 class GiftOut(Schema):
@@ -276,6 +296,12 @@ class AppointmentOut(Schema):
     total_duration_min: int
     total_price: Decimal
     note: str
+    # Nota della cliente per il salone (app, assistente vocale): `note` resta la
+    # nota interna dello staff.
+    client_note: str = ""
+    # «Nuova»: prima del giorno di questa visita la cliente in salone non c'era
+    # mai stata (visite chiuse o passaggi al banco, la regola di `client_stats`).
+    client_is_new: bool = False
     flexible: bool
     created_via: str
     cancel_reason: str
@@ -323,6 +349,15 @@ class ClientServiceOut(Schema):
     price: Decimal
 
 
+class ClientVisitLocationOut(Schema):
+    """La sede di una visita come la vede la cliente: dove andare."""
+
+    id: int
+    name: str
+    address: str = ""
+    phone: str = ""
+
+
 class ClientAppointmentOut(Schema):
     """L'appuntamento come lo vede la cliente nell'app (vedi `_client_appointment_out`).
 
@@ -345,6 +380,11 @@ class ClientAppointmentOut(Schema):
     deposit_payment_link: str = ""
     auto_released: bool = False
     gifts: list[GiftOut] = []
+    # La sede della visita (la principale per una visita senza sede), solo se
+    # le sedi prenotabili online sono più di una: è allora che la web app la
+    # mostra e la usa per «Indicazioni» e per il calendario. Con una sede sola
+    # resta null e le schermate sono quelle di prima.
+    location: Optional[ClientVisitLocationOut] = None
 
 
 class SplitOut(Schema):
@@ -355,6 +395,31 @@ class SplitOut(Schema):
 class AssignmentOut(Schema):
     service_id: int
     operator_id: int
+
+
+class PublicLocationOut(Schema):
+    """Una sede in cui si prenota dall'app: nome, indirizzo, telefono e orari pubblici."""
+
+    id: int
+    name: str
+    address: str = ""
+    phone: str = ""
+    is_default: bool = False
+    # La Home della web app mostrava sempre gli orari del salone, anche per
+    # una sede con orari suoi (Mare aperto la domenica, il Centro no): la
+    # cliente leggeva «Dom chiuso» per la sede in cui aveva la visita.
+    opening_hours_week: Optional[dict] = Field(
+        None,
+        description=(
+            "Orari di apertura propri della sede, nel formato di `opening_hours_week` "
+            "del branding pubblico ({\"0\": [[\"09:00\",\"13:00\"]], …}, 0 = lunedì); "
+            "null = quelli del salone"
+        ),
+    )
+
+    @staticmethod
+    def resolve_opening_hours_week(obj):
+        return location_opening_week(obj)
 
 
 class SlotOut(Schema):
@@ -388,6 +453,9 @@ class WaitlistOut(Schema):
     exact_time: Optional[dt.time] = None
     status: str
     created_at: dt.datetime
+    # null = qualsiasi sede (le iscrizioni di prima, o di un salone con una sede)
+    location_id: Optional[int] = None
+    location_name: Optional[str] = None
 
 
 class MarginOut(Schema):
@@ -501,6 +569,24 @@ class DayMoneyOut(Schema):
     to_collect: Decimal
     visits: int
     closed: int
+
+
+class AppointmentHistoryOut(Schema):
+    """Una riga dello storico della visita (`GET /appointments/{id}/history`).
+
+    È la riga del registro attività: `type` come nel feed dal vivo
+    (`appointment.created`, `appointment.moved`, `deposit.paid`,
+    `appointment.undone`, …), `summary` la frase già pronta, `actor_name` chi
+    (vuoto per l'app, l'assistente e gli automatismi), `source` da dove è
+    arrivata se non dalla dashboard (`treatwell`, `yourang`).
+    """
+
+    id: int
+    type: str
+    summary: str
+    actor_name: str = ""
+    created_at: dt.datetime
+    source: str = ""
 
 
 class MoveStayOut(Schema):

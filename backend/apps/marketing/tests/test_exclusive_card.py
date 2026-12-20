@@ -125,6 +125,25 @@ class ExclusiveCardTests(GiftCardTestBase):
         self.assertEqual(row["days_left"], 5)
         self.assertEqual(self.client.get("/api/integrations/automation/exclusive-cards").status_code, 401)
 
+    def test_n8n_knows_who_turned_whatsapp_off(self):
+        """Rilievo 25: il promemoria di rinnovo su WhatsApp non va a chi l'ha spento."""
+        from apps.consents.models import MarketingPreference
+
+        today = timezone.localdate()
+        self.sofia.consents = {"marketing": True}
+        self.sofia.save()
+        ExclusiveMembership.objects.create(salon=self.salon, client=self.sofia, started_on=today,
+                                           expires_on=today + dt.timedelta(days=5))
+        key = automation_key.rotate_key(self.salon, None)
+        url = "/api/integrations/automation/exclusive-cards"
+        [row] = self.client.get(url, HTTP_AUTHORIZATION=f"Bearer {key}").json()
+        self.assertTrue(row["marketing_whatsapp"])
+        MarketingPreference.objects.create(salon=self.salon, client=self.sofia, channel="whatsapp", allowed=False)
+        [row] = self.client.get(url, HTTP_AUTHORIZATION=f"Bearer {key}").json()
+        self.assertTrue(row["marketing"])
+        self.assertFalse(row["marketing_whatsapp"])
+        self.assertEqual(row["marketing_channels"], {"whatsapp": False, "email": True, "sms": True, "phone": True})
+
 
 class AddYearTests(GiftCardTestBase):
     def test_leap_day_becomes_the_28th(self):

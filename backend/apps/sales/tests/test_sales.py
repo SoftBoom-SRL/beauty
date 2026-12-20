@@ -61,7 +61,7 @@ class FinalizeSaleTests(TestCase):
         self.assertEqual(sale.payments.count(), 1)
         self.assertEqual(sale.payments.get().amount, Decimal("70.00"))
         deduct.assert_called_once_with(sale)  # righe prodotto → scarico magazzino
-        loyalty.assert_called_once_with(sale)
+        loyalty.assert_called_once_with(sale, online_order=False)  # vendita al banco, non online
         self.assertTrue(
             ActivityLog.objects.filter(salon=self.salon, type="sale.created").exists()
         )

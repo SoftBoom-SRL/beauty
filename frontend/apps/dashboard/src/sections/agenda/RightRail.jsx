@@ -7,11 +7,13 @@ import { fmtMoney, initialsOf, prefLabel, svcLabel } from './lib.js';
 import { cashUpLines } from './modals/rules.js';
 
 export default function RightRail({ summary, waitlist, released, onRestore, onRebook, onOpenAppt, onOpenLog, onOpenWaitlist, onOpenOpportunity }) {
-  const { t, lang, showRevenue, hasScope } = useDash();
+  const { t, lang, showRevenue, hasScope, salon, location } = useDash();
+  // con più sedi il riepilogo è quello della sede in agenda: lo si dice nel titolo
+  const cashLocation = (salon?.locations?.length || 0) > 1 ? location?.name || '' : '';
   const active = (waitlist || []).filter((w) => w.status === 'active' || w.status === 'contacted');
   return (
     <React.Fragment>
-      {showRevenue && <DailyCashUp t={t} lang={lang} summary={summary} onOpenLog={onOpenLog} />}
+      {showRevenue && <DailyCashUp t={t} lang={lang} summary={summary} onOpenLog={onOpenLog} locationName={cashLocation} />}
 
       {/* slot liberati automaticamente: la cliente non ha pagato la caparra in tempo.
           Resta la traccia perché l'operatrice richiami e decida. */}
@@ -49,7 +51,7 @@ export default function RightRail({ summary, waitlist, released, onRestore, onRe
 }
 
 /* ---- cash-up card (GET /api/sales/today-summary) ---- */
-function DailyCashUp({ t, lang, summary, onOpenLog }) {
+function DailyCashUp({ t, lang, summary, onOpenLog, locationName }) {
   if (!summary) {
     return (
       <div>
@@ -68,15 +70,17 @@ function DailyCashUp({ t, lang, summary, onOpenLog }) {
     gift_card_redeemed: t('gift card usate', 'gift cards used'),
     deposit_used: t('caparre detratte', 'deposits deducted'),
     deposit_refunded: t('caparre rimborsate', 'deposits refunded'),
+    sale_refunded: t('rimborsi', 'refunds'),
     due_left: t('da saldare', 'left to pay'),
     written_off: t('abbuoni', 'written off'),
     settled: t('saldi incassati', 'balances collected'),
+    adjustments: t('rettifiche', 'adjustments'),
   };
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <Icon name="wallet" size={16} color="var(--clay-ink)" />
-        <div className="t-meta" style={{ flex: 1 }}>{t('Riepilogo di cassa · oggi', 'Cash-up · today')}</div>
+        <div className="t-meta" style={{ flex: 1 }}>{t('Riepilogo di cassa · oggi', 'Cash-up · today')}{locationName ? ' · ' + locationName : ''}</div>
         <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>{summary.count} {t('transazioni', 'txns')}</span>
       </div>
       {/* total → opens today's activity log */}

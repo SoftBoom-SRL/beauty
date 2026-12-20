@@ -1,4 +1,5 @@
-"""Parametri delle rotte dell'agenda: date di query, voci della ricerca, sede."""
+"""Parametri delle rotte dell'agenda: date di query, voci della ricerca, sede,
+visite e operatrici lette con il controllo della sede di chi chiama."""
 
 import datetime as dt
 import json
@@ -7,8 +8,10 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.core.models import Location
+from common.permissions import allowed_location_ids, require_location, visible_or_404
 from common.utils import salon_get
 
+from ..models import Appointment
 from ..schemas import MAX_ITEMS_PER_REQUEST, MAX_YEAR, MIN_YEAR
 
 
@@ -65,4 +68,42 @@ def _parse_items_param(raw: str) -> list[dict]:
 
 
 def _get_location(ctx, location_id) -> Location | None:
-    return salon_get(Location, ctx, location_id) if location_id else None
+    """La sede indicata (404 se non è del salone, 403 se chi chiama non la vede); None senza."""
+    if not location_id:
+        return None
+    location = salon_get(Location, ctx, location_id)
+    require_location(ctx, location.id)
+    return location
+
+
+def _get_visit_location(ctx, location_id) -> Location | None:
+    """La sede di una visita nuova (prenotazione, import, ricerca degli orari).
+
+    Con `location_id` è `_get_location`. Senza, per chi vede tutte le sedi resta
+    None, come prima; per chi è limitato ad alcune sedi è la sua, se ne ha una
+    sola, altrimenti 400. Una visita senza sede compare in ogni sede e la
+    ricerca senza sede guarda le operatrici di tutte: con una chiamata fatta a
+    mano la receptionist di Nord prenotava (o importava) su un'operatrice di
+    Sud una visita che poi vedeva e gestiva da Nord (rilievo 18).
+    """
+    if location_id:
+        return _get_location(ctx, location_id)
+    mine = allowed_location_ids(ctx)
+    if mine is None:
+        return None
+    if len(mine) == 1:
+        return salon_get(Location, ctx, next(iter(mine)))
+    raise HttpError(400, "Scegli la sede della visita")
+
+
+def _get_appointment(ctx, appointment_id) -> Appointment:
+    """La visita del salone, se chi chiama ne vede la sede; 404 altrimenti, come
+    per una visita di un altro salone."""
+    return visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+
+
+def _get_operator(ctx, operator_id, **extra):
+    """L'operatrice del salone, se è di una sede che chi chiama vede (o senza sede)."""
+    from apps.staff.models import Operator  # lazy: l'agenda dipende dallo staff
+
+    return visible_or_404(ctx, salon_get(Operator, ctx, operator_id, **extra))

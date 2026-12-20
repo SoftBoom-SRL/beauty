@@ -14,6 +14,14 @@ function groupEnd(ids, at, isAddon) {
   return end;
 }
 
+/** Gli aggiuntivi da proporre sotto il servizio `mainId`: quelli legati a
+ *  lui (`addon_for`) e quelli senza servizi legati, che vanno sotto tutti.
+ *  «Capelli lunghi +15'» compariva anche sotto la manicure, e scelto lì il
+ *  server dava a una parrucchiera un quarto d'ora dopo la manicure. */
+export function addonsFor(addons, mainId) {
+  return (addons || []).filter((a) => !(a.addon_for || []).length || a.addon_for.includes(mainId));
+}
+
 /** Sceglie o toglie il servizio `id`; togliendolo se ne vanno anche i suoi
  *  aggiuntivi, che senza di lui resterebbero da soli o appoggiati a un altro. */
 export function toggleMain(ids, id, isAddon) {
@@ -44,4 +52,20 @@ export function toggleAddon(ids, mainId, addonId, isAddon) {
  *  —, così chi non fa la nail art resta prenotabile per la manicure. */
 export function bookingItems(ids, operatorId, isAddon) {
   return ids.map((id) => ({ service_id: id, operator_id: isAddon(id) ? null : operatorId }));
+}
+
+/** La fila tenuta ai soli servizi che il listino arrivato offre (`offered`).
+ *  Cambiando sede, un servizio che lì non si prenota spariva dal listino ma
+ *  restava scelto: non si poteva più togliere e gli orari rispondevano 400.
+ *  Se ne va con i suoi aggiuntivi, come togliendolo a mano. */
+export function keepOffered(ids, offered, isAddon) {
+  const kept = [];
+  let mainKept = false;
+  for (const id of ids) {
+    if (!isAddon(id)) {
+      mainKept = offered(id);
+      if (mainKept) kept.push(id);
+    } else if (mainKept && offered(id)) kept.push(id);
+  }
+  return kept;
 }

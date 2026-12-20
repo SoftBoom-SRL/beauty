@@ -19,7 +19,7 @@ patchano nei moduli qui sotto): le firme di riferimento sono
         paid_method="", sold_by=None, sale=None, kind="gift", sessions=1)
     marketing.credits.create_package_credits(salon, *, package, client, amount,
         sale=None, line=None, paid_method="", actor=None)
-    marketing.loyalty.accrue_loyalty(sale)
+    marketing.loyalty.accrue_loyalty(sale, online_order=False)
 """
 
 from decimal import ROUND_HALF_UP, Decimal
@@ -450,6 +450,7 @@ def finalize_sale(
     allow_due: bool = False,
     receipt_issued: bool = True,
     write_off: bool = False,
+    online_order: bool = False,
 ) -> Sale:
     """Core condiviso checkout/POS: valida, crea Sale/righe/pagamenti e integra le altre app.
 
@@ -464,6 +465,9 @@ def finalize_sale(
     receipt_issued = falso se l'incasso non ha scontrino fiscale (`Sale.receipt_issued`)
     write_off = la cliente paga meno del dovuto e la differenza è abbuonata
                 (`Sale.written_off`): il conto si chiude senza niente da saldare
+    online_order = è la vendita di un ordine del negozio online (`apps.shop`): per
+                la fedeltà non è una visita e la riga della spedizione non è un
+                servizio (`marketing.loyalty._loyalty_basis`)
 
     Una riga «package» vende un pacchetto di listino: le sue sedute nascono qui,
     nella transazione della vendita (`marketing.credits.create_package_credits`),
@@ -578,7 +582,7 @@ def finalize_sale(
 
         from apps.marketing.loyalty import accrue_loyalty  # lazy
 
-        accrue_loyalty(sale)
+        accrue_loyalty(sale, online_order=online_order)
 
         kind_label = "checkout" if kind == Sale.Kind.CHECKOUT else "POS"
         client_label = f" — {client.full_name}" if client else ""
