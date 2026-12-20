@@ -1701,6 +1701,9 @@ acceso ma per le clienti è chiuso.
 - GET `/showcase` (staff) → `{enabled, product_ids}`: il segno «in vetrina» nel Magazzino.
 - GET/POST `/listings`, PUT/DELETE `/listings/{id}`, POST/DELETE `/listings/{id}/image`
   (scope sales): prodotto a uso interno o disattivato → 400, già in vetrina → 409.
+  `stock_qty` è la giacenza che vende il negozio, la stessa da cui parte la disponibilità
+  della vetrina pubblica: il totale del magazzino, o, con le giacenze per sede, quella
+  della sede dell'ordine online (`shop.services.shop_stock`).
 - GET `/orders` (scope sales) `?status=` (uno stato, o `open` | `pending` | `done` |
   `closed`) `&q=` (cliente o numero) `&limit&offset` → `{items, count, open_count}`.
   GET `/orders/{id}`. POST `/orders/{id}/status` `{status: ready|shipped|completed,

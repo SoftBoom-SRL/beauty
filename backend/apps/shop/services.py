@@ -235,43 +235,56 @@ def reserved_qty(salon, *, now=None) -> dict[int, int]:
     return {row["product_id"]: int(row["qty"] or 0) for row in rows}
 
 
-# La giacenza che vende il negozio, messa da `public_listings` sui prodotti
+# La giacenza che vende il negozio, messa da `with_shop_stock` sui prodotti
 # della vetrina: una query per tutta la vetrina invece di una per prodotto.
 _SHOP_STOCK = "_shop_stock_qty"
 
 
-def available_qty(product: Product, reserved: dict[int, int]) -> int:
-    """Pezzi interi che si possono ancora ordinare online (mai negativo).
+def shop_stock(product: Product) -> Decimal:
+    """La giacenza che vende il negozio: il totale del salone, oppure, con le
+    giacenze per sede accese, quella della sede di ritiro (la predefinita), da
+    cui la vendita dell'ordine scaricherà (`inventory.locations.shop_stock_qty`).
 
-    La giacenza è quella che vende il negozio: il totale del salone, oppure,
-    con le giacenze per sede accese, quella della sede di ritiro (la
-    predefinita), da cui la vendita dell'ordine scaricherà
-    (`inventory.locations.shop_stock_qty`).
+    È la stessa cifra per la vetrina della cliente (`available_qty`) e per la
+    colonna «Giacenza» della vetrina in dashboard: lì c'era il totale del
+    salone, e con la merce in due sedi la dashboard diceva 5 mentre la cliente
+    ne poteva ordinare 1.
     """
     stock = getattr(product, _SHOP_STOCK, None)
     if stock is None:
         from apps.inventory.locations import shop_stock_qty  # lazy
 
         stock = shop_stock_qty(product)
-    stock = int(Decimal(stock or 0))  # le confezioni sono pezzi interi
+    return stock
+
+
+def with_shop_stock(salon, listings: list[ShopListing]) -> list[ShopListing]:
+    """Mette su ogni prodotto delle righe la giacenza che vende il negozio (`shop_stock`), in una query."""
+    from apps.inventory.locations import shop_stock_map  # lazy
+
+    stock = shop_stock_map(salon, [listing.product_id for listing in listings])
+    for listing in listings:
+        product = listing.product
+        setattr(product, _SHOP_STOCK, product.stock_qty if stock is None else stock[product.id])
+    return listings
+
+
+def available_qty(product: Product, reserved: dict[int, int]) -> int:
+    """Pezzi interi che si possono ancora ordinare online (mai negativo): la
+    giacenza che vende il negozio (`shop_stock`) meno i pezzi tenuti."""
+    stock = int(Decimal(shop_stock(product) or 0))  # le confezioni sono pezzi interi
     return max(0, stock - reserved.get(product.id, 0))
 
 
 def public_listings(salon) -> list[ShopListing]:
     """I prodotti in vetrina che una cliente può vedere: attivi, del magazzino attivo, non a uso interno."""
-    from apps.inventory.locations import shop_stock_map  # lazy
-
     listings = list(
         ShopListing.objects.filter(salon=salon, active=True, product__active=True)
         .exclude(product__usage=Product.Usage.INTERNAL)
         .select_related("product")
         .order_by("order", "id")
     )
-    stock = shop_stock_map(salon, [listing.product_id for listing in listings])
-    for listing in listings:
-        product = listing.product
-        setattr(product, _SHOP_STOCK, product.stock_qty if stock is None else stock[product.id])
-    return listings
+    return with_shop_stock(salon, listings)
 
 
 def showcase_product_ids(salon) -> list[int]:

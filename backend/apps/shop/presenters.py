@@ -38,7 +38,9 @@ def listing_out(listing: ShopListing) -> dict:
         "product_active": product.active,
         "usage": product.usage,
         "sale_price": product.sale_price,
-        "stock_qty": product.stock_qty,
+        # Quella che vende il negozio (con le giacenze per sede, della sede
+        # dell'ordine online), non il totale del salone: `services.shop_stock`.
+        "stock_qty": services.shop_stock(product),
         "title_it": listing.title_it,
         "title_en": listing.title_en,
         "description_it": listing.description_it,
