@@ -27,15 +27,7 @@ from apps.staff.models import Operator
 
 from ..demo import NotADemoSalon, delete_demo_salon
 from ..models import ExternalRef, Location, Salon
-
-
-def row_counts() -> dict:
-    """Quante righe ha ogni modello del database (gli utenti a parte: restano)."""
-    return {
-        model._meta.label: model._base_manager.count()
-        for model in apps.get_models(include_auto_created=True)
-        if model is not User
-    }
+from .base import row_counts
 
 
 def _real_salon():
