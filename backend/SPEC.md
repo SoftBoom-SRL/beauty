@@ -1368,8 +1368,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
 - Assistente vocale (prenotazioni al telefono, `voice.py`): l'agente Yourang usa
   tre strumenti esterni con `Authorization: Bearer <chiave del salone>` (a
   database solo l'sha256, `Salon.voice_api_key_hash`; chiave assente o sbagliata
-  → 401). GET `/voice/services` → `[{id, name, category, duration_min, price}]`
-  (il listino pubblico); GET `/voice/availability?date=YYYY-MM-DD&services=12,15`
+  → 401). GET `/voice/services` → `[{id, name, category, duration_min, price, addon,
+  addon_for?}]` (il listino pubblico; `addon` = aggiuntivo, che non si prenota da solo, e
+  solo per gli aggiuntivi `addon_for`: gli id dei servizi a cui si applicano, vuoto = a
+  tutti, come `Service.addon_for`); GET `/voice/availability?date=YYYY-MM-DD&services=12,15`
   (`&customer_phone=` facoltativo) → `{success, date, date_label, times: ["HH:MM"]}`
   (gli orari dell'app, sede predefinita). Clienti nuove (nessuna visita dal
   numero, come la regola caparra «Prima visita»): i servizi che il salone ha

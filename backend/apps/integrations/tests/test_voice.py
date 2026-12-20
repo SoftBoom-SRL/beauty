@@ -283,6 +283,32 @@ class VoiceAddonTests(VoiceTestBase):
         flags = {row["name"]: row["addon"] for row in self.services().json()}
         self.assertEqual(flags, {"Taglio": False, "Colore": False, "Manicure": False, "Nail art": True})
 
+    def test_the_agent_knows_under_which_services_an_addon_goes(self):
+        """`Service.addon_for`: con dei servizi l'aggiuntivo si applica solo a loro, vuoto a tutti.
+
+        Il listino diceva solo `addon: true`: l'agente metteva «Capelli lunghi» sotto la manicure,
+        la prenotazione tornava `invalid_request` e la cliente aspettava al telefono un altro giro.
+        """
+        long_hair = Service.objects.create(
+            salon=self.salon, category=self.cat, name_it="Capelli lunghi", duration_min=15,
+            price=Decimal("8.00"), is_addon=True, addon_adds_time=True,
+        )
+        long_hair.addon_for.set([self.cut30, self.color30s20])
+        self.giulia.services.add(long_hair)
+        rows = {row["name"]: row for row in self.services().json()}
+        self.assertEqual(rows["Capelli lunghi"]["addon_for"], sorted([self.cut30.id, self.color30s20.id]))
+        self.assertEqual(rows["Nail art"]["addon_for"], [])  # vuoto: dopo qualunque servizio
+        self.assertNotIn("addon_for", rows["Manicure"])
+        # La prenotazione applica la stessa regola che l'agente legge.
+        wrong = self.book_call(services=f"{self.man60.id},{long_hair.id}", time="15:00")
+        self.assertEqual(wrong["error"], "invalid_request")
+        right = self.book_call(services=f"{self.cut30.id},{long_hair.id}", time="15:00")
+        self.assertTrue(right["success"], right)
+
+    def test_the_tool_tells_the_agent_what_addon_for_means(self):
+        [spec] = voice.tool_specs("https://api.example.it", "ytk_x", ("list_services",))
+        self.assertIn("addon_for", spec["description"])
+
     def test_an_addon_alone_is_answered_with_the_reason(self):
         data = self.availability(self.nail_art.id).json()
         self.assertEqual(data["error"], "invalid_request")
