@@ -201,6 +201,8 @@ class OutboxStatusOut(Schema):
     """Stato della consegna dei messaggi (OTP, conferme, promemoria) verso Yourang."""
 
     configured: bool            # YOURANG_API_URL impostato: senza, nulla parte
+    demo: bool = False          # salone dimostrativo: nessun messaggio esce
+    skipped: int = 0            # non inviati perché il salone è dimostrativo
     pending: int                # da consegnare adesso (o in ritentativo)
     scheduled: int = 0          # trattenuti fino a un istante futuro (programmati)
     failed: int

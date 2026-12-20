@@ -21,7 +21,9 @@ Gli eventi con la stessa `coalesce_key` (lo stesso appuntamento, lo stesso
 slot) partono nell'ordine in cui sono nati: uno non parte finché ce n'è uno
 più vecchio della stessa chiave ancora da consegnare. Un evento che non ha più
 senso (vedi `EXPIRY_FIELDS` / `EXPIRY_AGES`) passa a `expired` invece di
-partire in ritardo.
+partire in ritardo. Gli eventi di un salone dimostrativo nascono `skipped`
+(core.services.emit_event) e qui non arrivano mai: il motore prende solo i
+`pending`.
 
 Stava dentro il comando di gestione, dove nessuno lo cercava: chi aggiunge un
 tipo di evento con una scadenza lo trova qui, accanto a `emit_event`
@@ -84,8 +86,9 @@ def purge_delivered(days: int = PURGE_AFTER_DAYS, now=None) -> int:
     Restavano per sempre, con dentro numeri di telefono e nomi delle clienti.
     Quelli falliti non si toccano: servono a capire cosa è andato storto.
     I `superseded` — mai partiti perché fusi con un evento successivo o
-    annullati con «torna indietro» — e gli `expired` — scaduti prima di
-    partire — hanno gli stessi dati dentro e seguono la stessa sorte, contati
+    annullati con «torna indietro» —, gli `expired` — scaduti prima di
+    partire — e gli `skipped` — dei saloni dimostrativi, che non mandano
+    messaggi — hanno gli stessi dati dentro e seguono la stessa sorte, contati
     dalla data di creazione visto che non sono mai stati consegnati.
 
     L'ultimo messaggio consegnato di ciascun tipo su ciascun oggetto
@@ -118,7 +121,11 @@ def purge_delivered(days: int = PURGE_AFTER_DAYS, now=None) -> int:
         OutboxEvent.objects.filter(
             Q(status=OutboxEvent.Status.SENT, sent_at__lt=cutoff)
             | Q(
-                status__in=(OutboxEvent.Status.SUPERSEDED, OutboxEvent.Status.EXPIRED),
+                status__in=(
+                    OutboxEvent.Status.SUPERSEDED,
+                    OutboxEvent.Status.EXPIRED,
+                    OutboxEvent.Status.SKIPPED,
+                ),
                 created_at__lt=cutoff,
             )
         )
@@ -415,6 +422,11 @@ def delivery_status(salon, now=None) -> dict:
     Senza `YOURANG_API_URL` — o senza il comando schedulato — gli eventi
     restano in coda: è la causa più comune di un OTP «che non arriva», e va
     detta al titolare invece di lasciarlo aspettare un SMS.
+
+    Un salone dimostrativo (`demo`) non manda niente: i suoi eventi nascono
+    `skipped` e si contano a parte (`skipped`), mai fra quelli in coda, non
+    riusciti o scaduti. Contati lì, chi prova la demo avrebbe letto «non
+    riusciti» accanto a ogni conferma, come se il gestionale non funzionasse.
     """
     now = now or timezone.now()
     qs = OutboxEvent.objects.filter(salon=salon)
@@ -433,6 +445,8 @@ def delivery_status(salon, now=None) -> dict:
     day_ago = now - dt.timedelta(hours=24)
     return {
         "configured": bool(settings.YOURANG_API_URL),
+        "demo": bool(salon.is_demo),
+        "skipped": qs.filter(status=OutboxEvent.Status.SKIPPED).count(),
         "pending": pending.count(),
         "scheduled": scheduled.count(),
         "failed": qs.filter(status=OutboxEvent.Status.FAILED).count(),

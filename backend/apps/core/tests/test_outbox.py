@@ -673,3 +673,102 @@ class HeldEventsDoNotBlockTests(TestCase):
         link = emit_event(self.salon, "deposit.payment_link", {}, coalesce_key="appointment:8")
         self._flush(sent)
         self.assertNotIn(("deposit.payment_link", link.id), sent)
+
+
+class DemoSalonSendsNothingTests(TestCase):
+    """Un salone dimostrativo (`Salon.is_demo`) non manda messaggi.
+
+    Le clienti di una demo sono inventate, ma chi prova il gestionale può
+    scrivere su una scheda il numero di una persona vera: conferme, promemoria
+    e codici partivano verso di lei. Ora l'evento nasce «non inviato», nessun
+    worker lo consegna né lo ritenta, e la diagnostica non lo conta fra i
+    messaggi non riusciti o scaduti. Gli eventi dei saloni veri non cambiano.
+    """
+
+    def setUp(self):
+        self.real = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.demo = Salon.objects.create(name="Salone di prova", slug="salone-di-prova", is_demo=True)
+
+    def test_a_demo_event_is_born_skipped_and_a_real_one_as_always(self):
+        demo = emit_event(self.demo, "appointment.created", {"appointment_id": 1}, delay_seconds=30)
+        real = emit_event(self.real, "appointment.created", {"appointment_id": 1}, delay_seconds=30)
+
+        self.assertEqual(demo.status, OutboxEvent.Status.SKIPPED)
+        self.assertIn("salone dimostrativo", demo.last_error)
+        self.assertEqual(demo.attempts, 0)
+        self.assertIsNone(demo.next_attempt_at)
+        self.assertIsNone(demo.sent_at)
+        # Il salone vero: trattenuto per il ritardo di sicurezza, come sempre.
+        self.assertEqual(real.status, OutboxEvent.Status.PENDING)
+        self.assertEqual(real.last_error, "")
+        self.assertIsNotNone(real.next_attempt_at)
+        self.assertEqual(real.due_at, real.next_attempt_at)
+
+    @override_settings(YOURANG_API_URL="https://yourang.example/events")
+    def test_a_demo_event_is_never_delivered_nor_retried(self):
+        from unittest.mock import MagicMock, patch
+
+        from ..outbox import expire_stale, flush_pending
+
+        skipped = emit_event(self.demo, "client.otp", {"code": "123456", "phone": "+393000000001"})
+        real = emit_event(self.real, "client.otp", {"code": "654321"})
+        response = MagicMock(status_code=200, text="")
+        with patch("apps.core.outbox.httpx.Client.post", return_value=response) as post:
+            self.assertEqual(flush_pending(), (1, 0))
+        # Il mock è quello che la consegna usa davvero: il salone vero passa di lì.
+        post.assert_called_once()
+        self.assertEqual(post.call_args.kwargs["json"]["id"], real.id)
+
+        # Un'ora dopo (il codice è scaduto) nessun giro lo tocca: né consegna, né scadenza.
+        later = timezone.now() + dt.timedelta(hours=1)
+        self.assertEqual(expire_stale(later), 0)
+        with patch("apps.core.outbox.httpx.Client.post", return_value=response) as post:
+            self.assertEqual(flush_pending(), (0, 0))
+        post.assert_not_called()
+        skipped.refresh_from_db()
+        self.assertEqual(skipped.status, OutboxEvent.Status.SKIPPED)
+        self.assertEqual((skipped.attempts, skipped.sent_at), (0, None))
+        self.assertIsNone(skipped.claimed_at)
+
+    def test_the_diagnostics_do_not_count_it_as_failed_or_expired(self):
+        from ..outbox import delivery_status
+
+        emit_event(self.demo, "client.otp", {"code": "1"})
+        emit_event(self.demo, "appointment.created", {"appointment_id": 1}, delay_seconds=30)
+        emit_event(self.real, "client.otp", {"code": "2"})
+
+        demo = delivery_status(self.demo)
+        self.assertTrue(demo["demo"])
+        self.assertEqual(demo["skipped"], 2)
+        self.assertEqual(
+            (demo["pending"], demo["scheduled"], demo["failed"], demo["expired"], demo["sent_24h"]),
+            (0, 0, 0, 0, 0),
+        )
+        self.assertEqual(demo["pending_types"], [])
+        self.assertIsNone(demo["oldest_pending_at"])
+        real = delivery_status(self.real)
+        self.assertFalse(real["demo"])
+        self.assertEqual((real["skipped"], real["pending"]), (0, 1))
+
+    def test_the_owner_of_a_demo_reads_it_in_the_settings(self):
+        from apps.accounts.models import Membership, User
+
+        owner = User.objects.create_user(email="titolare@salone-di-prova.demo", password="x" * 10)
+        Membership.objects.create(user=owner, salon=self.demo, is_owner=True)
+        emit_event(self.demo, "client.otp", {"code": "1"})
+        res = self.client.get("/api/core/outbox/status", **bearer(owner, self.demo))
+        self.assertEqual(res.status_code, 200, res.content)
+        data = res.json()
+        self.assertEqual((data["demo"], data["skipped"], data["failed"], data["pending"]), (True, 1, 0, 0))
+
+    def test_skipped_events_are_purged_like_the_superseded_ones(self):
+        from ..outbox import PURGE_AFTER_DAYS, purge_delivered
+
+        old = emit_event(self.demo, "client.otp", {"code": "1"})
+        recent = emit_event(self.demo, "client.otp", {"code": "2"})
+        OutboxEvent.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - dt.timedelta(days=PURGE_AFTER_DAYS + 1)
+        )
+        self.assertEqual(purge_delivered(), 1)
+        self.assertFalse(OutboxEvent.objects.filter(pk=old.pk).exists())
+        self.assertTrue(OutboxEvent.objects.filter(pk=recent.pk).exists())

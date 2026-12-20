@@ -69,13 +69,15 @@ def cancel_pending_send(comm: Communication) -> int:
     arrivato con la risposta persa — non si richiama dalla coda: per quello si
     accoda un `communication.cancel` con gli id da annullare, se la data non è
     ancora passata. Un evento già annullato non si annulla una seconda volta.
+    Quelli di un salone dimostrativo (`skipped`) non sono partiti e non
+    partiranno: non c'è niente da fermare né da annullare.
 
     Ritorna quanti invii sono stati fermati o annullati.
     """
     sends = list(
         OutboxEvent.objects.filter(
             salon=comm.salon, event_type=SEND_EVENT, payload__communication_id=comm.id
-        ).exclude(status=OutboxEvent.Status.SUPERSEDED)
+        ).exclude(status__in=(OutboxEvent.Status.SUPERSEDED, OutboxEvent.Status.SKIPPED))
     )
     if not sends:
         return 0

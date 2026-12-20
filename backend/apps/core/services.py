@@ -51,6 +51,14 @@ def log_activity(salon, type: str, summary: str, *, actor=None, location=None, p
     )
 
 
+# Perché l'evento di un salone dimostrativo non è partito: si legge nell'admin
+# (Outbox Yourang) accanto allo stato «Non inviato».
+DEMO_SKIP_NOTE = (
+    "Non inviato: salone dimostrativo. Le clienti di una demo sono inventate e "
+    "nessun messaggio (conferme, promemoria, codici di accesso, automazioni) esce."
+)
+
+
 def emit_event(
     salon,
     event_type: str,
@@ -66,8 +74,25 @@ def emit_event(
     così chi emette l'evento successivo può ritrovarlo con `held_events` e
     fonderlo invece di accodarne un altro; il worker consegna inoltre gli eventi
     con la stessa chiave nell'ordine in cui sono nati.
+
+    Un salone dimostrativo (`Salon.is_demo`) non manda messaggi: l'evento nasce
+    `skipped`, già concluso, e nessun worker lo consegna né lo ritenta (vedi
+    `DEMO_SKIP_NOTE`).
     """
     now = timezone.now()
+    if salon.is_demo:
+        event = OutboxEvent.objects.create(
+            salon=salon,
+            event_type=event_type,
+            payload=payload or {},
+            coalesce_key=coalesce_key or "",
+            status=OutboxEvent.Status.SKIPPED,
+            last_error=DEMO_SKIP_NOTE,
+            next_attempt_at=None,
+            due_at=now,
+        )
+        logger.info("outbox event %s (#%s) non inviato: salone dimostrativo", event_type, event.id)
+        return event
     hold_until = (
         now + timezone.timedelta(seconds=int(delay_seconds))
         if delay_seconds and int(delay_seconds) > 0

@@ -269,6 +269,13 @@ class OutboxEvent(models.Model):
         # ieri, la conferma di una visita già iniziata, una campagna di mesi fa)
         # prima che la consegna riuscisse. Vedi core.outbox.expire_stale.
         EXPIRED = "expired"
+        # Evento di un salone dimostrativo (`Salon.is_demo`): nasce così e non
+        # parte mai. Le clienti di una demo sono inventate, ma il numero che
+        # chi prova il gestionale scrive su una scheda può essere quello di una
+        # persona vera, che si vedeva arrivare conferme e promemoria di un
+        # salone mai sentito. Resta a database, come i sostituiti, perché alla
+        # domanda «perché non è partito?» la risposta si veda (`last_error`).
+        SKIPPED = "skipped", "Non inviato: salone dimostrativo"
 
     salon = models.ForeignKey(Salon, on_delete=models.CASCADE, related_name="outbox_events")
     event_type = models.CharField(max_length=60)  # es. appointment.created, client.otp

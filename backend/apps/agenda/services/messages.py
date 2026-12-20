@@ -185,11 +185,13 @@ _CLIENT_EVENTS = tuple(_EVENT_PRIORITY) + _TERMINAL_EVENTS
 # La trattenuta si allunga a ogni correzione, ma non all'infinito: dopo questo
 # multiplo del ritardo, contato dal primo gesto, il messaggio parte comunque.
 MAX_HOLD_FACTOR = 4
-# Stati di un evento che non è mai arrivato e non arriverà.
+# Stati di un evento che non è mai arrivato e non arriverà. `skipped`: un
+# salone dimostrativo, che non manda messaggi (core.services.emit_event).
 _NEVER_DELIVERED = (
     OutboxEvent.Status.SUPERSEDED,
     OutboxEvent.Status.FAILED,
     OutboxEvent.Status.EXPIRED,
+    OutboxEvent.Status.SKIPPED,
 )
 
 

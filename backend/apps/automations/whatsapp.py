@@ -371,8 +371,11 @@ def run(now: dt.datetime | None = None) -> dict:
 
     now = now or timezone.now()
     counts = {"sent": 0, "failed": 0, "skipped": 0}
+    # Un salone dimostrativo non scrive a nessuno: le sue clienti sono
+    # inventate, ma chi prova la demo può collegare Yourang e scrivere il suo
+    # numero, o quello di un'altra persona, su una scheda (core.services.emit_event).
     automations = (
-        Automation.objects.filter(active=True, event__in=SENDING_EVENTS)
+        Automation.objects.filter(active=True, event__in=SENDING_EVENTS, salon__is_demo=False)
         .exclude(template_name="")
         .select_related("salon")
     )

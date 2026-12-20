@@ -198,6 +198,22 @@ class RunTests(WhatsAppAutomationTestBase):
             run(timezone.now() + dt.timedelta(minutes=10))
         send.assert_not_called()
 
+    def test_a_demo_salon_sends_nothing(self):
+        """Un salone dimostrativo non scrive a nessuno, nemmeno collegato a Yourang
+        e con un numero vero su una scheda (vedi core.services.emit_event)."""
+        Salon.objects.filter(pk=self.salon.pk).update(is_demo=True)
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        with patch(SEND) as send:
+            self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["sent"], 0)
+        send.assert_not_called()
+        self.assertFalse(AutomationSend.objects.exists())
+        # Lo stesso salone, vero: il promemoria parte (il mock è quello giusto).
+        Salon.objects.filter(pk=self.salon.pk).update(is_demo=False)
+        with patch(SEND) as send:
+            self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["sent"], 1)
+        send.assert_called_once()
+
 
 class TemplateApiTests(WhatsAppAutomationTestBase):
     def setUp(self):
