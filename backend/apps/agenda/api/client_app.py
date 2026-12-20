@@ -248,8 +248,9 @@ def client_create_waitlist(request, data: WaitlistIn):
 
     `location_id` (facoltativo): la sede in cui la cliente vuole venire, una di
     `/public/locations` (come per prenotare: un'altra sede del salone → 400,
-    di un altro salone → 404). Si annunciano solo i posti di quella sede.
-    Senza, qualsiasi sede, come prima."""
+    di un altro salone → 404, un servizio che in quella sede non si prenota →
+    400). Si annunciano solo i posti di quella sede. Senza, qualsiasi sede,
+    come prima."""
     ctx = request.auth
     from apps.clients.blacklist import ensure_can_self_book  # lazy
 

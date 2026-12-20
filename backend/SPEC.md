@@ -751,8 +751,9 @@ risposte in `presenters.py`.
 - GET/POST/DELETE `/client/waitlist` {service_id, operator_id?, preference, exact_days?, exact_time?,
   location_id?}. `location_id` (facoltativo): la sede in cui la cliente vuole venire,
   controllata come per la prenotazione (`booking_location`: un'altra sede del salone
-  non prenotabile online → 400, di un altro salone → 404); senza, qualsiasi sede come
-  prima. `slot.freed` la propone solo a chi aspetta in quella sede o in qualsiasi
+  non prenotabile online → 400, di un altro salone → 404; un servizio che in quella
+  sede non si prenota → 400 «Servizio non disponibile in questa sede»,
+  `occupancy._bookable_service`); senza, qualsiasi sede come prima. `slot.freed` la propone solo a chi aspetta in quella sede o in qualsiasi
   sede (una visita senza sede è della principale).
 - Sede (saloni con più sedi): `location_id` facoltativo su GET `/client/availability`
   e nel corpo di POST `/client/appointments`; senza, la sede predefinita come prima.
