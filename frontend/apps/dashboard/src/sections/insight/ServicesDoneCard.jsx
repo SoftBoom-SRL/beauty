@@ -18,7 +18,7 @@ export default function ServicesDoneCard({ data, eur, t, lang }) {
           <div className="t-meta">{t('Servizi svolti', 'Services done')}</div>
           <div className="t-num" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{servicesCountLabel(Number(data?.total || 0), t)}</div>
           <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 2 }}>
-            {t('Visite chiuse, anche senza incasso (sedute di pacchetto, omaggi).', 'Closed visits, even without a payment (package sessions, gifts).')}
+            {t('Visite chiuse, anche senza incasso (sedute di pacchetto, omaggi); gli aggiuntivi non contano.', 'Closed visits, even without a payment (package sessions, gifts); add-ons don’t count.')}
           </div>
         </div>
         <DkSeg value={mode} onChange={setMode} options={[

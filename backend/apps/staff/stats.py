@@ -122,14 +122,18 @@ def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict
     anche dentro la visita di una collega, e anche senza incasso (seduta di un
     pacchetto, omaggio). «Vendite (mese)» contava gli scontrini, non i
     trattamenti: colore, taglio e piega fatti da lei in una visita valevano 1, e
-    le sedute già pagate 0 (rilievi 6 e 10). `location_ids` (None = tutte): le
-    visite di quelle sedi e quelle senza sede.
+    le sedute già pagate 0 (rilievi 6 e 10). Contano solo i trattamenti
+    principali: un aggiuntivo (`Service.is_addon`, «Capelli lunghi +15'» sul
+    colore) non è un trattamento in più, e il colore con i capelli lunghi
+    valeva due servizi. `location_ids` (None = tutte): le visite di quelle sedi
+    e quelle senza sede.
     """
     rows = (
         AppointmentService.objects.filter(
             operator=operator,
             appointment__status=Appointment.Status.CLOSED,
             appointment__start__date__gte=since,
+            service__is_addon=False,
         )
         .filter(location_q(location_ids, "appointment__location"))
         .annotate(month=TruncMonth("appointment__start"))
@@ -142,7 +146,7 @@ def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict
 def performance_series(operator, months: int = 6, location_ids=None) -> list[dict]:
     """Serie mensile {month, revenue, sales_count, services_count} sugli ultimi `months` mesi
     (incluso quello corrente). `services_count`: i servizi svolti nel mese
-    (`services_done_by_month`), non gli scontrini.
+    (`services_done_by_month`, senza gli aggiuntivi), non gli scontrini.
 
     `location_ids` (None = tutte) conta solo le vendite di quelle sedi e quelle
     senza sede, come il resto dei dati per sede (`common.permissions.location_q`):

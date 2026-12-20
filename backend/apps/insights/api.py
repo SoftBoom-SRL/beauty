@@ -143,7 +143,9 @@ def get_services_done(
     date_to: str | None = None, location_id: int | None = None,
 ):
     """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso) per
-    operatrice e per servizio, con il venduto delle righe servizio.
+    operatrice e per servizio, con il venduto delle righe servizio. Contano solo
+    i trattamenti principali: un aggiuntivo (nail art, «Capelli lunghi +15'») non
+    è un servizio svolto, ma il suo venduto sta nel venduto.
 
     `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
     403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo

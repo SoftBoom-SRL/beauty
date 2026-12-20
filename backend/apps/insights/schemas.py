@@ -88,9 +88,10 @@ class ServiceDoneOut(Schema):
 
 
 class ServicesDoneOut(Schema):
-    """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso), per
+    """Servizi svolti nel periodo (righe di visite chiuse, anche senza incasso, dei
+    soli trattamenti principali: gli aggiuntivi come la nail art non contano), per
     operatrice e per servizio, dal più svolto; `revenue` è il venduto delle righe
-    servizio delle vendite del periodo."""
+    servizio delle vendite del periodo, aggiuntivi compresi."""
 
     total: int
     revenue: Decimal

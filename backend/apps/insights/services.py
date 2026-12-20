@@ -616,9 +616,12 @@ def services_done(
     il salone (o una sede), non si sapeva (rilievi 6 e 10). Un servizio svolto è
     una riga di una visita chiusa che comincia nel periodo (`AppointmentService`,
     la regola di `staff.stats.services_done_by_month`), anche senza incasso
-    (seduta di un pacchetto, omaggio). Il venduto è quello delle righe servizio
-    delle vendite del periodo (la regola di «Per categoria»): un servizio venduto
-    al banco senza visita ha venduto e nessun servizio svolto.
+    (seduta di un pacchetto, omaggio), e solo dei trattamenti principali: gli
+    aggiuntivi (`Service.is_addon`, la nail art o «Capelli lunghi +15'») non
+    contano, se no una manicure con la nail art valeva due servizi. Il venduto è
+    quello delle righe servizio delle vendite del periodo (la regola di «Per
+    categoria»), aggiuntivi compresi: un servizio venduto al banco senza visita,
+    o un aggiuntivo, ha venduto e nessun servizio svolto.
 
     {total, revenue, by_operator: [{operator_id, name, count, revenue}],
     by_service: [{service_id, name_it, name_en, category, count, revenue}]},
@@ -631,6 +634,7 @@ def services_done(
         appointment__status=_CLOSED,
         appointment__start__gte=start,
         appointment__start__lt=end,
+        service__is_addon=False,
     ).filter(location_q(location_ids, "appointment__location"))
     count_by_operator = {
         row["operator_id"]: row["n"] for row in done.values("operator_id").annotate(n=Count("id")).order_by()

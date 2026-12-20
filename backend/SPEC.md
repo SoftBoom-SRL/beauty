@@ -411,7 +411,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   suoi servizi negli stati che occupano / minuti di `shift_windows`, la regola di Analisi.
   `services_count`: i servizi svolti nel mese, cioè le righe di visite chiuse fatte
   da lei (anche dentro la visita di una collega e anche senza incasso), non gli
-  scontrini di `sales_count`; non è un dato di cassa (`stats.services_done_by_month`).
+  scontrini di `sales_count`; solo i trattamenti principali, gli aggiuntivi
+  (`is_addon`) non contano; non è un dato di cassa (`stats.services_done_by_month`).
   `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
   sede, anche al numeratore dell'occupazione; al denominatore, per chi gira fra le sedi
   (senza sede), i suoi turni di quella sede e quelli senza sede, come Analisi per sede.
@@ -1298,9 +1299,11 @@ helper `periods.period_range(period, date)` → (start, end).
 - GET `/services?period=` (anche `date_from`/`date_to`, `location_id`) → {total, revenue,
   by_operator:[{operator_id, name, count, revenue}], by_service:[{service_id, name_it,
   name_en, category, count, revenue}]}: i servizi svolti nel periodo (righe di visite
-  chiuse che cominciano nel periodo, anche senza incasso) per operatrice e per servizio,
-  dal più svolto; `revenue` = venduto delle righe servizio delle vendite del periodo (la
-  regola di «Per categoria»: un servizio venduto al banco ha venduto e nessun svolto).
+  chiuse che cominciano nel periodo, anche senza incasso, dei soli trattamenti principali:
+  gli aggiuntivi `is_addon` non contano) per operatrice e per servizio, dal più svolto;
+  `revenue` = venduto delle righe servizio delle vendite del periodo, aggiuntivi compresi
+  (la regola di «Per categoria»: un servizio venduto al banco, o un aggiuntivo, ha venduto
+  e nessun svolto).
 - GET `/payment-methods?period=` (anche `date_from`/`date_to`, `location_id`) → {methods:[{method
   cash|card|transfer|other|gift_card, payments, adjustments, refunds, net}], payments,
   adjustments, refunds, gift_card_redeemed, cash_in}: il denaro del periodo metodo per metodo
