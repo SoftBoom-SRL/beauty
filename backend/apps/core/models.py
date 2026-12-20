@@ -26,10 +26,12 @@ class Salon(TimeStampedModel):
     previous_slug = models.SlugField(unique=True, null=True, blank=True, editable=False)
     default_lang = models.CharField(max_length=2, choices=Lang.choices, default=Lang.IT)
     currency = models.CharField(max_length=3, default="EUR")
-    # Salone creato da `seed_demo`: è l'unico che `seed_demo --reset` può
-    # cancellare. Prima il reset cercava il salone per slug e basta, e un salone
-    # vero chiamato «The Parlour» (slug `the-parlour`, come quelli nati da
-    # «Accedi con Yourang») spariva con tutte le sue clienti.
+    # Salone dimostrativo, creato da `seed_demo` o da `seed_showcase`: è l'unico
+    # che il loro `--reset` può cancellare (core.demo). Prima il reset cercava il
+    # salone per slug e basta, e un salone vero chiamato «The Parlour» (slug
+    # `the-parlour`, come quelli nati da «Accedi con Yourang») spariva con tutte
+    # le sue clienti. Un salone dimostrativo non manda messaggi
+    # (core.services.emit_event).
     is_demo = models.BooleanField(default=False, editable=False)
     # Chiave dell'agente vocale Yourang che prenota al telefono
     # (integrations.voice): solo l'impronta sha256, la chiave in chiaro la vede
