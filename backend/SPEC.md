@@ -81,6 +81,13 @@ in cui vivono le funzioni principali.
   principale per una visita senza sede; null solo per un salone senza sedi):
   con più sedi è ciò che fa dire al messaggio dove andare.
   Magazzino: `stock.low` quando uno scarico porta un prodotto alla scorta minima (§9).
+- **Saloni dimostrativi** (`Salon.is_demo`, creati da `seed_demo` e
+  `seed_showcase`): non mandano messaggi. Ogni evento nasce `skipped` («Non
+  inviato: salone dimostrativo», con il motivo in `last_error`), non viene mai
+  consegnato né ritentato e si cancella dopo 30 giorni come i `superseded`;
+  nemmeno le automazioni WhatsApp (`automations.whatsapp.run`) partono.
+  `GET /api/core/outbox/status` lo dice con `demo: true` e `skipped` (quanti),
+  e non li conta fra i `pending`, `failed` o `expired`.
 - **Ordine per oggetto**: gli eventi con la stessa `coalesce_key` partono
   nell'ordine in cui sono nati; uno aspetta che quelli più vecchi con la stessa
   chiave siano consegnati, falliti, sostituiti o scaduti (`flush_outbox`), ma

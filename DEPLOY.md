@@ -397,7 +397,8 @@ Il database parte vuoto: il primo salone lo crei da `/admin/` (Saloni → Aggiun
 poi Sede, Impostazioni e la Membership che collega il tuo utente al salone.
 `/admin/` è dell'utente creato da `entrypoint.sh` (o da `createsuperuser`).
 
-**Il salone demo non va mai creato in produzione.** `seed_demo` crea The Parlour
+**Il salone demo The Parlour non va mai creato in produzione** (per far provare
+il gestionale a un potenziale cliente c'è `seed_showcase`, qui sotto). `seed_demo` crea The Parlour
 con un titolare che entra nella dashboard, e con `DEBUG=0` si rifiuta di partire.
 Su un ambiente di prova (mai il server di produzione):
 
@@ -410,6 +411,89 @@ La password del titolare demo (`sole@theparlour.it`) è casuale e viene stampata
 una volta sola; il titolare demo non entra in `/admin/`. Il seed tocca solo il
 salone che ha creato lui (slug `the-parlour`): se lo slug o l'email sono di un
 salone vero si ferma senza modificare niente.
+
+### Un salone dimostrativo per un potenziale cliente (`seed_showcase`)
+
+Per far provare il gestionale a un salone che si vuole convincere c'è
+`seed_showcase`: crea **in produzione** un salone dimostrativo con i dati di
+quel salone (listino del suo sito, le sue sedi) e uno storico inventato ma
+credibile. Oggi c'è un profilo, `newconceptnails` (New Concept Nails, Roma: sedi
+Prati e Africano); un profilo nuovo si aggiunge in `backend/apps/core/showcase/`.
+
+Si lancia una volta dal terminale di Coolify della risorsa **`beauty-api`**
+(*Terminal*, nella cartella dell'app):
+
+```bash
+python manage.py seed_showcase newconceptnails --allow-production
+```
+
+`--allow-production` è obbligatorio con `DEBUG=0`: il comando crea account di
+accesso veri, e lo deve chiedere chi lo lancia. Ci mette un paio di minuti
+(1 minuto e 40 su un PostgreSQL 16 locale con i 90 giorni di storico) e alla
+fine stampa:
+
+- nome e slug del salone;
+- gli indirizzi da mandare: la dashboard `https://beauty.yourang.ai` e la web app
+  delle clienti `https://beautyclients.yourang.ai/newconceptnails`;
+- i tre accessi, con la stessa password per tutti (**mostrata solo ora**:
+  copiala subito): `titolare@newconceptnails.demo` (titolare),
+  `reception.prati@newconceptnails.demo` e `reception.africano@newconceptnails.demo`
+  (ruolo «Front desk», ciascuna vede solo la sua sede);
+- i conteggi: sedi, operatrici, servizi, clienti, visite, vendite, magazzino.
+
+Cosa c'è dentro: due sedi con i loro orari, il listino del sito con aggiuntivi
+(decorazioni ed extra), sette operatrici (una gira fra le sedi) con turni,
+ferie e costi orari, circa 560 clienti inventate (telefoni della serie
+`+39 300 000 …`, che non esiste, ed email `@example.com`) con etichette, note,
+consensi e due in lista nera, 90 giorni di visite incassate con la cassa vera
+(aggiuntivi, prodotti, gift card, pacchetto «5 Manicure flash», buono
+`BENVENUTA10`, programma «NCN Club»), l'agenda di oggi piena (il mattino già
+incassato, chi è in poltrona «in corso», una caparra, una nota) e i prossimi
+21 giorni sempre più radi, lista d'attesa, magazzino diviso fra le due sedi
+con qualche prodotto sotto scorta, tre automazioni. Negozio online spento,
+Treatwell non collegato, interruttori dei consensi come di serie.
+
+Opzioni:
+
+- `--password <scelta>`: la password dei tre accessi invece di una casuale (utile
+  per tenere la stessa quando si rifà la demo);
+- `--reset`: cancella **solo** il salone dimostrativo del profilo e lo ricrea con
+  le date di oggi (gli account restano, con la password nuova). Senza `--reset`,
+  se la demo c'è già il comando non fa niente;
+- `--days N`: giorni di storico (90 di serie).
+
+**Quando lanciarlo.** «Oggi» è il giorno in cui gira: lancialo (o rilancialo con
+`--reset`) la mattina del giorno in cui il potenziale cliente prova, in un giorno
+di apertura. La domenica il salone è chiuso e l'agenda di oggi resta vuota: il
+comando lo dice. Nei giorni successivi la demo resta usabile (le prenotazioni dei
+giorni dopo ci sono), ma l'agenda «di oggi» si svuota man mano.
+
+**Sicurezza.** Il salone nasce dimostrativo (`Salon.is_demo`, che solo i seed
+scrivono). Il comando si rifiuta se lo slug è di un salone vero, o se uno dei tre
+indirizzi è già un accesso di un salone vero o un account amministrativo; con
+`--reset` cancella soltanto il salone dimostrativo del profilo. Tutto avviene in
+una transazione: se qualcosa va storto non resta niente a metà. Gli account
+della demo sono utenti normali (niente `/admin/`).
+
+**I saloni dimostrativi non mandano messaggi.** Ogni evento per Yourang di un
+salone demo (conferme, promemoria, codici di accesso, automazioni, avvisi) nasce
+nello stato «Non inviato: salone dimostrativo» (`skipped`) e non parte mai,
+nemmeno con `YOURANG_API_URL` configurato; anche le automazioni WhatsApp lo
+saltano. In *Impostazioni › Notifiche* il titolare della demo legge che i
+messaggi non partono, invece di una coda o di invii «non riusciti». Una
+conseguenza da sapere: la web app delle clienti si apre e mostra listino, sedi e
+orari liberi, ma l'accesso con il codice via WhatsApp/SMS non arriva a nessuno.
+Se serve farlo vedere dal vivo, il codice si legge in `/admin/` → *Outbox
+Yourang*, evento `client.otp` del salone (stato «Non inviato»).
+
+**Finita la prova**, la demo si toglie così (dal terminale di `beauty-api`):
+
+```bash
+python manage.py shell -c "from apps.core.demo import delete_demo_salon; from apps.core.models import Salon; delete_demo_salon(Salon.objects.get(slug='newconceptnails', is_demo=True))"
+```
+
+Gli account restano senza salone e non entrano più da nessuna parte; si
+possono disattivare da `/admin/`.
 
 ## 8. Integrazioni
 
@@ -490,7 +574,8 @@ codice: il job schedulato (vedi più sotto) **e** `YOURANG_API_URL` in ambiente.
 Manca una delle due e il sintomo è lo stesso, la coda che si allunga. Nota che
 `YOURANG_API_URL`/`YOURANG_API_KEY` non c'entrano con `YOURANG_ISSUER_URL` e
 `YOURANG_CLIENT_*`: sono il canale di uscita dei messaggi, non l'integrazione
-OAuth.
+OAuth. I saloni dimostrativi (`seed_demo`, `seed_showcase`) non accodano niente
+da consegnare: i loro eventi nascono «Non inviato: salone dimostrativo» (§7).
 
 ### Treatwell Pro (plugin Chrome «YouRang per Treatwell», `apps/treatwell`)
 

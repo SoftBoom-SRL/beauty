@@ -26,10 +26,12 @@ class Salon(TimeStampedModel):
     previous_slug = models.SlugField(unique=True, null=True, blank=True, editable=False)
     default_lang = models.CharField(max_length=2, choices=Lang.choices, default=Lang.IT)
     currency = models.CharField(max_length=3, default="EUR")
-    # Salone creato da `seed_demo`: è l'unico che `seed_demo --reset` può
-    # cancellare. Prima il reset cercava il salone per slug e basta, e un salone
-    # vero chiamato «The Parlour» (slug `the-parlour`, come quelli nati da
-    # «Accedi con Yourang») spariva con tutte le sue clienti.
+    # Salone dimostrativo, creato da `seed_demo` o da `seed_showcase`: è l'unico
+    # che il loro `--reset` può cancellare (core.demo). Prima il reset cercava il
+    # salone per slug e basta, e un salone vero chiamato «The Parlour» (slug
+    # `the-parlour`, come quelli nati da «Accedi con Yourang») spariva con tutte
+    # le sue clienti. Un salone dimostrativo non manda messaggi
+    # (core.services.emit_event).
     is_demo = models.BooleanField(default=False, editable=False)
     # Chiave dell'agente vocale Yourang che prenota al telefono
     # (integrations.voice): solo l'impronta sha256, la chiave in chiaro la vede
@@ -269,6 +271,13 @@ class OutboxEvent(models.Model):
         # ieri, la conferma di una visita già iniziata, una campagna di mesi fa)
         # prima che la consegna riuscisse. Vedi core.outbox.expire_stale.
         EXPIRED = "expired"
+        # Evento di un salone dimostrativo (`Salon.is_demo`): nasce così e non
+        # parte mai. Le clienti di una demo sono inventate, ma il numero che
+        # chi prova il gestionale scrive su una scheda può essere quello di una
+        # persona vera, che si vedeva arrivare conferme e promemoria di un
+        # salone mai sentito. Resta a database, come i sostituiti, perché alla
+        # domanda «perché non è partito?» la risposta si veda (`last_error`).
+        SKIPPED = "skipped", "Non inviato: salone dimostrativo"
 
     salon = models.ForeignKey(Salon, on_delete=models.CASCADE, related_name="outbox_events")
     event_type = models.CharField(max_length=60)  # es. appointment.created, client.otp

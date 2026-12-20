@@ -15,7 +15,7 @@ modificava i dati di TUTTI i saloni.
 
 Con DEBUG spento (cioè in produzione) il comando si rifiuta di partire, salvo
 --allow-production. `--reset` cancella solo il salone creato dal seed stesso
-(Salon.is_demo), mai un salone trovato per slug.
+(Salon.is_demo), mai un salone trovato per slug (core.demo.delete_demo_salon).
 """
 
 import datetime as dt
@@ -24,25 +24,18 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import Membership, User
 from apps.accounts.provisioning import create_salon_foundation
-from apps.agenda.models import Appointment, AppointmentService, Pause, WaitlistEntry
+from apps.agenda.models import Appointment, AppointmentService
 from apps.automations.models import Automation
-from apps.catalog.models import Package, Service, ServiceCategory
+from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client, ClientCategory
+from apps.core.demo import NotADemoSalon, delete_demo_salon
 from apps.core.models import DepositRule, Salon
-from apps.inventory.models import (
-    Product,
-    ProductCategory,
-    PurchaseOrder,
-    StockMovement,
-    Supplier,
-)
-from apps.marketing.models import Communication, Coupon, GiftCard, LoyaltyProgram
-from apps.sales.models import Sale
+from apps.inventory.models import Product, ProductCategory, Supplier
+from apps.marketing.models import LoyaltyProgram
 from apps.staff.models import Operator, WeeklyShift
 from common.money import CENT
 
@@ -54,42 +47,6 @@ DEMO_OWNER_EMAIL = "sole@theparlour.it"
 # viene messo in sicurezza al prossimo seed: password nuova e niente /admin/.
 LEGACY_PUBLIC_PASSWORD = "theparlour"
 
-
-def _teardown(salon):
-    """Elimina il salone e tutti i suoi dati.
-
-    Le FK verso Salon sono CASCADE, ma le relazioni *interne* (es. Appointment→
-    Operator, SaleLine→Service, Product→Supplier) sono PROTECT: la cascata dal
-    salone si bloccherebbe. Qui cancelliamo gli "hub" nell'ordine di dipendenza
-    corretto — i figli CASCADE spariscono con loro — poi il salone porta via il
-    resto (sedi, ruoli, membership, impostazioni, log, outbox, automazioni…).
-
-    Solo per il salone del seed: è l'unico controllo fra `--reset` e la
-    cancellazione di un salone vero con tutte le sue clienti.
-    """
-    if not salon.is_demo:
-        raise CommandError(f"Il salone «{salon.name}» non è stato creato dal seed: non lo cancello.")
-    with transaction.atomic():
-        Sale.objects.filter(salon=salon).delete()          # → SaleLine, Payment
-        Appointment.objects.filter(salon=salon).delete()   # → AppointmentService
-        Pause.objects.filter(salon=salon).delete()
-        WaitlistEntry.objects.filter(salon=salon).delete()
-        Coupon.objects.filter(salon=salon).delete()
-        GiftCard.objects.filter(salon=salon).delete()
-        Communication.objects.filter(salon=salon).delete()
-        LoyaltyProgram.objects.filter(salon=salon).delete()  # → LoyaltyAccount
-        StockMovement.objects.filter(salon=salon).delete()
-        PurchaseOrder.objects.filter(salon=salon).delete()  # → PurchaseOrderLine
-        Product.objects.filter(salon=salon).delete()
-        ProductCategory.objects.filter(salon=salon).delete()
-        Supplier.objects.filter(salon=salon).delete()
-        Client.objects.filter(salon=salon).delete()         # → ClientNote, TechnicalSheet
-        ClientCategory.objects.filter(salon=salon).delete()
-        Package.objects.filter(salon=salon).delete()        # → PackageItem
-        Service.objects.filter(salon=salon).delete()
-        ServiceCategory.objects.filter(salon=salon).delete()
-        Operator.objects.filter(salon=salon).delete()       # → WeeklyShift, Absence
-        salon.delete()
 
 OPS = [
     ("sole", "Sole", "Caputo", "#6366F1", "Titolare · Nail artist", ["nail"]),
@@ -204,7 +161,10 @@ class Command(BaseCommand):
             if not options["reset"]:
                 self.stdout.write(self.style.WARNING("Salone demo già presente. Usa --reset per ricrearlo."))
                 return
-            _teardown(existing)
+            try:
+                delete_demo_salon(existing)
+            except NotADemoSalon as exc:
+                raise CommandError(str(exc)) from exc
 
         salon, location = create_salon_foundation(
             "The Parlour", DEMO_SLUG, location_name="Firenze", address="Via dei Servi 12, Firenze",

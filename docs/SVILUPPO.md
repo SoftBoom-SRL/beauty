@@ -36,7 +36,7 @@ Ogni app segue gli stessi strati. Chi legge un endpoint sa dove cercare il resto
 | `api.py` (o il package `api/`) | gli endpoint: autenticazione e permessi, lettura dell'oggetto del salone con `salon_get`, conversione schema → dict, scelta della risposta e dei codici d'errore | regole di dominio, transazioni lunghe, query complesse |
 | `services.py` e moduli fratelli | le regole: calcoli, scritture, transazioni, eventi | dettagli HTTP (niente `request`) |
 | `presenters.py` / `serializers.py` | la forma delle risposte, quando la usano più endpoint o altre app | |
-| `management/commands/` | i comandi (`flush_outbox`, `sync_yourang`, `process_deposit_holds`, `seed_demo`, `create_salon`, `check_phone_duplicates`) | la logica: sta nei moduli di dominio, il comando la chiama |
+| `management/commands/` | i comandi (`flush_outbox`, `sync_yourang`, `process_deposit_holds`, `seed_demo`, `seed_showcase`, `create_salon`, `check_phone_duplicates`) | la logica: sta nei moduli di dominio, il comando la chiama |
 | `tests/` | `base.py` (basi e aiuti comuni ai test dell'app) e `test_<argomento>.py` | |
 
 Le app, con i moduli di dominio principali:
@@ -47,7 +47,14 @@ Le app, con i moduli di dominio principali:
   eliminare, per API e admin), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle
-  impostazioni), `views.py` (lo stream SSE).
+  impostazioni), `views.py` (lo stream SSE), `demo.py` (cancellazione di un
+  salone dimostrativo, `Salon.is_demo`, con tutti i suoi dati: la usano i
+  `--reset` dei seed), `showcase/` (saloni dimostrativi per i potenziali clienti:
+  `profile.py` la forma di un profilo, un modulo per profilo con i dati —
+  `newconceptnails.py` —, `builder.py` il costruttore, che usa le funzioni di
+  dominio di agenda e cassa e riporta al passato quello che scrivono «adesso»;
+  il comando è `seed_showcase`). Un salone dimostrativo non manda messaggi: i
+  suoi eventi nascono `skipped` in `emit_event`.
 - **accounts** — utenti staff, ruoli, inviti, accesso delle clienti con OTP.
   `api/` diviso per pubblico (`staff.py`, `team.py`, `client.py`),
   `sessions.py` (validità della sessione staff, permessi, payload di sessione:

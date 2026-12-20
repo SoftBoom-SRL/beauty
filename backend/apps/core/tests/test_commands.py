@@ -11,7 +11,8 @@ from apps.accounts.models import Membership, User
 from apps.clients.models import Client
 from common.testing import post_json
 
-from ..management.commands.seed_demo import DEMO_OWNER_EMAIL, DEMO_SLUG, _teardown
+from ..demo import NotADemoSalon, delete_demo_salon
+from ..management.commands.seed_demo import DEMO_OWNER_EMAIL, DEMO_SLUG
 from ..models import Salon
 
 
@@ -220,6 +221,6 @@ class SeedDemoResetTests(TestCase):
 
     def test_the_teardown_refuses_a_salon_that_is_not_a_demo(self):
         real = Salon.objects.create(name="The Parlour", slug="vero")
-        with self.assertRaises(CommandError):
-            _teardown(real)
+        with self.assertRaises(NotADemoSalon):
+            delete_demo_salon(real)
         self.assertTrue(Salon.objects.filter(pk=real.pk).exists())

@@ -327,7 +327,26 @@ export default function ImpostazioniSection() {
       <Group title={t('Notifiche & comunicazioni', 'Notifications & communications')}>
         <Row first icon="whatsapp" label={t('Notifiche WhatsApp e promemoria', 'WhatsApp notifications & reminders')} tag="Yourang"
           sub={t('Invii e promemoria sono gestiti da Yourang: configurali dalla piattaforma Yourang collegata.', 'Delivery and reminders are handled by Yourang: configure them from the connected Yourang platform.')} />
-        {isOwner && outbox && (
+        {isOwner && outbox && outbox.demo && (
+          /* Salone dimostrativo: i suoi messaggi nascono «non inviati» e non
+             partono mai. Con il riquadro di sempre chi prova la demo leggeva
+             «Attiva · 0 consegnati» e si chiedeva perché la conferma non
+             arrivasse al telefono. */
+          <div style={{ padding: '14px 16px', borderTop: '1px solid var(--hair)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 99, background: 'var(--muted)', flexShrink: 0 }} />
+              <div style={{ fontWeight: 600, fontSize: 14.5, flex: 1 }}>{t('Consegna messaggi', 'Message delivery')}</div>
+              <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 700 }}>
+                {t('Salone dimostrativo', 'Demo salon')}
+              </span>
+            </div>
+            <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5 }}>
+              {t(`In questo salone di prova nessun messaggio parte verso le clienti: conferme, promemoria, codici di accesso all’app e automazioni restano registrati ma non vengono inviati (${outbox.skipped || 0} finora).`,
+                 `In this demo salon no message reaches clients: confirmations, reminders, app access codes and automations are recorded but never sent (${outbox.skipped || 0} so far).`)}
+            </div>
+          </div>
+        )}
+        {isOwner && outbox && !outbox.demo && (
           <div style={{ padding: '14px 16px', borderTop: '1px solid var(--hair)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: 99, background: outbox.configured ? 'var(--ok)' : 'var(--warn)', flexShrink: 0 }} />

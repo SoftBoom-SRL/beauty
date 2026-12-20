@@ -24,7 +24,8 @@ from .services import (
 class SalonAdmin(ModelAdmin):
     list_display = ("name", "slug", "default_lang", "is_demo")
     prepopulated_fields = {"slug": ("name",)}
-    # Lo scrive solo seed_demo: è il permesso di cancellare il salone con --reset.
+    # Lo scrivono solo i seed (seed_demo, seed_showcase): è il permesso di
+    # cancellare il salone con --reset, e spegne i messaggi alle clienti.
     readonly_fields = ("is_demo", "previous_slug")
 
     def save_model(self, request, obj, form, change):
