@@ -37,8 +37,10 @@ import {
 } from '../lines.js';
 import { blockOperatorIds, checkoutState, depositCentsOf, visitGifts } from '../visits.js';
 import useProductCatalog from '../useProductCatalog.js';
+import { overStock, visitStock, visitStockLocation } from '../stock.js';
 import { stayMateIds } from '../../agenda/lib/stay.js';
 import { salesApi } from '../../../api/sales.js';
+import { productsApi } from '../../../api/inventory.js';
 import { useResource } from '../../../hooks/useResource.js';
 import { servicesForSale } from '../../../app/locationPrices.js';
 import {
@@ -49,7 +51,7 @@ import {
 const newKey = (prefix) => prefix + Date.now() + Math.round(Math.random() * 1e4);
 
 export default function SellModal({ appointment, onDone, onClose }) {
-  const { t, lang, services: allServices, serviceCategories, operators, opColors, fireToast, hasScope, salon } = useDash();
+  const { t, lang, services: allServices, serviceCategories, operators, opColors, fireToast, hasScope, salon, locations } = useDash();
   const appt = appointment || null;
   // Un servizio aggiunto al check-out costa quanto nella sede della visita.
   const services = useMemo(
@@ -113,6 +115,14 @@ export default function SellModal({ appointment, onDone, onClose }) {
 
   /* ---- products for the per-block picker: prima pagina + ricerca lato server ---- */
   const { products, list: productMatches, searching: productSearching } = useProductCatalog(pick?.type === 'product' ? pickQ : '');
+  /* Con le giacenze per sede accese la vendita del check-out scarica dalla sede
+   * della visita: il picker mostra la giacenza di lì e un pezzo oltre non si
+   * aggiunge (prima il 422 «Giacenza insufficiente a Mare» arrivava solo alla
+   * conferma). Spente, o senza risposta, il check-out è quello di sempre. */
+  const { data: stockSettings } = useResource(() => productsApi.locationStock(), [], { fallback: null });
+  const stockLocationId = visitStockLocation(stockSettings, appt, locations);
+  const stockLocationName = (salon?.locations || []).find((l) => l.id === stockLocationId)?.name || '';
+  const stockOf = stockLocationId == null ? null : (p) => visitStock(p, stockLocationId);
   const [giftForm, setGiftForm] = useState(null);       // { opId, amt, name }
   const [pkgForm, setPkgForm] = useState(null);         // { opId, packageId }
   const [prepaidForm, setPrepaidForm] = useState(null); // { opId, serviceId, sessions, amt, edited }
@@ -172,6 +182,13 @@ export default function SellModal({ appointment, onDone, onClose }) {
   const closeForms = () => { setPick(null); setPickQ(''); setGiftForm(null); setPkgForm(null); setPrepaidForm(null); };
 
   const addProduct = (opId, p) => {
+    if (stockOf && overStock(lines, p, stockOf(p))) {
+      fireToast({
+        msg: t(`Giacenza insufficiente a ${stockLocationName}: ${p.name}`, `Not enough stock at ${stockLocationName}: ${p.name}`),
+        icon: 'alert',
+      });
+      return;
+    }
     setLines((ls) => [...ls, ...applyExclusiveDiscount([checkoutProductLine(newKey('pl'), opId, p)], exclusivePct, 'discount_pct')]);
     closeForms();
   };
@@ -318,7 +335,7 @@ export default function SellModal({ appointment, onDone, onClose }) {
               {/* add lines to this block */}
               {pick && pick.opId === oid
                 ? <LinePicker type={pick.type} q={pickQ} onQ={setPickQ} onClose={closeForms}
-                  items={pickerList} products={products} searching={productSearching}
+                  items={pickerList} products={products} searching={productSearching} stockOf={stockOf} stockPlace={stockLocationName}
                   onPick={(x) => (pick.type === 'product' ? addProduct(oid, x) : addService(oid, x))} t={t} lang={lang} categories={serviceCategories} />
                 : giftForm && giftForm.opId === oid ? <GiftCardForm form={giftForm} setForm={setGiftForm} onAdd={addGiftCard} onCancel={closeForms} t={t} />
                   : pkgForm && pkgForm.opId === oid ? <PackageForm packages={packages} services={services} form={pkgForm} setForm={setPkgForm} onAdd={addPackage} onCancel={closeForms} t={t} lang={lang} />
