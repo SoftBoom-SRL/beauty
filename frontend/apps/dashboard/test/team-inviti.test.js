@@ -80,6 +80,21 @@ test('pagina dell\'invito: chi ha già un account mette solo la sua password', a
   assert.ok(textOf(m.tree).includes('Entra nel team'));
 });
 
+test('pagina dell\'invito: dice a quali sedi dà accesso, e niente se vale per tutte', async () => {
+  // La pagina non diceva a quali sedi si entrava: chi era invitata per Mare lo scopriva solo dentro.
+  const limited = page({ ...base, location_names: ['Centro', 'Mare'] });
+  await tick(); limited.m.render();
+  const line = find(limited.m.tree, (el) => el.props?.['data-invite-locations'] !== undefined);
+  assert.equal(textOf(line), 'Sedi: Centro, Mare');
+  // tutte le sedi, o una sede sola: lista vuota, nessuna riga; un server di prima non la manda
+  for (const preview of [{ ...base, location_names: [] }, base]) {
+    const all = page(preview);
+    await tick(); all.m.render();
+    assert.equal(find(all.m.tree, (el) => el.props?.['data-invite-locations'] !== undefined), null);
+    assert.ok(!textOf(all.m.tree).includes('Sedi:'));
+  }
+});
+
 test('pagina dell\'invito: chi entra con Yourang, e chi ha già la sessione aperta', async () => {
   const yourang = page({ ...base, has_account: true, has_password: false });
   await tick(); yourang.m.render();

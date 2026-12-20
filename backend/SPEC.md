@@ -189,7 +189,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
   DELETE `/invitations/{id}` (annulla).
 - GET `/invitations/preview?token=` (no auth, tetto per IP): salone, ruolo, email, stato,
-  `has_account`/`has_password`.
+  `has_account`/`has_password`, `location_names` (solo i nomi delle sedi dell'invito;
+  vuoto se vale per tutte le sedi o il salone ne ha una sola).
 - POST `/invitations/accept` {token, password, first_name?, last_name?} (no auth) → account
   nuovo (nome e password) o esistente con quell'email (la sua password) + Membership con
   il ruolo e le sedi dell'invito, scheda Staff collegata se l'invito la porta → token di login.

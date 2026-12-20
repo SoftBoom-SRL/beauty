@@ -344,4 +344,19 @@ def preview(token) -> dict:
         "expires_at": invitation.expires_at,
         "has_account": user is not None,
         "has_password": bool(user and user.has_usable_password()),
+        "location_names": preview_location_names(invitation),
     }
+
+
+def preview_location_names(invitation) -> list[str]:
+    """I nomi delle sedi a cui dà accesso l'invito, per la pagina pubblica.
+
+    La pagina non diceva a quali sedi si entrava: la receptionist invitata per
+    Monza lo scopriva solo dopo, entrando. Solo i nomi (la pagina si apre
+    senza login): niente id, indirizzi o telefoni. Vuoto quando l'invito vale
+    per tutte le sedi (nessuna sede scelta) o il salone ne ha una sola: lì non
+    c'è niente da dire.
+    """
+    if invitation.salon.locations.count() < 2:
+        return []
+    return list(invitation.locations.order_by("id").values_list("name", flat=True))

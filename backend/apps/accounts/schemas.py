@@ -183,6 +183,13 @@ class InvitationPreviewOut(Schema):
     has_account: bool
     # …e ha una password (chi entra con Yourang no: accetta con la sessione)
     has_password: bool
+    location_names: list[str] = Field(
+        default_factory=list,
+        description=(
+            "I nomi delle sedi a cui dà accesso l'invito (solo i nomi); vuoto se vale per "
+            "tutte le sedi o il salone ne ha una sola"
+        ),
+    )
 
 
 # ---- Cliente (web app) -------------------------------------------------------
