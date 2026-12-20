@@ -3,10 +3,14 @@
 // converted to minutes-from-midnight (WeeklyShiftIn) on save; multi-week rotation
 // maps to week_index + operator.cycle_weeks.
 // Con più sedi, per chi gira fra le sedi, ogni giorno dice anche DOVE lavora
-// (`loc`): lì è prenotabile in quel giorno, nelle altre sedi no.
+// (`loc`): lì è prenotabile in quel giorno, nelle altre sedi no. Un giorno con
+// fasce in sedi diverse (via API) è «più sedi»: si legge, non si cambia, e al
+// salvataggio torna com'era (lib.js, `rows`).
 import React from 'react';
 import { Icon } from '@youty/shared';
-import { WEEKDAYS, currentWeekIndex, emptyWeek, inputCss, shiftDayLocked, shiftLocationOptions, showShiftLocations } from './lib.js';
+import {
+  WEEKDAYS, currentWeekIndex, emptyWeek, inputCss, isMixedDay, mixedDayLabel, shiftDayLocked, shiftLocationOptions, showShiftLocations,
+} from './lib.js';
 
 export default function ShiftPattern({ weeks, setWeeks, onSave, saving, canEdit, t, locations = [], operatorLocationId = null }) {
   const dayInput = { ...inputCss, padding: '8px 11px' };
@@ -16,6 +20,9 @@ export default function ShiftPattern({ weeks, setWeeks, onSave, saving, canEdit,
   const locked = (d) => shiftDayLocked(d, locations);
   const anyLocked = weeks.some((w) => w.days.some(locked));
   const lockedTitle = t('Vale in una sede a cui non hai accesso', 'Applies at a location you cannot access');
+  const anyMixed = weeks.some((w) => w.days.some(isMixedDay));
+  const mixedTitle = t('Fasce in sedi diverse: qui non si cambiano, al salvataggio restano come sono',
+    'Ranges at different locations: they cannot be changed here and stay as they are when saving');
 
   const setDayField = (wi, di, field, v) => setWeeks(weeks.map((w, j) => (
     j === wi ? { ...w, days: w.days.map((d, k) => (k === di ? { ...d, [field]: v } : d)) } : w
@@ -38,6 +45,8 @@ export default function ShiftPattern({ weeks, setWeeks, onSave, saving, canEdit,
           'The location says where she works that day: she can be booked there, not at the other locations. “All locations” = wherever she usually works.')}
         {canEdit && anyLocked && ' ' + t('I giorni in grigio valgono in sedi a cui non hai accesso: li cambia chi vede quelle sedi.',
           'Greyed-out days apply at locations you cannot access: whoever sees those locations can change them.')}
+        {anyMixed && ' ' + t('I giorni su «più sedi» hanno fasce in sedi diverse: l\'editor ha una sede per giorno, quindi qui non si cambiano e al salvataggio restano come sono.',
+          'Days on “several locations” have ranges at different locations: the editor has one location per day, so they cannot be changed here and stay as they are when saving.')}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -53,7 +62,7 @@ export default function ShiftPattern({ weeks, setWeeks, onSave, saving, canEdit,
                 </span>
               )}
               <span style={{ flex: 1 }} />
-              {canEdit && weeks.length > 1 && !w.days.some(locked) && (
+              {canEdit && weeks.length > 1 && !w.days.some((d) => locked(d) || isMixedDay(d)) && (
                 <button className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} onClick={() => removeWeek(wi)} title={t('Rimuovi settimana', 'Remove week')}>
                   <Icon name="x" size={13} color="var(--muted)" />
                 </button>
@@ -64,7 +73,16 @@ export default function ShiftPattern({ weeks, setWeeks, onSave, saving, canEdit,
               <span className="t-meta">{t('Orario', 'Hours')}</span>
               <span className="t-meta">{t('Pausa', 'Break')}</span>
               {withLoc && <span className="t-meta">{t('Sede', 'Location')}</span>}
-              {w.days.map((d, di) => (
+              {w.days.map((d, di) => (isMixedDay(d) ? (
+                <React.Fragment key={di}>
+                  <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink-2)' }}>{t(WEEKDAYS[di][0], WEEKDAYS[di][1])}</span>
+                  <span className="t-sm" title={mixedTitle}
+                    style={{ gridColumn: withLoc ? 'span 3' : 'span 2', padding: '8px 11px', borderRadius: 9, border: '1px dashed var(--hair)', background: 'var(--paper-2)', color: 'var(--ink-2)' }}>
+                    {mixedDayLabel(d, locations, t)}
+                    <span style={{ color: 'var(--muted)', fontWeight: 700 }}> · {t('più sedi', 'several locations')}</span>
+                  </span>
+                </React.Fragment>
+              ) : (
                 <React.Fragment key={di}>
                   <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink-2)' }}>{t(WEEKDAYS[di][0], WEEKDAYS[di][1])}</span>
                   <input value={d.hours} disabled={!canEdit || locked(d)} title={locked(d) ? lockedTitle : undefined} onChange={(e) => setDayField(wi, di, 'hours', e.target.value)} placeholder={t('9–19 o riposo', '9–19 or off')} style={dayInput} />
@@ -79,7 +97,7 @@ export default function ShiftPattern({ weeks, setWeeks, onSave, saving, canEdit,
                     </select>
                   ))}
                 </React.Fragment>
-              ))}
+              )))}
             </div>
           </div>
         ))}

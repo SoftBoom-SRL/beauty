@@ -394,7 +394,8 @@ def revoke_invitation(request, invitation_id: int):
 @router.get("/invitations/preview", response=InvitationPreviewOut)
 def preview_invitation(request, token: str):
     """La pagina dell'invito (senza login): salone, ruolo, email, se è ancora
-    valido e se c'è già un account con quell'email."""
+    valido, se c'è già un account con quell'email e i nomi delle sedi a cui dà
+    accesso (`location_names`, vuoto = tutte le sedi o una sede sola)."""
     _limit_public(request, "preview")
     return inv.preview(token)
 

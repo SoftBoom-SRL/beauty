@@ -1,6 +1,7 @@
 // Home.jsx — branded home: cover, greeting, next-appointment card with
 // status/deposit chips + actions, empty-state variant, salon footer.
-// Data: GET /api/agenda/client/appointments → upcoming[0].
+// Data: GET /api/agenda/client/appointments → upcoming[0]; gli orari in fondo
+// con le sedi prenotabili (GET /api/agenda/public/locations, lib/hours.js).
 import React from 'react';
 import { Icon, fmtEur, fmtDur, fmtTime, statusMeta, depositMeta, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
@@ -12,6 +13,8 @@ import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointmen
 import { relLabel, fmtDayMed } from '../lib/dates.js';
 import { mapsUrl, downloadIcs } from '../lib/links.js';
 import { useShop } from '../hooks/useShop.js';
+import { useHomeLocations } from '../hooks/useHomeLocations.js';
+import { homeHours } from '../lib/hours.js';
 
 /* La copertina della Home, col monogramma e il logo del salone. Accesso e
  * modulo contatti hanno un'altra testata, più bassa: BrandHero. */
@@ -57,13 +60,20 @@ function ShopCard({ shop, t, setView }) {
   );
 }
 
-function SalonFooter({ brand, t }) {
+/* `hours`: le righe degli orari (lib/hours.js, homeHours): senza orari per
+ * sede è il testo del salone, come sempre; con orari per sede quelli della
+ * sede della prossima visita, o di ogni sede col suo nome. */
+function SalonFooter({ brand, hours, t }) {
   return (
     <div style={{ marginTop: 22, paddingTop: 22, borderTop: '1px solid var(--hair)', textAlign: 'center' }}>
       <div style={{ fontFamily: headFont(brand), fontSize: 20, fontWeight: headWeight(brand) }}>{brand.name}</div>
       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 6 }}>{t('Prenotazioni online e promemoria WhatsApp', 'Online booking and WhatsApp reminders')}</div>
       {brand.address && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 4 }}>{brand.address}</div>}
-      {brand.openingHours && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 4, whiteSpace: 'pre-line' }}>{brand.openingHours}</div>}
+      {hours.map((h, i) => (
+        <div key={h.name ?? i} className="t-sm" style={{ color: 'var(--muted)', marginTop: 4, whiteSpace: 'pre-line' }}>
+          {h.name && <b style={{ color: 'var(--ink-2)' }}>{h.name}: </b>}{h.text}
+        </div>
+      ))}
       <div style={{ display: 'flex', gap: 14, justifyContent: 'center', marginTop: 12 }}>
         <a href={mapsUrl(brand)} target="_blank" rel="noopener noreferrer" title={t('Indicazioni', 'Directions')}
           style={{ width: 40, height: 40, borderRadius: 99, background: 'var(--brand-tint)', display: 'grid', placeItems: 'center', textDecoration: 'none' }}>
@@ -81,8 +91,9 @@ function SalonFooter({ brand, t }) {
 }
 
 export default function Home() {
-  const { session, setView, brand, t } = useApp();
+  const { session, setView, brand, t, lang } = useApp();
   const shop = useShop();
+  const locations = useHomeLocations();
 
   /* ---- HOME ANONIMA ---- */
   if (!session) {
@@ -101,7 +112,7 @@ export default function Home() {
             <Icon name="plus" size={18} color="var(--brand-on)" />{t('Prenota ora', 'Book now')}
           </button>
           <ShopCard shop={shop} t={t} setView={setView} />
-          <SalonFooter brand={brand} t={t} />
+          <SalonFooter brand={brand} hours={homeHours({ salonText: brand.openingHours, locations, lang, t })} t={t} />
         </div>
       </div>
     );
@@ -115,6 +126,7 @@ function HomeLogged() {
   const { t, lang, brand, client, setView, fireToast } = useApp();
   const { data, error, reload } = useClientAppointments();
   const shop = useShop();
+  const locations = useHomeLocations();
   React.useEffect(() => { if (error) toastApiError(error, fireToast, t); }, [error]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const next = data?.upcoming?.[0] || null;
@@ -221,7 +233,8 @@ function HomeLogged() {
         </button>
 
         <ShopCard shop={shop} t={t} setView={setView} />
-        <SalonFooter brand={brand} t={t} />
+        <SalonFooter brand={brand} t={t}
+          hours={homeHours({ salonText: brand.openingHours, locations, visitLocationId: next?.location?.id ?? null, lang, t })} />
       </div>
     </div>
   );

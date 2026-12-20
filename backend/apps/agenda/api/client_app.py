@@ -148,7 +148,9 @@ def public_locations(request, salon: str):
     (`bookable_online`, spento di serie). Con più di una la web app chiede
     «Scegli la sede» e passa `location_id` a operatrici, disponibilità e
     prenotazione; con una sola il passo non c'è e si prenota nella predefinita.
-    Nome, indirizzo e telefono sono quelli che il salone mostra già al pubblico.
+    Nome, indirizzo e telefono sono quelli che il salone mostra già al pubblico;
+    `opening_hours_week` sono gli orari propri della sede (null = quelli del
+    salone, nel branding pubblico), che la Home della web app mostra.
     """
     s = get_salon_by_slug(salon)
     ratelimit.enforce_public(

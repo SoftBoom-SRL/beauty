@@ -89,6 +89,15 @@ export default function InvitePage({ path, onDone = (s) => { staffAuth.applySess
               <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 18, lineHeight: 1.5 }}>
                 {info.invited_by ? t(`${info.invited_by} ti invita come «${info.role_name}».`, `${info.invited_by} invites you as “${info.role_name}”.`) : t(`Sei invitato come «${info.role_name}».`, `You are invited as “${info.role_name}”.`)}
                 {' '}{t('Accedi con', 'You sign in with')} <b style={{ color: 'var(--ink)' }}>{info.email}</b>.
+                {/* Le sedi dell'invito: la pagina non diceva a quali si entrava, e
+                  * chi era invitata per Mare lo scopriva solo dentro. Nessuna riga
+                  * se l'invito vale per tutte le sedi o il salone ne ha una sola
+                  * (il server manda la lista vuota; un server di prima non la manda). */}
+                {info.location_names?.length > 0 && (
+                  <div data-invite-locations style={{ marginTop: 6 }}>
+                    {t('Sedi', 'Locations')}: <b style={{ color: 'var(--ink)' }}>{info.location_names.join(', ')}</b>
+                  </div>
+                )}
               </div>
               {error && <div className="dk-login-err"><Icon name="alert" size={16} color="var(--danger)" /><span>{error}</span></div>}
               {dead ? (

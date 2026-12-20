@@ -14,7 +14,7 @@ from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.core.models import OutboxEvent, Salon
+from apps.core.models import Location, OutboxEvent, Salon
 from apps.staff.models import Operator
 from common.testing import bearer, post_json
 
@@ -151,6 +151,26 @@ class InvitationPreviewTests(_InviteSetup):
         Invitation.objects.filter(id=out["id"]).update(expires_at=timezone.now() - dt.timedelta(minutes=1))
         self.assertEqual(self._preview(out["token"]).json()["status"], "expired")
         self.assertEqual(self._preview("non-un-codice").status_code, 404)
+
+    def test_the_page_names_the_locations_of_the_invitation_and_nothing_else(self):
+        """La pagina non diceva a quali sedi dava accesso l'invito: chi era
+        invitata per Mare lo scopriva solo entrando. Ora i nomi, e solo quelli
+        (la pagina è pubblica); nessuna riga se l'invito vale per tutte le sedi."""
+        centro = Location.objects.create(salon=self.salon, name="Centro", address="Via Roma 1", is_default=True)
+        mare = Location.objects.create(salon=self.salon, name="Mare", address="Lungomare 5", phone="+390541000")
+        Location.objects.create(salon=self.salon, name="Lago")
+        body = self._preview(self._invite(location_ids=[mare.id, centro.id])["token"]).json()
+        self.assertEqual(body["location_names"], ["Centro", "Mare"])
+        # niente id, indirizzi o telefoni delle sedi nella pagina pubblica
+        self.assertNotIn("Lungomare", str(body))
+        self.assertNotIn("+390541000", str(body))
+        # tutte le sedi: nessun nome
+        self.assertEqual(self._preview(self._invite("lia@parlour.it")["token"]).json()["location_names"], [])
+
+    def test_with_a_single_location_the_page_names_no_location(self):
+        centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        out = self._invite(location_ids=[centro.id])
+        self.assertEqual(self._preview(out["token"]).json()["location_names"], [])
 
     def test_an_existing_account_is_announced_with_or_without_password(self):
         User.objects.create_user(email="mara@parlour.it", password="Sua-Password-9")

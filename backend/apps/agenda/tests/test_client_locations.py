@@ -62,11 +62,33 @@ class PublicLocationsTests(ClientLocationsTestBase):
         self.assertEqual(
             res.json(),
             [
-                {"id": self.centro.id, "name": "Centro", "address": "Via Roma 1", "phone": "", "is_default": True},
+                {"id": self.centro.id, "name": "Centro", "address": "Via Roma 1", "phone": "", "is_default": True,
+                 "opening_hours_week": None},
                 {"id": self.mare.id, "name": "Mare", "address": "Lungomare 5", "phone": "+390541000",
-                 "is_default": False},
+                 "is_default": False, "opening_hours_week": None},
             ],
         )
+
+    def test_a_location_with_its_own_hours_shows_them_the_others_follow_the_salon(self):
+        """La Home della web app mostrava gli orari del salone anche per Mare,
+        che ha orari suoi (aperto la domenica): la cliente con la visita a Mare
+        leggeva «Dom chiuso». Gli orari della sede ci sono; null = quelli del
+        salone, che restano nel branding pubblico."""
+        week = {str(d): [["09:00", "19:00"]] for d in range(6)} | {"6": []}
+        mare_week = week | {"6": [["10:00", "14:00"]]}
+        self.settings_row.opening_hours_week = week
+        self.settings_row.location_opening_hours = {str(self.mare.id): mare_week}
+        self.settings_row.save()
+        res = self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug})
+        self.assertEqual(res.status_code, 200, res.content)
+        hours = {row["name"]: row["opening_hours_week"] for row in res.json()}
+        self.assertEqual(hours, {"Centro": None, "Mare": mare_week})
+        # una sede non prenotabile online non compare, con o senza orari suoi
+        lago = Location.objects.create(salon=self.salon, name="Lago")
+        self.settings_row.location_opening_hours = {str(self.mare.id): mare_week, str(lago.id): week}
+        self.settings_row.save()
+        names = [row["name"] for row in self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug}).json()]
+        self.assertEqual(names, ["Centro", "Mare"])
 
     def test_an_unknown_salon_is_404(self):
         self.assertEqual(self.client.get("/api/agenda/public/locations", {"salon": "nessuno"}).status_code, 404)

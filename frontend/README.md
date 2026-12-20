@@ -71,8 +71,9 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 **Web app clienti** (`apps/client-app/src`): `routes.js` (tutte le viste, con
 `personal` e `nav`), `ctx.jsx` (brand, sessione, vista corrente), `api/client.js`
 (una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, `useShop`
-e `useCart` del negozio online, …), `lib/` (funzioni pure: date nel fuso del
-salone, appuntamenti, catalogo, portafoglio, link, carrello in `shop.js`),
+e `useCart` del negozio online, `useHomeLocations` per gli orari della Home, …),
+`lib/` (funzioni pure: date nel fuso del salone, appuntamenti, catalogo,
+portafoglio, link, carrello in `shop.js`, orari delle sedi in `hours.js`),
 `components/`, `screens/` (la prenotazione è divisa per passi in
 `screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
 nella Home solo se il salone l'ha aperto; `Consensi` è «Privacy e consensi»,
