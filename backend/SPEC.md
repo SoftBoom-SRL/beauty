@@ -391,7 +391,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
 - GET `/` → operatrici attive con stato di oggi: {on_shift: bool, windows:[["09:00","13:00"]…],
   absence_type|null}, month_revenue (somma SaleLine dell'operatrice nel mese; per chi è limitato
   ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
-  today_clients (n. appuntamenti di oggi): i KPI stanno in `staff/stats.py`.
+  today_clients (n. clienti di oggi; per chi è limitato ad alcune sedi solo le visite delle sue
+  sedi e quelle senza sede, come l'incasso): i KPI stanno in `staff/stats.py`.
 - CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
   `location_id` (anche null = tutte le sedi) è la sede della riga; se manca la riga tiene
   la sede delle righe di quel giorno (la dashboard di prima non la manda). Sede di un altro

@@ -204,9 +204,11 @@ def list_operators(request, include_inactive: bool = False):
     operators = list(operators)
     sees_cash = _sees_cash(ctx)
     # Incasso del mese e clienti di oggi in due query per l'intera lista, non
-    # due per operatrice (vedi `month_revenue_by_operator`).
-    revenues = month_revenue_by_operator(operators, today, allowed_location_ids(ctx)) if sees_cash else {}
-    clients = today_clients_by_operator(operators, today)
+    # due per operatrice (vedi `month_revenue_by_operator`); tutti e due delle
+    # sedi di chi guarda (e senza sede), come la performance.
+    places = allowed_location_ids(ctx)
+    revenues = month_revenue_by_operator(operators, today, places) if sees_cash else {}
+    clients = today_clients_by_operator(operators, today, places)
     result = []
     for op in operators:
         status = today_status(op, today)

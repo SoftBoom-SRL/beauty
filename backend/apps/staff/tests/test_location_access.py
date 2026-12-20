@@ -155,6 +155,31 @@ class StaffLocationAccessTests(TestCase):
         self.assertEqual(revenue(self.all_user), Decimal("105.00"))
         self.assertEqual(revenue(self.centro_user), Decimal("45.00"))
 
+    def test_the_clients_of_today_in_the_list_follow_her_locations(self):
+        """Come l'incasso del mese (rilievo 20): Lia gira; chi vede solo il Centro contava anche la cliente di Nord."""
+        from django.utils import timezone
+
+        from apps.agenda.models import Appointment, AppointmentService
+        from apps.catalog.models import Service, ServiceCategory
+        from apps.clients.models import Client
+        from common.testing import aware
+
+        cat = ServiceCategory.objects.create(salon=self.salon, name_it="Capelli")
+        cut = Service.objects.create(salon=self.salon, category=cat, name_it="Taglio", duration_min=30,
+                                     price=Decimal("30"))
+        today = timezone.localdate()
+        for hour, location in ((10, self.centro), (12, self.nord), (15, None)):
+            client = Client.objects.create(salon=self.salon, first_name=f"Cliente {hour}", phone=f"+3933311122{hour}")
+            appt = Appointment.objects.create(salon=self.salon, client=client, operator=self.lia,
+                                              start=aware(today, hour), location=location)
+            AppointmentService.objects.create(appointment=appt, service=cut, operator=self.lia,
+                                              duration_min=30, price=cut.price)
+        clients = lambda user: next(  # noqa: E731
+            o["today_clients"] for o in self._get(user, "/api/staff/").json() if o["id"] == self.lia.id
+        )
+        self.assertEqual(clients(self.all_user), 3)
+        self.assertEqual(clients(self.centro_user), 2)
+
     # ---- orario del giorno e area HR ----------------------------------------
 
     def _hr_calls(self, user, operator):
