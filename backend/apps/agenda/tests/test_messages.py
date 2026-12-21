@@ -501,13 +501,17 @@ class PayloadCarriesThePreferencesTests(MessagesTestBase):
         (event,) = self._pending()
         self.assertIs(event.payload["whatsapp_reminders"], False)
         self.assertIs(event.payload["wa"], False)
+        service = event.payload["services"][0]
         self.assertEqual(
-            event.payload["services"][0],
+            {k: service[k] for k in ("id", "name", "duration_min", "soak_min", "operator_id", "first_time")},
             {
                 "id": self.svc60.id, "name": self.svc60.name_it, "duration_min": 60,
                 "soak_min": 0, "operator_id": self.op1.id, "first_time": True,
             },
         )
+        # operatrice e orario del singolo servizio (il promemoria li nomina)
+        self.assertEqual(service["operator_name"], str(self.op1))
+        self.assertEqual(parse_datetime(service["end"]) - parse_datetime(service["start"]), dt.timedelta(minutes=60))
 
 
 class PayloadSaysWhereTests(MessagesTestBase):

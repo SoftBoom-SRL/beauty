@@ -96,6 +96,36 @@ def location_payload(appointment: Appointment, place=None) -> dict | None:
     return {"id": place.id, "name": place.name, "address": place.address, "phone": place.phone}
 
 
+def _services_payload(appointment: Appointment, first_time: dict) -> list[dict]:
+    """Servizi dell'appuntamento con operatrice e orario di ciascuno.
+
+    Scenario che si rompeva: un appuntamento con più servizi (sopracciglia con
+    una operatrice, semipermanente con un'altra mezz'ora dopo) arrivava
+    all'automazione solo con gli id, e il promemoria nominava l'operatrice e
+    l'ora sbagliate. I servizi si susseguono nell'ordine dell'appuntamento:
+    `start`/`end` di ognuno partono da `appointment.start` e sommano lavoro
+    attivo e posa dei precedenti (come in `freed_slots._chain_spans`).
+    """
+    cursor = appointment.start
+    rows = []
+    items = appointment.items.select_related("service", "operator").order_by("order", "id")
+    for item in items:
+        end = cursor + dt.timedelta(minutes=(item.duration_min or 0) + (item.soak_min or 0))
+        rows.append({
+            "id": item.service_id,
+            "name": item.service.name_it,
+            "duration_min": item.duration_min,
+            "soak_min": item.soak_min,
+            "operator_id": item.operator_id,
+            "operator_name": str(item.operator),
+            "start": cursor.isoformat(),
+            "end": end.isoformat(),
+            "first_time": first_time.get(item.service_id),
+        })
+        cursor = end
+    return rows
+
+
 def _event_payload(appointment: Appointment) -> dict:
     """Payload standard per Yourang: id + dati utili (nome, telefono, lingua, orari ISO).
 
@@ -133,17 +163,7 @@ def _event_payload(appointment: Appointment) -> dict:
         "end": appointment.end.isoformat(),
         "operator_id": appointment.operator_id,
         "location": location_payload(appointment),
-        "services": [
-            {
-                "id": item.service_id,
-                "name": item.service.name_it,
-                "duration_min": item.duration_min,
-                "soak_min": item.soak_min,
-                "operator_id": item.operator_id,
-                "first_time": first_time.get(item.service_id),
-            }
-            for item in appointment.items.select_related("service")
-        ],
+        "services": _services_payload(appointment, first_time),
         "total_price": str(appointment.total_price),
         "deposit_amount": str(appointment.deposit_amount),
         "deposit_status": appointment.deposit_status,

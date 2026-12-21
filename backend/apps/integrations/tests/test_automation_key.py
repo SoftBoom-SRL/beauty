@@ -4,6 +4,7 @@ import datetime as dt
 from urllib.parse import urlencode
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.agenda.models import Appointment
 from apps.agenda.tests.base import RealShiftsTestBase
@@ -35,6 +36,21 @@ class AutomationKeyTest(RealShiftsTestBase):
         self.assertEqual(row["phone"], "+393330000001")
         self.assertEqual(row["services"][0]["name"], "Taglio")
         self.assertEqual(row["services"][0]["id"], self.cut30.id)
+
+    def test_services_carry_operator_name_and_own_start(self):
+        """Più servizi: ognuno con la sua operatrice e il suo orario, non quelli dell'appuntamento."""
+        self.book(
+            self.anna, self.giulia, aware(self.day, 10),
+            [(self.cut30, 30, 0), (self.man60, 60, 0)],
+        )
+
+        [row] = self.fetch(aware(self.day, 10), aware(self.day, 11)).json()
+
+        first, second = row["services"]
+        self.assertEqual(first["operator_name"], str(self.giulia))
+        self.assertEqual(parse_datetime(first["start"]), aware(self.day, 10))
+        self.assertEqual(parse_datetime(second["start"]), aware(self.day, 10, 30))
+        self.assertEqual(parse_datetime(second["end"]), aware(self.day, 11, 30))
 
     def test_cancelled_and_no_show_are_left_out(self):
         for hour, status in ((10, Appointment.Status.CANCELLED), (11, Appointment.Status.NO_SHOW)):
