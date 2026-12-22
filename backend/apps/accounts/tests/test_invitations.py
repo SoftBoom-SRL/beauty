@@ -289,3 +289,69 @@ class DemoSalonInvitationTests(_InviteSetup):
         self.assertEqual(resent.status_code, 403, resent.content)
         # annullarlo si può: è solo togliere
         self.assertEqual(self.client.delete(f"/api/auth/invitations/{self.old.id}", **self.boss).status_code, 200)
+
+
+class InviterStillInTheTeamTests(_InviteSetup):
+    """Revisione del 22/12, 04-09: l'invito vale finché chi l'ha fatto potrebbe rifarlo.
+
+    Una responsabile si invitava un secondo indirizzo prima di essere tolta dal
+    team, e con quel link rientrava con tutti i permessi di prima.
+    """
+
+    SCOPES = ["agenda", "clients", "team"]
+
+    def setUp(self):
+        super().setUp()
+        self.manager_role = Role.objects.create(salon=self.salon, name="Responsabile", scopes=self.SCOPES)
+        user = User.objects.create_user(email="resp@parlour.it", password="x-Segreta-1")
+        self.manager = Membership.objects.create(user=user, salon=self.salon, role=self.manager_role)
+        self.manager_auth = bearer(user, self.salon)
+
+    def _manager_invites(self, role=None, **extra):
+        res = post_json(
+            self.client, "/api/auth/invitations",
+            {"email": "seconda@casa.it", "role_id": (role or self.manager_role).id, **extra}, **self.manager_auth,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def _enter(self, out):
+        return self._accept(out["token"], password="Cartellina-2026", first_name="Seconda")
+
+    def test_removed_from_the_team_her_invitations_go_with_her(self):
+        out = self._manager_invites()
+        self.assertEqual(self.client.delete(f"/api/auth/members/{self.manager.id}", **self.boss).status_code, 200)
+        self.assertEqual(Invitation.objects.get(id=out["id"]).status, Invitation.Status.REVOKED)
+        self.assertEqual(self._enter(out).status_code, 400)
+        self.assertFalse(User.objects.filter(email="seconda@casa.it").exists())
+
+    def test_the_invitations_of_the_others_stay(self):
+        mine = self._invite()
+        self.client.delete(f"/api/auth/members/{self.manager.id}", **self.boss)
+        self.assertEqual(self._accept(mine["token"], password="Cartellina-2026", first_name="Mara").status_code, 200)
+
+    def test_with_fewer_permissions_the_invitation_waits_for_the_owner(self):
+        out = self._manager_invites()
+        Membership.objects.filter(pk=self.manager.pk).update(role=self.front)
+        res = self._enter(out)
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertIn("chiedi al titolare", res.json()["detail"])
+        # il titolare lo rimanda: da lì in poi garantisce lui
+        self.assertEqual(self.client.post(f"/api/auth/invitations/{out['id']}/resend", **self.boss).status_code, 200)
+        self.assertEqual(self._enter(out).status_code, 200)
+
+    def test_limited_to_a_location_she_no_longer_opens_the_others(self):
+        centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        mare = Location.objects.create(salon=self.salon, name="Mare")
+        out = self._manager_invites(location_ids=[centro.id, mare.id])
+        self.manager.locations.set([centro])
+        self.assertEqual(self._enter(out).status_code, 400)
+
+    def test_a_deactivated_account_invites_nobody(self):
+        out = self._manager_invites()
+        User.objects.filter(pk=self.manager.user_id).update(is_active=False)
+        self.assertEqual(self._enter(out).status_code, 400)
+
+    def test_an_invitation_without_a_sender_still_works(self):
+        old = Invitation.objects.create(salon=self.salon, email="seconda@casa.it", role=self.front)
+        self.assertEqual(self._enter({"token": old.token}).status_code, 200)

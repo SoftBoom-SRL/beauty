@@ -201,7 +201,9 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   accettare un invito → 403.
   GET `/invitations` (scope team): codice e link solo a chi
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
-  DELETE `/invitations/{id}` (annulla).
+  DELETE `/invitations/{id}` (annulla). Togliere un membro annulla gli inviti che aveva in sospeso;
+  all'accettazione chi ha invitato deve far ancora parte del team e poter ancora dare quel ruolo e
+  quelle sedi (400 altrimenti). Chi rimanda un invito ne diventa il mittente.
 - GET `/invitations/preview?token=` (no auth, tetto per IP): salone, ruolo, email, stato,
   `has_account`/`has_password`, `location_names` (solo i nomi delle sedi dell'invito;
   vuoto se vale per tutte le sedi o il salone ne ha una sola).

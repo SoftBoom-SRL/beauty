@@ -207,13 +207,15 @@ def remove_member(request, member_id: int):
     from apps.staff.models import Operator  # lazy: lo staff dipende dagli account
 
     Operator.objects.filter(salon=ctx.salon, user=membership.user).update(user=None)
+    revoked = inv.revoke_invitations_of(ctx.salon, membership.user)
     membership.delete()
     log_activity(
         ctx.salon,
         "team.member_removed",
-        f"Membro rimosso dal team: {email}",
+        f"Membro rimosso dal team: {email}"
+        + (f" (annullati gli inviti che aveva in sospeso: {revoked})" if revoked else ""),
         actor=ctx.user,
-        payload={"email": email},
+        payload={"email": email, "revoked_invitations": revoked},
     )
     return OkOut()
 
