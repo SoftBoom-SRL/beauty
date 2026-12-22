@@ -243,7 +243,12 @@ def _candidates(automation: Automation, now: dt.datetime):
     # alle clienti delle ore passate.
     since = max(now - lookback, automation.created_at)
     for appointment in qs:
-        if since <= due_at(automation, appointment) <= now:
+        due = due_at(automation, appointment)
+        # Il promemoria recuperato in ritardo (cron fermo, deploy) non parte più
+        # a visita cominciata: «ti aspettiamo alle 10:28» arrivava alle 11, a
+        # chi era già in cabina (05-13 della revisione del 22/12/2026).
+        late = automation.event == Automation.Event.APPOINTMENT_UPCOMING and due < appointment.start <= now
+        if since <= due <= now and not late:
             yield appointment
 
 

@@ -122,6 +122,19 @@ class RunTests(WhatsAppAutomationTestBase):
             run(now + dt.timedelta(hours=1, minutes=10))
         self.assertEqual(send.call_count, 2)
 
+    def test_a_late_reminder_does_not_leave_once_the_visit_has_begun(self):
+        """05-13 della revisione del 22/12/2026: cron fermo, poi il giro recupera."""
+        self.automation(offset_value=1)
+        Automation.objects.update(created_at=timezone.now() - dt.timedelta(days=1))
+        start = timezone.now() + dt.timedelta(hours=1)
+        self.appointment(start)
+        with patch(SEND) as send:
+            run(start + dt.timedelta(minutes=30))
+            send.assert_not_called()
+            # In ritardo ma ancora in tempo: si recupera.
+            run(start - dt.timedelta(minutes=5))
+        send.assert_called_once()
+
     def test_no_message_for_appointments_from_before_the_automation(self):
         start = timezone.now() + dt.timedelta(hours=24, minutes=5)
         self.appointment(start)
