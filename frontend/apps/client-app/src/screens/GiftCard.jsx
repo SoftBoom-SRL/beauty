@@ -9,6 +9,7 @@ import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { fmtCredit, fmtExpiry, giftCardTotals, isUnpaid, myTreatments } from '../lib/wallet.js';
 
 const PRESETS = [25, 50, 75, 100];
@@ -18,9 +19,8 @@ export default function GiftCard() {
   /* Il portafoglio con la guardia di useApiData: letto a mano, se la cliente
    * tornava indietro prima della risposta e la chiamata falliva, il toast
    * «Errore di rete» compariva sulla schermata dove si trovava intanto (voce
-   * 33). Dopo un acquisto si rilegge facendo crescere `reloads`. */
-  const [reloads, setReloads] = React.useState(0);
-  const { data: wallet, error } = useApiData(getWallet, [reloads], { onError: (e) => toastApiError(e, fireToast, t) });
+   * 33). Dopo un acquisto si rilegge (`reload`). */
+  const { data: wallet, error, reload } = useApiData(getWallet, [], { onError: (e) => toastApiError(e, fireToast, t) });
   /* purchase form */
   const [buying, setBuying] = React.useState(false);
   const [amount, setAmount] = React.useState(50);
@@ -57,7 +57,7 @@ export default function GiftCard() {
       setRecipient('');
       setCustom('');
       fireToast({ msg: t('Gift card creata!', 'Gift card created!'), icon: 'gift' });
-      setReloads((n) => n + 1);
+      reload();
     } catch (err) {
       toastApiError(err, fireToast, t);
     } finally {
@@ -74,6 +74,8 @@ export default function GiftCard() {
             <div className="skel" style={{ height: 110, borderRadius: 'var(--r-lg)' }} />
             <div className="skel" style={{ height: 90, borderRadius: 'var(--r-md)' }} />
           </div>
+        ) : !wallet ? (
+          <NotLoaded what={t('le tue gift card', 'your gift cards')} onRetry={reload} t={t} />
         ) : (
           <React.Fragment>
             {/* saldo totale */}

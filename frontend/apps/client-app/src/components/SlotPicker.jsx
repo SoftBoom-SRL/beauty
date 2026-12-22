@@ -2,6 +2,7 @@
 // pomeriggio: la stessa griglia in Prenota e in Sposta.
 import React from 'react';
 import { minutesOfDay, timeLabel } from '@youty/shared';
+import { NotLoaded } from './NotLoaded.jsx';
 
 /** I pulsanti degli orari. Sta fuori dal render di chi lo usa: definito lì
  *  dentro era un componente nuovo a ogni render, e React rifaceva da capo
@@ -25,8 +26,11 @@ function TimeGrid({ list, slot, onPick }) {
 /** `slots`: gli SlotOut del giorno ({ start, … }), null mentre arrivano (nove
  *  segnaposto). `slot` è quello scelto, `onPick(sl)` il tocco. Senza orari
  *  si mostra `empty` (null = niente), che ogni schermo scrive a modo suo.
+ *  `onRetry`: solo se gli orari non sono arrivati, per richiederli; dirli
+ *  finiti manderebbe la cliente a provare un giorno dopo l'altro.
  *  Mattina = prima delle 12:00 in salone. */
-export function SlotPicker({ slots, slot, onPick, empty, t }) {
+export function SlotPicker({ slots, slot, onPick, empty, onRetry, t }) {
+  if (onRetry) return <NotLoaded what={t('gli orari di questo giorno', 'the times for this day')} onRetry={onRetry} t={t} />;
   if (slots === null) {
     return (
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 9 }}>

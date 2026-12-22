@@ -58,21 +58,40 @@ test('la chiamata si rifà quando cambiano le dipendenze, e conta solo l\'ultima
   assert.deepEqual(errors, []);
 });
 
+test('reload: rifà la chiamata; intanto l\'errore sparisce e i dati di prima restano', async () => {
+  const calls = [];
+  const h = renderHook(() => useApiData(() => { const d = deferred(); calls.push(d); return d.promise; }, []));
+  const answer = async (how, value) => { calls.at(-1)[how](value); await settle(); h.render(); };
+  const reload = () => { h.result.reload(); h.render(); h.render(); };
+  await answer('reject', new Error('rete'));
+  assert.equal(h.result.error.message, 'rete');
+  reload();
+  assert.deepEqual([calls.length, h.result.error, h.result.data], [2, null, null]);
+  await answer('resolve', 'elenco');
+  reload();
+  assert.equal(h.result.data, 'elenco');
+  await answer('reject', new Error('rete'));       // la rilettura non riuscita non toglie l'elenco
+  assert.equal(h.result.data, 'elenco');
+  assert.equal(h.result.error.message, 'rete');
+});
+
 test('a schermo chiuso la risposta non si scrive e onError non parte', async () => {
   const ok = deferred();
   const h = renderHook(() => useApiData(() => ok.promise, []));
+  const before = h.updates;
   h.unmount();
   ok.resolve('tardi');
   await settle();
-  assert.equal(h.updates, 0);
+  assert.equal(h.updates, before);
 
   const ko = deferred();
   const errors = [];
   const e = renderHook(() => useApiData(() => ko.promise, [], { onError: (err) => errors.push(err) }));
+  const started = e.updates;
   e.unmount();
   ko.reject(new Error('tardi'));
   await settle();
-  assert.equal(e.updates, 0);
+  assert.equal(e.updates, started);
   assert.deepEqual(errors, []);
 });
 

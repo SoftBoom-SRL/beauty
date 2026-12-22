@@ -26,8 +26,8 @@ export function usePrenota({ t, lang, session, fireToast }) {
    * sono quelle di sempre e il backend usa la sede principale: con una sede
    * sola non cambia niente. */
   const [locationId, setLocationId] = React.useState(null);
-  const { cats, error: catError } = usePublicServices(SALON_SLUG, locationId);
-  const { operators } = usePublicOperators(SALON_SLUG, locationId);
+  const { cats, error: catError, reload: reloadCats } = usePublicServices(SALON_SLUG, locationId);
+  const { operators, error: operatorsError, reload: reloadOperators } = usePublicOperators(SALON_SLUG, locationId);
   const { locations, error: locError } = usePublicLocations(SALON_SLUG);
   const [step, setStep] = React.useState(STEP.CHOICE);  // vedi steps.js
   const [locationConfirmed, setLocationConfirmed] = React.useState(false);
@@ -56,6 +56,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const [operatorId, setOperatorId] = React.useState(null); // null = "prima disponibile"
   const [slot, setSlot] = React.useState(null);         // SlotOut {start, assignment}
   const [slots, setSlots] = React.useState(null);       // null = loading
+  const [slotsFailed, setSlotsFailed] = React.useState(false);
   const [booking, setBooking] = React.useState(false);
   const [booked, setBooked] = React.useState(null);     // AppointmentOut on success
   const [alreadyBooked, setAlreadyBooked] = React.useState(false);  // `booked` è di un invio di prima
@@ -161,6 +162,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const loadSlots = React.useCallback(async (dIdx) => {
     const seq = ++slotsReq.current;
     setSlots(null);
+    setSlotsFailed(false);
     setSlot(null);
     try {
       // Da loggata si passa dall'endpoint personale: quello pubblico è limitato
@@ -174,11 +176,17 @@ export function usePrenota({ t, lang, session, fireToast }) {
       setSlots(list);
     } catch (err) {
       if (seq !== slotsReq.current) return;
-      setSlots([]);
+      setSlotsFailed(true);
       toastApiError(err, fireToast, t);
     }
   }, [days, session, locationId, JSON.stringify(items)]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (step === STEP.TIME) loadSlots(dayIdx); }, [step, dayIdx, loadSlots]);
+  // «Riprova»: tutto quello che non è arrivato, perché di solito manca insieme.
+  const retry = () => {
+    if (catError) reloadCats();
+    if (operatorsError) reloadOperators();
+    if (slotsFailed) loadSlots(dayIdx);
+  };
 
   const request = slot && withLocation(bookingBody(items, slot.start, clientNote), locationId);
   // Mandata e rimasta senza risposta: lo dicono i passi con «Conferma» (NoAnswerNotice).
@@ -305,8 +313,8 @@ export function usePrenota({ t, lang, session, fireToast }) {
 
   return {
     step, setStep, startBooking, locations, multiLocation, location, chooseLocation, confirmLocation,
-    cats, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
-    dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots,
+    cats, catsFailed: !cats && !!catError, retry, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
+    dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots, slotsFailed, operatorsFailed: !operators && !!operatorsError,
     booking, noAnswer, booked, alreadyBooked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
     giftFor, giftedSelected, svcs, s, dur, price, eligibleOperators, splitVisit, selectedOperator,
     confirm, sendBookingOtp, registerAndOtp, verifyAndBook,

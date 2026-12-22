@@ -9,6 +9,7 @@ import { getWallet } from '../api/client.js';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import {
   couponLabel, couponOrigin, fmtCredit, fmtExpiry, giftCardTotals, giftFromName, isUnpaid, myTreatments, sessionsLeftLabel,
   treatmentIcon, treatmentOrigin,
@@ -16,7 +17,7 @@ import {
 
 export default function Wallet() {
   const { t, lang, brand, setView, fireToast } = useApp();
-  const { data: wallet, error } = useApiData(getWallet, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: wallet, error, reload } = useApiData(getWallet, [], { onError: (e) => toastApiError(e, fireToast, t) });
 
   const loading = !wallet && !error;
   const allCards = wallet?.gift_cards || [];
@@ -44,6 +45,8 @@ export default function Wallet() {
             <div className="skel" style={{ height: 74, borderRadius: 'var(--r-md)' }} />
             <div className="skel" style={{ height: 74, borderRadius: 'var(--r-md)' }} />
           </div>
+        ) : !wallet ? (
+          <NotLoaded what={t('il tuo portafoglio', 'your wallet')} onRetry={reload} t={t} />
         ) : (
           <React.Fragment>
             {/* ---- TRATTAMENTI GIÀ PAGATI — da venire a fare ---- */}

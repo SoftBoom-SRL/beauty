@@ -17,7 +17,7 @@ const { DepositDue } = await loadScreen('src/components/DepositDue.jsx');
 const stubs = (s, name) => findAll(s.tree, (el) => el.type?.name === name);
 const ME = { first_name: 'Giada', last_name: 'Bellini', phone: '+39 333 884 1120', email: '', whatsapp_reminders: true, marketing_consent: true, lang: 'it' };
 
-test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non arrivano, 0 senza toast', async () => {
+test('Profilo: dati, lista d\'attesa e punti all\'apertura; i due extra che non arrivano non si dicono, senza toast', async () => {
   const { toasts } = fakeCtx({ client: { first_name: 'Giada' } });
   const s = mount(Profilo);
   try {
@@ -32,7 +32,7 @@ test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non a
     await fail(pending('get', '/api/marketing/client/wallet')[0], 500, 'Errore del server');
     s.render();
     assert.match(text(s), /GBGiada BelliniCliente di The Parlour/);
-    assert.match(text(s), /Telefono\+39 333 884 1120Email—Punti fedeltà0 pt/);
+    assert.match(text(s), /Telefono\+39 333 884 1120Email—Punti fedeltà—/);
     assert.match(text(s), /Nessuno slot libero\? Mettiti in lista/);
     assert.deepEqual(toasts, []);
   } finally { s.unmount(); }
@@ -46,14 +46,6 @@ test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non a
     t.render();
     assert.match(text(t), /Punti fedeltà15 pt/);
     assert.match(text(t), /2 richieste attive · ti avvisiamo su WhatsApp/);
-    // i dati della cliente che non arrivano: un toast, e i segnaposto restano
-    const bad = fakeCtx({});
-    const u = mount(Profilo);
-    await fail(pending('get', '/api/auth/client/me')[0], 401, 'Sessione scaduta');
-    u.render();
-    assert.deepEqual(bad.toasts, [{ msg: 'Sessione scaduta', icon: 'alert' }]);
-    assert.equal(stubs(u, 'Toggle').length, 0);
-    u.unmount();
     assert.deepEqual(again.toasts, []);
   } finally { t.unmount(); }
 });

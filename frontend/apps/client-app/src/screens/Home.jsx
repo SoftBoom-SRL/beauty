@@ -8,6 +8,7 @@ import { useApp } from '../ctx.jsx';
 import { headFont, headWeight } from '../theme.js';
 import { Meta } from '../components/Meta.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
 import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { relLabel, fmtDayMed } from '../lib/dates.js';
@@ -147,6 +148,8 @@ function HomeLogged() {
 
         {loading ? (
           <div className="skel" style={{ height: 220, borderRadius: 'var(--r-md)', marginBottom: 18 }} />
+        ) : !data ? (
+          <NotLoaded what={t('i tuoi appuntamenti', 'your bookings')} onRetry={reload} t={t} style={{ marginBottom: 18 }} />
         ) : next ? (
           <React.Fragment>
             <div className="t-meta" style={{ color: 'var(--brand-ink)', marginBottom: 12 }}>{t('Il tuo prossimo appuntamento', 'Your next appointment')}</div>

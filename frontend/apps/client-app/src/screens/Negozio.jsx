@@ -8,15 +8,16 @@ import { useApp, SALON_SLUG } from '../ctx.jsx';
 import { getShopProducts } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { StickyCta } from '../components/StickyCta.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { useCart } from '../hooks/useCart.js';
-import { addToCart, cartTotals, productText, qtyInCart } from '../lib/shop.js';
+import { addToCart, cartTotals, productText, qtyInCart, shopClosedText } from '../lib/shop.js';
 
 export default function Negozio() {
   const { t, lang, brand, session, setView, fireToast } = useApp();
   const signedIn = !!session;
-  const { data: products, error } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [signedIn], {
+  const { data: products, error, reload } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [signedIn], {
     // 401: la sessione era scaduta, api.js l'ha chiusa e la vetrina si rilegge senza.
     onError: (e) => { if (e?.status !== 404 && e?.status !== 401) toastApiError(e, fireToast, t); },
   });
@@ -45,12 +46,14 @@ export default function Negozio() {
           </button>
         )}
         {closed ? (
-          <DashedEmpty>{t('Il negozio online non è disponibile in questo momento.', 'The online shop is not available right now.')}</DashedEmpty>
+          <DashedEmpty>{shopClosedText(t)}</DashedEmpty>
         ) : !products && (!error || error.status === 401) ? (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             {[...Array(4)].map((_, i) => <div key={i} className="skel" style={{ height: 230, borderRadius: 'var(--r-md)' }} />)}
           </div>
-        ) : (products || []).length === 0 ? (
+        ) : !products ? (
+          <NotLoaded what={t('i prodotti', 'the products')} onRetry={reload} t={t} />
+        ) : products.length === 0 ? (
           <DashedEmpty>{t('Nessun prodotto in vetrina per ora.', 'No products in the shop yet.')}</DashedEmpty>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }} className="stagger">

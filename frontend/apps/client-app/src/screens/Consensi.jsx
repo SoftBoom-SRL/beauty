@@ -13,6 +13,7 @@ import {
 import { useApp } from '../ctx.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { fmtDayMed } from '../lib/dates.js';
 import {
   getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
@@ -43,11 +44,9 @@ const PREGNANCY = (t) => [
 
 export default function Consensi({ onBack }) {
   const { t, lang, brand, fireToast } = useApp();
-  const [tick, setTick] = React.useState(0);
-  const { data, error, setData } = useApiData(getConsents, [tick], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data, error, setData, reload } = useApiData(getConsents, [], { onError: (e) => toastApiError(e, fireToast, t) });
   const [open, setOpen] = React.useState(null); // { kind: 'doc' | 'sig' | 'health', id? }
   const [busy, setBusy] = React.useState(false);
-  const reload = () => setTick((n) => n + 1);
   // Il modulo o la dichiarazione sono cambiati mentre lei era dentro: si rilegge
   // sotto lo schermo aperto. La bozza prende la dichiarazione nuova senza perdere
   // niente (`useHealthDraft`), l'elenco i moduli di adesso.
@@ -89,11 +88,7 @@ export default function Consensi({ onBack }) {
       <ClientSubHead brand={brand} title={t('Privacy e consensi', 'Privacy & consents')} onBack={onBack} />
       <div style={{ padding: '4px 22px' }} className="stagger">
         {!data && !error && <div className="skel" style={{ height: 160, borderRadius: 'var(--r-md)', marginBottom: 20 }} />}
-        {!data && error && (
-          <div className="t-sm" style={{ color: 'var(--muted)', lineHeight: 1.5, marginBottom: 20 }}>
-            {t('Pagina non disponibile in questo momento.', 'Page not available right now.')}
-          </div>
-        )}
+        {!data && error && <NotLoaded what={t('questa pagina', 'this page')} onRetry={reload} t={t} />}
 
         {pending.length > 0 && (
           <React.Fragment>
@@ -240,7 +235,7 @@ function HealthInputs({ draft, onWrite, fields, t }) {
 /* Leggere e firmare un modulo (esportato per i test). */
 export function DocSign({ id, health, refresh, onBack, onOutdated, onSigned }) {
   const { t, lang, brand, client, fireToast } = useApp();
-  const { data: doc } = useApiData(() => getConsentDocument(id), [id], {
+  const { data: doc, error, reload } = useApiData(() => getConsentDocument(id), [id], {
     onError: (e) => { toastApiError(e, fireToast, t); if (e?.status === 404) onOutdated(); },
   });
   const [pad, setPad] = React.useState({ valid: false, png: null });
@@ -276,7 +271,8 @@ export function DocSign({ id, health, refresh, onBack, onOutdated, onSigned }) {
     <div style={{ paddingBottom: 40 }}>
       <ClientSubHead brand={brand} title={text ? text.title : t('Modulo', 'Form')} onBack={onBack} />
       <div style={{ padding: '4px 22px' }}>
-        {!doc && <div className="skel" style={{ height: 240, borderRadius: 'var(--r-md)' }} />}
+        {!doc && (!error || error.status === 404) && <div className="skel" style={{ height: 240, borderRadius: 'var(--r-md)' }} />}
+        {!doc && error && error.status !== 404 && <NotLoaded what={t('il modulo', 'the form')} onRetry={reload} t={t} />}
         {doc && (
           <React.Fragment>
             <div className="card" style={{ padding: 18, whiteSpace: 'pre-wrap', fontSize: 15, lineHeight: 1.6, marginBottom: 14, boxShadow: 'none', border: '1px solid var(--hair)' }}>{text.body}</div>
@@ -327,13 +323,14 @@ export function DocSign({ id, health, refresh, onBack, onOutdated, onSigned }) {
 /* Un modulo firmato: testo, data e la sua firma (esportato per i test). */
 export function SignedDoc({ id, onBack }) {
   const { t, lang, brand, fireToast } = useApp();
-  const { data: sig } = useApiData(() => getConsentSignature(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: sig, error, reload } = useApiData(() => getConsentSignature(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
   const text = sig ? docText(sig.document, sig.lang || lang) : null;
   return (
     <div style={{ paddingBottom: 40 }}>
       <ClientSubHead brand={brand} title={text ? text.title : t('Modulo firmato', 'Signed form')} onBack={onBack} />
       <div style={{ padding: '4px 22px' }}>
-        {!sig && <div className="skel" style={{ height: 240, borderRadius: 'var(--r-md)' }} />}
+        {!sig && !error && <div className="skel" style={{ height: 240, borderRadius: 'var(--r-md)' }} />}
+        {!sig && error && <NotLoaded what={t('il modulo firmato', 'the signed form')} onRetry={reload} t={t} />}
         {sig && (
           <React.Fragment>
             <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 10 }}>

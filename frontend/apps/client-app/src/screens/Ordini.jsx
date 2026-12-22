@@ -6,13 +6,14 @@ import { useApp } from '../ctx.jsx';
 import { getShopOrders } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { fmtDayMed } from '../lib/dates.js';
 import { orderStatusLabel } from '../lib/shop.js';
 
 export default function Ordini() {
   const { t, lang, brand, setView, viewParams, fireToast } = useApp();
-  const { data: orders, error } = useApiData(getShopOrders, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: orders, error, reload } = useApiData(getShopOrders, [], { onError: (e) => toastApiError(e, fireToast, t) });
   const loading = !orders && !error;
 
   return (
@@ -21,7 +22,9 @@ export default function Ordini() {
       <div style={{ padding: '4px 22px' }}>
         {loading ? (
           <div className="skel" style={{ height: 160, borderRadius: 'var(--r-md)' }} />
-        ) : !(orders || []).length ? (
+        ) : !orders ? (
+          <NotLoaded what={t('i tuoi ordini', 'your orders')} onRetry={reload} t={t} />
+        ) : !orders.length ? (
           <DashedEmpty>{t('Non hai ancora ordini.', 'You have no orders yet.')}</DashedEmpty>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} className="stagger">

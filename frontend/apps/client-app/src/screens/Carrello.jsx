@@ -9,12 +9,13 @@ import { useApp, SALON_SLUG } from '../ctx.jsx';
 import { getShopProducts, shopCheckout } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { StickyCta } from '../components/StickyCta.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { useCart } from '../hooks/useCart.js';
 import { useShop } from '../hooks/useShop.js';
 import {
-  cartLines, cartTotals, checkoutBody, defaultFulfilment, fitCart, productText, setLineQty, shippingMissing,
+  cartLines, cartTotals, checkoutBody, defaultFulfilment, fitCart, productText, setLineQty, shippingMissing, shopClosedText,
 } from '../lib/shop.js';
 
 const inputCss = {
@@ -25,11 +26,10 @@ const inputCss = {
 export default function Carrello() {
   const { t, lang, brand, session, client, setView, fireToast, openAuth } = useApp();
   const shop = useShop();
-  const [reloadKey, setReloadKey] = React.useState(0);
   const signedIn = !!session;
-  const { data: products } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [reloadKey, signedIn], {
+  const { data: products, error, reload } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [signedIn], {
     // 401: la sessione era scaduta, api.js l'ha chiusa e la vetrina si rilegge senza.
-    onError: (e) => { if (e?.status !== 401) toastApiError(e, fireToast, t); },
+    onError: (e) => { if (e?.status !== 404 && e?.status !== 401) toastApiError(e, fireToast, t); },
   });
   const [cart, setCart] = useCart();
   const [fulfilment, setFulfilment] = React.useState(null);
@@ -45,11 +45,11 @@ export default function Carrello() {
     const onShow = (e) => {
       if (!e.persisted) return;
       setBusy(false);
-      setReloadKey((n) => n + 1);
+      reload();
     };
     window.addEventListener('pageshow', onShow);
     return () => window.removeEventListener('pageshow', onShow);
-  }, []);
+  }, [reload]);
 
   const how = fulfilment || defaultFulfilment(shop);
   const lines = cartLines(cart, products || []);
@@ -83,7 +83,7 @@ export default function Carrello() {
       if (err?.status === 409) {
         // Prodotto finito o tolto nel frattempo: il server dice quale.
         fireToast({ msg: apiErrorText(err, t), icon: 'alert' });
-        setReloadKey((n) => n + 1);
+        reload();
         return;
       }
       toastApiError(err, fireToast, t);
@@ -101,8 +101,12 @@ export default function Carrello() {
             {t('Il carrello è vuoto.', 'Your cart is empty.')}{' '}
             <button className="press" onClick={() => setView('negozio')} style={{ fontWeight: 700, color: 'var(--brand-ink)', textDecoration: 'underline' }}>{t('Vai al negozio', 'Go to the shop')}</button>
           </DashedEmpty>
-        ) : !products ? (
+        ) : !products && (!error || error.status === 401) ? (
           <div className="skel" style={{ height: 200, borderRadius: 'var(--r-md)' }} />
+        ) : !products && error.status === 404 ? (
+          <DashedEmpty>{shopClosedText(t)}</DashedEmpty>
+        ) : !products ? (
+          <NotLoaded what={t('i prodotti', 'the products')} onRetry={reload} t={t} />
         ) : (
           <React.Fragment>
             <div className="card" style={{ padding: 4, marginBottom: 18, boxShadow: 'none', border: '1px solid var(--hair)' }}>

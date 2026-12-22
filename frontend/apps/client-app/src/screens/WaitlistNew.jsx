@@ -11,6 +11,7 @@ import { Icon, fmtEur, fmtDur, toastApiError } from '@youty/shared';
 import { useApp, SALON_SLUG } from '../ctx.jsx';
 import { joinWaitlist } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { StickyCta } from '../components/StickyCta.jsx';
 import { usePublicLocations, usePublicServices } from '../hooks/usePublicCatalog.js';
 import { WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT, waitlistBody } from '../lib/waitlist.js';
@@ -29,7 +30,7 @@ export default function WaitlistNew() {
     }
   }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps -- si propone una volta, quando arrivano
   const chosenLocation = multiLocation ? locationId : null;
-  const { cats, error: catError } = usePublicServices(SALON_SLUG, chosenLocation);
+  const { cats, error: catError, reload: reloadCats } = usePublicServices(SALON_SLUG, chosenLocation);
   const [serviceId, setServiceId] = React.useState(viewParams?.serviceId || null);
   const [pref, setPref] = React.useState('any');
   const [exactDays, setExactDays] = React.useState([5]); // 0=lun … 6=dom
@@ -101,7 +102,9 @@ export default function WaitlistNew() {
         )}
 
         <div className="t-meta" style={{ marginBottom: 11 }}>{t('Servizio', 'Service')}</div>
-        {!cats ? (
+        {!cats && catError ? (
+          <NotLoaded what={t('i servizi', 'the services')} onRetry={reloadCats} t={t} />
+        ) : !cats ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
             {Array.from({ length: 5 }).map((_, i) => <div key={i} className="skel" style={{ height: 64, borderRadius: 'var(--r-md)' }} />)}
           </div>

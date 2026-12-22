@@ -26,6 +26,7 @@ export default function Sposta() {
   const [dayIdx, setDayIdx] = React.useState(0);
   const [slot, setSlot] = React.useState(null);
   const [slots, setSlots] = React.useState(null);
+  const [slotsFailed, setSlotsFailed] = React.useState(false);
   const [moving, setMoving] = React.useState(false);
   const [policyErr, setPolicyErr] = React.useState(null);
   const [done, setDone] = React.useState(null); // new start ISO on success
@@ -46,8 +47,8 @@ export default function Sposta() {
     [items, appt],
   );
 
-  // Cresce dopo un 409: l'effetto qui sotto rilegge gli orari del giorno a
-  // schermo, con la sua guardia. La rilettura scritta a mano nel 409 non
+  // Cresce dopo un 409 e con «Riprova»: l'effetto qui sotto rilegge gli orari del
+  // giorno a schermo, con la sua guardia. La rilettura scritta a mano nel 409 non
   // l'aveva: se la cliente toccava un altro giorno mentre era in volo e la
   // risposta arrivava dopo, sotto il giorno nuovo restavano gli orari di
   // quello vecchio — e ogni orario porta la data intera, quindi la visita si
@@ -58,19 +59,24 @@ export default function Sposta() {
     if (!appt || done) return;
     let alive = true;
     setSlots(null);
+    setSlotsFailed(false);
     setSlot(null);
     getAvailability(availabilityParams(days[dayIdx]))
       .then((list) => { if (alive) setSlots(list); })
       .catch((err) => {
         if (!alive) return;
-        setSlots([]);
         // 400 = questa visita dall'app non si sposta (per esempio due
         // operatrici non più prenotabili: «Per spostare questa visita
         // contatta il salone»). Si dice nel riquadro in alto, come il rifiuto
         // del preavviso: sotto un toast restava «Nessun orario libero questo
         // giorno: prova un altro giorno», e la cliente provava giorno per giorno.
-        if (err instanceof ApiError && err.status === 400) setPolicyErr(err.message);
-        else toastApiError(err, fireToast, t);
+        if (err instanceof ApiError && err.status === 400) {
+          setPolicyErr(err.message);
+          setSlots([]);
+        } else {
+          setSlotsFailed(true);
+          toastApiError(err, fireToast, t);
+        }
       });
     return () => { alive = false; };
     // `days` fra le dipendenze: a mezzanotte la striscia scivola di un giorno
@@ -150,7 +156,7 @@ export default function Sposta() {
         {/* day strip */}
         <DayStrip days={days} dayIdx={dayIdx} onPick={setDayIdx} lang={lang} />
 
-        <SlotPicker slots={slots} slot={slot} onPick={setSlot} t={t} empty={policyErr ? null : (
+        <SlotPicker slots={slots} slot={slot} onPick={setSlot} t={t} onRetry={slotsFailed ? () => setReloads((n) => n + 1) : null} empty={policyErr ? null : (
           <div style={{ padding: '28px 16px', borderRadius: 'var(--r-md)', border: '1px dashed var(--hair)', textAlign: 'center' }}>
             <Icon name="clock" size={26} color="var(--muted-2)" />
             <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 8 }}>

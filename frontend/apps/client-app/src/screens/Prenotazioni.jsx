@@ -8,6 +8,7 @@ import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { Meta } from '../components/Meta.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
 import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { fmtDayMed } from '../lib/dates.js';
@@ -85,6 +86,8 @@ export default function Prenotazioni() {
             <div className="skel" style={{ height: 120, borderRadius: 'var(--r-md)' }} />
             <div className="skel" style={{ height: 120, borderRadius: 'var(--r-md)' }} />
           </div>
+        ) : !data ? (
+          <NotLoaded what={t('le tue prenotazioni', 'your bookings')} onRetry={reload} t={t} />
         ) : upcoming.length ? (
           <div className="stagger">
             {upcoming.map((appt) => (
@@ -105,10 +108,10 @@ export default function Prenotazioni() {
           </DashedEmpty>
         )}
 
-        <div className="t-meta" style={{ margin: '20px 0 10px' }}>{t('Storico', 'History')}</div>
+        {(loading || data) && <div className="t-meta" style={{ margin: '20px 0 10px' }}>{t('Storico', 'History')}</div>}
         {loading ? (
           <div className="skel" style={{ height: 90, borderRadius: 'var(--r-md)' }} />
-        ) : past.length ? (
+        ) : !data ? null : past.length ? (
           past.map((appt) => <ApptRow key={appt.id} appt={appt} t={t} lang={lang} dim />)
         ) : (
           <div className="t-sm" style={{ color: 'var(--muted-2)', padding: '8px 0 16px' }}>

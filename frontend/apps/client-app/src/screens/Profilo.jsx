@@ -10,6 +10,7 @@ import { getMe, getWaitlist, getWallet, setMarketingConsent, updateMe } from '..
 import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import Consensi from './Consensi.jsx';
 import { getConsentSettings } from '../api/consents.js';
 import { consentsEntryVisible } from '../lib/consents.js';
@@ -17,15 +18,15 @@ import { useShop } from '../hooks/useShop.js';
 
 export default function Profilo() {
   const { t, lang, setLang, brand, client, setView, fireToast, logout } = useApp();
-  const { data: me, setData: setMe } = useApiData(getMe, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const profile = useApiData(getMe, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: me, setData: setMe } = profile;
   // Richieste attive in lista d'attesa e punti fedeltà sono un di più: se non
-  // arrivano si legge 0, senza toast. Il conto si fa appena arriva la risposta.
+  // arrivano non si dicono (i punti restano «—»), senza toast. Il conto si fa
+  // appena arriva la risposta.
   const waitlist = useApiData(() => getWaitlist().then((l) => (l || []).filter((w) => w.status === 'active').length), []);
   const loyalty = useApiData(() => getWallet().then((w) => (w?.loyalty || []).reduce((s, p) => s + Number(p.points || 0), 0)), []);
   // «I miei ordini» solo se il salone ha il negozio aperto (null = chiuso o non si sa).
   const shop = useShop();
-  const wlCount = waitlist.error ? 0 : waitlist.data;
-  const points = loyalty.error ? 0 : loyalty.data;
   const [saving, setSaving] = React.useState(false);
   const [consentBusy, setConsentBusy] = React.useState(false);
   // La lingua toccata mentre un altro salvataggio era in corso (vedi chooseLang).
@@ -36,6 +37,8 @@ export default function Profilo() {
   // risposta la voce non c'è, senza toast.
   const consentsApp = useApiData(() => getConsentSettings(), []);
   const [consentsOpen, setConsentsOpen] = React.useState(false);
+  // «Riprova» richiede tutto quello che non era arrivato, non solo i suoi dati.
+  const retry = () => [profile, waitlist, loyalty, consentsApp].forEach((d) => { if (d.error) d.reload(); });
 
   /* `onFail(prev)`: dopo che la scheda è tornata com'era (`prev`). */
   const saveMe = async (patch, localToo, onFail) => {
@@ -121,6 +124,8 @@ export default function Profilo() {
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
   const initials = ((firstName[0] || '') + (lastName[0] || '')).toUpperCase() || (firstName.slice(0, 2) || '·').toUpperCase();
   const waOn = !!me?.whatsapp_reminders;
+  const notLoaded = !me && !!profile.error;
+  const points = loyalty.data !== null ? Math.round(loyalty.data) + ' pt' : loyalty.error ? '—' : null;
 
   return (
     <div style={{ paddingBottom: 30 }}>
@@ -140,21 +145,25 @@ export default function Profilo() {
 
         {/* contact details + loyalty snapshot */}
         <div className="t-meta" style={{ marginBottom: 10 }}>{t('I tuoi dati', 'Your details')}</div>
-        <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
-          {[
-            ['phone', t('Telefono', 'Phone'), me ? (me.phone || '—') : null],
-            ['mail', 'Email', me ? (me.email || '—') : null],
-            ['star', t('Punti fedeltà', 'Loyalty points'), points === null ? null : Math.round(points) + ' pt'],
-          ].map(([ic, l, v], i) => (
-            <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
-              <Icon name={ic} size={18} color="var(--brand)" />
-              <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{l}</span>
-              {v === null
-                ? <span className="skel" style={{ height: 16, width: 90, display: 'inline-block' }} />
-                : <span style={{ fontWeight: 700, fontSize: 14 }}>{v}</span>}
-            </div>
-          ))}
-        </div>
+        {notLoaded ? (
+          <NotLoaded what={t('i tuoi dati', 'your details')} onRetry={retry} t={t} style={{ marginBottom: 20 }} />
+        ) : (
+          <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+            {[
+              ['phone', t('Telefono', 'Phone'), me ? (me.phone || '—') : null],
+              ['mail', 'Email', me ? (me.email || '—') : null],
+              ['star', t('Punti fedeltà', 'Loyalty points'), points],
+            ].map(([ic, l, v], i) => (
+              <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                <Icon name={ic} size={18} color="var(--brand)" />
+                <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{l}</span>
+                {v === null
+                  ? <span className="skel" style={{ height: 16, width: 90, display: 'inline-block' }} />
+                  : <span style={{ fontWeight: 700, fontSize: 14 }}>{v}</span>}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* gestione — waitlist */}
         <div className="t-meta" style={{ marginBottom: 10 }}>{t('Gestione', 'Manage')}</div>
@@ -166,8 +175,8 @@ export default function Profilo() {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 16 }}>{t('Lista d’attesa', 'Waiting list')}</div>
             <div style={{ fontSize: 13, opacity: 0.85, marginTop: 2 }}>
-              {wlCount > 0
-                ? wlCount + ' ' + t('richieste attive · ti avvisiamo su WhatsApp', 'active requests · we’ll ping you on WhatsApp')
+              {waitlist.data > 0
+                ? waitlist.data + ' ' + t('richieste attive · ti avvisiamo su WhatsApp', 'active requests · we’ll ping you on WhatsApp')
                 : t('Nessuno slot libero? Mettiti in lista', 'No free slot? Join the list')}
             </div>
           </div>
@@ -203,13 +212,15 @@ export default function Profilo() {
               ))}
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
-            <Icon name="whatsapp" size={18} color="#3F9D58" />
-            <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Promemoria WhatsApp', 'WhatsApp reminders')}</span>
-            {me
-              ? <Toggle on={waOn} onChange={(v) => saveMe({ whatsapp_reminders: v }, () => fireToast({ msg: v ? t('Promemoria WhatsApp attivi', 'WhatsApp reminders on') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders off'), icon: 'check' }))} />
-              : <span className="skel" style={{ height: 28, width: 46, borderRadius: 99, display: 'inline-block' }} />}
-          </div>
+          {!notLoaded && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
+              <Icon name="whatsapp" size={18} color="#3F9D58" />
+              <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Promemoria WhatsApp', 'WhatsApp reminders')}</span>
+              {me
+                ? <Toggle on={waOn} onChange={(v) => saveMe({ whatsapp_reminders: v }, () => fireToast({ msg: v ? t('Promemoria WhatsApp attivi', 'WhatsApp reminders on') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders off'), icon: 'check' }))} />
+                : <span className="skel" style={{ height: 28, width: 46, borderRadius: 99, display: 'inline-block' }} />}
+            </div>
+          )}
           {typeof me?.marketing_consent === 'boolean' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
               <Icon name="gift" size={18} color="var(--brand)" />

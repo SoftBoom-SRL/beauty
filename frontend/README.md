@@ -75,7 +75,7 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 e `useCart` del negozio online, `useHomeLocations` per gli orari della Home, …),
 `lib/` (funzioni pure: date nel fuso del salone, appuntamenti, catalogo,
 portafoglio, link, carrello in `shop.js`, orari delle sedi in `hours.js`),
-`components/`, `screens/` (la prenotazione è divisa per passi in
+`components/` (`NotLoaded` al posto di un elenco che non è arrivato), `screens/` (la prenotazione è divisa per passi in
 `screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
 nella Home solo se il salone l'ha aperto; `Consensi` è «Privacy e consensi»,
 aperta dentro il Profilo solo se il salone l'ha accesa in Impostazioni → Moduli
@@ -122,6 +122,9 @@ api.postForm(url, { qty: 5, invoice: file });                                   
   `err.status` distingue i casi: 409 slot occupato (l'agenda può riprovare con
   `force`, vedi `sections/agenda/lib/retry.js`), 412 copia vecchia (si ricarica,
   non si forza), 422 pagamenti che non tornano, 400/403/404.
+- Web app: un elenco che non è arrivato non si mostra vuoto né in caricamento.
+  `useApiData` dà `error` e `reload`; con `error` e senza `data` si disegna
+  `components/NotLoaded.jsx` («Non siamo riusciti a caricare …» con «Riprova»).
 
 ## Permessi (dashboard)
 
