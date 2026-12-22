@@ -8,7 +8,7 @@
 // pagamenti in anticipo, sedute dei pacchetti) stanno in cima: è la prima cosa
 // da sapere quando chiama o arriva.
 import React, { useEffect, useRef, useState } from 'react';
-import { Icon, ProgressBar, fmtEurNoFree, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, numberField, ProgressBar, fmtEurNoFree, toastApiError } from '@youty/shared';
 import { DkModal } from '../../../ui/index.js';
 import { useDash, useLive } from '../../../ctx.jsx';
 import { QrGlyph } from '../components.jsx';
@@ -21,7 +21,7 @@ import {
 } from '../../fedelta/credits.js';
 import { effectiveStatus, loyaltyProgress } from '../../fedelta/meta.js';
 import { posLocationParams } from '../../../app/locationAccess.js';
-import { payMethods } from '../../pos/lib.js';
+import { centsToApi, payMethods, toCents } from '../../pos/lib.js';
 import ReceiptToggle from '../../pos/ReceiptToggle.jsx';
 import CardMovements from './CardMovements.jsx';
 import ExclusiveCardBox from './ExclusiveCardBox.jsx';
@@ -192,12 +192,12 @@ export default function WalletTab({ c }) {
   // Modifica manuale del saldo: è della cassa come la ricarica, ma senza incasso.
   const canAdjust = (g) => hasScope('sales') && isOwnCredit(g, c.id);
   const doTopUp = async (g) => {
-    const amount = Number(String(topUp.amt).replace(',', '.'));
-    if (!(amount > 0)) { fireToast({ msg: t('Indica quanto ricaricare', 'Enter the top-up amount'), icon: 'alert' }); return; }
+    const cents = toCents(topUp.amt);
+    if (!(cents > 0)) { fireToast({ msg: t('Indica quanto ricaricare', 'Enter the top-up amount'), icon: 'alert' }); return; }
     setTopUp((s) => ({ ...s, busy: true }));
     try {
       const card = await giftCardsApi.topUp(g.id, {
-        amount: amount.toFixed(2), method: topUp.method, receipt_issued: topUp.receipt, ...posLocationParams(salon, locationId),
+        amount: centsToApi(cents), method: topUp.method, receipt_issued: topUp.receipt, ...posLocationParams(salon, locationId),
       });
       fireToast({ msg: t(`Ricaricata: saldo ${fmtEurNoFree(card.balance, 'it')}`, `Topped up: balance ${fmtEurNoFree(card.balance, 'en')}`), icon: 'check' });
       setGiftView(card);
@@ -424,8 +424,8 @@ export default function WalletTab({ c }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--hair)', borderRadius: 9, padding: '7px 9px', background: 'var(--surface)' }}>
                   <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-                  <input type="text" inputMode="decimal" value={topUp.amt} placeholder="0,00" aria-label={t('Importo della ricarica', 'Top-up amount')}
-                    onChange={(e) => setTopUp((s) => ({ ...s, amt: e.target.value.replace(/[^0-9.,]/g, '') }))}
+                  <input type="text" inputMode="decimal" value={topUp.amt} placeholder={numberField('0.00', lang)} aria-label={t('Importo della ricarica', 'Top-up amount')}
+                    onChange={(e) => setTopUp((s) => ({ ...s, amt: cleanAmount(e.target.value, lang) }))}
                     style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: 70 }} />
                 </div>
                 {payMethods(t).filter(([k]) => k !== 'gift_card').map(([k, l]) => (

@@ -8,7 +8,9 @@
 //   • quando il valore è 0 / null / '' mostra un placeholder grigio (campo
 //     "vuoto"), non uno zero fisso da eliminare a mano;
 //   • bufferizza la stringa digitata mentre il campo è a fuoco, così input
-//     parziali come "12." o "0,5" continuano a funzionare;
+//     parziali come "12," o "0,5" continuano a funzionare;
+//   • legge le migliaia («1.250», «1.250,50») e tiene due decimali, con le regole
+//     di amount.js; il separatore dei decimali è quello della lingua dell'app;
 //   • emette sempre un Number al genitore (0 quando il campo è vuoto), quindi
 //     i calcoli a valle non cambiano comportamento.
 //
@@ -17,13 +19,14 @@
 //   onChange   (n:number) => void            riceve sempre un numero
 //   integer    bool  (default false)         solo interi (niente decimali)
 //   min, max   number                        clamp applicato all'uscita (blur)
-//   decimals   number (default 2)            cifre decimali max (se non integer)
 //   placeholder string (default '0')         testo grigio a campo vuoto
 //   zeroIsValue bool (default false)         lo 0 è un valore, non «vuoto»:
 //              per i campi dove vuoto vuol dire altro (il prezzo di una sede
 //              vuoto = «come il listino», 0 = gratis)
 //   ...rest    className, style, disabled, autoFocus, aria-label, onFocus, onBlur…
 import { useState } from 'react';
+import { amountText, cleanAmount, numberField } from '../amount.js';
+import { useT } from '../i18n.jsx';
 import { isBlankNum } from './numInputValue.js';
 
 export function NumInput({
@@ -32,7 +35,6 @@ export function NumInput({
   integer = false,
   min,
   max,
-  decimals = 2,
   placeholder = '0',
   emptyValue = 0,
   zeroIsValue = false,
@@ -40,50 +42,38 @@ export function NumInput({
   onBlur,
   ...rest
 }) {
+  const { lang } = useT();
   const [focused, setFocused] = useState(false);
   const [raw, setRaw] = useState('');
 
-  // A campo non attivo il display deriva dal modello: vuoto quando 0/blank.
-  const isBlank = (v) => isBlankNum(v, zeroIsValue);
-  const display = focused ? raw : (isBlank(value) ? '' : String(value));
+  // A campo non attivo il display deriva dal modello: vuoto quando 0/blank, e
+  // senza i decimali a zero dell'API («10.00») dove si scrivono solo interi.
+  const model = integer && Number.isInteger(Number(value)) ? Number(value) : value;
+  const shown = isBlankNum(value, zeroIsValue) ? '' : numberField(model, lang);
 
-  const clean = (v) => {
-    if (integer) return v.replace(/[^0-9]/g, '');
-    v = v.replace(',', '.').replace(/[^0-9.]/g, '');
-    const parts = v.split('.');
-    if (parts.length > 2) v = parts[0] + '.' + parts.slice(1).join('');
-    if (decimals != null && parts[1] != null) {
-      v = parts[0] + '.' + parts[1].slice(0, decimals);
-    }
-    return v;
-  };
-
-  const emit = (v) => {
-    if (v === '' || v === '.') { onChange(emptyValue); return; }
-    const n = integer ? parseInt(v, 10) : parseFloat(v);
-    onChange(Number.isFinite(n) ? n : emptyValue);
+  const read = (text) => {
+    const s = amountText(text);
+    return s === '' ? null : Number(s);
   };
 
   const handleChange = (e) => {
-    const v = clean(e.target.value);
-    setRaw(v);
-    emit(v);
+    const text = integer ? e.target.value.replace(/[^0-9]/g, '') : cleanAmount(e.target.value, lang);
+    setRaw(text);
+    onChange(read(text) ?? emptyValue);
   };
 
   const handleFocus = (e) => {
     setFocused(true);
-    setRaw(isBlank(value) ? '' : String(value));
+    setRaw(shown);
     onFocus?.(e);
   };
 
   const handleBlur = (e) => {
     setFocused(false);
-    let n = integer ? parseInt(raw, 10) : parseFloat(raw);
-    if (!Number.isFinite(n)) {
-      // campo lasciato vuoto → resta vuoto (nessun clamp a min)
-      onChange(emptyValue);
+    let n = read(raw);
+    if (n == null) {
+      onChange(emptyValue);   // lasciato vuoto resta vuoto, senza portarlo a min
     } else {
-      // clamp del range solo quando c'è un valore digitato
       if (min != null) n = Math.max(min, n);
       if (max != null) n = Math.min(max, n);
       onChange(n);
@@ -95,7 +85,7 @@ export function NumInput({
     <input
       type="text"
       inputMode={integer ? 'numeric' : 'decimal'}
-      value={display}
+      value={focused ? raw : shown}
       placeholder={placeholder}
       {...rest}
       onChange={handleChange}

@@ -35,7 +35,7 @@ test('un saldo incassato in un\'altra sede si rettifica a parte, anche nello ste
 
 test('il modulo parte dai pagamenti del giorno, un metodo per riga', () => {
   const [group] = correctionGroups([cash, card, { ...cash, id: 5, amount: '10.00' }]);
-  assert.deepEqual(initialRows(group).map((r) => [r.method, r.amount]), [['cash', '70.00'], ['card', '40.00']]);
+  assert.deepEqual(initialRows(group).map((r) => [r.method, r.amount]), [['cash', 70], ['card', 40]]);
 });
 
 test('la rettifica tiene il totale, cambia qualcosa e ha il motivo', () => {

@@ -1,5 +1,5 @@
 // lib.js — POS helpers shared by CartTab, HistoryTab and SellModal.
-import { MONTHS_SHORT_EN, MONTHS_SHORT_IT, fmtEurNoFree, fmtTime, parseISO, salonDateParts, toDateStr, todayStr } from '@youty/shared';
+import { MONTHS_SHORT_EN, MONTHS_SHORT_IT, fmtEurNoFree, fmtTime, numberField, parseISO, salonDateParts, toDateStr, todayStr } from '@youty/shared';
 import { centsToEur, lineCents, resolvePayments, toCents } from './money.js';
 import { couponsApi } from '../../api/marketing.js';
 
@@ -11,14 +11,10 @@ export {
   paymentsMatch, paysWith, resolvePayments, saleTotals, settledAnyway, stepCents, toCents,
 } from './money.js';
 
-/** Ripulisce ciò che si digita nel campo importo a testo libero: solo cifre e
- *  un unico separatore decimale (virgola o punto). */
-export function sanitizeAmtInput(raw) {
-  let s = String(raw ?? '').replace(/[^0-9.,]/g, '');
-  const sep = s.search(/[.,]/);
-  if (sep !== -1) s = s.slice(0, sep + 1) + s.slice(sep + 1).replace(/[.,]/g, '');
-  return s;
-}
+/** L'importo di una riga di pagamento nel suo campo: `amt` è un numero finché lo
+ *  propone la cassa (40 → «40», 12.5 → «12,50»), poi il testo che si scrive. */
+export const amountField = (amt, lang) => (
+  typeof amt === 'number' ? numberField(Number.isInteger(amt) ? amt : amt.toFixed(2), lang) : String(amt ?? ''));
 
 /** importi a video — stringhe decimali o numeri; lo zero è «€0», non «Gratis»
  *  (la regola di fmtEurNoFree, con il nome che usa la cassa). */

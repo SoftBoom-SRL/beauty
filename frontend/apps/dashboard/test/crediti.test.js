@@ -420,10 +420,10 @@ test('ricarica della carta VIP dalla scheda cliente: incassa la sede attiva', as
   const { m, posts } = await cassa(WalletTab, { c: { id: MARIA } }, { get });
   find(m.tree, (el) => el.type === 'div' && el.props.onClick && textOf(el).includes('Credito prepagato')).props.onClick();
   m.render();
-  find(m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Importo della ricarica').props.onChange({ target: { value: '200' } });
+  find(m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Importo della ricarica').props.onChange({ target: { value: '1.200' } });
   m.render();
   clic(m, 'Ricarica');
-  assert.deepEqual(posts, [['/api/marketing/gift-cards/9/top-up', { amount: '200.00', method: 'card', receipt_issued: true, location_id: 2 }]]);
+  assert.deepEqual(posts, [['/api/marketing/gift-cards/9/top-up', { amount: '1200.00', method: 'card', receipt_issued: true, location_id: 2 }]]);
 });
 
 test('Promozioni: la carta «da pagare» e quella venduta adesso le incassa la sede attiva', async () => {

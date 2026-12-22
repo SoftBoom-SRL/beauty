@@ -11,7 +11,7 @@ import { amountForType, depositFields, dropCurrent, ruleSentence } from '../src/
 import { todayRanges } from '../src/sections/impostazioni/hours.js';
 import { logDateLabel, salonDaysAgo } from '../src/sections/impostazioni/dates.js';
 import { needsToolsUpdate, reconnectHint, toggleTool } from '../src/sections/impostazioni/voiceTools.js';
-import { findAll, installDom, loadComponent, mount, spy } from './grid-harness.mjs';
+import { findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const { default: ImpostazioniSection } = await loadComponent('apps/dashboard/src/sections/impostazioni/index.jsx', {
   stubs: ['BookingsOptimPage.jsx', 'ActivityLogPage.jsx', 'LocationsPage.jsx', 'BrandDrawer.jsx', 'TeamDrawer.jsx',
@@ -208,4 +208,24 @@ test('05-07: assistente spento dal salone, ricollegando Yourang non si promette 
     assert.doesNotMatch(off, /da solo/);
     assert.match(off, /disattivato da qui.*riattiva/);
   }
+});
+
+test('11-01: bonus carta VIP da «1.000» €: la soglia salvata è mille, non uno', async () => {
+  const { default: BonusDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/BonusDrawer.jsx');
+  const sent = [];
+  globalThis.__dash = {
+    t, lang: 'it', session: { is_owner: true }, settings: { gift_card_bonus_rules: [{ min_amount: '49.50', bonus: '5.00' }] },
+    reload: { salon: () => Promise.resolve() }, fireToast: () => {},
+  };
+  globalThis.__api = { put: (url, body) => { sent.push(body); return Promise.resolve({}); } };
+  const m = mount(BonusDrawer, { onClose: () => {} });
+  const inputs = () => findAll(m.tree, (el) => el.type === 'input');
+  // il valore di partenza si legge con la virgola: un punto lì diventerebbe migliaia
+  assert.deepEqual(inputs().map((i) => i.props.value), ['49,5', '5']);
+  inputs()[0].props.onChange({ target: { value: '1.000' } });
+  inputs()[1].props.onChange({ target: { value: '200' } });
+  m.render();
+  assert.equal(inputs()[0].props.value, '1.000');
+  await findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b).includes('Salva')).props.onClick();
+  assert.deepEqual(sent, [{ gift_card_bonus_rules: [{ min_amount: '1000.00', bonus: '200.00' }] }]);
 });

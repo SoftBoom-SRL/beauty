@@ -3,7 +3,7 @@
 // negozio, la predefinita), con titolo, descrizione, foto e, se serve, un
 // prezzo online diverso. Si aggiungono scegliendoli dal magazzino.
 import React, { useMemo, useState } from 'react';
-import { EmptyState, fmtEur, Icon, mediaUrl, Toggle, toastApiError } from '@youty/shared';
+import { cleanAmount, EmptyState, fmtEur, Icon, mediaUrl, numberField, Toggle, toastApiError } from '@youty/shared';
 import { useDash, useLive } from '../../ctx.jsx';
 import { DkConfirm, DkModal } from '../../ui/index.js';
 import { useResource } from '../../hooks/useResource.js';
@@ -142,7 +142,7 @@ function ListingModal({ listing, onClose, onChanged }) {
   const [draft, setDraft] = useState({
     title_it: listing.title_it || '', title_en: listing.title_en || '',
     description_it: listing.description_it || '', description_en: listing.description_en || '',
-    online_price: listing.online_price == null ? '' : String(listing.online_price),
+    online_price: numberField(listing.online_price, lang),
   });
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const [image, setImage] = useState(listing.image_url);
@@ -197,12 +197,12 @@ function ListingModal({ listing, onClose, onChanged }) {
     } finally { setBusy(false); setAskRemove(false); }
   };
 
-  const field = (label, key, { area = false, max = 160, placeholder = '' } = {}) => (
+  const field = (label, key, { area = false, max = 160, placeholder = '', read = (v) => v } = {}) => (
     <div style={{ marginBottom: 12 }}>
       <div className="t-meta" style={{ marginBottom: 5 }}>{label}</div>
       {area
         ? <textarea className="dk-input" rows={3} maxLength={max} value={draft[key]} onChange={(e) => set({ [key]: e.target.value })} placeholder={placeholder} />
-        : <input className="dk-input" maxLength={max} value={draft[key]} onChange={(e) => set({ [key]: e.target.value })} placeholder={placeholder} />}
+        : <input className="dk-input" maxLength={max} value={draft[key]} onChange={(e) => set({ [key]: read(e.target.value) })} placeholder={placeholder} />}
     </div>
   );
 
@@ -237,7 +237,7 @@ function ListingModal({ listing, onClose, onChanged }) {
         {field(t('Descrizione (italiano)', 'Description (Italian)'), 'description_it', { area: true, max: 4000 })}
         {field(t('Descrizione (inglese)', 'Description (English)'), 'description_en', { area: true, max: 4000 })}
         <div style={{ maxWidth: 260 }}>
-          {field(t('Prezzo online (vuoto = prezzo del magazzino)', 'Online price (empty = inventory price)'), 'online_price', { max: 12, placeholder: String(listing.sale_price) })}
+          {field(t('Prezzo online (vuoto = prezzo del magazzino)', 'Online price (empty = inventory price)'), 'online_price', { max: 12, placeholder: numberField(listing.sale_price, lang), read: (v) => cleanAmount(v, lang) })}
         </div>
       </DkModal>
       <DkConfirm open={askRemove} busy={busy} onClose={() => setAskRemove(false)} onConfirm={remove}

@@ -5,7 +5,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { loadComponent, mount } from '../../../apps/dashboard/test/grid-harness.mjs';
 import { isBlankNum } from '../src/ui/numInputValue.js';
+
+const { NumInput } = await loadComponent('packages/shared/src/ui/NumInput.jsx');
+
+/** Il campo vero, col genitore che tiene il valore: `type` scrive un tasto alla volta. */
+function field(value, props = {}) {
+  const sent = [];
+  const m = mount(NumInput, { value, onChange: (n) => { sent.push(n); m.props.value = n; }, ...props });
+  const input = () => m.tree.props;
+  return {
+    sent,
+    text: () => { m.render(); return input().value; },
+    focus: () => { input().onFocus({}); m.render(); },
+    blur: () => { input().onBlur({}); m.render(); },
+    type: (text) => [...text].forEach((ch) => { input().onChange({ target: { value: input().value + ch } }); m.render(); }),
+  };
+}
 
 test('di serie lo zero è un campo vuoto, come prima', () => {
   for (const v of [null, undefined, '', 0, '0', '0.00']) assert.equal(isBlankNum(v), true, String(v));
@@ -15,4 +32,33 @@ test('di serie lo zero è un campo vuoto, come prima', () => {
 test('con zeroIsValue lo zero si vede, e solo il vuoto è vuoto', () => {
   for (const v of [0, '0', '0.00']) assert.equal(isBlankNum(v, true), false, String(v));
   for (const v of [null, undefined, '']) assert.equal(isBlankNum(v, true), true, String(v));
+});
+
+test('«1.250» sono milleduecentocinquanta euro, non 1,25 (10-11)', () => {
+  const f = field(0);
+  f.focus();
+  f.type('1.250');
+  assert.equal(f.text(), '1.250');
+  assert.equal(f.sent.at(-1), 1250);
+  f.type(',50');
+  assert.equal(f.sent.at(-1), 1250.5);
+  f.blur();
+  assert.equal(f.text(), '1250,5');
+});
+
+test('aggiungere una cifra a un prezzo con i centesimi non ne fa migliaia', () => {
+  const f = field('12.50');
+  assert.equal(f.text(), '12,50');
+  f.focus();
+  f.type('0');
+  assert.equal(f.text(), '12,50');
+  assert.equal(f.sent.at(-1), 12.5);
+});
+
+test('un campo di soli interi non mostra i decimali dell’API', () => {
+  const f = field('10.00', { integer: true });
+  assert.equal(f.text(), '10');
+  f.focus();
+  f.type('5');
+  assert.equal(f.sent.at(-1), 105);
 });

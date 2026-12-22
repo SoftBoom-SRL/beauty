@@ -10,13 +10,13 @@ test('shiftMonth passa da dicembre a gennaio dell\'anno dopo e viceversa', () =>
   assert.equal(shiftMonth('2026-03', -3), '2025-12');
 });
 
-test('parseAmount accetta virgola e punto, rifiuta zero e testo', () => {
-  assert.equal(parseAmount('20'), '20');
-  assert.equal(parseAmount('20,5'), '20.5');
+test('parseAmount accetta virgola, punto e migliaia, rifiuta zero e testo', () => {
+  assert.equal(parseAmount('20'), '20.00');
+  assert.equal(parseAmount('20,5'), '20.50');
   assert.equal(parseAmount('€ 1.250,00'), '1250.00');
+  assert.equal(parseAmount('1.250'), '1250.00');
   assert.equal(parseAmount('12.50'), '12.50');
   assert.equal(parseAmount('0'), null);
   assert.equal(parseAmount('abc'), null);
-  assert.equal(parseAmount('1,234'), null);
   assert.equal(parseAmount(''), null);
 });

@@ -5,13 +5,13 @@
 // nella cassa del giorno scelto come «Rettifiche», mai nel venduto; non si
 // modifica né si cancella (uno sbagliato si compensa con uno opposto).
 import React, { useState } from 'react';
-import { Icon, todayStr, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, numberField, todayStr, toastApiError } from '@youty/shared';
 import { DkModal, DkSeg } from '../../ui/index.js';
 import { salesApi } from '../../api/sales.js';
-import { inputCss, payMethods, sanitizeAmtInput } from './lib.js';
+import { inputCss, payMethods } from './lib.js';
 import { CORRECTABLE_METHODS, dayLabel, movementBody, movementError } from './corrections.js';
 
-export default function CashMovementModal({ day, locations, defaultLocationId, onClose, onDone, fireToast, t }) {
+export default function CashMovementModal({ day, locations, defaultLocationId, onClose, onDone, fireToast, t, lang }) {
   const [direction, setDirection] = useState('in');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
@@ -54,8 +54,8 @@ export default function CashMovementModal({ day, locations, defaultLocationId, o
       <DkSeg value={direction} onChange={setDirection} style={{ marginBottom: 14 }}
         options={[{ value: 'in', label: t('Entrata', 'Money in') }, { value: 'out', label: t('Uscita', 'Money out') }]} />
       <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
-        <input value={amount} inputMode="decimal" autoFocus onChange={(e) => setAmount(sanitizeAmtInput(e.target.value))}
-          placeholder="0,00" style={{ ...inputCss, width: 130 }} aria-label={t('Importo', 'Amount')} />
+        <input value={amount} inputMode="decimal" autoFocus onChange={(e) => setAmount(cleanAmount(e.target.value, lang))}
+          placeholder={numberField('0.00', lang)} style={{ ...inputCss, width: 130 }} aria-label={t('Importo', 'Amount')} />
         <select value={method} onChange={(e) => setMethod(e.target.value)} style={{ ...inputCss, cursor: 'pointer', flex: 1 }} aria-label={t('Metodo', 'Method')}>
           {methods.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>

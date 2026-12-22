@@ -118,8 +118,10 @@ test('impostazioni: importi in centesimi con due decimali, soglia vuota = mai gr
     pickup_enabled: true, shipping_enabled: true, shipping_cost: '6.90', free_shipping_over: null,
     terms_it: 'Resi 14 giorni', terms_en: '', notify_email: 'a@b.it',
   });
-  assert.equal(settingsBody({ shipping_cost: 0.1 + 0.2, free_shipping_over: '49.995' }).shipping_cost, '0.30');
-  assert.equal(settingsBody({ shipping_cost: '', free_shipping_over: '49.995' }).free_shipping_over, '50.00');
+  assert.equal(settingsBody({ shipping_cost: 0.1 + 0.2, free_shipping_over: '' }).shipping_cost, '0.30');
+  assert.equal(settingsBody({ shipping_cost: '', free_shipping_over: '49,9' }).free_shipping_over, '49.90');
+  // col punto delle migliaia: mille euro, non uno (10-11 della revisione del 22/12/2026)
+  assert.equal(settingsBody({ shipping_cost: '', free_shipping_over: '1.000' }).free_shipping_over, '1000.00');
   // nessun campo «enabled»: l'interruttore ha la sua chiamata
   assert.ok(!('enabled' in body));
 });
@@ -137,6 +139,7 @@ test('prezzo online: vuoto = prezzo del magazzino, zero o testo = non valido', (
   assert.equal(onlinePriceBody(''), null);
   assert.equal(onlinePriceBody('  '), null);
   assert.equal(onlinePriceBody('16,9'), '16.90');
+  assert.equal(onlinePriceBody('1.250,00'), '1250.00');
   assert.equal(onlinePriceBody('0'), undefined);
   assert.equal(onlinePriceBody('abc'), undefined);
 });

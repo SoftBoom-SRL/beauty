@@ -8,7 +8,7 @@
 // si dice PRIMA del clic quello che rifiuterebbe (totale diverso, motivo
 // mancante, nessuna modifica).
 import { toDateStr } from '@youty/shared';
-import { centsToApi, toCents } from './money.js';
+import { centsToApi, centsToEur, toCents } from './money.js';
 
 /** I metodi che una rettifica tocca: denaro contato dalla cassa. Le gift card
  *  restano come sono (hanno scalato il saldo di una carta). */
@@ -47,7 +47,7 @@ export function dayLabel(day) {
 export function initialRows(group) {
   const cents = new Map();
   for (const p of group?.payments || []) cents.set(p.method, (cents.get(p.method) || 0) + toCents(p.amount));
-  return [...cents.entries()].map(([method, c], i) => ({ key: 'r' + i, method, amount: centsToApi(c) }));
+  return [...cents.entries()].map(([method, c], i) => ({ key: 'r' + i, method, amount: centsToEur(c) }));
 }
 
 /** {metodo: centesimi} di righe {method, amount}, senza gli zeri. */

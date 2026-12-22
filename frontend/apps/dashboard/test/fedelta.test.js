@@ -135,6 +135,7 @@ test('bonus carta VIP: vale la soglia più alta raggiunta', async () => {
   assert.equal(vipBonusCents(rules, '499.99'), 3000);
   assert.equal(vipBonusCents(rules, '500'), 10000);
   assert.equal(vipBonusCents(rules, '1000'), 10000);
+  assert.equal(vipBonusCents(rules, '1.000'), 10000);   // mille, non uno (11-01)
   assert.equal(vipBonusCents([], '500'), 0);
   assert.equal(vipBonusCents(null, '500'), 0);
   assert.equal(vipBonusCents(rules, ''), 0);

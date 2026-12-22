@@ -81,6 +81,7 @@ test('la scorta minima della sede scritta nel campo', () => {
   assert.equal(thresholdValue('  '), null);
   assert.equal(thresholdValue('3'), 3);
   assert.equal(thresholdValue('1,5'), 1.5);
+  assert.equal(thresholdValue('1.000'), 1000);
   assert.equal(thresholdValue('-1'), undefined);
   assert.equal(thresholdValue('abc'), undefined);
 });

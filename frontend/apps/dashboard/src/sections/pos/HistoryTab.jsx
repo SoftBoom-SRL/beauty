@@ -376,7 +376,7 @@ export default function HistoryTab() {
                       </div>
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (
-                      <CorrectPayments key={'c' + det.id} sale={det} salon={salon} fireToast={fireToast} t={t}
+                      <CorrectPayments key={'c' + det.id} sale={det} salon={salon} fireToast={fireToast} t={t} lang={lang}
                         onCorrected={(res) => setDetails((d) => ({ ...d, [s.id]: res }))} />
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (

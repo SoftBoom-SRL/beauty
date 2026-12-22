@@ -86,7 +86,7 @@ logica pura in `lib/consents.js`), `theme.js`.
 **Pacchetto condiviso** (`packages/shared/src`): `api.js` (client HTTP),
 `apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `staffAuth.js` /
 `clientAuth.js` (sessioni), `salon.js`, `i18n.jsx`, `format.js` (date nel fuso
-del salone, euro, durate), `labels.js` (`nameIn`, mesi e giorni), `phone.js`,
+del salone, euro, durate), `amount.js` (importi scritti a mano), `labels.js` (`nameIn`, mesi e giorni), `phone.js`,
 `clipboard.js` (`copyText`: copia negli appunti con un ripiego, e dice se è riuscita),
 `brandColor.js` (`onColor`: il testo sopra il colore del brand, per l'app cliente e l'anteprima nella dashboard),
 `ui/` (Icon, NumInput, PhoneInput, primitive, metadati degli stati,
@@ -152,6 +152,10 @@ e colore.
   scritto «€0» (le due differiscono sul valore mancante). I conti si fanno in
   centesimi interi con l'arrotondamento del server (vedi
   `sections/pos/money.js`).
+- Un importo scritto a mano si legge solo con `amount.js` («1.250» sono
+  milleduecentocinquanta euro, non 1,25): o con `NumInput`, o in un campo di testo
+  con `cleanAmount(testo, lang)` in `onChange`, `numberField(valore, lang)` per il
+  valore di partenza e `toCents(testo)` (o `amountText`) per usarlo.
 
 ## Modali, drawer, contesto
 

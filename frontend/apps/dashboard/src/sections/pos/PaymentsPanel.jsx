@@ -13,9 +13,9 @@
 // `cards`: le carte a importo della cliente (useClientCredit). Un clic paga con
 // la carta; se il saldo non basta, la carta paga il suo saldo e il resto va in
 // contanti (pagamento diviso).
-import { Icon } from '@youty/shared';
+import { cleanAmount, Icon, numberField } from '@youty/shared';
 import { PAYMENT_TOLERANCE_CENTS, canBalance, centsToEur, divHalfUp, dueLeftCents, paymentsMatch, toCents } from './money.js';
-import { money, payMethods, sanitizeAmtInput } from './lib.js';
+import { amountField, money, payMethods } from './lib.js';
 
 export default function PaymentsPanel({ value: v, onChange, dueCents, t, lang, compact = false, allowDue = false, allowWriteOff = false, dueToggleLabel, cards = [] }) {
   const methods = payMethods(t);
@@ -101,9 +101,9 @@ export default function PaymentsPanel({ value: v, onChange, dueCents, t, lang, c
   const amountBox = (val, onVal, onBlur) => (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--hair)', borderRadius: 9, padding: '7px 9px', background: 'var(--surface)', width: 88, boxSizing: 'border-box', flexShrink: 0 }}>
       <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-      <input type="text" inputMode="decimal" value={val}
-        onChange={(e) => onVal(sanitizeAmtInput(e.target.value))} onBlur={onBlur}
-        placeholder="0,00"
+      <input type="text" inputMode="decimal" value={amountField(val, lang)}
+        onChange={(e) => onVal(cleanAmount(e.target.value, lang))} onBlur={onBlur}
+        placeholder={numberField('0.00', lang)}
         style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: '100%' }} />
     </div>
   );

@@ -215,7 +215,7 @@ export default function RegisterTab() {
       )}
 
       {movementOpen && (
-        <CashMovementModal day={day} locations={locations} defaultLocationId={chosenLocation(locations, filterLoc) || locationId} fireToast={fireToast} t={t}
+        <CashMovementModal day={day} locations={locations} defaultLocationId={chosenLocation(locations, filterLoc) || locationId} fireToast={fireToast} t={t} lang={lang}
           onClose={() => setMovementOpen(false)} onDone={() => setReloadKey((k) => k + 1)} />
       )}
       {correctionsOpen && <CorrectionsModal onClose={() => setCorrectionsOpen(false)} fireToast={fireToast} t={t} lang={lang} />}

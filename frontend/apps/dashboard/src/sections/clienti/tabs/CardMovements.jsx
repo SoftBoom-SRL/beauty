@@ -2,7 +2,7 @@
 // (+/− o saldo nuovo, motivo obbligatorio, nessun incasso) e lo storico dei
 // movimenti della carta: carichi, utilizzi, modifiche, annullamento.
 import { useEffect, useState } from 'react';
-import { Icon, fmtEurNoFree, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, fmtEurNoFree, numberField, toastApiError } from '@youty/shared';
 import { giftCardsApi } from '../../../api/marketing.js';
 import { adjustBody, movementLabel } from '../../fedelta/movements.js';
 import { dateLabel } from '../helpers.js';
@@ -61,8 +61,8 @@ export default function CardMovements({ card, canAdjust, onAdjusted, t, lang, fi
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
             <div style={{ ...fieldCss, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>{form.mode === 'add' ? '+€' : form.mode === 'remove' ? '−€' : '€'}</span>
-              <input type="text" inputMode="decimal" value={form.amt} placeholder="0,00" aria-label={t('Importo', 'Amount')}
-                onChange={(e) => setForm((f) => ({ ...f, amt: e.target.value.replace(/[^0-9.,]/g, '') }))}
+              <input type="text" inputMode="decimal" value={form.amt} placeholder={numberField('0.00', lang)} aria-label={t('Importo', 'Amount')}
+                onChange={(e) => setForm((f) => ({ ...f, amt: cleanAmount(e.target.value, lang) }))}
                 style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: 70 }} />
             </div>
             <span className="t-sm" style={{ color: 'var(--muted)' }}>{t('Nessun incasso in cassa', 'No cash recorded')}</span>

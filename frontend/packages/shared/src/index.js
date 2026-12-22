@@ -28,6 +28,12 @@ export {
   salonDateParts, salonTzOpts, fmtTime, toDateTimeLocal, dateTimeLocalToIso,
 } from './format.js';
 
+// Importi scritti a mano, con le migliaia («1.250,50»): che cosa resta nel campo
+// mentre si scrive, il testo per Number e per il server, il valore nel campo
+// (logica pura; NumInput li usa già):
+//   onChange={(e) => setAmt(cleanAmount(e.target.value, lang))} … amountText(amt)
+export { amountText, cleanAmount, numberField } from './amount.js';
+
 // Etichette bilingui (logica pura): nameIn(servizio, lang) → name_en o name_it;
 // nomi di mesi (0 = gennaio) e giorni (0 = lunedì, come l'API).
 export {

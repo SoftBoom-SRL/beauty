@@ -92,6 +92,7 @@ test('il modulo del contratto diventa il corpo della richiesta', () => {
     kind: 'part_time', start_date: '2026-01-15', end_date: null, weekly_hours: '24.5', level: '3°', ccnl: '',
     gross_monthly_salary: '1250.50', note: '',
   });
+  assert.equal(contractBody({ start_date: '2026-01-15', gross_monthly_salary: '1.500' }, t).gross_monthly_salary, '1500');
   assert.throws(() => contractBody({ start_date: '' }, t), /inizio/);
   assert.throws(() => contractBody({ start_date: '2026-02-01', end_date: '2026-01-01' }, t), /prima/);
   assert.throws(() => contractBody({ start_date: '2026-02-01', weekly_hours: 'tante' }, t), /Numero/);

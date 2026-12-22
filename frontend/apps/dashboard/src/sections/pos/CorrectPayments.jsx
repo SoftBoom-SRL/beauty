@@ -7,10 +7,10 @@
 // e pagamenti con gift card non si toccano: il server dice perché
 // (`correction_blocker`).
 import { useMemo, useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, numberField, toastApiError } from '@youty/shared';
 import { salesApi } from '../../api/sales.js';
 import { locationName } from '../../app/locationAccess.js';
-import { inputCss, money, payMethods, sanitizeAmtInput } from './lib.js';
+import { amountField, inputCss, money, payMethods } from './lib.js';
 import { centsToEur } from './money.js';
 import {
   CORRECTABLE_METHODS, correctionBody, correctionError, correctionGap, correctionGroups, dayLabel, initialRows,
@@ -18,7 +18,7 @@ import {
 
 let rowSeq = 0;
 
-export default function CorrectPayments({ sale, salon, onCorrected, fireToast, t }) {
+export default function CorrectPayments({ sale, salon, onCorrected, fireToast, t, lang }) {
   const groups = useMemo(() => correctionGroups(sale.payments), [sale.payments]);
   const [open, setOpen] = useState(false);
   const [dayIdx, setDayIdx] = useState(0);
@@ -97,8 +97,8 @@ export default function CorrectPayments({ sale, salon, onCorrected, fireToast, t
           <select value={r.method} onChange={(e) => setRow(r.key, { method: e.target.value })} style={{ ...inputCss, cursor: 'pointer', minWidth: 130 }} aria-label={t('Metodo', 'Method')}>
             {methods.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
-          <input value={r.amount} inputMode="decimal" onChange={(e) => setRow(r.key, { amount: sanitizeAmtInput(e.target.value) })}
-            placeholder="0,00" style={{ ...inputCss, width: 110 }} aria-label={t('Importo', 'Amount')} />
+          <input value={amountField(r.amount, lang)} inputMode="decimal" onChange={(e) => setRow(r.key, { amount: cleanAmount(e.target.value, lang) })}
+            placeholder={numberField('0.00', lang)} style={{ ...inputCss, width: 110 }} aria-label={t('Importo', 'Amount')} />
           {rows.length > 1 && (
             <button className="dk-iconbtn" style={{ width: 30, height: 30 }} onClick={() => setRows((list) => list.filter((x) => x.key !== r.key))} aria-label={t('Togli', 'Remove')}>
               <Icon name="x" size={14} />

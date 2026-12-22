@@ -3,7 +3,7 @@
 // (PUT /products/{id}/stock-levels/{sede}). Vuota = quella del prodotto: da lì
 // partono gli avvisi di sotto scorta della sede.
 import { useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, numberField, toastApiError } from '@youty/shared';
 import { productsApi } from '../../api/inventory.js';
 import { STOCK_META, fmtQty } from './lib.js';
 import { inputCss } from './bits.jsx';
@@ -12,7 +12,7 @@ import { levelAt, thresholdValue } from './locations.js';
 export default function LevelThresholds({ prod, locations, canWrite, unit, onSaved, fireToast, t, lang }) {
   const [current, setCurrent] = useState(prod);
   const [texts, setTexts] = useState(() => Object.fromEntries(
-    (locations || []).map((loc) => [loc.id, levelAt(prod, loc.id).ownMin ?? '']),
+    (locations || []).map((loc) => [loc.id, numberField(levelAt(prod, loc.id).ownMin, lang)]),
   ));
   const [busyId, setBusyId] = useState(null);
 
@@ -41,8 +41,8 @@ export default function LevelThresholds({ prod, locations, canWrite, unit, onSav
       {(locations || []).map((loc) => {
         const lvl = levelAt(current, loc.id);
         const st = STOCK_META[lvl.state] || STOCK_META.ok;
-        const saved = lvl.ownMin ?? '';
-        const changed = String(texts[loc.id] ?? '') !== String(saved);
+        // i numeri, non i testi: con «1,5» salvato il pulsante «Salva» restava lì
+        const changed = thresholdValue(texts[loc.id]) !== lvl.ownMin;
         return (
           <div key={loc.id} style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.8fr 1.3fr', gap: 10, padding: '9px 14px', alignItems: 'center', borderTop: '1px solid var(--hair)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
@@ -52,7 +52,7 @@ export default function LevelThresholds({ prod, locations, canWrite, unit, onSav
             <div className="t-num" style={{ fontSize: 14, color: lvl.state === 'low' ? st.color : 'var(--ink)' }}>{fmtQty(lvl.qty, lang)} <span className="t-sm" style={{ color: 'var(--muted-2)' }}>{unit}</span></div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <input value={texts[loc.id] ?? ''} disabled={!canWrite || busyId != null} inputMode="decimal"
-                onChange={(e) => setTexts((m) => ({ ...m, [loc.id]: e.target.value }))}
+                onChange={(e) => setTexts((m) => ({ ...m, [loc.id]: cleanAmount(e.target.value, lang) }))}
                 placeholder={t(`del prodotto (${fmtQty(prod.min_threshold, lang)})`, `product's (${fmtQty(prod.min_threshold, lang)})`)}
                 style={{ ...inputCss, height: 34, width: '100%', minWidth: 0 }} />
               {canWrite && changed && (

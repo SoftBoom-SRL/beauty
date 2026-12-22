@@ -60,6 +60,9 @@ test('importi digitati e verso l’API: mai un float', () => {
   assert.equal(toCents('12,50'), 1250);
   assert.equal(toCents('12.5'), 1250);
   assert.equal(toCents('0,285'), 29);         // HALF_UP sul terzo decimale scritto
+  // col punto delle migliaia, come li scrive la dashboard: valevano 1,25 € (10-11)
+  assert.equal(toCents('1.250'), 125000);
+  assert.equal(toCents('1.250,50'), 125050);
   assert.equal(toCents(16.065), 1607);         // il float 16,06499… vale il decimale che rappresenta
   assert.equal(toCents(''), 0);
   assert.equal(toCents('abc'), 0);
