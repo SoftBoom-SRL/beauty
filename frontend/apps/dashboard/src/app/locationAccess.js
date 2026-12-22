@@ -92,11 +92,24 @@ export function lostLocations(current, next, locations) {
   return (locations || []).filter((l) => before.includes(l.id) && !after.has(l.id));
 }
 
+/** Le sedi di un membro o di un invito che chi guarda non vede (vuoto per chi
+ *  le vede tutte): il loro nome qui non c'è, ma che ci sono va detto. */
+export function outsideMyLocations(session, ids) {
+  if (!isLocationLimited(session)) return [];
+  return (ids || []).filter((id) => !session.location_ids.includes(id));
+}
+
 /** «Tutte le sedi», o i nomi delle sedi del membro. Quelle chiuse si saltano;
- *  se lo sono tutte lo si dice: «Tutte le sedi» sarebbe il contrario. */
-export function memberLocationsLabel(ids, locations, t) {
+ *  se lo sono tutte lo si dice: «Tutte le sedi» sarebbe il contrario. Con la
+ *  `session` di chi guarda, le sedi che non vede si leggono «altra sede»: per la
+ *  manager di Nord l'invito della receptionist di Centro diceva «Nessuna sede
+ *  aperta» (nota dell'area 11, revisione del 22/12/2026). */
+export function memberLocationsLabel(ids, locations, t, session = null) {
   if (!ids?.length) return t('Tutte le sedi', 'All locations');
   const names = ids.map((id) => locations.find((l) => l.id === id)?.name).filter(Boolean);
+  const others = outsideMyLocations(session, ids).length;
+  if (others && !names.length) return others > 1 ? t('Altre sedi', 'Other locations') : t('Altra sede', 'Another location');
+  if (others) names.push(others > 1 ? t('altre sedi', 'other locations') : t('altra sede', 'another location'));
   return names.length ? names.join(', ') : t('Nessuna sede aperta', 'No open location');
 }
 

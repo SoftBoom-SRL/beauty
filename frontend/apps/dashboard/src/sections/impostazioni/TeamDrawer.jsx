@@ -23,7 +23,7 @@ import { InviteLocations, ShareLink, deliveryLine, roleSummary } from './InviteP
 import { handAssignable, linkableOperators, openInvites } from './invites.js';
 import {
   canEditOperator, defaultInviteLocations, inviteLocationBody, lostLocations, memberLocationsLabel,
-  toggleMemberLocation, withinMyLocations,
+  outsideMyLocations, toggleMemberLocation, withinMyLocations,
 } from '../../app/locationAccess.js';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
@@ -324,6 +324,10 @@ export default function TeamDrawer({ onClose, onRoles }) {
                           </button>
                         );
                       })}
+                      {/* senza, la receptionist di Centro compariva alla manager di Nord con tutte le sedi spente */}
+                      {outsideMyLocations(session, ids).length > 0 && (
+                        <span data-other-locations className="t-sm" style={{ color: 'var(--muted)' }}>{memberLocationsLabel(outsideMyLocations(session, ids), [], t, session)}</span>
+                      )}
                     </div>
                   );
                 })()}
@@ -370,7 +374,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                             <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i.email}</div>
                             <div className="t-sm" style={{ color: 'var(--muted)' }}>
                               {/* giorno del salone, non del dispositivo (17-15, 15-22) */}
-                              {(i.role?.name || '—')}{i.operator ? ` · ${t('scheda', 'profile')} ${i.operator.name}` : ''}{multiLocation ? ` · ${memberLocationsLabel(i.location_ids, locations, t)}` : ''} · {i.expired ? t('scaduto', 'expired') : t('scade', 'expires')} {new Date(i.expires_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
+                              {(i.role?.name || '—')}{i.operator ? ` · ${t('scheda', 'profile')} ${i.operator.name}` : ''}{multiLocation ? ` · ${memberLocationsLabel(i.location_ids, locations, t, session)}` : ''} · {i.expired ? t('scaduto', 'expired') : t('scade', 'expires')} {new Date(i.expires_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
                             </div>
                           </div>
                           <span style={{ fontSize: 10, fontWeight: 700, color: i.expired ? 'var(--muted)' : 'var(--warn)', background: i.expired ? 'var(--paper-2)' : 'var(--warn-tint)', padding: '1px 7px', borderRadius: 99, flexShrink: 0 }}>{i.expired ? t('scaduto', 'expired') : t('in attesa', 'pending')}</span>

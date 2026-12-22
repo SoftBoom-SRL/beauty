@@ -244,6 +244,29 @@ test('team: chi non ha un ruolo è segnalata, il titolare no', async () => {
   assert.deepEqual(warned, [3]);
 });
 
+// nota dell'area 11, revisione del 22/12/2026: per la manager di sede l'invito
+// di un'altra sede diceva «Nessuna sede aperta», e i suoi membri sembravano senza
+test('team: la manager di Nord legge «altra sede» accanto a chi lavora altrove', async () => {
+  const invitations = [
+    { id: 5, email: 'a@x.it', role: ROLES[0], operator: null, token: null, link: null, location_ids: [1], status: 'pending', expires_at: '2099-01-01T00:00:00Z', sent_at: null, send_error: '', can_email: true },
+  ];
+  const { m } = drawer({
+    invitations, more: [
+      { id: 3, user: { id: 22, name: 'Nora V', email: 'nora@x.it' }, role: ROLES[0], is_owner: false, operator: null, location_ids: [1] },
+      { id: 4, user: { id: 23, name: 'Ada P', email: 'ada@x.it' }, role: ROLES[0], is_owner: false, operator: null, location_ids: [2] },
+    ],
+  });
+  Object.assign(globalThis.__dash, {
+    locations: [{ id: 2, name: 'Nord' }, { id: 3, name: 'Sud' }],
+    session: { is_owner: false, user: { id: 24 }, salon: { name: 'The Parlour' }, scopes: ['agenda', 'clients', 'team'], location_ids: [2, 3] },
+  });
+  await tick(); await tick(); m.render();
+  assert.match(textOf(find(m.tree, (el) => el.props?.['data-invitation'] === 5)), /Front desk · Altra sede · scade/);
+  const other = (id) => find(find(m.tree, (el) => el.props?.['data-member'] === id), (el) => el.props?.['data-other-locations'] !== undefined);
+  assert.equal(textOf(other(3)), 'Altra sede');
+  assert.equal(other(4), null);
+});
+
 /* ---- la scheda dell'operatrice ---- */
 
 function card(operator, { members, invitations = [], locations } = {}) {

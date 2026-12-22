@@ -54,6 +54,18 @@ test('le sedi del membro: vuoto = tutte, l\'ultima non si toglie con un clic', (
   assert.equal(memberLocationsLabel([2, 3, 99], LOCS, t), 'Nord, Sud');
 });
 
+test('le sedi che chi guarda non vede si leggono «altra sede», non «Nessuna sede aperta»', () => {
+  // la manager di Nord e Sud: Centro non è fra le sue, Mare (9) è sua ma chiusa
+  const [, nord, sud] = LOCS;
+  const label = (ids) => memberLocationsLabel(ids, [nord, sud], t, { location_ids: [2, 3, 9] });
+  assert.equal(label([1]), 'Altra sede');
+  assert.equal(label([1, 5]), 'Altre sedi');
+  assert.equal(label([1, 2]), 'Nord, altra sede');
+  assert.equal(label([9]), 'Nessuna sede aperta', 'la sua, chiusa');
+  assert.equal(label([]), 'Tutte le sedi');
+  assert.equal(memberLocationsLabel([7], LOCS, t, { is_owner: true, location_ids: null }), 'Nessuna sede aperta', 'il titolare le vede tutte');
+});
+
 test('chi è limitato tocca solo ciò che sta nelle sue sedi, mai «tutte» (rilievi 16 e 17)', () => {
   const limited = { location_ids: [2] };
   assert.equal(isLocationLimited(null), false);
