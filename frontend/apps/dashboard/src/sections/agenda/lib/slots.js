@@ -69,6 +69,13 @@ export function awayLabel(away, t) {
   return t(`Impegnata in un’altra sede${where} fino alle ${until}`, `Busy at another location${where} until ${until}`);
 }
 
+/** «Lavora in un’altra sede»: l'avviso di uno spazio nella colonna di chi qui
+ *  ha già una visita ma è di un'altra sede (09-04). Una visita gliela si può
+ *  dare lo stesso: il server chiede di forzare e l'agenda forza da sé, ma
+ *  prima il badge diceva «Disponibile» e la visita restava «forzata» senza un
+ *  perché. */
+export const elsewhereLabel = (t) => t('Lavora in un’altra sede', 'Works at another location');
+
 /* ---- Spiegazione della disponibilità di uno slot (lato client) --------------
  * Replica le regole di apps/agenda/services/ (occupancy.py, availability.py)
  * sui dati già in pagina (righe di GET /api/agenda/day): finestre di turno,
@@ -78,7 +85,8 @@ export function awayLabel(away, t) {
  *
  * row      : { operator, windows, appointments, pauses, elsewhere }   (una riga del giorno)
  * startMin : inizio richiesto (minuti da mezzanotte), durMin: durata totale
- * opts     : { excludeApptId, nowMin (solo se la data è oggi), t, rows }
+ * opts     : { excludeApptId, nowMin (solo se la data è oggi), t, rows,
+ *              elsewhere (l'operatrice è di un'altra sede, vedi elsewhereLabel) }
  *
  * `rows` = tutte le righe del giorno. Serve perché un appuntamento è elencato
  * nella riga dell'operatrice PRINCIPALE, ma i suoi servizi possono essere
@@ -87,7 +95,7 @@ export function awayLabel(away, t) {
  * «Disponibile», e il server rispondeva 409 dopo il clic.
  *
  * Ritorna { ok, code, label, detail } con code ∈
- *   ok | past | away | off | closed | pause | busy | soak
+ *   ok | past | away | elsewhere | off | closed | pause | busy | soak
  * `soak` è ok=true con avviso: sovrapposizione alla posa altrui (ammessa a mano).
  */
 export function explainSlot(row, startMin, durMin, opts = {}) {
@@ -98,7 +106,7 @@ export function explainSlot(row, startMin, durMin, opts = {}) {
   // Nail art sopra la manicure in posa è una seduta sola, non uno scontro di
   // agenda: segnalarla come «occupata» costringeva a forzare un incastro che
   // incastro non è.
-  const { excludeApptId = null, excludeItemId = null, excludePauseId = null, nowMin = null, sameClientId = null, t = (it) => it, rows = null } = opts;
+  const { excludeApptId = null, excludeItemId = null, excludePauseId = null, nowMin = null, sameClientId = null, t = (it) => it, rows = null, elsewhere = false } = opts;
   const endMin = startMin + Math.max(durMin || 0, 1);
   const win = (row?.windows || []).map(([a, b]) => [hmToMin(a), hmToMin(b)]).sort((x, y) => x[0] - y[0]);
   const winLabel = win.map(([a, b]) => `${timeLabel(a)}–${timeLabel(b)}`).join(' · ');
@@ -109,6 +117,7 @@ export function explainSlot(row, startMin, durMin, opts = {}) {
   // prima del turno: a Mare il lunedì è «fuori turno» proprio perché lavora al Centro
   const away = awayAt(row?.elsewhere, startMin, endMin);
   if (away) return { ok: false, code: 'away', label: awayLabel(away, t), detail: '' };
+  if (elsewhere) return { ok: false, code: 'elsewhere', label: elsewhereLabel(t), detail: '' };
   if (!win.length) {
     return { ok: false, code: 'off', label: t('Non in turno oggi', 'Not on shift today'), detail: '' };
   }
@@ -169,4 +178,17 @@ export function explainSlot(row, startMin, durMin, opts = {}) {
     };
   }
   return { ok: true, code: 'ok', label: t('Disponibile', 'Available'), detail: '' };
+}
+
+/** Perché il posto di `appt` non era libero, sulle righe del suo giorno: il
+ *  verdetto di explainSlot per il primo servizio che non ci sta, o null (tutto
+ *  libero, o un motivo che la giornata non mostra, come la cabina occupata). */
+export function clashOf(rows, appt, t) {
+  for (const b of itemBlocks(appt)) {
+    const row = (rows || []).find((r) => r.operator?.id === b.opId);
+    if (!row) continue;
+    const verdict = explainSlot(row, b.startMin, b.activeMin, { rows, excludeApptId: appt.id, sameClientId: appt.client?.id, t });
+    if (!verdict.ok) return verdict;
+  }
+  return null;
 }

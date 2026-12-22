@@ -53,7 +53,7 @@ export default function LinePicker({ type, q, onQ, onClose, items, products, sea
             <button key={x.id} className="dk-row" onClick={() => onPick(x)}
               style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '8px 10px', borderRadius: 8, textAlign: 'left', cursor: 'pointer' }}>
               <Icon name={type === 'product' ? 'box' : 'scissors'} size={15} color="var(--muted-2)" />
-              <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5, lineHeight: 1.25, minWidth: 0, overflowWrap: 'anywhere' }}>
                 {type === 'product' ? x.name : svcLabel(x, lang)}
               </span>
               {st && (

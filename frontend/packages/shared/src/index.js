@@ -22,7 +22,7 @@ export { LangProvider, useT, makeT, storedLang } from './i18n.jsx';
 
 export {
   fmtEur, fmtEurNoFree, fmtEurOrZero, timeLabel, fmtDur,
-  todayStr, toDateStr, parseISO, minutesOfDay, addDays, fmtDateIt,
+  todayStr, toDateStr, parseISO, minutesOfDay, addDays, fmtDate,
   // Fuso del salone: le app lo impostano al boot dal payload del server.
   setSalonTz, salonTz, nowMinutes, isoAtMin,
   salonDateParts, salonTzOpts, fmtTime, toDateTimeLocal, dateTimeLocalToIso,

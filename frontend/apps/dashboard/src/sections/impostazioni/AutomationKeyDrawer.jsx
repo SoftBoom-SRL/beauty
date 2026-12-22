@@ -3,7 +3,7 @@
 // appuntamenti in arrivo e manda da sé i messaggi per trattamento. La chiave
 // si vede una volta sola, appena generata: il server ne tiene solo l'impronta.
 import { useEffect, useState } from 'react';
-import { API_URL, Icon, fmtDateIt, toastApiError } from '@youty/shared';
+import { API_URL, Icon, fmtDate, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
 import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
@@ -16,7 +16,7 @@ const BIRTHDAYS = API_URL + '/api/integrations/automation/birthdays';
 const VISITS = API_URL + '/api/integrations/automation/visits';
 
 export default function AutomationKeyDrawer({ onClose, onChange }) {
-  const { t, fireToast } = useDash();
+  const { t, lang, fireToast } = useDash();
   const [status, setStatus] = useState(null);   // { active, created_at, key? }
   const [confirm, setConfirm] = useState(null); // 'rotate' | 'revoke'
   const [busy, setBusy] = useState(false);
@@ -46,7 +46,7 @@ export default function AutomationKeyDrawer({ onClose, onChange }) {
           <span style={{ width: 8, height: 8, borderRadius: 99, background: active ? 'var(--ok)' : 'var(--muted-2)', flexShrink: 0 }} />
           <div style={{ fontWeight: 600, fontSize: 14.5, flex: 1 }}>
             {active
-              ? t('Attiva', 'Active') + (status.created_at ? ' · ' + t('dal', 'since') + ' ' + fmtDateIt(status.created_at, { weekday: false }) : '')
+              ? t('Attiva', 'Active') + (status.created_at ? ' · ' + t('dal', 'since') + ' ' + fmtDate(status.created_at, lang, { weekday: false }) : '')
               : t('Non attiva', 'Off')}
           </div>
         </div>

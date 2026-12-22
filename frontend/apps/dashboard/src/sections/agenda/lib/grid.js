@@ -69,6 +69,14 @@ export function zoomStep(current, dir) {
   return clampZoom([...ZOOM_STEPS].reverse().find((s) => s < z - 0.001) ?? ZOOM_MIN);
 }
 
+/** Quanto è alta la maniglia della durata (al più `max` px) in un blocco alto
+ *  `px`: un quarto, e nessuna sotto i 20. Con l'agenda rimpicciolita una visita
+ *  da mezz'ora è alta 16 px, e la maniglia di 9 ne copriva la metà: presa al
+ *  centro per portarla un'ora e mezza più tardi, la manicure da 30 minuti ne
+ *  diventava una da due ore sopra la visita dopo (09-12 della revisione del
+ *  22/12/2026). La durata si cambia ingrandendo, o dal pannello. */
+export const resizeGripPx = (px, max) => (px < 20 ? 0 : Math.min(max, Math.floor(px / 4)));
+
 /* Larghezza delle colonne: vedi WIDTH_STEPS in constants.js. */
 export const clampWidth = (w) => Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, Number(w) || 1));
 /** Passo di larghezza successivo (dir +1, più larghe) o precedente (−1). */

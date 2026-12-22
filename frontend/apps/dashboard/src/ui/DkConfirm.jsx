@@ -8,9 +8,11 @@ import { Icon } from '@youty/shared';
 import DkModal from './DkModal.jsx';
 
 /* `confirmDisabled`: spegne solo il pulsante di conferma (per esempio mentre si
- * contano le cose che l'azione cancellerebbe), lasciando libero «Annulla». */
+ * contano le cose che l'azione cancellerebbe), lasciando libero «Annulla».
+ * `onCancel`: quando anche il pulsante di sinistra fa qualcosa («Esci senza
+ * salvare»); Esc, la «x» e il clic fuori restano `onClose`, cioè non fare niente. */
 export default function DkConfirm({
-  open, onClose, onConfirm, title, message, detail,
+  open, onClose, onCancel, onConfirm, title, message, detail,
   confirmLabel, cancelLabel, busy = false, danger = true, confirmDisabled = false,
 }) {
   return (
@@ -21,7 +23,7 @@ export default function DkConfirm({
       width={420}
       foot={(
         <React.Fragment>
-          <button className="dk-btn dk-btn--ghost" onClick={onClose} disabled={busy}>
+          <button className="dk-btn dk-btn--ghost" onClick={onCancel || onClose} disabled={busy}>
             {cancelLabel || 'Annulla'}
           </button>
           <button

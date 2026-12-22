@@ -56,7 +56,8 @@ function setup({ modal = null, undo = [], rows = null, storage = {}, dash = {}, 
   globalThis.__api = {
     get: (url, opts) => {
       calls.get.push({ url, opts });
-      if (url === '/api/agenda/day') return state.dayError ? Promise.reject(state.dayError) : Promise.resolve(state.days[opts.params.date] || rowsFor());
+      // `days`: per giorno, o per giorno e sede («2026-09-22@2»)
+      if (url === '/api/agenda/day') return state.dayError ? Promise.reject(state.dayError) : Promise.resolve(state.days[opts.params.date + '@' + opts.params.location_id] || state.days[opts.params.date] || rowsFor());
       if (url === '/api/agenda/undo') return Promise.resolve(state.undo);
       const m = /^\/api\/agenda\/appointments\/(\d+)$/.exec(url);
       if (m) return Promise.resolve(state.appts[m[1]]);
@@ -64,6 +65,7 @@ function setup({ modal = null, undo = [], rows = null, storage = {}, dash = {}, 
     },
     post: (url, body) => {
       calls.post.push({ url, body });
+      if (state.onPost?.[url]) return state.onPost[url](body);
       if (url === '/api/agenda/undo') return state.undoPost ? state.undoPost(body) : Promise.resolve({ ok: true, label: 'fatto' });
       if (url.endsWith('/move') && state.onMovePost) state.onMovePost(body);
       return Promise.resolve({});
@@ -76,7 +78,7 @@ function setup({ modal = null, undo = [], rows = null, storage = {}, dash = {}, 
   let modalSeq = 0;
   globalThis.__dash = {
     t: (x) => x, lang: 'it', operators: OPS, services: [], serviceCategories: [], hasScope: () => true,
-    openModal: spy(), modal, fireToast: spy(), opColors: {}, setOpColor: spy(), opPalette: [],
+    openModal: spy(), leaveModal: (go) => go(), modal, fireToast: spy(), opColors: {}, setOpColor: spy(), opPalette: [],
     setTab: spy(), setDeepLink: spy(), showRevenue: false, setAgendaPick: spy(), setAgendaDate: spy(),
     settings: { slot_interval_min: 15 }, session: { is_owner: true }, locationId: null, toastProps: { onDone: spy() },
     live: { subscribe: (fn) => { liveFn = fn; return () => {}; } },
@@ -192,6 +194,25 @@ test('in settimana aprendo un appuntamento il giorno scelto diventa il suo: nien
   assert.equal(g.wv().props.ghost, null, 'nessuna ombra sul giorno che la sezione aveva prima');
 });
 
+test('con una nota da salvare nel pannello, il giorno cambia solo quando si va davvero sull\'altra visita (09-13)', async () => {
+  const g = setup();
+  await ready(g);
+  const thuSara = { ...sara, id: 43, start: isoAtMin(THU, 15 * 60) };
+  g.state.appts[43] = thuSara;
+  let go = null;
+  g.dash.leaveModal = (next) => { go = next; };       // il pannello aperto sta chiedendo che fare
+  g.dash.deepLink = 'appt:43';                        // scelta dalla ricerca in alto
+  g.render();
+  g.dash.deepLink = null;
+  await ready(g);
+  assert.equal(g.dg().props.date, TODAY, 'l\'agenda dietro resta dov\'era');
+  assert.equal(g.dash.openModal.calls.length, 0);
+  go();
+  await ready(g);
+  assert.equal(g.dg().props.date, THU);
+  assert.equal(g.openLast().appointment.id, 43);
+});
+
 test('un rilascio su un orario già passato prova senza forzare', async () => {
   const g = setup();
   await ready(g);
@@ -214,6 +235,46 @@ test('l\'«Annulla» dell\'avviso annulla quel gesto (con l\'id della sua voce)'
   await flush();
   const undo = g.calls.post.filter((p) => p.url === '/api/agenda/undo');
   assert.deepEqual(undo.map((p) => p.body), [{ entry_id: 8 }]);
+});
+
+/* Luisa: la visita di giovedì alle 15:45, liberata per la caparra; nel suo posto adesso c'è Sara. */
+const luisa = {
+  id: 51, status: 'cancelled', auto_released: true, operator_id: 1, location_id: 2, start: isoAtMin(THU, 945), total_duration_min: 60,
+  client: { id: 9, full_name: 'Luisa Barbieri' }, items: [it(511, 'Manicure', 1, 60, 0)],
+};
+const luisaSection = async (restore) => {
+  const g = setup({ storage: { 'dk-agenda-rail': '1' } });   // la colonna di destra aperta
+  g.state.days[THU + '@2'] = rowsFor([{ ...sara, start: isoAtMin(THU, 960) }]);
+  await ready(g);
+  let entry = 8;
+  const undoable = () => { g.state.undo = [{ id: ++entry, kind: 'restore', label: 'Ripristino' }]; return Promise.resolve({}); };
+  g.state.onPost = { '/api/agenda/appointments/51/restore': (body) => restore(g, body, undoable), '/api/agenda/appointments/51/called-back': undoable };
+  g.rail = find(g.m.tree, (el) => el.type?.name === 'RightRail').props;
+  g.undone = async () => { await ready(g); g.lastToast().undoFn(); await flush(); return g.calls.post.at(-1); };
+  return g;
+};
+
+test('«Ripristina» sul posto preso da un\'altra: si rimette, ma l\'avviso dice chi c\'è e si annulla (09-11)', async () => {
+  const g = await luisaSection((g2, { force }, undoable) => (force ? undoable() : Promise.reject(new g2.ApiError(409, 'Orario non più disponibile'))));
+  g.rail.onRestore(luisa);
+  const undo = await g.undone();
+  assert.deepEqual(g.calls.post.filter((p) => p.url.endsWith('/restore')).map((p) => p.body), [{ force: false }, { force: true }]);
+  assert.match(g.dash.fireToast.calls[0][0].msg, /^Appuntamento di Luisa ripristinato · .+, 15:45 · si sovrappone a: Sara Bianchi · Manicure$/);
+  assert.deepEqual(undo, { url: '/api/agenda/undo', body: { entry_id: 9 } });
+});
+
+test('«Ripristina» sul posto ancora libero non forza e non rilegge la giornata; «Fatto» toglie la scheda (09-11)', async () => {
+  const g = await luisaSection((g2, body, undoable) => undoable());
+  g.rail.onRestore(luisa);
+  await ready(g);
+  assert.deepEqual(g.calls.post.map((p) => p.body), [{ force: false }]);
+  assert.match(g.lastToast().msg, /^Appuntamento di Luisa ripristinato · .+, 15:45$/);
+  assert.ok(!g.calls.get.some((c) => c.url === '/api/agenda/day' && c.opts.params.date === THU));
+  const reads = g.calls.get.filter((c) => c.url === '/api/agenda/released').length;
+  find(g.m.tree, (el) => el.type?.name === 'RightRail').props.onCalledBack(luisa);
+  assert.deepEqual(await g.undone(), { url: '/api/agenda/undo', body: { entry_id: 10 } });
+  assert.ok(g.calls.post.some((p) => p.url === '/api/agenda/appointments/51/called-back'));
+  assert.ok(g.calls.get.filter((c) => c.url === '/api/agenda/released').length > reads, 'l\'elenco si rilegge');
 });
 
 test('«Indietro» e poi «Annulla» durante la richiesta: un annullamento solo, e l\'avviso si chiude', async () => {
@@ -268,11 +329,12 @@ test('«Vai a una data» scritta a tastiera non salta al 1902', async () => {
   g.render();
   const pop = find(g.m.tree, (el) => el.type?.name === 'JumpPopover');
   assert.ok(pop);
-  const input = find(pop.type(pop.props), (el) => el.type === 'input' && el.props.type === 'date');
-  input.props.onChange({ target: { value: '0002-10-01' } });   // primo tasto dell'anno
+  const field = find(pop.type(pop.props), (el) => el.type?.name === 'DateInput');
+  const input = mount(field.type, field.props);
+  input.tree.props.onChange({ target: { value: '0002-10-01' } });   // primo tasto dell'anno
   g.render();
   assert.equal(g.dg().props.date, TODAY, 'nessun salto');
-  input.props.onChange({ target: { value: plus(10) } });
+  input.tree.props.onChange({ target: { value: plus(10) } });
   g.render();
   await ready(g);
   assert.equal(g.dg().props.date, plus(10));
@@ -400,6 +462,82 @@ test('gesto riuscito e ricarico della giornata fallito: resta l\'avviso del gest
   assert.deepEqual(g.calls.post.map((p) => p.url), ['/api/agenda/appointments/41/split', '/api/agenda/pauses']);
   assert.deepEqual(g.calls.put.map((p) => p.url), ['/api/agenda/pauses/5', '/api/agenda/pauses/5', '/api/agenda/appointments/42']);
   assert.deepEqual(g.calls.del.map((p) => p.url), ['/api/agenda/pauses/5']);
+});
+
+test('giorno o sede cambiati mentre uno spostamento è in volo: a video resta quello che si guarda', async () => {
+  // il giorno: la giornata nuova, non quella del gesto né lo scheletro
+  const g = setup();
+  await ready(g);
+  g.state.days[TUE] = rowsFor([maria()]);
+  g.state.onMovePost = () => {
+    // la giornata nuova ci mette un po': intanto lo spostamento finisce, e ricarica
+    const get = globalThis.__api.get;
+    globalThis.__api.get = (url, opts) => get(url, opts).then((r) => (url === '/api/agenda/day' ? flush().then(() => r) : r));
+    find(g.m.tree, (el) => el.props?.['aria-label'] === 'Giorno successivo').props.onClick();
+    g.render();
+  };
+  g.dg().props.onMoveAppt(sara, 16 * 60, 1, { fromOp: 1 });
+  await flush();
+  await flush();
+  await ready(g);
+  assert.deepEqual(g.dg()?.props.allRows.flatMap((r) => r.appointments.map((a) => a.id)), [41]);
+  assert.equal(g.dg().props.date, TUE);
+  // la sede: a Mare le visite di Mare, non quelle del Centro
+  const s = setup({ dash: { locationId: 1 } });
+  s.state.days = { [TODAY + '@1']: rowsFor([sara]), [TODAY + '@2']: rowsFor([{ ...sara, id: 43 }]) };
+  await ready(s);
+  s.state.onMovePost = () => { globalThis.__dash.locationId = 2; s.render(); };
+  s.dg().props.onMoveAppt(sara, 16 * 60, 1, { fromOp: 1 });
+  await ready(s);
+  assert.deepEqual(s.dg()?.props.allRows.flatMap((r) => r.appointments.map((a) => a.id)), [43]);
+});
+
+test('la sede con cui si aprono pannello e prenotazione: della visita, della richiesta, o quella a video (09-05)', async () => {
+  const g = setup({ dash: { locationId: 1 }, storage: { 'dk-agenda-rail': '1' } });
+  await ready(g);
+  const opened = () => g.dash.openModal.calls.at(-1);
+  const rail = () => find(g.m.tree, (el) => el.type?.name === 'RightRail').props;
+  // «Riprenota» di una visita liberata ad Africano, guardando Prati
+  rail().onRebook({ ...sara, location_id: 2 });
+  assert.deepEqual([opened()[0], opened()[2]], ['newappt', { locationId: 2 }]);
+  g.dg().props.onOpenAppt({ ...sara, location_id: 2 });
+  assert.deepEqual([opened()[0], opened()[2]], ['apptdetail', { locationId: 2 }]);
+  // uno spazio cliccato è della sede a video: anche col pannello di Africano ancora aperto
+  globalThis.__dash.locationId = 2;
+  g.render();
+  await ready(g);
+  g.dg().props.onSlotMenu(1, 11 * 60, 300, 300, { ok: true, code: 'ok', label: 'Disponibile' });
+  g.render();
+  g.button('Nuovo appuntamento').props.onClick();
+  assert.deepEqual([opened()[0], opened()[2]], ['newappt', { locationId: 2 }]);
+});
+
+test('una visita di un\'altra sede non si sposta con un clic qui: niente ombra né «Sposta qui» (09-03)', async () => {
+  const salon = { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }] };
+  const sonia = { ...sara, id: 44, location_id: 2, client: { id: 9, full_name: 'Sonia Ruggiero' } };
+  const g = setup({ dash: { locationId: 2, salon } });
+  g.state.appts[44] = sonia;
+  g.dash.deepLink = 'appt:44';
+  g.render();
+  g.dash.deepLink = null;
+  await ready(g);
+  // aperta dalla ricerca: la sezione porta l'agenda nella sua sede
+  assert.deepEqual(g.dash.openModal.calls.at(-1)[2], { locationId: 2 });
+  g.openLast().onShowDate(THU);
+  await ready(g);
+  assert.equal(g.dg().props.ghost?.id, 44);
+  const menu = () => { g.dg().props.onSlotMenu(1, 16 * 60, 300, 300, { ok: true, code: 'ok', label: 'Disponibile' }); g.render(); };
+  menu();
+  assert.ok(g.button('Sposta qui Sonia'));
+  // col pannello aperto si passa a Prati dalla barra
+  globalThis.__dash.locationId = 1;
+  g.render();
+  await ready(g);
+  assert.equal(g.dg().props.ghost, null);
+  menu();
+  assert.equal(g.button('Sposta qui'), null);
+  assert.match(textOf(find(g.m.tree, (el) => el.props?.['data-open-place'] === '')), /Sonia è prenotata nella sede Africano: qui non si può spostare/);
+  assert.ok(g.button('Nuovo appuntamento'));
 });
 
 test('il filtro «Team» vale anche in settimana, senza l\'interruttore dei turni', async () => {

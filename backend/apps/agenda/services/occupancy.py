@@ -25,6 +25,7 @@ def _busy_map(
     day: dt.date,
     exclude_appointment_id: int | None = None,
     ignore_client_id: int | None = None,
+    also_exclude=(),
 ) -> dict:
     """Intervalli occupati per operatrice: {op_id: [(start_min, end_min, hard), ...]}.
 
@@ -41,6 +42,9 @@ def _busy_map(
     stessa seduta (nail art mentre asciuga la manicure) sono una cosa normale e
     non un conflitto da forzare. Non si passa mai dall'app cliente: là due
     prenotazioni sovrapposte sarebbero un errore, non una scelta.
+
+    `also_exclude`: gli id delle altre visite che si spostano insieme
+    (`availability.get_free_slots`, `together`).
 
     Si legge anche il giorno PRECEDENTE: un appuntamento serale lungo (o con
     posa) può finire dopo mezzanotte, e la coda occupa l'operatrice in questo
@@ -62,6 +66,8 @@ def _busy_map(
     )
     if exclude_appointment_id:
         appointments = appointments.exclude(id=exclude_appointment_id)
+    if also_exclude:
+        appointments = appointments.exclude(id__in=also_exclude)
     if ignore_client_id:
         appointments = appointments.exclude(client_id=ignore_client_id)
     for appointment in appointments:
@@ -197,14 +203,16 @@ def _cabin_load(
     exclude_appointment_id: int | None = None,
     ignore_client_id: int | None = None,
     location=None,
+    also_exclude=(),
 ) -> CabinLoad:
     """Le cabine del salone e le visite che le occupano in quel giorno.
 
     Una voce con cabina occupa la cabina per attivo + posa: la cliente resta lì
     anche mentre l'operatrice è libera (non nell'attesa in più, vedi
     `soak_in_cabin`). Si legge anche il giorno prima, come per
-    le operatrici (`_busy_map`). `ignore_client_id`: i gesti dello staff
-    ammettono due trattamenti della stessa cliente nella stessa cabina.
+    le operatrici (`_busy_map`, da cui viene anche `also_exclude`).
+    `ignore_client_id`: i gesti dello staff ammettono due trattamenti della
+    stessa cliente nella stessa cabina.
 
     Cabine per sede (`Cabin.location`): una cabina senza sede vale ovunque e
     la occupa ogni visita, come sempre. Una cabina con sede vincola solo le
@@ -253,6 +261,8 @@ def _cabin_load(
     )
     if exclude_appointment_id:
         appointments = appointments.exclude(id=exclude_appointment_id)
+    if also_exclude:
+        appointments = appointments.exclude(id__in=also_exclude)
     if ignore_client_id:
         appointments = appointments.exclude(client_id=ignore_client_id)
     for appointment in appointments:

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { fmtDateIt, isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
+import { fmtDate, isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const { default: ApptDetailModal } = await loadComponent('apps/dashboard/src/sections/agenda/modals/ApptDetailModal.jsx', {
@@ -160,7 +160,7 @@ test('un altro giorno sfogliato dal pannello: «Sposta a …» alla stessa ora, 
   g.button('Sposta a').props.onClick();
   await settle(g);
   assert.deepEqual(g.moves().map((p) => p.body), [{ start: isoAtMin(day4, 600), force: false }]);
-  assert.equal(g.lastToast().msg, `Spostato · ${fmtDateIt(day4)} · 10:00`);
+  assert.equal(g.lastToast().msg, `Spostato · ${fmtDate(day4, 'it')} · 10:00`);
   // «Annulla» dell'avviso: la voce del gesto, dalla pila del server
   g.state.onPost = (url) => Promise.resolve(url === '/api/agenda/undo' ? { label: 'Spostamento di Maria', date: DAY } : {});
   g.lastToast().undoFn();
@@ -169,6 +169,35 @@ test('un altro giorno sfogliato dal pannello: «Sposta a …» alla stessa ora, 
   assert.deepEqual(undo.map((p) => p.body), [{ entry_id: 90 }]);
   assert.equal(g.lastToast().msg, 'Annullato · Spostamento di Maria');
   assert.deepEqual(g.props.onShowDate.calls.at(-1), [DAY]);
+});
+
+test('«Annulla» di uno spostamento: se intanto un\'altra postazione ha fatto altro, si annulla lo spostamento', async () => {
+  const g = setup();
+  await settle(g);
+  // stesso accesso su due computer: fra lo spostamento e la rilettura della pila
+  // la collega ha annullato la visita di un'altra cliente
+  g.state.undo = [
+    { id: 92, kind: 'cancel', label: 'Annullamento di Bea' },
+    { id: 91, kind: 'move', label: 'Spostamento di Maria' },
+    { id: 80, kind: 'move', label: 'Spostamento di Carla' },
+  ];
+  find(g.m.tree, (el) => el.type === 'button' && el.props['aria-label'] === 'Posticipa').props.onClick();
+  await settle(g);
+  assert.equal(g.moves().length, 1);
+  g.state.onPost = () => Promise.resolve({ label: 'Spostamento di Maria', date: DAY });
+  g.lastToast().undoFn();
+  await settle(g);
+  assert.deepEqual(g.calls.post.filter((p) => p.url === '/api/agenda/undo').map((p) => p.body), [{ entry_id: 91 }]);
+});
+
+test('il giorno scelto nel campo del pannello: l\'agenda di fianco lo mostra', async () => {
+  const g = setup();
+  await settle(g);
+  find(g.m.tree, (el) => el.type?.name === 'DateInput').props.onPick(plus(6));
+  g.render();
+  assert.deepEqual(g.props.onShowDate.calls.at(-1), [plus(6)]);
+  assert.equal(find(g.m.tree, (el) => el.type?.name === 'DateInput').props.value, plus(6));
+  assert.ok(g.button('Sposta a'));
 });
 
 test('un evento live sulla visita: il pannello si rilegge e mostra la versione nuova', async () => {
@@ -241,6 +270,39 @@ test('salvataggio su una versione superata (412): mai forzare, si ricarica e si 
   assert.equal(g.calls.put.length, 1);
   assert.ok(g.calls.get.filter((x) => x.url === '/api/agenda/appointments/41').length >= before + 2, 'rilettura prima e ricarico dopo');
   assert.deepEqual(g.lastToast(), { msg: 'L’appuntamento è stato modificato da un’altra postazione', icon: 'alert' });
+});
+
+test('mentre si salva i servizi non si toccano: la risposta riscrive le righe (09-18)', async () => {
+  const g = setup();
+  await settle(g);
+  const editor = () => find(g.m.tree, (el) => el.type === 'fieldset');
+  assert.ok(find(editor(), (el) => el.props?.['aria-label'] === 'Ora di fine del servizio'), 'le righe dei servizi stanno lì dentro');
+  assert.equal(editor().props.disabled, false);
+  g.button('Bea', editor()).props.onClick();          // il taglio passa a Bea
+  g.render();
+  let saved;
+  g.state.onPut = () => new Promise((r) => { saved = r; });
+  g.footButton('Salva').props.onClick();
+  await settle(g);
+  assert.equal(editor().props.disabled, true);
+  saved({ ...visit(), updated_at: '2026-09-20T09:00:00.000000+00:00' });
+  await settle(g);
+  assert.equal(editor().props.disabled, false);
+});
+
+test('la fine di un servizio: se non cambia non si annuncia nessuno slittamento (09-19)', async () => {
+  const g = setup(visit({ items: [item(412, 4, 'Colore', 60, 30, '60.00'), item(411, 3, 'Taglio', 30, 0, '35.00')] }));
+  await settle(g);
+  const end = () => find(g.m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Ora di fine del servizio');
+  assert.equal(end().props.value, '11:00');
+  end().props.onBlur({ target: { value: '11:00' } });
+  g.render();
+  assert.deepEqual(g.toasts(), []);
+  assert.equal(g.footButton('Salva'), null, 'niente da salvare');
+  end().props.onBlur({ target: { value: '11:15' } });
+  g.render();
+  assert.match(g.lastToast().msg, /^Taglio slitta alle 11:45: fra i due restano 30 minuti/);
+  assert.ok(g.footButton('Salva'));
 });
 
 test('annullamento chiesto dalla cliente sotto le 24 ore: by_client e caparra trattenuta', async () => {
@@ -412,6 +474,18 @@ test('senza il permesso della cassa non si registra nessuna caparra', async () =
   const g = setup(visit(), { hasScope: (s) => s !== 'sales' });
   await settle(g);
   assert.equal(g.button('Registra caparra versata'), null);
+});
+
+test('senza il permesso vendite niente «Incassa», e si dice perché (09-16)', async () => {
+  const g = setup(visit({ status: 'in_progress' }), { hasScope: (s) => s !== 'sales' });
+  await settle(g);
+  assert.equal(g.footButton('Incassa'), null);
+  assert.ok(g.footButton('Riprogramma'));
+  assert.match(textOf(g.panel().props.foot), /Per incassare serve il permesso «vendite»/);
+  const h = setup();
+  await settle(h);
+  assert.ok(h.footButton('Incassa'));
+  assert.doesNotMatch(textOf(h.panel().props.foot), /permesso/);
 });
 
 test('stessa permanenza: le altre visite attaccate si vedono, si aprono, e l\'incasso diventa «Incassa tutto»', async () => {

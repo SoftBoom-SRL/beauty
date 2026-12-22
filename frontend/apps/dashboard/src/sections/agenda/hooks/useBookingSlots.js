@@ -9,8 +9,8 @@ import { toastApiError, timeLabel, minutesOfDay } from '@youty/shared';
 import * as agendaApi from '../agendaApi.js';
 import { nextSelection } from '../modals/rules.js';
 
-/** `req` = l'orario cliccato in agenda; `setForceCreate` è del drawer (l'orario
- *  scelto va forzato). Ritorna { slots (null = caricamento), selStart,
+/** `req` = l'orario cliccato in agenda, col numero del clic (`nonce`);
+ *  `setForceCreate` è del drawer (l'orario scelto va forzato). Ritorna { slots (null = caricamento), selStart,
  *  showAll, setShowAll, choose(start, src, force), quietDrop }. */
 export function useBookingSlots({ items, date, locationId, req, liveTick, initialShowAll, setForceCreate, t, fireToast }) {
   const [slots, setSlots] = useState([]);         // null = caricamento
@@ -55,7 +55,11 @@ export function useBookingSlots({ items, date, locationId, req, liveTick, initia
       })
       .catch((err) => { if (alive) { setSlots([]); toastApiError(err, fireToast, t); } });
     return () => { alive = false; };
-  }, [availKey, req?.startMin, liveTick]); // eslint-disable-line react-hooks/exhaustive-deps
+    // `nonce` e non solo l'ora: ricliccato lo stesso punto (doppio clic, o la
+    // colonna accanto alla stessa ora) il drawer toglieva l'orario scelto e
+    // nessuno lo rimetteva, «Manca orario» col riquadro verde «Disponibile»
+    // (09-08 della revisione del 22/12/2026).
+  }, [availKey, req?.startMin, req?.nonce, liveTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { slots, selStart, showAll, setShowAll, choose, quietDrop };
 }

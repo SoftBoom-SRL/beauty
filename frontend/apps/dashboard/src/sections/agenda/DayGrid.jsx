@@ -19,6 +19,7 @@ import { useDash } from '../../ctx.jsx';
 import {
   PXM, COLW, DAY_HOURS_W, aStartMin, firstName, itemBlocks, explainSlot, gridMarks,
   ghostBlockAt, dayGridRange, openingFor, slotStep, openApptIdOf, GRID_DAY, firstScrollMin, fitColumns, opColumnTint, avoidRect,
+  worksElsewhere,
 } from './lib.js';
 import {
   dayDragContext, opFirstName, visitVerdict, validateDrag, bestSnap, snapStart, dragReach, resizeStep, dragDy, dropIntent,
@@ -48,7 +49,7 @@ export default function DayGrid({
   onHover, onLeave, onOpenAppt, onSlotMenu, onInvalidDrop, onDropOnDate, onDragChange, onSplitItem,
   onMoveAppt, onResizeItem, onMovePause, onResizePause, onDeletePause, onOpenShiftDay = null,
 }) {
-  const { t, lang, settings, modal, operators: allOperators, services: allServices, location } = useDash();
+  const { t, lang, settings, modal, operators: allOperators, services: allServices, location, locationId } = useDash();
   const hours = withLocationHours(settings, location);   // gli orari della sede della vista
   /* Appuntamento aperto nel pannello di dettaglio: il suo blocco resta cerchiato
    * in agenda, così si vede sempre su cosa si sta intervenendo. */
@@ -411,6 +412,11 @@ export default function DayGrid({
     else onMovePause(intent.pause, intent.startMin, intent.opId);
   }
 
+  /* Esito di uno spazio della colonna, per il menu. */
+  const slotVerdict = (row, startMin) => explainSlot(row, startMin, step, {
+    nowMin, t, rows: dataRows, elsewhere: worksElsewhere(allOperators?.find((o) => o.id === row.operator.id), locationId),
+  });
+
   /* Clic su uno spazio libero di una colonna: il menu dello slot all'ora sotto
    * il puntatore, a passi di `step`. */
   function onColumnClick(e, row) {
@@ -431,7 +437,7 @@ export default function DayGrid({
       return;
     }
     const snapped = Math.max(G0, Math.min(G1 - step, Math.floor(raw / step) * step));
-    onSlotMenu(o.id, snapped, e.clientX, e.clientY, explainSlot(row, snapped, step, { nowMin, t, rows: dataRows }));
+    onSlotMenu(o.id, snapped, e.clientX, e.clientY, slotVerdict(row, snapped));
   }
 
   /* posizione: ghost del drag attivo > override ottimistico (pending) > valore server */
@@ -516,7 +522,7 @@ export default function DayGrid({
                   onSlotMenuAt={(startMin, x, y) => {
                     // su Android la pressione lunga chiede anche il menu (contextmenu): il blocco è già in mano
                     if (drag.current) return;
-                    onSlotMenu(o.id, startMin, x, y, explainSlot(row, startMin, step, { nowMin, t, rows: dataRows }));
+                    onSlotMenu(o.id, startMin, x, y, slotVerdict(row, startMin));
                   }}
                 />
                 {/* pauses */}

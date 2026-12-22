@@ -147,7 +147,8 @@ class Appointment(TimeStampedModel):
     # spostata, la scadenza vera si ricalcola da qui e dal nuovo inizio.
     deposit_hold_until = models.DateTimeField(null=True, blank=True)
     # Slot liberato automaticamente per caparra non pagata: resta la traccia
-    # (l'operatrice richiama la cliente e decide) e si può ripristinare.
+    # (l'operatrice richiama la cliente e decide) e si può ripristinare. Con
+    # «Fatto» (`mark_called_back`) torna falso: annullata e basta.
     auto_released = models.BooleanField(default=False)
     # Inserito dallo staff forzando le regole (fuori orario, sovrapposizione).
     forced = models.BooleanField(default=False)
@@ -293,6 +294,8 @@ class UndoEntry(models.Model):
         CANCEL = "cancel", "Annullamento"
         NO_SHOW = "no_show", "No-show"
         STATUS = "status", "Cambio stato"
+        RESTORE = "restore", "Ripristino"
+        CALLED_BACK = "called_back", "Cliente richiamata"
         PAUSE_CREATE = "pause_create", "Pausa aggiunta"
         PAUSE_UPDATE = "pause_update", "Pausa spostata"
         PAUSE_DELETE = "pause_delete", "Pausa rimossa"
@@ -370,6 +373,10 @@ class WaitlistEntry(models.Model):
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.ACTIVE
     )
+    # Quando il salone l'ha contattata: per qualche giorno la reception la vede ancora
+    # (`services.waitlist.desk_list`), se richiama per dire di sì. Vuota per chi aspetta,
+    # e per chi era stata contattata prima di questo campo.
+    contacted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -26,5 +26,8 @@ export function hitWhen(hit, lang) {
   return day + ' · ' + time;
 }
 
-/** «Manicure · Pedicure · Giulia Bianchi». */
-export const hitDetail = (hit) => [...(hit.services || []), hit.operator_name].filter(Boolean).join(' · ');
+/** «Manicure · Pedicure · Giulia Bianchi · Africano». `place`: la sede della
+ *  visita, nei saloni con più d'una (placeName): la ricerca è su tutte, e senza
+ *  la sede si apriva la visita di un'altra senza saperlo (09-03 della revisione
+ *  del 22/12/2026). */
+export const hitDetail = (hit, place = '') => [...(hit.services || []), hit.operator_name, place].filter(Boolean).join(' · ');

@@ -12,6 +12,7 @@ import {
   visibleDayRows, restingIds, hiddenIdsOf, locationOperators, itemBlocks, HOVER_CLEAR_DAY, LIVE_DEBOUNCE_DAY_MS,
 } from './lib.js';
 import { useEscLayer } from '../../ui/layers.js';
+import { locationName } from '../../app/locationAccess.js';
 import { apptIdOf } from '../../shell/apptSearch.js';
 import { getAppointment } from './agendaApi.js';
 import { useClickAway } from '../../hooks/useClickAway.js';
@@ -59,9 +60,9 @@ const NAV_LABELS = {
 export default function AgendaSection() {
   const {
     t, lang, operators, services, serviceCategories, hasScope,
-    openModal, modal, fireToast, opColors, setOpColor, opPalette,
+    openModal, leaveModal, modal, fireToast, opColors, setOpColor, opPalette,
     setTab, deepLink, setDeepLink, showRevenue, live, setAgendaPick, setAgendaDate, settings, session, locationId,
-    toastProps, locations, location,
+    toastProps, salon, locations, location,
   } = useDash();
   const canWrite = hasScope('agenda');
   const noWrite = useCallback(() => fireToast({ msg: t('Il tuo ruolo non ha il permesso “agenda”: puoi solo consultare', 'Your role lacks the “agenda” permission: read only'), icon: 'lock' }), [fireToast, t]);
@@ -182,10 +183,13 @@ export default function AgendaSection() {
     setGroupOpen(true);
   }, [deepLink, setDeepLink, canWrite, noWrite]);
   const pickMode = modal?.name === 'newappt';
-  const openNewAppt = useCallback((prefill) => {
+  /* `at`: la sede in cui si prenota. Di solito quella a video (lo spazio
+   * cliccato è suo); «Riprenota» di uno slot liberato la prende dalla visita:
+   * da Prati una cliente di Africano finiva prenotata a Prati (09-05). */
+  const openNewAppt = useCallback((prefill, at = locationId) => {
     if (!canWrite) { noWrite(); return; }
-    openModal('newappt', { prefill: prefill || {}, onCreated: () => refetchAllRef.current() });
-  }, [canWrite, noWrite, openModal, refetchAllRef]);   // la ref è stabile
+    openModal('newappt', { prefill: prefill || {}, onCreated: () => refetchAllRef.current() }, { locationId: at });
+  }, [canWrite, noWrite, openModal, refetchAllRef, locationId]);   // la ref è stabile
   /* Con la prenotazione aperta, un clic in griglia SCEGLIE l'orario: aprire un
    * altro drawer (vista settimana) o il dettaglio di un blocco sostituiva quello
    * in corso, e cliente, servizi e nota scritti al telefono sparivano. */
@@ -199,21 +203,23 @@ export default function AgendaSection() {
   }, [pickMode, canWrite, noWrite, setAgendaPick, openNewAppt]);
 
   /* Dettaglio di un appuntamento, da qualunque punto dell'agenda.
-   * `extraMutate`: la vista settimana ricarica anche la sua griglia. */
-  const openApptDetail = (a, extraMutate) => {
+   * `extraMutate`: la vista settimana ricarica anche la sua griglia.
+   * `fromSearch`: scelto dalla ricerca in alto, l'agenda va al suo giorno. */
+  const openApptDetail = (a, extraMutate, { fromSearch = false } = {}) => {
     if (!a) return;
-    if (pickMode) {
-      fireToast({ msg: t('Prenotazione in corso: scegli uno spazio libero, o chiudila per aprire questo appuntamento', 'Booking in progress: pick a free space, or close it to open this appointment'), icon: 'info' });
-      return;
-    }
     /* In settimana il giorno «scelto» non si vede: aprendo un appuntamento di
      * giovedì con la sezione ferma su lunedì, l'ombra compariva su lunedì, alla
      * stessa ora, senza niente che dicesse perché. Qui il giorno scelto diventa
      * quello dell'appuntamento: l'ombra compare solo quando si sfoglia davvero
      * un altro giorno dal pannello — che quel giorno lo mostra. */
-    if (calView === 'week') {
+    const goToItsDay = () => {
       const day = toDateStr(a.start);
-      if (day && day !== dateRef.current) setDate(day);
+      if ((fromSearch || calView === 'week') && day && day !== dateRef.current) setDate(day);
+    };
+    if (pickMode) {
+      if (fromSearch) goToItsDay();
+      fireToast({ msg: t('Prenotazione in corso: scegli uno spazio libero, o chiudila per aprire questo appuntamento', 'Booking in progress: pick a free space, or close it to open this appointment'), icon: 'info' });
+      return;
     }
     /* Già aperto sulla stessa visita (un secondo clic sul blocco): riaprirlo
      * rimontava il pannello e buttava servizi e nota non ancora salvati
@@ -221,13 +227,19 @@ export default function AgendaSection() {
      * rinfresca solo la copia che muove l'ombra e «Sposta qui». */
     const cur = modalRef.current;
     if (cur?.name === 'apptdetail' && cur.props?.appointment?.id === a.id) {
+      goToItsDay();
       reloadOpenAppt(a.id);
       return;
     }
-    openModal('apptdetail', {
-      appointment: a,
-      onMutate: () => { refetchAllRef.current(); extraMutate?.(); reloadOpenAppt(a.id); },
-      onShowDate: setDate,
+    // il giorno cambia insieme al pannello: se quello aperto ha una nota non
+    // salvata e si sceglie di restarci, l'agenda dietro resta dov'era
+    leaveModal(() => {
+      goToItsDay();
+      openModal('apptdetail', {
+        appointment: a,
+        onMutate: () => { refetchAllRef.current(); extraMutate?.(); reloadOpenAppt(a.id); },
+        onShowDate: setDate,
+      }, { locationId: a.location_id });   // l'agenda va nella sede della visita, finché il pannello è aperto
     });
   };
 
@@ -241,13 +253,9 @@ export default function AgendaSection() {
     if (id == null) return;
     setDeepLink(null);
     getAppointment(id)
-      .then((a) => {
-        const day = toDateStr(a.start);
-        if (day) setDate(day);
-        openApptDetailRef.current(a);
-      })
+      .then((a) => openApptDetailRef.current(a, null, { fromSearch: true }))
       .catch((err) => toastApiError(err, fireToast, t));
-  }, [deepLink, setDeepLink, setDate, fireToast, t]);
+  }, [deepLink, setDeepLink, fireToast, t]);
 
   /* ---- torna indietro (bottone «Indietro», ⌘Z, «Annulla» degli avvisi) ---- */
   const { undoing, undoLast, undoMark, undoAfter } = useUndo({
@@ -258,7 +266,7 @@ export default function AgendaSection() {
 
   /* ---- mutations (drag & drop, pauses) ---- */
   const {
-    pending, moveAppt, splitItem, moveOpenApptHere, moveApptToDate, onInvalidDrop, restoreReleased,
+    pending, moveAppt, splitItem, moveOpenApptHere, moveApptToDate, onInvalidDrop, restoreReleased, markCalledBack,
     movePause, resizePause, deletePause, resizeItem, addBreak,
   } = useAgendaMutations({
     canWrite, noWrite, date, operators, t, fireToast,
@@ -268,10 +276,16 @@ export default function AgendaSection() {
   // bersaglio, altrimenti nessuno immagina di poterci lasciare sopra un blocco.
   const [dragOn, setDragOn] = useState(false);
 
+  /* L'appuntamento aperto si sposta con un clic solo nella sua sede. Di solito
+   * l'agenda è già lì (openApptDetail); non lo è se si è cambiata sede dalla
+   * barra col pannello aperto, o se la sua è chiusa: «Sposta qui» dava la visita
+   * di Africano a un'operatrice di Prati lasciandola ad Africano, e in griglia
+   * non compariva da nessuna parte (09-03 della revisione del 22/12/2026). */
+  const apptIsHere = !openAppt || openAppt.location_id == null || openAppt.location_id === locationId;
   /* Ombra dell'appuntamento aperto: mentre dal pannello si sfogliano i
    * giorni, si vede dove andrebbe a finire — alla sua ora, nella colonna di
    * chi lo fa. Sul suo giorno non serve: lì c'è il blocco vero, cerchiato. */
-  const ghostAppt = openAppt && toDateStr(openAppt.start) !== date ? openAppt : null;
+  const ghostAppt = openAppt && apptIsHere && toDateStr(openAppt.start) !== date ? openAppt : null;
 
   /* ---- toolbar helpers ---- */
   const MONTHS = lang === 'en' ? MONTHS_EN : MONTHS_IT;
@@ -424,13 +438,14 @@ export default function AgendaSection() {
 
       {/* right rail — collapsible */}
       <RailPanel open={railOverlay ? overlayOpen : railOpen} setOpen={railOverlay ? setOverlayOpen : setRailOpen} t={t} panelRef={railRef}
-        badges={{ released: (released || []).length, waitlist: (waitlist || []).filter((w) => w.status === 'active' || w.status === 'contacted').length }}>
+        badges={{ released: (released || []).length, waitlist: (waitlist || []).filter((w) => w.status === 'active').length }}>
         <RightRail
           summary={summary}
           waitlist={waitlist}
           released={released}
-          onRestore={(a) => restoreReleased(a)}
-          onRebook={(a) => openNewAppt({ clientId: a.client?.id, clientName: a.client?.full_name, serviceIds: (a.items || []).map((i) => i.service_id), date })}
+          onRestore={restoreReleased}
+          onCalledBack={markCalledBack}
+          onRebook={(a) => openNewAppt({ clientId: a.client?.id, clientName: a.client?.full_name, serviceIds: (a.items || []).map((i) => i.service_id), date }, a.location_id)}
           onOpenAppt={(a) => openApptDetail(a)}
           onOpenLog={() => { setDeepLink && setDeepLink('log-today'); setTab('impostazioni'); }}
           onOpenWaitlist={() => openModal('waitlist')}
@@ -444,6 +459,7 @@ export default function AgendaSection() {
       {slotMenu && (
         <SlotMenu
           slotMenu={slotMenu} setSlotMenu={setSlotMenu} operators={operators} openAppt={openAppt} date={date} t={t}
+          openPlace={apptIsHere ? null : locationName(salon, openAppt.location_id)}
           onMoveHere={moveOpenApptHere} onNewAppt={openNewAppt} onAddBreak={addBreak}
         />
       )}

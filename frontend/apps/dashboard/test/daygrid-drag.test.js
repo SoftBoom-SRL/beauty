@@ -2,7 +2,8 @@
 // trascinamenti, ridimensionamenti, ombra e colore. Reperti della caccia ai
 // bug del 22/09/2026: 12-02, 12-03, 12-05, 12-06, 12-08, 12-14, 12-15, 12-16,
 // 12-18, 12-23. Bug sospetti del 24/09/2026: n. 51 (rilascio su window).
-// Revisione del 22/12/2026: 09-01 (il dito che scorre e quello che trascina).
+// Revisione del 22/12/2026: 09-01 (il dito che scorre e quello che trascina),
+// 09-12 (la maniglia della durata sui blocchi bassi).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -13,6 +14,7 @@ import { find, findAll, installDom, loadComponent, mount, ptr, rect, spy, textOf
 // i pezzi senza hook della griglia, che per i test fanno parte di DayGrid
 const DAY_PARTS = ['OperatorHeaderCell', 'OpColorPicker', 'HourGutter', 'GridLines', 'NowLine', 'ClosedHours', 'GhostBlocks', 'VisitBlocks', 'DayDragBadge'];
 const { default: DayGrid } = await loadComponent('apps/dashboard/src/sections/agenda/DayGrid.jsx', { expand: DAY_PARTS });
+const { default: WeekBlock } = await loadComponent('apps/dashboard/src/sections/agenda/grid/WeekBlock.jsx');
 
 const PXM = 1.35;   // px per minuto a zoom 1
 const DATE = '2026-10-01';                       // giovedì
@@ -99,6 +101,23 @@ test('ridimensionare un servizio che finisce dopo la griglia non lo accorcia', (
   moveAll(g, 800, 505);
   g.root().props.onPointerUp(ptr(800, 505));
   assert.deepEqual(g.cb.onResizeItem.calls.map(([a, it, dur]) => [a.id, it.id, dur]), [[44, 441, 35]]);
+});
+
+test('agenda rimpicciolita: la maniglia della durata non copre il centro del blocco, e sotto i 20 px non c\'è', () => {
+  const grip = (tree) => find(tree, (el) => el.props?.className === 'dk-resize-handle')?.props.style.height ?? 0;
+  const seen = [];
+  for (const zoom of [2, 1, 0.65, 0.5, 0.4]) {
+    const g = setup({ zoom });
+    // la manicure da 30', il colore da 90' e la pausa di un'ora
+    const day = [[g.block(421), 30], [g.block(431), 90], [g.pause(5), 60]].map(([el, min]) => [grip(el.type(el.props)), min]);
+    const week = grip(WeekBlock({
+      a: { id: 1, startMin: 600, endMin: 630, client_name: 'Maria Russo', items: [], status: 'confirmed' },
+      left: 0, width: 60, colorOf: () => '#C9B8F2', pxm: PXM * zoom, canWrite: true, t: (it) => it, onDown() {}, onResizeDown() {},
+    }));
+    for (const [px, min] of [...day, [week, 30]]) assert.ok(px <= (min * PXM * zoom) / 4, `${min}' a zoom ${zoom}: ${px} px`);
+    seen.push([...day.map(([px]) => px), week]);
+  }
+  assert.deepEqual(seen, [[9, 9, 9, 7], [9, 9, 9, 7], [6, 9, 9, 6], [5, 9, 9, 5], [0, 9, 8, 0]]);
 });
 
 test('un tocco sulla maniglia non cambia la durata', () => {

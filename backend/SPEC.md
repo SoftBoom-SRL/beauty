@@ -601,7 +601,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   location FK core.Location null/blank SET_NULL (null = qualsiasi sede, le iscrizioni di prima),
   preference TextChoices: morning / afternoon / weekend / any / exact,
   exact_days JSON default list (0=lun…6=dom), exact_time TimeField null/blank,
-  status active/contacted default active, created_at.
+  status active/contacted default active, contacted_at null, created_at.
 
 **services/** — un package, un modulo per argomento (la mappa è in
 `docs/SVILUPPO.md` §1.1); si importa dal sottomodulo, la radice non ri-esporta niente.
@@ -713,7 +713,7 @@ risposte in `presenters.py`.
   che la vista non mostra (posa compresa, mai con chi); `location` = nome della sede, null
   per chi non la vede. Senza filtro è vuoto. In `/week` sta in `shifts[]`.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.
-  Ogni appuntamento compatto ha anche `client_note`, `client_is_new`,
+  Ogni appuntamento compatto ha anche `location_id`, `client_note`, `client_is_new`,
   `client_blacklisted` e, per servizio, `operator_requested`.
 - `AppointmentOut` (giorno, dettaglio, ogni gesto): `client.blacklisted`,
   `client_is_new` (prima del giorno della visita la cliente in salone non c'era
@@ -780,6 +780,13 @@ risposte in `presenters.py`.
   supplier_cost/product_cost da Service (snapshot corrente); labor = Σ(duration/60 × operator.hourly_cost);
   → {revenue, supplier_cost, product_cost, labor_cost, margin, margin_pct}.
 - CRUD `/pauses` (scope agenda).
+- GET `/released` (scope agenda) → «da richiamare»: le visite liberate da sole per caparra non
+  pagata negli ultimi 30 giorni, senza quelle di chi dopo il rilascio ha preso un'altra visita.
+  POST `/appointments/{id}/restore` {force?} → di nuovo confermata alla stessa ora, con un termine
+  e un link nuovi per la caparra (409 se il posto non è più libero: la dashboard forza e dice chi
+  c'è). POST `/appointments/{id}/called-back` → «Fatto»: esce dall'elenco e resta annullata. Tutti e
+  due si annullano con `/undo`: disfatto un ripristino la visita torna fra le «da richiamare», e
+  alla cliente si riscrive «posto liberato» solo se la nuova conferma le era già arrivata.
 - GET `/undo` (scope agenda) → i gesti che CHI CHIEDE può ancora annullare
   (`agenda.UndoEntry`, ultimi 20, finestra di 10 minuti, solo i propri).
   POST `/undo` {entry_id?} → rimette le cose com'erano (`agenda.undo.perform`):
@@ -788,15 +795,22 @@ risposte in `presenters.py`.
   ha un link nuovo, e il suo termine riparte); 409 se nel frattempo qualcuno ha toccato le
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
-- GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
+- GET `/waitlist` (scope agenda) → entries attive, e quelle contattate negli ultimi 14
+  giorni (`status` contacted, `contacted_at`), con cliente/servizio (e
   `location_id`, `location_name`: null = qualsiasi sede), senza quelle di chi dopo
   l'iscrizione ha preso il posto (`waitlist.still_waiting`: una visita non annullata con
   quel servizio, l'operatrice e la sede chieste). Annullata la visita, l'iscrizione
   ricompare: lo stato non cambia. Chi vede solo alcune
   sedi vede le iscrizioni delle sue sedi e quelle per qualsiasi sede.
-  POST `/waitlist/{id}/contacted` → status contacted, log (404 per
+  POST `/waitlist/{id}/contacted` → status contacted, log; POST `/waitlist/{id}/waiting`
+  → di nuovo active, e fra chi riceve `slot.freed` (404 per
   un'iscrizione di una sede che non è sua).
 - GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
+  `exclude_appointment_id` (facoltativo): gli orari per spostare quella visita, con le sue
+  righe al posto di `items`. Con `with_stay=true` solo quelli in cui ci sta tutta la
+  permanenza: gli altri appuntamenti della cliente che POST
+  `/appointments/{id}/move-stay` sposta con lei, alla stessa distanza e con le stesse
+  operatrici (403 se la permanenza passa da una sede che chi chiama non vede).
 
 **Endpoint cliente** (client_auth)
 - GET `/client/appointments` → futuri e passati (compatti).

@@ -188,6 +188,46 @@ test('scelto un altro orario da «Altri orari», il pannello verde non dice «se
   assert.equal(esito(), 'Disponibile');
 });
 
+test('cliccata la colonna di chi il servizio non lo fa: si legge con chi si prenota (09-06)', async () => {
+  // Martina non fa il taglio: alle 10:00 è libera Anna
+  const g = setup({ prefill: { ...PREFILL, operatorId: 5 } });
+  g.dash.operators = [...OPS, { id: 5, first_name: 'Martina', last_name: 'Riva', initials: 'MR', service_ids: [4] }];
+  await settle(g);
+  const card = () => textOf(find(g.m.tree, (el) => el.type === 'div' && el.props?.style?.background === 'var(--warn-tint)'));
+  assert.ok(card().startsWith('10:00 · si prenota con Anna, non con MartinaMartina non esegue Taglio'), card());
+  assert.equal(find(g.m.tree, (el) => el.props?.style?.background === 'var(--ok-tint)' && textOf(el).includes('Disponibile')), null);
+  // scelto un altro orario, le 10:00 non sono più quelle che si prenotano
+  g.button('Tutti gli orari del giorno').props.onClick();
+  g.render();
+  const chip = findAll(g.m.tree, (el) => typeof el.type === 'function' && el.props?.s?.start === at(630))[0];
+  chip.type(chip.props).props.onClick();
+  g.render();
+  assert.ok(card().startsWith('10:00 · libero con Anna, non con Martina'), card());
+  // «Altre…», Martina: glielo si affida a mano, e il pannello torna verde col suo nome
+  g.state.slots = [{ start: at(600), assignment: [{ service_id: 3, operator_id: 5 }] }];
+  g.button('Altre…').props.onClick();
+  g.render();
+  g.button('Martina').props.onClick();
+  await settle(g);
+  const green = find(g.m.tree, (el) => el.type === 'div' && el.props?.style?.background === 'var(--ok-tint)');
+  assert.ok(textOf(green).startsWith('10:00–10:30 · Martina'), textOf(green));
+});
+
+test('ricliccato in agenda lo stesso punto, l\'orario resta scelto (09-08)', async () => {
+  const g = setup();
+  await settle(g);
+  // doppio clic su Anna, poi la colonna di Bea alla stessa ora
+  for (const [operatorId, nonce] of [[1, 1], [1, 2], [4, 3]]) {
+    g.dash.agendaPick = { operatorId, start: at(600), date: DAY, nonce };
+    await settle(g);
+    await settle(g);
+    assert.ok(g.button('Crea prenotazione'), `clic ${nonce}: manca l'orario`);
+  }
+  g.button('Crea prenotazione').props.onClick();
+  await settle(g);
+  assert.deepEqual(g.creates().map((p) => [p.body.start, p.body.items[0].operator_id, p.body.force]), [[at(600), 4, false]]);
+});
+
 test('pillole e righe dei servizi col colore del servizio: il suo, o quello della categoria', async () => {
   const g = setup();
   g.dash.serviceCategories = [{ id: 1, name_it: 'Capelli', color: '#FDE2E4' }];

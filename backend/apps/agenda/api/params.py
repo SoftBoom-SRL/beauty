@@ -8,11 +8,12 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.core.models import Location
-from common.permissions import allowed_location_ids, requested_location, visible_or_404
+from common.permissions import allowed_location_ids, can_see_location, requested_location, visible_or_404
 from common.utils import salon_get
 
 from ..models import Appointment
 from ..schemas import MAX_ITEMS_PER_REQUEST, MAX_YEAR, MIN_YEAR
+from ..services import stay
 
 
 def _parse_day(value: str) -> dt.date:
@@ -98,6 +99,18 @@ def _get_appointment(ctx, appointment_id) -> Appointment:
     """La visita del salone, se chi chiama ne vede la sede; 404 altrimenti, come
     per una visita di un altro salone."""
     return visible_or_404(ctx, salon_get(Appointment, ctx, appointment_id))
+
+
+def _require_whole_stay(ctx, appointment) -> None:
+    """403 se la permanenza della visita comprende una sede che chi chiama non vede.
+
+    Può passare da una sede all'altra (la cliente fa il colore in centro e il
+    taglio a Nord): chi vede una sede sola non sposta le visite dell'altra.
+    """
+    if allowed_location_ids(ctx) is not None and any(
+        not can_see_location(ctx, mate.location_id) for mate in stay.stay_of(appointment)
+    ):
+        raise HttpError(403, "La permanenza comprende visite di una sede a cui non hai accesso")
 
 
 def _get_operator(ctx, operator_id, **extra):

@@ -4,6 +4,7 @@ import datetime as dt
 import json
 from decimal import Decimal
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.clients.models import Client
@@ -14,7 +15,7 @@ from common.testing import bearer, post_json
 from ..models import Appointment
 from ..services.appointments import create_appointment
 from ..services.stay import move_stay, stay_of
-from .base import AgendaTestBase, _aware
+from .base import AgendaTestBase, _aware, hm
 
 
 class StayTests(AgendaTestBase):
@@ -115,7 +116,6 @@ class MoveStayTests(AgendaTestBase):
         ])
 
     def test_a_busy_slot_for_one_of_them_moves_nobody_and_force_moves_all(self):
-        from django.db import transaction
         from ninja.errors import HttpError
 
         hands = self.book(self.op1, self.svc60, 10)
@@ -209,3 +209,118 @@ class MoveStayTests(AgendaTestBase):
         self.assertEqual(body["appointment"]["id"], hands.id)
         self.assertEqual(body["moved_ids"], [feet.id])
         self.assertEqual(self.starts(feet)[0][0], _aware(other_day, 10))
+
+
+class StayAvailabilityTests(AgendaTestBase):
+    """Gli orari di «Riprogramma» con «Sposta tutta la seduta»: 09-07 della
+    revisione del 22/12/2026. Erano quelli della sola visita aperta: si
+    proponevano le 10:00 in cui i piedi delle 11:00 finivano sopra Bea, e non le
+    10:30 occupate solo dall'altra visita della cliente."""
+
+    def setUp(self):
+        self.op2.services.add(self.svc60, self.svc30)
+        self.wide = {self.op1.id: [(9 * 60, 13 * 60)], self.op2.id: [(9 * 60, 13 * 60)]}
+
+    def book(self, op, service, hour, minute=0, day=None, client=None, **extra):
+        with self._windows(self.wide):
+            return create_appointment(
+                self.salon, client or self.client_obj, [{"service_id": service.id, "operator_id": op.id}],
+                _aware(day or self.day, hour, minute), via="dashboard", force=True, client_overlap_ok=True, **extra,
+            )
+
+    def desk(self, *locations):
+        from apps.accounts.models import Membership, Role, User
+
+        user = User.objects.create_user(email=f"orari{len(locations)}@theparlour.it", password="x" * 10)
+        role = Role.objects.create(salon=self.salon, name="Front desk di prova", scopes=["agenda"])
+        Membership.objects.create(user=user, salon=self.salon, role=role).locations.set(locations)
+        return user
+
+    def free(self, appointment, day, with_stay=True, user=None):
+        params = {"date": day.isoformat(), "exclude_appointment_id": appointment.pk}
+        if with_stay:
+            params["with_stay"] = "true"
+        with self._windows(self.wide):
+            res = self.client.get("/api/agenda/availability", params, **bearer(user or self.user, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        return [hm(slot["start"]) for slot in res.json()]
+
+    def assert_moves_as_proposed(self, appointment, day, times):
+        """Ogni orario proposto si conferma senza forzare."""
+        for time in times:
+            hour, minute = map(int, time.split(":"))
+            with self.subTest(time), self._windows(self.wide):
+                sid = transaction.savepoint()
+                move_stay(Appointment.objects.get(pk=appointment.pk), _aware(day, hour, minute))
+                transaction.savepoint_rollback(sid)
+
+    def test_a_time_counts_only_if_everyone_fits(self):
+        self.user = self.desk()
+        hands = self.book(self.op1, self.svc60, 10)       # 10:00–11:00 con Giulia
+        feet = self.book(self.op2, self.svc60, 11)        # 11:00–12:00 con Marta
+        other_day = self.day + dt.timedelta(days=1)
+        self.book(self.op2, self.svc60, 11, day=other_day, client=self.bea)   # Marta occupata 11–12
+        self.assertIn("10:00", self.free(hands, other_day, with_stay=False))
+        proposed = self.free(hands, other_day)
+        # alle 9 Marta comincia alle 10 e finisce quando arriva Bea; alle 11 riparte dopo di lei
+        self.assertEqual(proposed, ["09:00", "11:00"])
+        self.assert_moves_as_proposed(hands, other_day, proposed)
+        # da quella dei piedi gli stessi posti, un'ora dopo
+        self.assertEqual(self.free(feet, other_day), ["10:00", "12:00"])
+
+    def test_the_other_visit_of_the_stay_does_not_take_the_place(self):
+        """Due visite di fila con la stessa operatrice: mezz'ora più tardi ci stanno."""
+        self.user = self.desk()
+        first = self.book(self.op1, self.svc30, 10)
+        self.book(self.op1, self.svc30, 10, 30)
+        self.assertNotIn("10:30", self.free(first, self.day, with_stay=False))
+        proposed = self.free(first, self.day)
+        self.assertIn("10:30", proposed)
+        # la seconda finisce col turno: più tardi di così non ci sta
+        self.assertEqual(proposed[-1], "12:00")
+        self.assert_moves_as_proposed(first, self.day, proposed)
+
+    def test_a_cabin_shared_by_the_two_visits(self):
+        from apps.catalog.models import Cabin
+
+        cabin = Cabin.objects.create(salon=self.salon, name="Cabina 1", quantity=1)
+        self.svc30.cabin = cabin
+        self.svc30.save(update_fields=["cabin"])
+        self.user = self.desk()
+        first = self.book(self.op1, self.svc30, 10)
+        self.book(self.op2, self.svc30, 10, 30)
+        proposed = self.free(first, self.day)
+        self.assertIn("10:30", proposed)
+        self.assert_moves_as_proposed(first, self.day, proposed)
+        other_day = self.day + dt.timedelta(days=1)
+        self.op1.services.add(self.svc30)
+        self.book(self.op1, self.svc30, 11, day=other_day, client=self.bea)   # la cabina 11:00–11:30
+        self.assertNotIn("10:30", self.free(first, other_day))
+        self.assertIn("10:00", self.free(first, other_day))
+
+    def test_who_does_the_other_visit_stays_the_same_even_if_not_bookable_any_more(self):
+        self.user = self.desk()
+        hands = self.book(self.op1, self.svc60, 10)
+        self.book(self.op2, self.svc30, 11)
+        self.op2.active = False
+        self.op2.save(update_fields=["active"])
+        other_day = self.day + dt.timedelta(days=1)
+        self.book(self.op1, self.svc30, 11, 30, day=other_day, client=self.bea)
+        proposed = self.free(hands, other_day)
+        self.assertEqual(proposed, ["09:00", "09:15", "09:30", "09:45", "10:00", "10:15", "10:30"])
+        self.assert_moves_as_proposed(hands, other_day, proposed)
+
+    def test_a_stay_across_locations_is_not_for_who_sees_one(self):
+        from apps.core.models import Location
+
+        centro = Location.objects.create(salon=self.salon, name="Centro")
+        nord = Location.objects.create(salon=self.salon, name="Nord")
+        hands = self.book(self.op1, self.svc60, 10, location=centro)
+        self.book(self.op2, self.svc30, 11, location=nord)
+        limited = self.desk(centro)
+        self.assertTrue(self.free(hands, self.day, with_stay=False, user=limited))
+        with self._windows(self.wide):
+            res = self.client.get("/api/agenda/availability", {
+                "date": self.day.isoformat(), "exclude_appointment_id": hands.pk, "with_stay": "true",
+            }, **bearer(limited, self.salon))
+        self.assertEqual(res.status_code, 403, res.content)

@@ -2,11 +2,13 @@
 // destro su un blocco): esito dello slot, «Sposta qui» con un appuntamento
 // aperto nel pannello, nuova prenotazione e pausa (con la sua durata).
 // `slotMenu` = { opId, startMin, x, y, verdict?, ghostHit?, mode?, dur?, note? }.
+// `openPlace` = la sede dell'appuntamento aperto, quando non è quella a video
+// (null se lo è): lì «Sposta qui» non c'è, e si dice perché.
 import React from 'react';
-import { Icon, NumInput, fmtDateIt, isoAtMin, timeLabel, toDateStr } from '@youty/shared';
+import { Icon, NumInput, fmtDate, isoAtMin, timeLabel } from '@youty/shared';
 import { BREAK_DEFAULT_MIN, BREAK_PRESETS, aStartMin, firstName } from '../lib.js';
 
-export default function SlotMenu({ slotMenu, setSlotMenu, operators, openAppt, date, t, onMoveHere, onNewAppt, onAddBreak }) {
+export default function SlotMenu({ slotMenu, setSlotMenu, operators, openAppt, openPlace = null, date, t, onMoveHere, onNewAppt, onAddBreak }) {
   return (
     <React.Fragment>
       <div onClick={() => setSlotMenu(null)} style={{ position: 'fixed', inset: 0, zIndex: 95 }} />
@@ -59,12 +61,19 @@ export default function SlotMenu({ slotMenu, setSlotMenu, operators, openAppt, d
             {/* Col dettaglio aperto, il primo gesto è spostare QUELLA
                 cliente: si sfogliano i giorni dal pannello e si clicca lo
                 spazio giusto, senza passare da nessun'altra schermata. */}
-            {openAppt && (
+            {openAppt && openPlace !== null && (
+              <div data-open-place="" className="t-sm" style={{ display: 'flex', gap: 8, padding: '6px 10px 8px', color: 'var(--muted)', fontSize: 12, lineHeight: 1.4 }}>
+                <Icon name="mapPin" size={14} color="var(--muted-2)" style={{ flexShrink: 0, marginTop: 1 }} />
+                {t(`${firstName(openAppt.client?.full_name)} è prenotata ${openPlace ? 'nella sede ' + openPlace : 'in un’altra sede'}: qui non si può spostare.`,
+                  `${firstName(openAppt.client?.full_name)} is booked at ${openPlace || 'another location'}: she can’t be moved here.`)}
+              </div>
+            )}
+            {openAppt && openPlace === null && (
               <button className="dk-row" onClick={() => onMoveHere(openAppt, slotMenu)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 10px', borderRadius: 9, textAlign: 'left', border: 'none', background: 'transparent' }}>
                 <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--clay-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="calendar" size={15} color="var(--clay-ink)" /></div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t(`Sposta qui ${firstName(openAppt.client?.full_name)}`, `Move ${firstName(openAppt.client?.full_name)} here`)}</div>
-                  <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5 }}>{t(`da ${fmtDateIt(toDateStr(openAppt.start), { weekday: false })} ${timeLabel(aStartMin(openAppt))}`, `from ${fmtDateIt(toDateStr(openAppt.start), { weekday: false })} ${timeLabel(aStartMin(openAppt))}`)}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5 }}>{t(`da ${fmtDate(openAppt.start, 'it', { weekday: false })} ${timeLabel(aStartMin(openAppt))}`, `from ${fmtDate(openAppt.start, 'en', { weekday: false })} ${timeLabel(aStartMin(openAppt))}`)}</div>
                 </div>
               </button>
             )}

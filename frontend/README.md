@@ -164,14 +164,26 @@ openModal('newappt', { prefill: { start, operatorId } });
   `techsheet` (clienti), `catsmgr` (impostazioni). Ogni `openModal` monta
   un'istanza nuova: riaprire con altri dati non si porta dietro il modulo di
   prima.
+- Un pannello dell'agenda che riguarda una visita o una richiesta passa la sua
+  sede: `openModal('newappt', props, { locationId: w.location_id })`. Finché è
+  aperto l'agenda mostra quella sede (e i cassetti prenotano lì), chiuso torna a
+  quella della postazione, che non cambia; le altre sezioni, la Cassa per prima,
+  vedono sempre quella della postazione (`app/useActiveLocation.js`).
+- Un modale con qualcosa di non salvato lo dice al contesto con
+  `guardModal(ask)` (nel pannello della visita, `useLeaveGuard`): chi lo chiude o
+  ne apre un altro passa da `ask(go)`, che chiede e chiama `go` quando si può
+  andare. Chi, oltre ad aprire o chiudere, cambia giorno o sezione mette tutto
+  dentro `leaveModal(() => …)`: si fa insieme, dopo la risposta. Alla domanda
+  Esc e la «x» riportano al modale; «non salvare» è un pulsante (`onCancel` di
+  `DkConfirm`).
 - `newappt` è l'unico modo di creare un appuntamento: è un drawer a destra
   senza velo, e mentre è aperto l'agenda è in «scelta orario» (un clic su uno
   slot libero chiama `setAgendaPick`). Per scegliere una cliente c'è
   `sections/agenda/ClientPicker.jsx`.
 - `useDash()` espone: `t, lang, setLang, session, hasScope, salon, settings,
-  locations, locationId, setLocationId, location, operators, services,
+  locations, locationId, setLocationId, location, panelLocationId, operators, services,
   serviceCategories, clientCategories, reload.*(), tab, setTab(id, sub?), subTab,
-  setSubTab, openModal, closeModal, modal, drawer, setDrawer, fireToast,
+  setSubTab, openModal, closeModal, modal, guardModal, leaveModal, drawer, setDrawer, fireToast,
   toastProps, live, search, setSearch, selClient, setSelClient, deepLink,
   setDeepLink, agendaPick, setAgendaPick, agendaDate, setAgendaDate,
   showRevenue, setShowRevenue, opColors, setOpColor, opPalette`.

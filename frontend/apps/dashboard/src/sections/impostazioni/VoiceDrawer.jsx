@@ -6,7 +6,7 @@
 // Prima il titolare generava una chiave, scaricava un file JSON e lo importava
 // su Yourang a mano: troppi passi per chi gestisce un salone.
 import { useEffect, useState } from 'react';
-import { Icon, Toggle, fmtDateIt, toastApiError } from '@youty/shared';
+import { Icon, Toggle, fmtDate, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
 import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
@@ -15,7 +15,7 @@ import { voiceApi } from '../../api/integrations.js';
 import { VOICE_TOOLS, needsToolsUpdate, reconnectHint, toggleTool } from './voiceTools.js';
 
 export default function VoiceDrawer({ onClose, onChange, onReconnect }) {
-  const { t, fireToast } = useDash();
+  const { t, lang, fireToast } = useDash();
   const [status, setStatus] = useState(null);   // { active, created_at, connected, needs_reconnect, switched_off }
   const [confirmOff, setConfirmOff] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,7 +58,7 @@ export default function VoiceDrawer({ onClose, onChange, onReconnect }) {
           <span style={{ width: 8, height: 8, borderRadius: 99, background: active ? 'var(--ok)' : 'var(--muted-2)', flexShrink: 0 }} />
           <div style={{ fontWeight: 600, fontSize: 14.5, flex: 1 }}>
             {active
-              ? t('Attivo', 'Active') + (status.created_at ? ' · ' + t('dal', 'since') + ' ' + fmtDateIt(status.created_at, { weekday: false }) : '')
+              ? t('Attivo', 'Active') + (status.created_at ? ' · ' + t('dal', 'since') + ' ' + fmtDate(status.created_at, lang, { weekday: false }) : '')
               : t('Non attivo', 'Off')}
           </div>
         </div>

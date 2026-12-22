@@ -322,6 +322,8 @@ def agenda_week(request, start: str, location_id: int = None):
                         # l'altro) si riconosce in settimana dall'id
                         "client_id": a.client_id,
                         "operator_id": a.operator_id,
+                        # trascinandola a chi lavora in un'altra sede lo si dice
+                        "location_id": a.location_id,
                         "status": a.status,
                         "duration_min": a.total_duration_min,
                         "total_price": a.total_price,
@@ -485,6 +487,9 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
 @router.get("/released", auth=staff_auth, response=list[AppointmentOut])
 def list_released(request, days: int = 30):
     """Appuntamenti liberati automaticamente per caparra non pagata: la lista «da richiamare».
+
+    Non ci sono quelli già ripristinati o segnati «fatto» (`called-back`), né le
+    clienti che dopo il rilascio hanno prenotato un'altra visita.
 
     Come ogni altra vista dell'agenda richiede il permesso «agenda»: era l'unica
     rotta senza, e un ruolo «Magazzino» ci leggeva nomi e telefoni delle

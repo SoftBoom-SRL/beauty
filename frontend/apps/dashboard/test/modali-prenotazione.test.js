@@ -161,6 +161,32 @@ test('orario chiesto dall\'agenda: libero, perché non lo è, e le alternative p
   assert.deepEqual(r.alternatives.map((x) => minutesOfDay(x.start)), [540, 660]);
 });
 
+test('cliccata chi il servizio non lo fa: l\'orario è libero, ma con un\'altra, e non è «Disponibile»', () => {
+  const D = '2026-10-01';
+  const names = { 3: 'Taglio', 4: 'Colore' }, skills = { 1: [3, 4], 2: [3] };
+  const giulia = { id: 2, first_name: 'Giulia' };
+  const slot = (min, ...who) => ({ start: isoAtMin(D, min), assignment: who.map(([service_id, operator_id]) => ({ service_id, operator_id })) });
+  const ask = (over) => requestStatus({
+    req: { operatorId: 2, startMin: 600 }, reqOp: giulia, dayRows: null, totalDur: 60, step: 15, nowMin: null, clientId: 7, t: tIt, lang: 'it',
+    serviceName: (sid) => names[sid], isEligible: (sid, opId) => (skills[opId] || []).includes(sid), ...over,
+  });
+  // il colore lo fa Anna, scelta a mano o come prima disponibile
+  const s = slot(600, [4, 1]);
+  for (const operator_id of [1, null]) {
+    assert.deepEqual(ask({ items: [{ service_id: 4, operator_id }], slots: [s, slot(660, [4, 1])] }), {
+      ok: false, slot: s, label: 'Giulia non esegue Colore', alternatives: [],
+      detail: 'Scegli un’altra operatrice, oppure affidaglielo da «Altre…» sotto il servizio',
+    });
+  }
+  // affidato a lei da «Altre…», o con un altro servizio che fa lei: è libero con lei
+  const hers = slot(600, [4, 2]), both = slot(600, [3, 2], [4, 1]);
+  assert.deepEqual(ask({ items: [{ service_id: 4, operator_id: 2 }], slots: [hers] }), { ok: true, slot: hers });
+  assert.deepEqual(ask({ items: [{ service_id: 3, operator_id: 2 }, { service_id: 4, operator_id: 1 }], slots: [both] }), { ok: true, slot: both });
+  // è di un'altra sede: il colore lo saprebbe fare, qui no
+  const away = ask({ items: [{ service_id: 4, operator_id: null }], slots: [], elsewhere: true });
+  assert.deepEqual([away.label, away.detail], ['Giulia: Lavora in un’altra sede', 'Scegli un’altra operatrice']);
+});
+
 test('il giorno del drawer: «Oggi» e «Domani» davanti alla data', () => {
   const today = todayStr();
   const plus = (n) => { const d = parseISO(today); d.setDate(d.getDate() + n); return toDateStr(d); };

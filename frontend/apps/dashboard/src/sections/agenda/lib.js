@@ -25,10 +25,10 @@ export {
 
 export {
   clampZoom, zoomStep, clampWidth, widthStep, fitColumns, slotStep, openApptIdOf, hoverPlacement, avoidRect, HOVER_CARD_W, weekLayout, GRID_LINE_STYLE, GRID_DAY, gridRange, dayGridRange,
-  weekGridRange, firstScrollMin, openingFor, gridMarks, visibleMarks, closedIntervals,
+  weekGridRange, firstScrollMin, openingFor, gridMarks, visibleMarks, closedIntervals, resizeGripPx,
 } from './lib/grid.js';
 
-export { moveIsNoop, ghostBlockAt, moveHereTarget, explainSlot, awayAt, awayPlace, awayLabel } from './lib/slots.js';
+export { moveIsNoop, ghostBlockAt, moveHereTarget, explainSlot, clashOf, awayAt, awayPlace, awayLabel } from './lib/slots.js';
 
 export { prefLabel, apptOperatorIds, wlMatches, wlRank, wlDaysWaiting, wlWhatsAppMsg } from './lib/waitlist.js';
 
@@ -40,7 +40,7 @@ export {
   isBlacklisted, clientBlacklisted, isNewClient, clientNoteOf, noteTitle, operatorMark, operatorMarkMeta, groupOperatorMark, historyRows,
 } from './lib/marks.js';
 
-export { workingOperatorIds, visibleDayRows, restingIds, hiddenIdsOf, parseHiddenIds, locationOperators } from './lib/team.js';
+export { workingOperatorIds, visibleDayRows, restingIds, hiddenIdsOf, parseHiddenIds, locationOperators, worksElsewhere, teamFor, rowsForTeam } from './lib/team.js';
 
 export { wantsLightText, inkOn, opColumnTint, isDone, blockLook } from './lib/colors.js';
 

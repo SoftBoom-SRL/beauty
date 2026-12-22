@@ -5,7 +5,6 @@ stesso percorso risponderebbero 405 al secondo metodo.
 """
 
 from ninja import Router
-from ninja.errors import HttpError
 
 from apps.core.services import log_activity
 from common.auth import staff_auth
@@ -37,7 +36,7 @@ from ..schemas import (
 # col suffisso, come negli altri moduli delle rotte.
 from ..services import appointments as appointment_services
 from ..services import deposit_holds, deposits, history, importer, margin, refunds, search, stay, transitions
-from .params import _get_appointment, _get_operator, _get_visit_location
+from .params import _get_appointment, _get_operator, _get_visit_location, _require_whole_stay
 
 router = Router()
 
@@ -158,13 +157,7 @@ def move_appointment_stay(request, appointment_id: int, data: MoveStayIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
     appointment = _get_appointment(ctx, appointment_id)
-    # La permanenza può passare da una sede all'altra (la cliente fa il colore
-    # in centro e il taglio a Nord): chi vede una sede sola non sposta le
-    # visite dell'altra.
-    if allowed_location_ids(ctx) is not None and any(
-        not can_see_location(ctx, mate.location_id) for mate in stay.stay_of(appointment)
-    ):
-        raise HttpError(403, "La permanenza comprende visite di una sede a cui non hai accesso")
+    _require_whole_stay(ctx, appointment)
     operator, from_operator = _move_operators(ctx, appointment, data)
     appointment, mates = stay.move_stay(
         appointment, data.start, operator=operator, from_operator=from_operator,
@@ -205,6 +198,16 @@ def restore_appointment(request, appointment_id: int, data: RestoreIn):
     appointment = deposit_holds.restore_released(appointment, actor=ctx.user, force=data.force)
     deposits.send_deposit_link(appointment)
     return _appointment_out(appointment, viewer=ctx)
+
+
+@router.post("/appointments/{int:appointment_id}/called-back", auth=staff_auth, response=AppointmentOut)
+def called_back(request, appointment_id: int):
+    """Toglie dalla lista «da richiamare» una visita liberata per caparra non
+    pagata: la cliente è stata sentita, e la visita resta annullata."""
+    ctx = request.auth
+    require_scope(ctx, "agenda")
+    appointment = _get_appointment(ctx, appointment_id)
+    return _appointment_out(deposit_holds.mark_called_back(appointment, actor=ctx.user), viewer=ctx)
 
 
 @router.post("/appointments/{int:appointment_id}/check-in", auth=staff_auth, response=AppointmentOut)
@@ -379,6 +382,7 @@ def search_appointments(request, q: str = ""):
             "operator_id": a.operator_id,
             "operator_name": a.operator.full_name,
             "services": [it.service.name_it for it in a.items.all()],
+            "location_id": a.location_id,
         }
         # le clienti sono di tutto il salone, le visite di una sede: chi ne vede
         # solo alcune trova solo le visite di quelle (e quelle senza sede)

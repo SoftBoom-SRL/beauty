@@ -3,8 +3,8 @@
 // si prova con `node --test` (vedi apps/dashboard/test/modali-*.test.js) e le
 // regole che replicano il server stanno in un posto solo.
 import { fmtDur, isoAtMin, minutesOfDay, salonTzOpts, timeLabel, todayStr } from '@youty/shared';
-import { isAddonItem } from '../lib/addons.js';
-import { explainSlot } from '../lib/slots.js';
+import { insertAddonRow, isAddonItem, isAddonRow, prevTimedIndex } from '../lib/addons.js';
+import { elsewhereLabel, explainSlot } from '../lib/slots.js';
 
 /** Scadenza della caparra, letta sull'orologio del SALONE («24/09, 18:00»).
  *  Il toLocaleString senza fuso scriveva l'ora del dispositivo: da un portatile
@@ -95,7 +95,8 @@ const DRAFT_FIELDS = ['service_id', 'operator_id', 'duration_min', 'soak_min'];
  *  - quello che non si è toccato prende il valore nuovo (lo spostamento, il
  *    «Passa a», il servizio aggiunto da una collega);
  *  - quello che si è cambiato resta com'era nella bozza;
- *  - le righe tolte restano tolte, quelle aggiunte restano in fondo;
+ *  - le righe tolte restano tolte, quelle aggiunte restano in fondo; un
+ *    aggiuntivo invece resta sotto il servizio a cui lo si è aggiunto;
  *  - una modifica su una riga che nella versione nuova non c'è più (il server
  *    ricrea le righe a ogni salvataggio dei servizi) non si può riportare: si
  *    conta in `lost`, perché chi chiama lo dica.
@@ -104,7 +105,7 @@ export function rebaseDraft({ base, rows, note, theirs }) {
   const baseRows = new Map((base?.items || []).map((it) => [it.id, editRow(it, '')]));
   const mine = new Map((rows || []).filter((r) => r.id != null).map((r) => [r.id, r]));
   const touched = (m, b) => DRAFT_FIELDS.some((f) => m[f] !== b[f]);
-  const out = [];
+  let out = [];
   const theirIds = new Set();
   for (const it of theirs?.items || []) {
     theirIds.add(it.id);
@@ -123,7 +124,20 @@ export function rebaseDraft({ base, rows, note, theirs }) {
     const m = mine.get(id);
     if (!m || touched(m, b)) lost += 1;               // tolta o cambiata su una riga sparita
   }
-  for (const r of rows || []) if (r.id == null) out.push(r);   // servizi aggiunti nella bozza
+  // I servizi aggiunti nella bozza vanno in fondo. Un aggiuntivo no: in fondo
+  // finiva sotto l'ultimo servizio. Nail art aggiunta alla manicure e poi la
+  // visita spostata di un quarto d'ora: la nail art passava alla pedicure, e a
+  // chi la fa.
+  for (const [i, r] of (rows || []).entries()) {
+    if (r.id != null) continue;
+    if (!isAddonRow(r)) { out.push(r); continue; }
+    const under = rows[prevTimedIndex(rows, i)];
+    // le righe salvate da una collega hanno id nuovi: vale lo stesso servizio
+    const parent = out.find((x) => x.key === under?.key)
+      || out.find((x) => !isAddonRow(x) && x.service_id === under?.service_id);
+    if (parent) out = insertAddonRow(out, parent.key, r);
+    else lost += 1;                                    // il suo servizio non c'è più
+  }
   const baseNote = base?.note || '';
   const mineNote = note ?? baseNote;
   return { rows: out, note: mineNote === baseNote ? (theirs?.note || '') : mineNote, lost };
@@ -160,17 +174,24 @@ export function otherOpNames(appt, operators) {
  *  la posa di un colore o il buco che il salone vuole lasciare — e il
  *  servizio successivo comincia di là (`next`). Tenerli separati è ciò che
  *  permette di scrivere un'ora di fine senza trascinarsi dietro il
- *  trattamento dopo. */
+ *  trattamento dopo. Un aggiuntivo che allunga («Capelli lunghi +15'») appena
+ *  aggiunto porta i suoi minuti in `extra_min` fino al salvataggio, quando il
+ *  server gli dà il suo tempo: senza contarli, il servizio dopo si leggeva
+ *  alle 10:30 e dopo «Salva» era alle 10:45. */
 export function itemSpans(rows, startMin) {
   let cursor = startMin;
   return rows.map((it) => {
     const from = cursor;
-    const to = from + Math.max(0, parseInt(it.duration_min, 10) || 0);
+    const to = from + Math.max(0, parseInt(it.duration_min, 10) || 0) + (it.extra_min || 0);
     const gap = Math.max(0, parseInt(it.soak_min, 10) || 0);
     cursor = to + gap;
     return { from, to, gap, next: cursor };
   });
 }
+
+/** I minuti degli aggiuntivi che allungano fra il servizio `from` e il
+ *  successivo `to` (indici delle righe), finché non sono salvati. */
+export const minutesBetween = (rows, from, to) => rows.slice(from + 1, to).reduce((s, r) => s + (r.extra_min || 0), 0);
 
 /** Attesa fra un servizio e l'altro oltre la posa del listino
  *  (`catalogSoak(row)`): è un avviso, non un divieto — il colore ne ha 30,
@@ -295,21 +316,32 @@ export function nextSelection({ prev, src, prevForced = false, slots, reqStartMi
  *  null senza richiesta o senza servizi, { loading } mentre arrivano gli
  *  orari, { ok, slot } se è fra i liberi; altrimenti { ok: false, label,
  *  detail, alternatives } — PERCHÉ non è libero (l'operatrice non fa un
- *  servizio, il suo turno o un'altra cliente, nessuna libera) e i quattro
- *  orari liberi più vicini, in ordine. `serviceName(serviceId)` = il nome da
- *  scrivere; `isEligible(serviceId, opId)` = chi sa fare cosa; `nowMin` =
- *  l'ora attuale se il giorno è oggi (null altrimenti). */
-export function requestStatus({ req, reqOp, items, slots, dayRows, totalDur, step, nowMin, clientId, t, lang, serviceName, isEligible }) {
+ *  servizio, è di un'altra sede: `elsewhere`, il suo turno o un'altra cliente,
+ *  nessuna libera) e i quattro orari liberi più vicini, in ordine.
+ *  Un orario libero, ma con un'altra perché chi si è cliccata di quei servizi
+ *  non ne fa nessuno, non è «ok»: { ok: false, slot } dice con chi.
+ *  `serviceName(serviceId)` = il nome da scrivere; `isEligible(serviceId,
+ *  opId)` = chi sa fare cosa; `nowMin` = l'ora attuale se il giorno è oggi
+ *  (null altrimenti). */
+export function requestStatus({ req, reqOp, items, slots, dayRows, totalDur, step, nowMin, clientId, t, lang, serviceName, isEligible, elsewhere = false }) {
   if (!req || req.startMin == null || !items.length) return null;
   if (slots === null) return { loading: true };
-  const exact = (slots || []).find((s) => minutesOfDay(s.start) === req.startMin);
-  if (exact) return { ok: true, slot: exact };
-  let label, detail = '';
   // chi la scelta a mano l'ha fatta da «Altre…» non è un errore da segnalare
   const notEligible = reqOp ? items.filter((it) => !isEligible(it.service_id, reqOp.id) && it.operator_id !== reqOp.id) : [];
+  const exact = (slots || []).find((s) => minutesOfDay(s.start) === req.startMin);
+  const hers = !notEligible.length || (exact?.assignment || []).some((a) => a.operator_id === reqOp.id);
+  if (exact && hers) return { ok: true, slot: exact };
+  let label, detail = '';
   if (reqOp && notEligible.length) {
-    label = t(`${reqOp.first_name} non esegue ${serviceName(notEligible[0].service_id)}`, `${reqOp.first_name} doesn't perform ${serviceName(notEligible[0].service_id)}`);
-    detail = t('Scegli un’altra operatrice, oppure affidaglielo da «Altre…» sotto il servizio', 'Pick another stylist, or give it to her from “Others…” under the service');
+    label = elsewhere ? `${reqOp.first_name}: ${elsewhereLabel(t)}`
+      : t(`${reqOp.first_name} non esegue ${serviceName(notEligible[0].service_id)}`, `${reqOp.first_name} doesn't perform ${serviceName(notEligible[0].service_id)}`);
+    // «Altre…» elenca chi lavora in questa sede
+    detail = elsewhere ? t('Scegli un’altra operatrice', 'Pick another stylist')
+      : t('Scegli un’altra operatrice, oppure affidaglielo da «Altre…» sotto il servizio', 'Pick another stylist, or give it to her from “Others…” under the service');
+    // Cliccata la colonna di Martina, che non fa la pedicure, si leggeva «11:00 ·
+    // Martina · Disponibile · selezionato» e la visita nasceva a Giulia, libera a
+    // quell'ora (09-06 della revisione del 22/12/2026).
+    if (exact) return { ok: false, slot: exact, label, detail, alternatives: [] };
   } else if (reqOp && dayRows) {
     const row = dayRows.find((r) => r.operator.id === reqOp.id);
     const v = row ? explainSlot(row, req.startMin, totalDur || step, { nowMin, sameClientId: clientId, t, rows: dayRows }) : null;

@@ -14,7 +14,7 @@
 // scelto (`connId`; null = quello che dà il server, il primo del salone). Con
 // una sede sola, o finché non se ne collega un'altra, il pannello è quello di prima.
 import { useEffect, useRef, useState } from 'react';
-import { API_URL, Icon, Toggle, fmtDateIt, fmtTime, toastApiError } from '@youty/shared';
+import { API_URL, Icon, Toggle, fmtDate, fmtTime, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
 import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
@@ -27,8 +27,6 @@ import {
   connectionRows, hasLocationChoice, installSteps, linkState, locationHint, locationOptions, mappingChanges, opLabel, pingPlugin,
   pluginUpdate, sendCodeToPlugin, stateText, unmappedCount,
 } from './treatwell.js';
-
-const when = (x) => fmtDateIt(x, { weekday: false }) + ' ' + fmtTime(x);
 
 function Section({ title, children }) {
   return (
@@ -57,7 +55,8 @@ function Step({ n, done, title, children }) {
 }
 
 export default function TreatwellDrawer({ onClose, onChange }) {
-  const { t, fireToast, locations } = useDash();
+  const { t, lang, fireToast, locations } = useDash();
+  const when = (x) => fmtDate(x, lang, { weekday: false }) + ' ' + fmtTime(x);
   const [status, setStatus] = useState(null);
   const [plugin, setPlugin] = useState(null);     // il plugin di questo Chrome, se c'è: { version, paired, … }
   const [latest, setLatest] = useState(null);     // { version, file, folder } dello zip pubblicato

@@ -4,7 +4,9 @@
 // (anche durante il trascinamento) e i gestori del puntatore.
 // Senza hook: i test lo disegnano chiamandolo come una funzione.
 import { Icon, statusMeta, timeLabel } from '@youty/shared';
-import { DK_START, GRAB_CSS, PXM, TONE_BORDER, blockLook, hasNote, isBlacklisted, isNewClient, laneCss, noteTitle, operatorMark, operatorMarkMeta } from '../lib.js';
+import {
+  DK_START, GRAB_CSS, PXM, TONE_BORDER, blockLook, hasNote, isBlacklisted, isNewClient, laneCss, noteTitle, operatorMark, operatorMarkMeta, resizeGripPx,
+} from '../lib.js';
 import { creditIcon, creditTitle } from '../../fedelta/credits.js';
 
 /* ---------- service block (one per AppointmentService) ---------- */
@@ -13,6 +15,7 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
   const active = activeMin ?? block.activeMin ?? 0;
   const soak = soakMin ?? block.soakMin ?? 0;
   const h = (active + soak) * pxm;
+  const grip = resizeGripPx(active * pxm, 9);
   /* Quante righe ci stanno: una sola (cliente, servizio, ora in fila) sotto i
    * 44 px, due (cliente e servizio) fino a 62, tre con l'orario. Prima la
    * terza riga compariva anche dove non c'era posto e usciva tagliata. */
@@ -188,8 +191,8 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
           </span>
         )}
       </div>}
-      {canWrite && !dragging && (
-        <div className="dk-resize-handle" onPointerDown={onResizeDown} title={t('Trascina per cambiare il tempo attivo', 'Drag to change the active time')} style={{ position: 'absolute', left: 0, right: 0, top: soak > 0 ? active * pxm - 5 : undefined, bottom: soak > 0 ? undefined : 0, height: 9, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS, zIndex: 3 }}>
+      {canWrite && !dragging && grip > 0 && (
+        <div className="dk-resize-handle" onPointerDown={onResizeDown} title={t('Trascina per cambiare il tempo attivo', 'Drag to change the active time')} style={{ position: 'absolute', left: 0, right: 0, top: soak > 0 ? active * pxm - Math.ceil(grip / 2) : undefined, bottom: soak > 0 ? undefined : 0, height: grip, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS, zIndex: 3 }}>
           <div style={{ width: 26, height: 3, borderRadius: 99, background: 'rgba(17,24,39,0.35)' }} />
         </div>
       )}

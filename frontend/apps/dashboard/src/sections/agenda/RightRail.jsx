@@ -1,17 +1,19 @@
 // RightRail — cash-up (sales/today-summary), «da richiamare» (slot liberati per
 // caparra non pagata), AI opportunities placeholder, waitlist top-3
 import React from 'react';
-import { Avatar, Icon, fmtDateIt, minutesOfDay, timeLabel, toDateStr } from '@youty/shared';
-import { siteCount } from '../../app/locationAccess.js';
+import { Avatar, Icon, fmtDate, minutesOfDay, timeLabel } from '@youty/shared';
+import { placeName, siteCount } from '../../app/locationAccess.js';
 import { useDash } from '../../ctx.jsx';
 import { fmtMoney, initialsOf, prefLabel, svcLabel } from './lib.js';
 import { cashUpLines } from './modals/rules.js';
 
-export default function RightRail({ summary, waitlist, released, onRestore, onRebook, onOpenAppt, onOpenLog, onOpenWaitlist, onOpenOpportunity }) {
+export default function RightRail({ summary, waitlist, released, onRestore, onCalledBack, onRebook, onOpenAppt, onOpenLog, onOpenWaitlist, onOpenOpportunity }) {
   const { t, lang, showRevenue, hasScope, salon, location } = useDash();
   // con più sedi il riepilogo è quello della sede in agenda: lo si dice nel titolo
   const cashLocation = siteCount(salon) > 1 ? location?.name || '' : '';
-  const active = (waitlist || []).filter((w) => w.status === 'active' || w.status === 'contacted');
+  // chi aspetta; le contattate si ritrovano aprendo la lista (WaitlistModal)
+  const active = (waitlist || []).filter((w) => w.status === 'active');
+  const contacted = (waitlist || []).length - active.length;
   return (
     <React.Fragment>
       {showRevenue && <DailyCashUp t={t} lang={lang} summary={summary} onOpenLog={onOpenLog} locationName={cashLocation} />}
@@ -20,7 +22,7 @@ export default function RightRail({ summary, waitlist, released, onRestore, onRe
           Resta la traccia perché l'operatrice richiami e decida. */}
       {(released || []).length > 0 && (
         <div style={{ marginTop: showRevenue ? 20 : 0, paddingTop: showRevenue ? 20 : 0, borderTop: showRevenue ? '4px solid var(--surface-2)' : 'none' }}>
-          <ReleasedRail t={t} lang={lang} released={released} canWrite={hasScope('agenda')} onRestore={onRestore} onRebook={onRebook} onOpenAppt={onOpenAppt} />
+          <ReleasedRail t={t} lang={lang} salon={salon} released={released} canWrite={hasScope('agenda')} onRestore={onRestore} onCalledBack={onCalledBack} onRebook={onRebook} onOpenAppt={onOpenAppt} />
         </div>
       )}
 
@@ -45,7 +47,7 @@ export default function RightRail({ summary, waitlist, released, onRestore, onRe
 
       {/* lista d'attesa */}
       <div style={{ marginTop: 20, paddingTop: 20, borderTop: '4px solid var(--surface-2)' }}>
-        <WaitListRail t={t} waitlist={active} onOpen={onOpenWaitlist} />
+        <WaitListRail t={t} salon={salon} waitlist={active} contacted={contacted} onOpen={onOpenWaitlist} />
       </div>
     </React.Fragment>
   );
@@ -118,7 +120,8 @@ function DailyCashUp({ t, lang, summary, onOpenLog, locationName }) {
 }
 
 /* ---- da richiamare: appuntamenti liberati per caparra non pagata ---- */
-function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpenAppt }) {
+/* Le visite di tutte le sedi: con più d'una, ogni scheda dice la sua (09-05). */
+function ReleasedRail({ t, lang, salon, released, canWrite, onRestore, onCalledBack, onRebook, onOpenAppt }) {
   const [open, setOpen] = React.useState(true);
   const list = open ? released : released.slice(0, 2);
   return (
@@ -129,7 +132,7 @@ function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpen
         <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--warn)', background: 'var(--warn-tint)', padding: '2px 8px', borderRadius: 99 }}>{released.length}</span>
       </div>
       <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 10, lineHeight: 1.4 }}>
-        {t('Lo slot è stato liberato allo scadere del tempo per pagare. La cliente resta qui finché non decidi: una telefonata di cortesia, il ripristino o una nuova prenotazione.', 'The slot was freed when the payment window ran out. The client stays here until you decide: a courtesy call, a restore or a new booking.')}
+        {t('Lo slot è stato liberato allo scadere del tempo per pagare. La cliente resta qui finché non prenota di nuovo, la ripristini o premi «Fatto».', 'The slot was freed when the payment window ran out. The client stays here until she books again, you restore the visit or press “Done”.')}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {list.map((a) => {
@@ -141,7 +144,7 @@ function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpen
                 <button onClick={() => onOpenAppt && onOpenAppt(a)} style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.client?.full_name}</div>
                   <div className="t-sm tabnum" style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-                    {fmtDateIt(toDateStr(a.start), { weekday: false })} · {timeLabel(minutesOfDay(a.start))} · {svcLabel(a)}
+                    {fmtDate(a.start, lang, { weekday: false })} · {timeLabel(minutesOfDay(a.start))} · {svcLabel(a)}{placeName(salon, a.location_id) ? ' · ' + placeName(salon, a.location_id) : ''}
                   </div>
                 </button>
                 {a.client?.phone && (
@@ -150,13 +153,21 @@ function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpen
                   </a>
                 )}
               </div>
-              <div className="t-sm" style={{ color: 'var(--warn)', fontWeight: 700, marginTop: 6, fontSize: 11.5 }}>
-                {t('Caparra', 'Deposit')} {fmtMoney(a.deposit_amount, lang)} {t('non versata', 'not paid')}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, minHeight: 26 }}>
+                <span className="t-sm" style={{ color: 'var(--warn)', fontWeight: 700, fontSize: 11.5, flex: 1 }}>
+                  {t('Caparra', 'Deposit')} {fmtMoney(a.deposit_amount, lang)} {t('non versata', 'not paid')}
+                </span>
+                {canWrite && (
+                  <button className="dk-btn dk-btn--ghost" data-called-back={a.id} style={{ height: 26, fontSize: 11.5, padding: '0 8px', gap: 5 }} onClick={() => onCalledBack && onCalledBack(a)}
+                    title={t('L’hai sentita: la scheda esce dall’elenco, la visita resta annullata', 'You have reached her: the card leaves the list, the visit stays cancelled')}>
+                    <Icon name="check" size={12} />{t('Fatto', 'Done')}
+                  </button>
+                )}
               </div>
               {canWrite && (
                 <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                   {future && (
-                    <button className="dk-btn dk-btn--soft" style={{ height: 30, fontSize: 12, flex: 1, padding: '0 8px' }} onClick={() => onRestore && onRestore(a)} title={t('Rimetti in agenda nello stesso orario, se ancora libero', 'Put it back at the same time, if still free')}>
+                    <button className="dk-btn dk-btn--soft" style={{ height: 30, fontSize: 12, flex: 1, padding: '0 8px' }} onClick={() => onRestore && onRestore(a)} title={t('Rimetti in agenda nello stesso orario, anche se nel frattempo si è riempito', 'Put it back at the same time, even if it has been taken meanwhile')}>
                       <Icon name="refresh" size={13} />{t('Ripristina', 'Restore')}
                     </button>
                   )}
@@ -179,7 +190,7 @@ function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpen
 }
 
 /* ---- waiting list rail (top 3) ---- */
-function WaitListRail({ t, waitlist, onOpen }) {
+function WaitListRail({ t, salon, waitlist, contacted, onOpen }) {
   if (!waitlist || waitlist.length === 0) {
     return (
       <div>
@@ -187,7 +198,9 @@ function WaitListRail({ t, waitlist, onOpen }) {
           <div className="t-meta">{t("Lista d'attesa", 'Waiting list')}</div>
         </div>
         <button className="dk-btn dk-btn--ghost" style={{ width: '100%', fontSize: 13, borderStyle: 'dashed' }} onClick={onOpen}>
-          <Icon name="clients" size={15} />{t('Nessuna richiesta · apri', 'No requests · open')}
+          <Icon name="clients" size={15} />{contacted
+            ? t(`Nessuna in attesa · ${contacted} già ${contacted === 1 ? 'contattata' : 'contattate'}`, `Nobody waiting · ${contacted} already contacted`)
+            : t('Nessuna richiesta · apri', 'No requests · open')}
         </button>
       </div>
     );
@@ -205,7 +218,7 @@ function WaitListRail({ t, waitlist, onOpen }) {
             <Avatar initials={initialsOf(w.client_name)} size={30} color="var(--clay)" />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.client_name}</div>
-              <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.service_name} · {prefLabel(w, t)}</div>
+              <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.service_name} · {prefLabel(w, t)}{placeName(salon, w.location_id) ? ' · ' + placeName(salon, w.location_id) : ''}</div>
             </div>
           </button>
         ))}

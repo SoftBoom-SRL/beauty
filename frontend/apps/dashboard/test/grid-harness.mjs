@@ -59,12 +59,16 @@ export function useMemo(fn, deps) {
 export const Fragment = 'Fragment';
 // memo senza memoria: qui ogni render ridisegna comunque tutto (MonthGrid)
 export const memo = (c) => c;
+// il contesto vero (loadComponent con realCtx): il valore si legge dal
+// Provider che il componente rende, m.tree.props.value
+export const createContext = () => ({ Provider: 'Provider' });
+export const useContext = () => null;
 export function createElement(type, props, ...children) {
   const p = { ...(props || {}) };
   if (children.length) p.children = children.length === 1 ? children[0] : children;
   return { type, props: p, key: p.key ?? null };
 }
-export default { createElement, Fragment, memo, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo };
+export default { createElement, Fragment, memo, createContext, useContext, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo };
 `;
 
 /* Il runtime JSX «automatico», lo stesso del build di Vite: i componenti non
@@ -124,8 +128,12 @@ export const staffAuth = {
   getSession: () => globalThis.__session ?? null,
   applySession: (s) => { globalThis.__session = s; },
   refresh: () => Promise.resolve(),
+  subscribe: () => () => {},
+  hasScope: () => true,
 };
 export const useT = () => ({ t: (it) => it, lang: 'it' });
+const toasts = { fireToast: () => {}, toastProps: { toast: null, onUndo: null, onDone: null } };
+export const useToastHost = () => toasts;
 `;
 /* ctx.jsx: il contesto è globalThis.__dash; useLive tiene l'ultima callback in
  * globalThis.__useLive, e il test la chiama con gli eventi (il debounce di 250
@@ -138,9 +146,10 @@ export const useLive = (match, fn) => { globalThis.__useLive = fn; };`;
  *  che portano lo stesso nome — si guardano le props che ricevono.
  *  `expand`: nomi di sotto-componenti senza hook che findAll, find e textOf
  *  attraversano come se fossero scritti nel padre (vedi EXPAND).
+ *  `realCtx`: ctx.jsx è quello vero (si prova DashboardProvider).
  *  `import.meta.env` è vuoto, come in un build senza le variabili VITE_*: i
  *  moduli che lo leggono al caricamento (Impostazioni) si caricano lo stesso. */
-export async function loadComponent(entry, { stubs = [], expand = [] } = {}) {
+export async function loadComponent(entry, { stubs = [], expand = [], realCtx = false } = {}) {
   expand.forEach((name) => EXPAND.add(name));
   const res = await build({
     entryPoints: [join(FRONT, entry)],
@@ -154,7 +163,7 @@ export async function loadComponent(entry, { stubs = [], expand = [] } = {}) {
         b.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'finto' }));
         b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'jsx-runtime', namespace: 'finto' }));
         b.onResolve({ filter: /^@youty\/shared$/ }, () => ({ path: 'shared', namespace: 'finto' }));
-        b.onResolve({ filter: /ctx\.jsx$/ }, () => ({ path: 'ctx', namespace: 'finto' }));
+        if (!realCtx) b.onResolve({ filter: /ctx\.jsx$/ }, () => ({ path: 'ctx', namespace: 'finto' }));
         b.onResolve({ filter: /\.jsx$/ }, (a) => {
           const base = a.path.split('/').pop();
           return stubs.includes(base) ? { path: 'stub:' + base, namespace: 'finto' } : undefined;

@@ -4,7 +4,8 @@
 // aggiuntivi (la nail art della manicure: col prezzo, senza orari) e il «+»
 // per aggiungerne; poi «Aggiungi servizio» e il totale. Le righe sono la bozza
 // del pannello (useApptCopy): `catalog` dà i servizi e chi li sa fare, `rows`
-// i comandi sulle righe.
+// i comandi sulle righe; `team` è fra chi si sceglie in questa sede,
+// `operators` tutto il salone (per i nomi).
 import React from 'react';
 import { Avatar, Icon, NumInput, fmtEur, nameIn } from '@youty/shared';
 import { addonGroups, addonMinutes, addonsForService, fmtMoney, initialsOf, isAddonRow, nextTimedIndex, timedItems } from '../../lib.js';
@@ -21,7 +22,7 @@ const timeCellCss = {
 
 export default function ServicesEditor({
   appt, editItems, spans, gaps, startMin, justAdded, addedRef, addingSvc, setAddingSvc, addonFor = null, setAddonFor = () => {},
-  editTotal, itemsDirty, operators, opColors, t, lang, catalog, rows,
+  editTotal, itemsDirty, operators, team, opColors, t, lang, catalog, rows,
 }) {
   const { svcOf, svcColor, eligibleOps, svcDisplayName, catalogSoak, activeServices, addonServices = [] } = catalog;
   const {
@@ -176,7 +177,7 @@ export default function ServicesEditor({
                           </button>
                         );
                       })}
-                      <OthersSelect eligible={eligible} operators={operators} current={it.operator_id} onPick={(id) => setItemOperator(it.key, id)} t={t} />
+                      <OthersSelect eligible={eligible} operators={team} current={it.operator_id} onPick={(id) => setItemOperator(it.key, id)} t={t} />
                       {isNew && (
                         <button type="button" onClick={() => setItemOperator(it.key, null)} className={'dk-pill' + (it.operator_id === null ? ' dk-pill--on' : '')} style={{ padding: '3px 9px', fontSize: 11.5 }}>
                           <Icon name="sparkle" size={11} color={it.operator_id === null ? '#fff' : 'var(--muted-2)'} />{t('Prima disponibile', 'First available')}
@@ -190,7 +191,7 @@ export default function ServicesEditor({
                           <Icon name="alert" size={12} color="var(--danger)" />{t('Nessuna operatrice abilitata a questo servizio', 'No stylist can perform this service')}
                         </span>
                       )}
-                      <OthersSelect eligible={eligible} operators={operators} current={it.operator_id} onPick={(id) => setItemOperator(it.key, id)} t={t} />
+                      <OthersSelect eligible={eligible} operators={team} current={it.operator_id} onPick={(id) => setItemOperator(it.key, id)} t={t} />
                     </React.Fragment>
                   )}
                 </div>

@@ -11,8 +11,9 @@ import { useDash } from '../../../ctx.jsx';
 import { useEscLayer } from '../../../ui/layers.js';
 import { serviceColor } from '../../../ui/palette.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { placeName } from '../../../app/locationAccess.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
-import { initialsOf, firstName, fmtMoney } from '../lib.js';
+import { initialsOf, firstName, fmtMoney, locationOperators, rowsForTeam } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
 import * as agendaApi from '../agendaApi.js';
 import { useGiftCards } from '../hooks/useGiftCards.js';
@@ -31,7 +32,7 @@ const rowPrice = (row, services) => row.items.reduce((sum, it) => sum + Number((
 const noop = () => {};
 
 export default function GroupBookingDrawer({ date, onClose, onCreated }) {
-  const { t, lang, services: catalog, fireToast, hasScope, locationId } = useDash();
+  const { t, lang, services: catalog, fireToast, hasScope, salon, locationId } = useDash();
   // il listino della sede in cui si prenota: i totali sono quelli che le visite avranno
   const services = servicesAt(catalog, locationId);
   const canWrite = hasScope('agenda');
@@ -123,7 +124,7 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
   /* ---- guscio: lo stesso di «Nuova prenotazione» (BookingShell) ---- */
   const shell = (body, footer) => (
     <BookingShell
-      title={t('Prenotazione di gruppo', 'Group booking')} sub={t('Prenota più clienti in una sola sessione', 'Book several clients in one session')}
+      title={t('Prenotazione di gruppo', 'Group booking')} place={placeName(salon, locationId)} sub={t('Prenota più clienti in una sola sessione', 'Book several clients in one session')}
       foot={footer} onClose={onClose} closeDisabled={batchRunning} zIndex={zIndex} t={t}
     >
       {body}
@@ -271,7 +272,9 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
-  const eligibleOps = (serviceId) => (operators || []).filter((o) => (o.service_ids || []).includes(serviceId));
+  // fra chi lavora nella sede in cui si prenota, come in «Nuova prenotazione»
+  const team = locationOperators(operators, locationId);
+  const eligibleOps = (serviceId) => team.filter((o) => (o.service_ids || []).includes(serviceId));
   // i regali della cliente, accanto ai servizi coperti (come in «Nuova prenotazione»)
   const giftFor = useGiftCards(row.client?.id);
 
@@ -288,6 +291,8 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
     : [...l, { key: 'it' + itemSeq.current++, service_id: sid, operator_id: null }]));
   const removeItem = (key) => setItems((l) => l.filter((x) => x.key !== key));
   const setItemOp = (key, opId) => setItems((l) => l.map((x) => (x.key === key ? { ...x, operator_id: opId } : x)));
+  // cambiata sede a cassetto aperto: chi qui non lavora non resta scelta
+  useEffect(() => { if (row.status !== 'done' && rowsForTeam(row.items, team) !== row.items) setItems((l) => rowsForTeam(l, team)); }, [locationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalPrice = rowPrice(row, services);
   // La posa occupa lo slot come il lavoro attivo (come in NewApptModal):
@@ -401,7 +406,7 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
           inputCss={inputCss} isSelected={isSelected} toggleService={toggleService} eligibleOps={eligibleOps} svcColor={svcColor}
           svcOf={svcOf} svcName={svcName} giftFor={giftFor} selSlot={selSlot} assignedName={assignedName} removeItem={removeItem}
           setItemOp={setItemOp} onClose={onCloseDrawer} setTab={setTab} t={t} lang={lang}
-          categories={serviceCategories} allOps={operators}
+          categories={serviceCategories} allOps={team}
           folder={svcFolder} setFolder={setSvcFolder} othersFor={othersFor} setOthersFor={setOthersFor}
         />
 

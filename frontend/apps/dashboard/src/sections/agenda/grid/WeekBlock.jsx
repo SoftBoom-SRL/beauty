@@ -7,7 +7,7 @@
 // disegnano attaccati (`joinTop`/`joinBottom`), come un blocco solo.
 // Senza hook: i test lo disegnano chiamandolo come una funzione.
 import { Icon, statusMeta, timeLabel } from '@youty/shared';
-import { DK_START, GRAB_CSS, PXM, addonGroups, blockLook, hasNote, initialsOf, isBlacklisted, isNewClient, noteTitle } from '../lib.js';
+import { DK_START, GRAB_CSS, PXM, addonGroups, blockLook, hasNote, initialsOf, isBlacklisted, isNewClient, noteTitle, resizeGripPx } from '../lib.js';
 import { creditIcon, creditsTitle } from '../../fedelta/credits.js';
 
 /** Da quanti px di altezza un blocco stretto scrive il nome per lungo. */
@@ -78,6 +78,7 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
    * testo spento. */
   const { bg, ink, ring } = blockLook(color, a.status);
   const soak = Math.min(h, (a.soakMin || 0) * pxm);
+  const grip = resizeGripPx(h - soak, 7);
   const barW = isPart ? 6 : 3;
   const badge = isPart && (
     <span title={partTitle} style={{ fontWeight: 800, fontSize: 9, letterSpacing: '0.02em', color: 'var(--ink-2)', background: 'rgba(255,255,255,0.72)', borderRadius: 4, padding: '0 3px' }}>
@@ -188,10 +189,10 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
           come in vista giorno: per accorciare un appuntamento bisognava
           aprirlo o passare alla vista giorno (16/11). Sopra la posa, che
           resta com'è. */}
-      {canWrite && !moving && onResizeDown && (
+      {canWrite && !moving && onResizeDown && grip > 0 && (
         <div className="dk-resize-handle" data-resize="" onPointerDown={onResizeDown}
           title={t('Trascina per cambiare la durata', 'Drag to change the duration')}
-          style={{ position: 'absolute', left: barW, right: 0, top: soak > 0 ? h - soak - 5 : undefined, bottom: soak > 0 ? undefined : 0, height: 7, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS, zIndex: 5 }}>
+          style={{ position: 'absolute', left: barW, right: 0, top: soak > 0 ? h - soak - Math.ceil(grip / 2) : undefined, bottom: soak > 0 ? undefined : 0, height: grip, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS, zIndex: 5 }}>
           <div style={{ width: 18, height: 2.5, borderRadius: 99, background: 'rgba(17,24,39,0.35)' }} />
         </div>
       )}

@@ -37,6 +37,12 @@ export function locationName(salon, id) {
   return [...(salon?.locations || []), ...(salon?.closed_locations || [])].find((l) => l.id === id)?.name || '';
 }
 
+/** La sede da scrivere accanto a una visita o a una prenotazione: solo se il
+ *  salone ne ha (o ne ha avute) più d'una, altrimenti «». */
+export function placeName(salon, id) {
+  return siteCount(salon) > 1 ? locationName(salon, id) : '';
+}
+
 /** Vero se la persona entra in più di un salone: solo allora c'è il selettore. */
 export function hasManySalons(session) {
   return Number(session?.salons_count || 1) > 1;

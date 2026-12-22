@@ -13,9 +13,10 @@ import { serviceColor } from '../../../ui/palette.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import {
   firstName, isoAtMin, hmToMin, slotStep, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, bookingRows,
-  addonMinutes,
+  addonMinutes, locationOperators, rowsForTeam, worksElsewhere,
 } from '../lib.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { placeName } from '../../../app/locationAccess.js';
 import ClientPicker from '../ClientPicker.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import { clientBlacklisted } from '../lib/marks.js';
@@ -39,7 +40,15 @@ import { depositIssue, depositToApi, halfDeposit } from '../lib/deposit.js';
 const svcName = (s, lang) => (lang === 'en' && s?.name_en ? s.name_en : s?.name_it || '');
 
 export default function NewApptModal({ prefill, onClose, onCreated }) {
-  const { t, lang, services: catalog, serviceCategories, operators, fireToast, hasScope, settings, agendaPick, setAgendaPick, setTab, locationId } = useDash();
+  const {
+    t, lang, services: catalog, serviceCategories, operators, fireToast, hasScope, settings, agendaPick, setAgendaPick, setTab,
+    salon, locationId: activeLocationId, panelLocationId,
+  } = useDash();
+  /* La sede in cui si prenota: quella con cui il cassetto è stato aperto («Proponi»
+   * di una richiesta, «Riprenota»), che resta anche passando a un'altra sezione,
+   * altrimenti quella attiva (app/useActiveLocation.js). */
+  const locationId = panelLocationId ?? activeLocationId;
+  const place = placeName(salon, locationId);
   // Il listino della sede in cui si prenota (app/locationPrices.js): prezzo e
   // durata della sede, come li scrive il server sulla visita. Senza listino
   // per sede è il listino di sempre.
@@ -87,7 +96,10 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
    * aggiungono col «+» sotto il servizio e non ne allungano la durata
    * (lib/addons.js). */
   const seq = useRef(1);
-  const eligibleOps = (serviceId) => operators.filter((o) => (o.service_ids || []).includes(serviceId));
+  // si sceglie fra chi lavora nella sede in cui si prenota: di un'altra il
+  // server non dà orari e rifiuta la visita anche forzando (09-04)
+  const team = locationOperators(operators, locationId);
+  const eligibleOps = (serviceId) => team.filter((o) => (o.service_ids || []).includes(serviceId));
   const isEligible = (serviceId, opId) => !!opId && eligibleOps(serviceId).some((o) => o.id === opId);
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // «Rifai la visita» porta anche gli aggiuntivi: vanno dietro al loro servizio
@@ -125,6 +137,8 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   // gli aggiuntivi seguono chi fa il loro servizio, se lo sanno fare
   const setItemOp = (key, opId) => setItems((l) => setRowOperator(l, key, opId, isEligible));
   const removeItem = (key) => setItems((l) => removeRowWithAddons(l, key));
+  // cambiata sede a cassetto aperto: chi qui non lavora non resta scelta
+  useEffect(() => { setItems((l) => rowsForTeam(l, team)); }, [locationId]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalPrice = items.reduce((s, it) => s + Number(svcOf(it.service_id)?.price || 0), 0);
   // la durata è quella dei servizi: un aggiuntivo si fa durante il suo, salvo
   // quelli che allungano la visita («Capelli lunghi +15'», lib/addons.js)
@@ -138,7 +152,8 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
     if (!agendaPick) return;
     setDate(agendaPick.date);
     const startMin = minutesOfDay(agendaPick.start);
-    setReq({ operatorId: agendaPick.operatorId || null, startMin });
+    // `nonce`: ogni clic è una richiesta, anche sullo stesso punto (useBookingSlots)
+    setReq({ operatorId: agendaPick.operatorId || null, startMin, nonce: agendaPick.nonce });
     setItems((l) => l.map((it) => (isEligible(it.service_id, agendaPick.operatorId) ? { ...it, operator_id: agendaPick.operatorId } : it)));
     setShowAll(false);
     choose(null, null, false);
@@ -194,8 +209,8 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   // l'aggiuntivo va a un'altra abilitata
   const reqStatus = useMemo(() => requestStatus({
     req, reqOp, items: mainItems, slots, dayRows, totalDur, step, nowMin: isToday ? nowMin : null, clientId: client?.id ?? null,
-    t, lang, serviceName: (serviceId) => svcName(svcOf(serviceId), lang), isEligible,
-  }), [req, reqOp, items, slots, dayRows, totalDur, isToday, nowMin, lang, step, client]); // eslint-disable-line react-hooks/exhaustive-deps
+    t, lang, serviceName: (serviceId) => svcName(svcOf(serviceId), lang), isEligible, elsewhere: worksElsewhere(reqOp, locationId),
+  }), [req, reqOp, items, slots, dayRows, totalDur, isToday, nowMin, lang, step, client, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- nota / flessibile / invio ---- */
   const [note, setNote] = useState('');
@@ -279,6 +294,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
       const link = res?.deposit_status === 'required' ? res.deposit_payment_link : null;
       fireToast({
         msg: t(`${timeLabel(minutesOfDay(res.start))} · appuntamento creato per ${firstName(client.full_name)}`, `${timeLabel(minutesOfDay(res.start))} · appointment created for ${firstName(client.full_name)}`)
+          + (place ? ' · ' + place : '')
           + (res?.deposit_status === 'required' ? t(' · caparra da versare', ' · deposit due') : '')
           + (res?.deposit_status === 'paid' ? t(' · caparra registrata', ' · deposit recorded') : ''),
         icon: 'check',
@@ -308,7 +324,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
 
   /* ---- chrome del drawer: lo stesso della prenotazione di gruppo (BookingShell) ---- */
   const shell = ({ title, sub, foot, children }) => (
-    <BookingShell title={title} sub={sub} foot={foot} onClose={onClose} zIndex={zIndex} t={t}>{children}</BookingShell>
+    <BookingShell title={title} place={place} sub={sub} foot={foot} onClose={onClose} zIndex={zIndex} t={t}>{children}</BookingShell>
   );
 
   /* ---- sola lettura ---- */
@@ -361,7 +377,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
           svcOf={svcOf} svcName={svcName} giftFor={giftFor} selSlot={selSlot} assignedName={assignedName} removeItem={removeItem}
           setItemOp={setItemOp} onClose={onClose} setTab={setTab} t={t} lang={lang}
           addonServices={addonServices} addAddon={addAddon} addonFor={addonFor} setAddonFor={setAddonFor}
-          categories={serviceCategories} allOps={operators}
+          categories={serviceCategories} allOps={team}
           folder={svcFolder} setFolder={setSvcFolder} othersFor={othersFor} setOthersFor={setOthersFor}
         />
 

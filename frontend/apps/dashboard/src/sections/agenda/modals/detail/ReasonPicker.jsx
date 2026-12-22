@@ -4,16 +4,16 @@
 // render, e React rimontava la textarea a ogni tasto (il campo perdeva il
 // fuoco dopo ogni lettera); per questo prima lo si chiamava come funzione.
 // `reasons` = [chiave, italiano, inglese]; il titolare può personalizzarle
-// dalle Impostazioni.
+// dalle Impostazioni (`onCustomise`, null per gli altri).
 import { reasonNoteMax } from '../rules.js';
 
-export default function ReasonPicker({ reasons, reason, setReason, reasonNote, setReasonNote, t, session, onClose, setDeepLink, setTab }) {
+export default function ReasonPicker({ reasons, reason, setReason, reasonNote, setReasonNote, t, onCustomise }) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 9 }}>
         <div className="t-meta">{t('Motivazione (per le statistiche)', 'Reason (for statistics)')}</div>
-        {session?.is_owner && (
-          <button type="button" onClick={() => { onClose?.(); setDeepLink?.('reasons'); setTab('impostazioni'); }} style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: 'var(--clay-ink)', cursor: 'pointer', background: 'transparent', border: 'none' }}>{t('Personalizza', 'Customise')}</button>
+        {onCustomise && (
+          <button type="button" onClick={onCustomise} style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: 'var(--clay-ink)', cursor: 'pointer', background: 'transparent', border: 'none' }}>{t('Personalizza', 'Customise')}</button>
         )}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>

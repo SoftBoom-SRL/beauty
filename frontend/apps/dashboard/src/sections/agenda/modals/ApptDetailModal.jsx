@@ -8,25 +8,28 @@
 // <DkPanel> reso da qui: cambiando schermata il pannello non si rimonta (né
 // riparte l'animazione d'ingresso, né cambia il suo posto fra i livelli di Esc).
 import React, { useEffect, useRef, useState } from 'react';
-import { ApiError, toastApiError, nameIn, Icon, timeLabel, fmtDateIt, toDateStr, statusMeta, depositMeta } from '@youty/shared';
+import { ApiError, toastApiError, nameIn, Icon, timeLabel, fmtDate, toDateStr, statusMeta, depositMeta } from '@youty/shared';
 import DkPanel from '../../../ui/DkPanel.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import FlowSteps from '../FlowSteps.jsx';
 import { useDash } from '../../../ctx.jsx';
 import { serviceColor } from '../../../ui/palette.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { placeName } from '../../../app/locationAccess.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
-  isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
+  addonMinutes, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
+  apptOperatorIds, teamFor,
 } from '../lib.js';
 import {
-  itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, gapNotes, TERMINAL,
+  itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, minutesBetween, gapNotes, TERMINAL,
 } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';
 import * as agendaApi from '../agendaApi.js';
 import RescheduleFlow from './RescheduleFlow.jsx';
 import { useApptCopy } from '../hooks/useApptCopy.js';
 import { useDepositActions } from '../hooks/useDepositActions.js';
+import { useLeaveGuard } from '../hooks/useLeaveGuard.js';
 import { useMoveFromPanel } from '../hooks/useMoveFromPanel.js';
 import DetailFooter from './detail/DetailFooter.jsx';
 import ClientMetaBar from './detail/ClientMetaBar.jsx';
@@ -43,6 +46,7 @@ import ServicesEditor from './detail/ServicesEditor.jsx';
 import ReasonPicker from './detail/ReasonPicker.jsx';
 import WhoCancels from './detail/WhoCancels.jsx';
 import StayCard from './detail/StayCard.jsx';
+import UnsavedDialog from './detail/UnsavedDialog.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 
 // Motivazioni predefinite: il titolare può sostituirle dalle Impostazioni
@@ -52,13 +56,17 @@ const CANCEL_REASONS = [['cliente', 'Richiesta cliente', 'Client request'], ['sa
 const customReasons = (list, fallback) => (Array.isArray(list) && list.length ? list.map((r, i) => ['c' + i, r, r]) : fallback);
 
 export default function ApptDetailModal({ appointment, onMutate, onClose, onShowDate }) {
-  const { t, lang, operators, opColors, services, serviceCategories, settings, session, fireToast, openModal, setTab, setDeepLink, setSelClient, hasScope } = useDash();
+  const { t, lang, salon, operators, opColors, services, serviceCategories, settings, session, fireToast, openModal, setTab, setDeepLink, setSelClient, hasScope } = useDash();
   const canWrite = hasScope('agenda');
   /* la copia dell'appuntamento, le modifiche in sospeso e la schermata (useApptCopy) */
   const {
     appt, flow, setFlow, alive, note, setNote, editItems, setEditItems, mkEditItems, itemSeq, addingSvc, setAddingSvc,
-    rowDrafts, setRowDrafts, apptRef, adopt, fetchFresh, reload,
+    rowDrafts, setRowDrafts, apptRef, hasDraft, adopt, fetchFresh, reload,
   } = useApptCopy({ appointment, t, fireToast, onClose });
+  // servizi o nota non salvati: chi chiude o va altrove si sente chiedere che farne
+  const { asking, stay: stayHere, discard: leaveUnsaved, leave, leaveNow } = useLeaveGuard(
+    () => canWrite && !TERMINAL.includes(apptRef.current?.status) && hasDraft(),
+  );
   const [reason, setReason] = useState(null);
   const [reasonNote, setReasonNote] = useState('');
   // Annullamento: chi l'ha chiesto. La cliente che disdice al telefono (l'app
@@ -92,7 +100,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   const openMate = async (id) => {
     try {
       const full = await agendaApi.getAppointment(id);
-      openModal('apptdetail', { appointment: full, onMutate, onShowDate });
+      openModal('apptdetail', { appointment: full, onMutate, onShowDate }, { locationId: full.location_id });
     } catch (err) { toastApiError(err, fireToast, t); }
   };
 
@@ -165,12 +173,17 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   // del salone può essere quello dopo (appuntamento delle 23:30).
   const dateStr = toDateStr(appt.start);
   const terminal = TERMINAL.includes(appt.status);
+  // con più sedi si dice dov'è: aperta dalla ricerca può non essere questa (09-03)
+  const place = placeName(salon, appt.location_id);
+  const atPlace = place ? ' · ' + place : '';
 
   /* ---- editable services (only when live + can write) ---- */
   const itemsEditable = !terminal && canWrite;
   const canMove = itemsEditable;
+  // le operatrici della sede della visita, e chi la visita ce l'ha già
+  const team = teamFor(operators, appt.location_id, apptOperatorIds(appt));
   // chi può prendersi la visita («Passa a») e chi ne ha già una parte (rules.js)
-  const visitOps = handoverOps(appt, operators);
+  const visitOps = handoverOps(appt, team);
   const partners = otherOpNames(appt, operators);
 
   const commitTime = () => {
@@ -193,7 +206,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   const addonServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
-  const eligibleOps = (serviceId) => operators.filter((op) => (op.service_ids || []).includes(serviceId));
+  const eligibleOps = (serviceId) => team.filter((op) => (op.service_ids || []).includes(serviceId));
   const svcDisplayName = (it) => { const s = svcOf(it.service_id); return s ? nameIn(s, lang) : (it.name || it.service_name || ''); };
   const itemsDirty = itemsSig(editItems) !== itemsSig(appt.items);
   const editTotal = editItems.reduce((s, it) => s + Number(it.price || 0), 0);
@@ -215,13 +228,15 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   };
   /* Un aggiuntivo (nail art) va sotto il servizio `parentKey`, dopo quelli
    * che ha già: senza tempo, col suo prezzo, a chi fa quel servizio se lo sa
-   * fare (altrimenti decide il server: la prima abilitata). */
+   * fare (altrimenti decide il server: la prima abilitata). Se allunga la
+   * visita, i suoi minuti li scrive il server salvando: `extra_min` serve
+   * agli orari a video (itemSpans) e non parte col salvataggio. */
   const addAddonItem = (parentKey, sid) => {
     const s = svcOf(sid);
     const parent = editItems.find((x) => x.key === parentKey);
     const who = parent && eligibleOps(sid).some((op) => op.id === parent.operator_id) ? parent.operator_id : null;
     const key = 'e' + (itemSeq.current++);
-    setEditItems((l) => insertAddonRow(l, parentKey, { key, id: undefined, service_id: sid, operator_id: who, duration_min: 0, soak_min: 0, price: Number(s?.price) || 0, name: s ? nameIn(s, lang) : '' }));
+    setEditItems((l) => insertAddonRow(l, parentKey, { key, id: undefined, service_id: sid, operator_id: who, duration_min: 0, soak_min: 0, extra_min: addonMinutes(s), price: Number(s?.price) || 0, name: s ? nameIn(s, lang) : '' }));
     setJustAdded(key);
   };
   // togliendo un servizio se ne vanno anche i suoi aggiuntivi: si fanno durante lui
@@ -257,13 +272,18 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     clearDraft(it.key, 'to');
     if (!/^\d{1,2}:\d{2}$/.test(hm || '')) return;
     const active = Math.min(MAX_ITEM_MIN, Math.max(5, hmToMin(hm) - span.from));
+    // entrare e uscire dal campo senza cambiarlo annunciava uno slittamento che
+    // non c'era (09-19 della revisione del 22/12/2026)
+    if (active === span.to - span.from) return;
     setItemDuration(it.key, String(active));
     // il servizio dopo: gli aggiuntivi in mezzo non hanno un orario loro
-    const next = editItems[nextTimedIndex(editItems, index)];
+    const nextIndex = nextTimedIndex(editItems, index);
+    const next = editItems[nextIndex];
     if (next && span.gap > 0) {
+      const at = timeLabel(span.from + active + span.gap + minutesBetween(editItems, index, nextIndex));
       fireToast({
-        msg: t(`${svcDisplayName(next)} slitta alle ${timeLabel(span.from + active + span.gap)}: fra i due restano ${span.gap} minuti di attesa`,
-          `${svcDisplayName(next)} shifts to ${timeLabel(span.from + active + span.gap)}: ${span.gap} minutes of waiting remain between them`),
+        msg: t(`${svcDisplayName(next)} slitta alle ${at}: fra i due restano ${span.gap} minuti di attesa`,
+          `${svcDisplayName(next)} shifts to ${at}: ${span.gap} minutes of waiting remain between them`),
         icon: 'clock',
       });
     }
@@ -286,16 +306,18 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     // la ignorerebbe.
     const prevIndex = prevTimedIndex(editItems, index);
     if (prevIndex < 0) return;
-    const prev = editItems[prevIndex], prevSpan = spans[prevIndex];
-    const gap = wanted - prevSpan.to;
+    const prev = editItems[prevIndex];
+    // prima di lui finiscono il servizio e gli aggiuntivi che lo allungano
+    const freeAt = spans[prevIndex].to + minutesBetween(editItems, prevIndex, index);
+    const gap = wanted - freeAt;
     if (gap > MAX_ITEM_MIN) {
       fireToast({ msg: t('Fra un servizio e l’altro l’attesa può essere al massimo di 12 ore', 'The wait between two services can be at most 12 hours'), icon: 'alert' });
       return;
     }
     if (gap < 0) {
       fireToast({
-        msg: t(`${svcDisplayName(it)} non può cominciare prima che finisca ${svcDisplayName(prev)} (${timeLabel(prevSpan.to)}): per farli insieme trascinalo nella colonna di una collega`,
-          `${svcDisplayName(it)} cannot start before ${svcDisplayName(prev)} ends (${timeLabel(prevSpan.to)}): to run them together drag it into a colleague's column`),
+        msg: t(`${svcDisplayName(it)} non può cominciare prima che finisca ${svcDisplayName(prev)} (${timeLabel(freeAt)}): per farli insieme trascinalo nella colonna di una collega`,
+          `${svcDisplayName(it)} cannot start before ${svcDisplayName(prev)} ends (${timeLabel(freeAt)}): to run them together drag it into a colleague's column`),
         icon: 'alert',
       });
       return;
@@ -314,9 +336,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
    * lista vecchia rimetteva nella visita il servizio staccato in griglia
    * (pagato due volte) o cancellava quello aggiunto da una collega (13-03).
    * Il 412 (un'altra scrittura fra la rilettura e il salvataggio) non si
-   * forza mai: si ricarica e lo si dice. Ritorna true se ha salvato. */
-  async function saveChanges() {
-    if (savingItems || !editItems.length || !dirty) return false;
+   * forza mai: si ricarica e lo si dice. Ritorna true se ha salvato.
+   * `noteOnly`: la visita sta per essere annullata, e dei servizi in bozza non
+   * resta niente; la nota invece va nello storico della cliente. */
+  async function saveChanges({ noteOnly = false } = {}) {
+    const sendItems = itemsDirty && !noteOnly;
+    if (savingItems || (sendItems && !editItems.length) || !(sendItems || noteDirty)) return false;
     setSavingItems(true);
     try {
       const seen = apptRef.current;
@@ -324,7 +349,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       try {
         const fresh = await fetchFresh();
         if (!alive.current) return false;
-        const touched = (itemsDirty && itemsSig(fresh.items) !== itemsSig(seen.items))
+        const touched = (sendItems && itemsSig(fresh.items) !== itemsSig(seen.items))
           || (noteDirty && (fresh.note || '') !== (seen.note || ''))
           || TERMINAL.includes(fresh.status);
         if (touched) {
@@ -340,7 +365,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       const sentNote = note;
       const body = {
         ...(target.updated_at ? { expected_updated_at: target.updated_at } : {}),
-        ...(itemsDirty ? {
+        ...(sendItems ? {
           items: editItems.map((it) => ({
             ...(it.id != null ? { id: it.id } : {}),   // existing → id; new → omitted; omitted rows → removed
             service_id: it.service_id,
@@ -357,8 +382,8 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       // chiusura). Come in griglia non ci si ferma: si scrive lo stesso e lo si
       // dice nell'avviso. Il 400 (non abilitata al servizio) resta un no.
       const { res, forced } = await withForceRetry((force) => agendaApi.updateAppointment(target.id, force ? { ...body, force: true } : body));
-      if (alive.current) adopt(res, 'saved', { sentNote });
-      fireToast({
+      if (alive.current) adopt(res, noteOnly ? 'mine' : 'saved', { sentNote });
+      if (!noteOnly) fireToast({
         msg: t('Appuntamento aggiornato', 'Appointment updated') + (forced ? t(' · si sovrappone a un altro impegno', ' · overlaps another booking') : ''),
         icon: forced ? 'alert' : 'check',
       });
@@ -383,7 +408,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     return saveChanges();
   };
 
-  const openClient = () => { setSelClient(appt.client.id); setTab('clienti'); onClose(); };
+  const openClient = () => leave(() => { setSelClient(appt.client.id); setTab('clienti'); onClose(); });
   // i comandi del piede che toccano la bozza o cambiano schermata
   const discardDraft = () => { setEditItems(mkEditItems(appt.items)); setNote(appt.note || ''); };
   const openNoShow = () => { setFlow('noshow'); setReason(noShowReasons[0][0]); setReasonNote(''); };
@@ -416,15 +441,18 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   };
   const checkout = async () => {
     if (!(await saveFirst()) || !alive.current) return;
-    openModal('sell', { appointment: apptRef.current, onDone: onMutate });
+    openModal('sell', { appointment: apptRef.current, onDone: onMutate }, { locationId: apptRef.current.location_id });
   };
   const startReschedule = async () => {
     if (!(await saveFirst()) || !alive.current) return;
     setFlow('reschedule');
   };
 
-  /* cancel / no-show → then offer the freed slot to matching waitlist entries */
+  /* cancel / no-show → then offer the freed slot to matching waitlist entries.
+   * La nota scritta e non salvata si salva prima: si scriveva «ha l'influenza,
+   * richiama lunedì», si premeva «Cancella» e la nota spariva con il pannello. */
   async function destroy(kind) {
+    if (noteDirty && (!(await saveChanges({ noteOnly: true })) || !alive.current)) return;
     const reasons = kind === 'no-show' ? noShowReasons : cancelReasons;
     const label = (reasons.find((r) => r[0] === reason) || [])[1] || '';
     const fullReason = joinReason(label, reasonNote);
@@ -444,9 +472,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       const wl = await agendaApi.getWaitlist();
       if (!alive.current) return;
       const matches = wlMatches(wl, freed);
-      if (matches.length) { openModal('freedslot', { appointment: freed, matches }); return; }
+      if (matches.length) {
+        leaveNow(() => openModal('freedslot', { appointment: freed, matches }, { locationId: freed.location_id }));
+        return;
+      }
     } catch { /* ignore — just close */ }
-    if (alive.current) onClose();
+    if (alive.current) leaveNow(onClose);
   }
 
   /* visita incassata tolta dall'agenda: l'incasso resta in cassa e nello storico */
@@ -474,12 +505,21 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   };
 
   // motivazione e nota di no-show e annullamento (ReasonPicker)
-  const reasonProps = { reason, setReason, reasonNote, setReasonNote, t, session, onClose, setDeepLink, setTab };
+  const reasonProps = {
+    reason, setReason, reasonNote, setReasonNote, t,
+    onCustomise: session?.is_owner ? () => leave(() => { onClose(); setDeepLink('reasons'); setTab('impostazioni'); }) : null,
+  };
+  const unsaved = (
+    <UnsavedDialog open={asking} name={appt.client?.full_name || t('questa cliente', 'this client')} itemsDirty={itemsDirty} noteDirty={noteDirty}
+      busy={savingItems} t={t} onStay={stayHere} onDiscard={leaveUnsaved}
+      // salvato, si va da sé (useLeaveGuard); se non si può salvare si resta, e l'avviso dice perché
+      onSave={async () => { if (!(await saveFirst()) && alive.current) stayHere(); }} />
+  );
 
   /* ---- RESCHEDULE flow ---- */
   if (flow === 'reschedule') {
     return (
-      <RescheduleFlow appt={appt} stay={stay} t={t} lang={lang} fireToast={fireToast} busy={busy} setBusy={setBusy}
+      <RescheduleFlow appt={appt} stay={stay} place={place} t={t} lang={lang} fireToast={fireToast} busy={busy} setBusy={setBusy}
         onBack={() => setFlow(null)} onClose={onClose} onDone={onClose} onMutate={onMutate} />
     );
   }
@@ -487,15 +527,16 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* ---- NO-SHOW flow ---- */
   if (flow === 'noshow') {
     return (
-      <DkPanel onClose={onClose} title={t('Segna no-show', 'Mark no-show')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}`}
+      <DkPanel onClose={onClose} title={t('Segna no-show', 'Mark no-show')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}${atPlace}`}
         foot={
           <React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => setFlow(null)}>{t('Indietro', 'Back')}</button>
-            <button className="dk-btn dk-btn--danger-solid" disabled={busy} onClick={() => destroy('no-show')}>
+            <button className="dk-btn dk-btn--danger-solid" disabled={busy || savingItems} onClick={() => destroy('no-show')}>
               <Icon name="alert" size={16} color="#fff" />{t('Conferma no-show', 'Confirm no-show')}
             </button>
           </React.Fragment>
         }>
+        {unsaved}
         <div className="t-meta" style={{ marginBottom: 12 }}>{t('Cosa succederà', 'What will happen')}</div>
         <div style={{ padding: '16px 16px 14px', borderRadius: 14, background: 'var(--surface-2)', marginBottom: 18 }}>
           <FlowSteps steps={noShowSteps(appt, matchCount, t, lang)} />
@@ -508,15 +549,16 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* ---- CANCEL flow ---- */
   if (flow === 'cancel') {
     return (
-      <DkPanel onClose={onClose} title={t('Cancella appuntamento', 'Cancel appointment')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}`}
+      <DkPanel onClose={onClose} title={t('Cancella appuntamento', 'Cancel appointment')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}${atPlace}`}
         foot={
           <React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => { setFlow(null); setReason(null); setReasonNote(''); }}>{t('Indietro', 'Back')}</button>
-            <button className="dk-btn dk-btn--danger-solid" disabled={!reason || busy} onClick={() => destroy('cancel')} style={{ opacity: reason ? 1 : 0.4 }}>
+            <button className="dk-btn dk-btn--danger-solid" disabled={!reason || busy || savingItems} onClick={() => destroy('cancel')} style={{ opacity: reason ? 1 : 0.4 }}>
               <Icon name="x" size={16} color="#fff" />{t('Conferma cancellazione', 'Confirm cancellation')}
             </button>
           </React.Fragment>
         }>
+        {unsaved}
         <WhoCancels appt={appt} cancelByClient={cancelByClient} setCancelByClient={setCancelByClient} cancelMinHours={cancelMinHours} t={t} />
         <div className="t-meta" style={{ marginBottom: 12 }}>{t('Cosa succederà', 'What will happen')}</div>
         <div style={{ padding: '16px 16px 14px', borderRadius: 14, background: 'var(--surface-2)', marginBottom: 18 }}>
@@ -532,17 +574,18 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
    * e il blocco su cui si sta intervenendo è evidenziato, così non si perde mai
    * di vista il contesto (a schermo stretto il pannello prende tutto). */
   return (
-    <DkPanel onClose={onClose} title={appt.client?.full_name} sub={`${fmtDateIt(dateStr)} · ${timeLabel(startMin)}–${timeLabel(endMin)}`}
+    <DkPanel onClose={onClose} title={appt.client?.full_name} sub={`${fmtDate(dateStr, lang)} · ${timeLabel(startMin)}–${timeLabel(endMin)}${atPlace}`}
       foot={(
         <DetailFooter
           appt={appt} t={t} itemsEditable={itemsEditable} dirty={dirty} itemsDirty={itemsDirty} noteDirty={noteDirty}
           savingItems={savingItems} editItems={editItems} terminal={terminal} canWrite={canWrite} busy={busy}
           saveChanges={saveChanges} checkIn={checkIn} startAppt={startAppt} oneStepCheckIn={!!settings?.checkin_starts_treatment} checkout={checkout} startReschedule={startReschedule}
-          stayToCash={stayToCash}
+          stayToCash={stayToCash} canCash={hasScope('sales')}
           onDiscard={discardDraft} onNoShow={openNoShow} onCancel={openCancel}
           onRemoveFromAgenda={() => setConfirmRemove(true)}
         />
       )}>
+      {unsaved}
       <DkConfirm
         open={confirmRemove}
         busy={busy}
@@ -598,7 +641,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           {/* margin — behind a small toggle */}
           <MarginSection showMargin={showMargin} setShowMargin={setShowMargin} margin={margin} t={t} lang={lang} />
           {/* storico della visita — anche lui dietro un interruttore */}
-          <HistorySection apptId={appt.id} version={appt.updated_at} t={t} fireToast={fireToast} />
+          <HistorySection apptId={appt.id} version={appt.updated_at} t={t} lang={lang} fireToast={fireToast} />
         </div>
 
         {/* che cosa si fa */}
@@ -607,16 +650,21 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           {!itemsEditable ? (
             <ServicesReadOnly appt={appt} operators={operators} t={t} lang={lang} />
           ) : (
-            <ServicesEditor
-              appt={appt} editItems={editItems} spans={spans} gaps={gaps} startMin={startMin} justAdded={justAdded} addedRef={addedRef}
-              addingSvc={addingSvc} setAddingSvc={setAddingSvc} addonFor={addonFor} setAddonFor={setAddonFor} editTotal={editTotal} itemsDirty={itemsDirty}
-              operators={operators} opColors={opColors} t={t} lang={lang}
-              catalog={{ svcOf, svcColor, eligibleOps, svcDisplayName, catalogSoak, activeServices, addonServices }}
-              rows={{
-                draftOf, setDraft, commitItemStart, commitItemEnd, setItemDuration, clampItemDuration, setItemOperator, setItemGap,
-                removeServiceItem, addServiceItem, addAddonItem,
-              }}
-            />
+            /* Fermo mentre si salva: la risposta riscrive le righe, e la durata
+               cambiata in quel momento tornava quella salvata senza un avviso
+               (09-18 della revisione del 22/12/2026). */
+            <fieldset disabled={savingItems} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <ServicesEditor
+                appt={appt} editItems={editItems} spans={spans} gaps={gaps} startMin={startMin} justAdded={justAdded} addedRef={addedRef}
+                addingSvc={addingSvc} setAddingSvc={setAddingSvc} addonFor={addonFor} setAddonFor={setAddonFor} editTotal={editTotal} itemsDirty={itemsDirty}
+                operators={operators} team={team} opColors={opColors} t={t} lang={lang}
+                catalog={{ svcOf, svcColor, eligibleOps, svcDisplayName, catalogSoak, activeServices, addonServices }}
+                rows={{
+                  draftOf, setDraft, commitItemStart, commitItemEnd, setItemDuration, clampItemDuration, setItemOperator, setItemGap,
+                  removeServiceItem, addServiceItem, addAddonItem,
+                }}
+              />
+            </fieldset>
           )}
 
         </div>

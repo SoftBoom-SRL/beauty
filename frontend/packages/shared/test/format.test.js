@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  fmtEur, fmtTime, isoAtMin, minutesOfDay, nowMinutes, setSalonTz,
+  fmtDate, fmtEur, fmtTime, isoAtMin, minutesOfDay, nowMinutes, setSalonTz,
   parseISO, timeLabel, todayStr, toDateStr, toDateTimeLocal, dateTimeLocalToIso,
 } from '../src/format.js';
 
@@ -32,6 +32,14 @@ test('andata e ritorno del campo datetime-local', () => {
 test('una data pura resta il giorno che è', () => {
   assert.equal(toDateStr('2026-09-24'), '2026-09-24');
   assert.equal(minutesOfDay('2026-09-24'), 0);
+});
+
+test('la data per esteso è nella lingua di chi legge, e nel giorno del salone', () => {
+  assert.equal(fmtDate('2026-12-23', 'it'), 'Mercoledì 23 dicembre');
+  assert.equal(fmtDate('2026-12-23', 'en'), 'Wednesday 23 December');
+  assert.equal(fmtDate('2026-12-23', 'it', { weekday: false }), '23 dicembre');
+  assert.equal(fmtDate('2026-12-23', 'en', { weekday: false, year: true }), '23 December 2026');
+  assert.equal(fmtDate('2026-12-22T23:30:00Z', 'en', { weekday: false }), '23 December');   // le 00:30 a Roma
 });
 
 test('l\'aritmetica dei giorni non viene spostata dal fuso', () => {

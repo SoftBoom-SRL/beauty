@@ -3,7 +3,8 @@
 // che leggono le sezioni; i pezzi stanno in app/:
 //   app/useCatalogs.js        salone, operatrici, servizi, categorie + reload
 //   app/liveFeed.js           feed live (SSE + polling) → `live`
-//   app/useActiveLocation.js  sede attiva, ricordata sulla postazione
+//   app/useActiveLocation.js  sede attiva, ricordata sulla postazione (l'agenda
+//                             segue quella del pannello aperto)
 //   app/locationAccess.js     sedi visibili (profili sede) e selettore del salone
 //   app/useOperatorColors.js  colori delle operatrici in agenda
 //   app/BootScreens.jsx       schermata d'attesa e d'errore dell'avvio
@@ -88,11 +89,30 @@ export function DashboardProvider({ children }) {
   /* ---- modal / drawer hosts ----
    * Ogni openModal ha un id crescente: il dispatcher lo usa come key, così una
    * riapertura con props diverse rimonta il componente con stato pulito
-   * (prima un secondo openModal('newappt', …) riusava il form precedente). */
+   * (prima un secondo openModal('newappt', …) riusava il form precedente).
+   * `locationId`: la sede di ciò che il pannello mostra, quando può non essere
+   * quella che si guarda (la visita, la richiesta in lista d'attesa): finché è
+   * aperto l'agenda sta lì (useActiveLocation). */
   const modalSeq = useRef(0);
-  const [modal, setModal] = useState(null);   // { id, name, props }
-  const openModal = useCallback((name, props) => setModal({ id: ++modalSeq.current, name, props }), []);
-  const closeModal = useCallback(() => setModal(null), []);
+  const [modal, setModal] = useState(null);   // { id, name, props, locationId }
+  /* Il modale aperto può avere qualcosa di non salvato (la nota della visita):
+   * con `guardModal(ask)` chiede di essere sentito prima di chiudersi o di
+   * lasciare il posto a un altro, e chiama `go` quando si può andare. Senza,
+   * un clic su un'altra visita sostituiva il pannello e la nota scritta al
+   * telefono spariva in silenzio (09-13 della revisione del 22/12/2026).
+   * `leaveModal(go)` è lo stesso passaggio per chi, oltre ad aprire o chiudere,
+   * fa altro (cambia giorno, o sezione): si fa tutto insieme, dopo la risposta. */
+  const modalGuard = useRef(null);
+  const guardModal = useCallback((ask) => {
+    modalGuard.current = ask;
+    return () => { if (modalGuard.current === ask) modalGuard.current = null; };
+  }, []);
+  const leaveModal = useCallback((go) => { if (modalGuard.current) modalGuard.current(go); else go(); }, []);
+  const openModal = useCallback(
+    (name, props, { locationId: at = null } = {}) => leaveModal(() => setModal({ id: ++modalSeq.current, name, props, locationId: at })),
+    [leaveModal],
+  );
+  const closeModal = useCallback(() => leaveModal(() => setModal(null)), [leaveModal]);
   const [drawer, setDrawer] = useState(null); // React element (rendered inside <DkDrawer>) or null
 
   /* ---- toast ----
@@ -122,7 +142,12 @@ export function DashboardProvider({ children }) {
   const [showRevenue, setShowRevenue] = useStoredState('dk-show-revenue', { read: readShowRevenue, write: writeShowRevenue, fallback: true });
 
   /* ---- sede attiva e colori delle operatrici ---- */
-  const { locationId, setLocationId, location } = useActiveLocation(locations);
+  const { locationId, setLocationId: saveLocationId, location, panelLocationId } = useActiveLocation(locations, { panelId: modal?.locationId, onAgenda: tab === 'agenda' });
+  // scelta una sede a mano vale quella, anche col pannello di un'altra aperto
+  const setLocationId = useCallback((id) => {
+    saveLocationId(id);
+    setModal((m) => (m?.locationId ? { ...m, locationId: null } : m));
+  }, [saveLocationId]);
   const { opColors, setOpColor } = useOperatorColors({ operators, reload, fireToast, t });
 
   /* Il valore cambia solo quando cambia qualcosa che contiene: ricostruito a
@@ -132,11 +157,11 @@ export function DashboardProvider({ children }) {
     t, lang, setLang,
     session, hasScope,
     salon, settings, locations, allLocations,
-    locationId, setLocationId, location,
+    locationId, setLocationId, location, panelLocationId,
     operators, services, serviceCategories, clientCategories,
     reload,
     tab, setTab, subTab, setSubTab,
-    openModal, closeModal, modal,
+    openModal, closeModal, modal, guardModal, leaveModal,
     drawer, setDrawer,
     fireToast, toastProps,
     live,
@@ -148,9 +173,9 @@ export function DashboardProvider({ children }) {
     showRevenue, setShowRevenue,
     opColors, setOpColor, opPalette: OP_FALLBACK_PALETTE,
   }), [
-    t, lang, setLang, session, hasScope, salon, settings, locations, allLocations, locationId, setLocationId, location,
+    t, lang, setLang, session, hasScope, salon, settings, locations, allLocations, locationId, setLocationId, location, panelLocationId,
     operators, services, serviceCategories, clientCategories, reload, tab, setTab, subTab,
-    openModal, closeModal, modal, drawer, fireToast, toastProps, live, search, selClient, deepLink,
+    openModal, closeModal, modal, guardModal, leaveModal, drawer, fireToast, toastProps, live, search, selClient, deepLink,
     agendaPick, setAgendaPick, agendaDate, showRevenue, setShowRevenue, opColors, setOpColor,
   ]);
 
