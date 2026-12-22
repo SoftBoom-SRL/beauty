@@ -445,6 +445,7 @@ def _sync_services(conn: YourangConnection, client: YourangClient) -> SyncReport
         # e il cron possono partire insieme, e due «catalogo mancante» creavano
         # due cataloghi su Yourang, uno dei quali orfano con metà del listino.
         # Una sola chiamata dentro la transazione, e solo la prima volta.
+        client.ensure_token()
         with transaction.atomic():
             locked = YourangConnection.objects.select_for_update().get(pk=conn.pk)
             if not locked.catalogue_id:
