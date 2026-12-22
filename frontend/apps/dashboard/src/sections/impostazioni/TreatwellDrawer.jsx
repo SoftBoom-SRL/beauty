@@ -23,9 +23,9 @@ import { useDash } from '../../ctx.jsx';
 import { treatwellApi } from '../../api/integrations.js';
 import { CopyField } from './lib.jsx';
 import {
-  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, addConnectionState, browserKind, compareVersions, connectionLabel,
+  EXTENSIONS_PAGE, PLUGIN_INFO_URL, PLUGIN_NAME, TONE_COLOR, addConnectionState, browserKind, connectionLabel,
   connectionRows, hasLocationChoice, installSteps, linkState, locationHint, locationOptions, mappingChanges, opLabel, pingPlugin,
-  sendCodeToPlugin, stateText, unmappedCount,
+  pluginUpdate, sendCodeToPlugin, stateText, unmappedCount,
 } from './treatwell.js';
 
 const when = (x) => fmtDateIt(x, { weekday: false }) + ' ' + fmtTime(x);
@@ -166,7 +166,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   const info = stateText(status, t, when);
   const steps = installSteps({ browser, plugin, status });
   const allDone = steps.every((s) => s.done);
-  const outdated = plugin && latest && compareVersions(plugin.version, latest.version) < 0;
+  const update = pluginUpdate(plugin, status, latest);
   const folder = latest?.folder || 'yourang-collegamento-agenda';
   const changes = mappingChanges(mapping, draft);
   const dirty = changes.staff.length + changes.services.length > 0;
@@ -242,11 +242,13 @@ export default function TreatwellDrawer({ onClose, onChange }) {
           </div>
         </div>
 
-        {outdated && (
+        {update && (
           <div className="dk-card" style={{ padding: 12, marginTop: 12, background: 'var(--warn-tint)', borderColor: 'var(--warn)' }}>
             <div className="t-sm" style={{ lineHeight: 1.55 }}>
-              <b>{t('C’è una versione nuova del plugin', 'A new plugin version is available')}</b> ({plugin.version} → {latest.version}).{' '}
-              {t('Scaricala, sostituisci la cartella di prima con quella nuova e in ', 'Download it, replace the old folder with the new one and in ')}
+              <b>{t('C’è una versione nuova del plugin', 'A new plugin version is available')}</b> ({update.from} → {update.to}).{' '}
+              {update.here
+                ? t('Scaricala, sostituisci la cartella di prima con quella nuova e in ', 'Download it, replace the old folder with the new one and in ')
+                : t('Sul computer della reception scaricala, sostituisci la cartella di prima con quella nuova e in ', 'On the front-desk computer download it, replace the old folder with the new one and in ')}
               <code>{EXTENSIONS_PAGE}</code>{t(' premi la freccia circolare «Ricarica» sul plugin.', ' press the circular «Reload» arrow on the plugin.')}
             </div>
             <a className="dk-btn dk-btn--soft" style={{ marginTop: 8, display: 'inline-flex', textDecoration: 'none' }} href={latest.file} download>
@@ -337,7 +339,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
                 </span>
                 <span className="t-sm" style={{ lineHeight: 1.5 }}>
                   <b>{t('Scrivi sul gestionale le prenotazioni prese qui', 'Write bookings made here to the front-desk software')}</b><br />
-                  <span style={{ color: 'var(--muted)' }}>{t('Assistente vocale, app e dashboard: prenotazioni, spostamenti e disdette arrivano sul gestionale in pochi secondi. Accendila dopo aver controllato l’abbinamento qui sotto.', 'Voice assistant, app and dashboard: bookings, moves and cancellations reach the software within seconds. Turn it on after checking the mapping below.')}</span>
+                  <span style={{ color: 'var(--muted)' }}>{t('Assistente vocale, app e dashboard: prenotazioni, spostamenti e disdette arrivano sul gestionale in pochi secondi. Accendila dopo aver controllato l’abbinamento qui sotto: ci vanno anche le visite future già prese qui.', 'Voice assistant, app and dashboard: bookings, moves and cancellations reach the software within seconds. Turn it on after checking the mapping below: future visits already booked here are written too.')}</span>
                 </span>
               </div>
               {status.ops && (status.ops.pending + status.ops.blocked + status.ops.failed > 0) && (
@@ -418,7 +420,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
                 </button>
                 <button className="dk-btn dk-btn--soft" disabled={busy}
                   onClick={() => act(() => treatwellApi.request('resync', connId), t('Riallineamento chiesto al plugin', 'Resync requested from the plugin'))}>
-                  {t('Riallinea l’agenda dei prossimi 90 giorni', 'Resync the next 90 days')}
+                  {t('Riallinea l’agenda dei prossimi sei mesi', 'Resync the next six months')}
                 </button>
                 <a className="dk-btn dk-btn--ghost" style={{ textDecoration: 'none' }} href={latest?.file || '/plugin/yourang-collegamento-agenda.zip'} download>
                   {t('Scarica il plugin', 'Download the plugin')}{latest?.version ? ` (${latest.version})` : ''}

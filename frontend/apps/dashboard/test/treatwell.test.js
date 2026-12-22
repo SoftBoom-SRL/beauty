@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   TREATWELL_EXTENSION_ID, addConnectionState, browserKind, compareVersions, connectionLabel, connectionRows,
   hasLocationChoice, installSteps, linkState, locationHint, locationOptions, mappingChanges, opLabel,
-  overallLinkState, pingPlugin, sendCodeToPlugin, stateText, unmappedCount,
+  overallLinkState, pingPlugin, pluginUpdate, sendCodeToPlugin, stateText, unmappedCount,
 } from '../src/sections/impostazioni/treatwell.js';
 
 const t = (it) => it;
@@ -62,6 +62,19 @@ test('browser e versioni', () => {
   assert.equal(compareVersions('3.0.0', '3.1.0'), -1);
   assert.equal(compareVersions('3.1.0', '3.1.0'), 0);
   assert.equal(compareVersions('3.10.0', '3.9.9'), 1);
+});
+
+test('l’aggiornamento del plugin si propone anche da un altro computer', () => {
+  const latest = { version: '3.2.0' };
+  const reception = { paired: true, plugin_version: '3.1.0' };
+  assert.deepEqual(pluginUpdate({ version: '3.1.0' }, reception, latest), { from: '3.1.0', to: '3.2.0', here: true });
+  assert.deepEqual(pluginUpdate(null, reception, latest), { from: '3.1.0', to: '3.2.0', here: false });
+  // Qui è già nuovo: resta indietro quello della reception.
+  assert.equal(pluginUpdate({ version: '3.2.0' }, reception, latest).here, false);
+  assert.equal(pluginUpdate(null, { paired: true, plugin_version: '3.2.0' }, latest), null);
+  assert.equal(pluginUpdate(null, { paired: false, plugin_version: '3.1.0' }, latest), null);
+  assert.equal(pluginUpdate(null, { paired: true, plugin_version: '' }, latest), null);
+  assert.equal(pluginUpdate({ version: '3.1.0' }, reception, null), null);
 });
 
 test('si salvano solo gli abbinamenti cambiati, compreso quello tolto', () => {
