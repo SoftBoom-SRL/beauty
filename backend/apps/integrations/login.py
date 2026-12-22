@@ -33,6 +33,7 @@ import logging
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 
+from apps.accounts.credentials import claim_account
 from apps.accounts.models import Membership, Role, User
 from apps.accounts.provisioning import create_salon_foundation
 from apps.accounts.sessions import SUPPORT_ROLE, is_support_email, session_payload
@@ -69,7 +70,9 @@ def _get_or_create_user(email: str, name: str, email_verified: bool) -> User:
         return user
     first, last = split_name(name)
     # password=None → set_unusable_password: l'accesso avviene solo via Yourang.
-    return User.objects.create_user(email=email, password=None, first_name=first, last_name=last)
+    return User.objects.create_user(
+        email=email, password=None, first_name=first, last_name=last, email_proven=email_verified
+    )
 
 
 def _membership_for(salon: Salon, user: User) -> Membership | None:
@@ -180,6 +183,18 @@ def _enter(
     else:
         adoptable = _adoptable_salon(_unlinked_memberships(user))
         link = adoptable is not None and adoptable.pk == salon.pk
+
+    # L'account può averlo fatto nascere qualcun altro accettando un invito al
+    # posto di questa persona, con una password scelta da lui: da qui in poi è
+    # solo di chi ha l'email. Prima si riusava così com'era, e chi conosceva
+    # quella password entrava nel salone appena creato, da titolare.
+    if email_verified and claim_account(user):
+        log_activity(
+            salon,
+            "team.password_reset",
+            f"Primo accesso con Yourang di {user.email}: la password di prima non vale più",
+            actor=user,
+        )
 
     if _membership_for(salon, user) is None:
         Membership.objects.create(

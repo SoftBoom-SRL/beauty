@@ -30,6 +30,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 from django.db import transaction
 
+from apps.accounts.credentials import claim_account
 from apps.accounts.models import Membership, User
 from apps.accounts.provisioning import create_salon_foundation
 from apps.core.models import Salon
@@ -91,6 +92,9 @@ class Command(BaseCommand):
         )
 
         created = owner is None
+        # Un account nato da un invito può avere una password scelta da chi
+        # invitava: dargli un salone così com'è voleva dire darlo anche a lui.
+        reset = not created and claim_account(owner)
         if created:
             first, _, last = o["owner_name"].partition(" ")
             # password=None: l'utente nasce senza password utilizzabile.
@@ -105,7 +109,9 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"Salone creato: {salon.name} ({salon.slug})"))
         self.stdout.write(f"  App cliente:  /{salon.slug}")
         self.stdout.write(f"  Titolare:     {owner.email}")
-        if created:
+        if created or reset:
+            if reset:
+                self.stdout.write("  Utente già esistente, nato da un invito: password di prima annullata")
             self.stdout.write(
                 self.style.WARNING(
                     f"  Password non impostata → manage.py changepassword {owner.email}"

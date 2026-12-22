@@ -139,6 +139,10 @@ in cui vivono le funzioni principali.
 **Models**
 - `User(AbstractUser)`: `username = None`, `email` unique = USERNAME_FIELD, `first_name/last_name`.
   Manager custom `UserManager` (create_user/create_superuser via email). REQUIRED_FIELDS = [].
+  `email_proven` bool default True: False per gli account nati da un invito (il link lo vede anche
+  chi invita) o da un'identità Yourang con email non verificata. Al primo accesso con un'identità
+  Yourang verificata, `credentials.claim_account` butta la password e chiude le sessioni di prima;
+  i saloni restano. Lo stesso fa `create_salon` quando dà un salone a un account così.
 - `Role`: salon FK, name, `scopes` JSONField (lista di scope), is_system bool. unique (salon, name).
 - `Membership`: user FK, salon FK, role FK null/blank (il titolare può non avere ruolo),
   is_owner bool default False. unique (user, salon).

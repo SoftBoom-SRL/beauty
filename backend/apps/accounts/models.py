@@ -51,6 +51,17 @@ class User(AbstractUser):
     # giorni, quindi chi avesse la vecchia password resterebbe dentro un mese.
     token_version = models.PositiveIntegerField(default=0)
 
+    # Falso finché nessuno ha dimostrato che la casella è sua. Un invito si
+    # accetta con il link, e il link lo vede anche chi invita: la password di
+    # un account nato così può averla scelta qualcun altro. Il primo accesso con
+    # un'identità Yourang verificata butta quella password e chiude le sessioni
+    # (`credentials.claim_account`). Vero per gli account creati dal server
+    # (create_salon, admin, seed) e per quelli nati da un accesso verificato.
+    email_proven = models.BooleanField(
+        "email verificata", default=True, db_default=True,
+        help_text="Tolta agli account nati da un invito: al primo accesso con Yourang la password va rifatta.",
+    )
+
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
 

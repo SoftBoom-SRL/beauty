@@ -326,6 +326,9 @@ def accept_invitation(token, *, password: str, first_name: str = "", last_name: 
                 user = User.objects.create_user(
                     email=invitation.email, password=password,
                     first_name=first_name.strip(), last_name=last_name.strip(),
+                    # Il link l'ha visto anche chi invita: che la casella sia di
+                    # chi ha scelto questa password non lo sa nessuno.
+                    email_proven=False,
                 )
         except IntegrityError:
             raise HttpError(400, "Esiste già un utente con questa email: riapri il link e usa la tua password")
