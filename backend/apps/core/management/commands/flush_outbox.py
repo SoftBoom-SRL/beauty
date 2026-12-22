@@ -17,6 +17,7 @@ import time
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db import close_old_connections
 
 from apps.core import once
 from apps.core.models import OutboxEvent
@@ -80,6 +81,13 @@ class Command(BaseCommand):
             return
         last_housekeeping = None
         while True:
+            if options["loop"]:
+                # Il processo vive per giorni, e per lui nessuno butta le
+                # connessioni morte come fa Django fra una richiesta e l'altra:
+                # riavviato PostgreSQL ogni giro falliva, codici di accesso e
+                # promemoria restavano fermi e alla prima pulizia il worker si
+                # spegneva (08-03 della revisione del 22/12/2026).
+                close_old_connections()
             try:
                 sent, failed = flush_pending(options["limit"])
             except Exception:  # noqa: BLE001 - il worker non deve morire mai
@@ -94,8 +102,15 @@ class Command(BaseCommand):
                 last_housekeeping is None
                 or time.monotonic() - last_housekeeping >= HOUSEKEEPING_EVERY_SECONDS
             ):
-                self._housekeeping(options, expire=False)
+                # segnata prima: una pulizia che non riesce si riprova fra cinque
+                # minuti, non a ogni giro, e non ferma la consegna
                 last_housekeeping = time.monotonic()
+                try:
+                    self._housekeeping(options, expire=False)
+                except Exception:  # noqa: BLE001 - il worker non deve morire mai
+                    logger.exception("Pulizie dell'outbox interrotte da un errore")
+                    if not options["loop"]:
+                        raise
             if not options["loop"]:
                 break
             time.sleep(max(1.0, options["interval"]))
