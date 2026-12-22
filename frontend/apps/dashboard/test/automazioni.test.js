@@ -5,11 +5,28 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { timingPhrase } from '../src/sections/automazioni/catalog.js';
+import { canPrecede, impossibleTiming, timingPhrase } from '../src/sections/automazioni/catalog.js';
 import { mergeRuleDraft } from '../src/sections/automazioni/draft.js';
-import { findAll, installDom, loadComponent, mount, spy } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const { DkCopyField } = await loadComponent('apps/dashboard/src/sections/automazioni/controls.jsx');
+const { default: Builder } = await loadComponent('apps/dashboard/src/sections/automazioni/Builder.jsx');
+const { default: Automazioni } = await loadComponent('apps/dashboard/src/sections/automazioni/index.jsx');
+
+/** Il costruttore, o la sezione, con le risposte finte dell'API. */
+async function section(t, Component, props, api = {}) {
+  installDom();
+  globalThis.__dash = {
+    t: (it) => it, lang: 'it', fireToast: spy(), hasScope: () => true, clientCategories: [], settings: {},
+    session: { is_owner: true }, reload: spy(), leavePage: (go) => go(),
+  };
+  globalThis.__api = { get: async (url) => api[url] ?? { state: 'not_connected', templates: [], events: [], fields: [] } };
+  const m = mount(Component, props);
+  t.after(() => m.unmount());
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  m.render();
+  return m;
+}
 
 const base = {
   name: 'Promemoria 24h', event: 'appointment_upcoming', offset_direction: 'before', offset_value: 24,
@@ -25,6 +42,63 @@ test('la frase dice anche l’orario fisso (05-02 della revisione del 22/12/2026
   assert.equal(timingPhrase({ ...before, send_time: null }, 'it'), '1 giorno prima');
   assert.equal(timingPhrase({ ...before, offset_value: 0 }, 'it'), 'Alle 10:00');
   assert.equal(timingPhrase({ ...before, offset_value: 0, send_time: null }, 'it'), 'Subito');
+});
+
+test('«prima» solo di un evento con una data già nota (11-16 della revisione del 22/12/2026)', () => {
+  const catalog = { dated_events: ['appointment_upcoming', 'birthday'] };
+  const rule = { event: 'appointment_created', offset_direction: 'before', offset_value: 1, offset_unit: 'days' };
+  assert.deepEqual(['appointment_upcoming', 'birthday', 'appointment_created', 'visit_completed'].map((e) => canPrecede(catalog, e)), [true, true, false, false]);
+  assert.equal(impossibleTiming(catalog, rule), true);
+  assert.equal(impossibleTiming(catalog, { ...rule, event: 'birthday' }), false);
+  assert.equal(impossibleTiming(catalog, { ...rule, offset_direction: 'after' }), false);
+  assert.equal(impossibleTiming(catalog, { ...rule, offset_value: 0 }), false);
+  // un server che ancora non manda l'elenco: come prima, si sceglie liberamente
+  assert.equal(canPrecede({}, 'appointment_created'), true);
+});
+
+const item = (value, label) => ({ value, label_it: label, label_en: label });
+const CATALOG = {
+  events: [item('appointment_upcoming', 'Appuntamento in arrivo'), item('appointment_created', 'Appuntamento creato')],
+  operators: [], fields: [], dated_events: ['appointment_upcoming'],
+};
+const saved = (id, name, event) => ({
+  id, name, event, offset_direction: 'before', offset_value: 1, offset_unit: 'days', send_time: '10:00:00',
+  conditions: {}, trigger_origin: 'yourang', active: true,
+});
+
+test('costruttore: la direzione segue l’evento, e una regola salvata prima si segnala (11-16)', async (t) => {
+  const open = async (rule) => {
+    const m = await section(t, Builder, { rule, catalog: CATALOG, canWrite: true, onSaved: spy() });
+    const named = (name, ok = () => true) => find(m.tree, (el) => el.type?.name === name && ok(el.props)).props;
+    const direction = () => named('DkSeg', (p) => p.options[0].value === 'before');
+    const state = () => [direction().value, !!direction().options[0].disabled, textOf(m.tree).includes('Così non parte')];
+    return { m, state, direction, pick: (event) => { named('DkEventMenu').onChange(event); m.render(); } };
+  };
+  const b = await open(saved(1, 'Promemoria', 'appointment_upcoming'));
+  assert.deepEqual(b.state(), ['before', false, false]);
+  b.pick('appointment_created');
+  assert.deepEqual(b.state(), ['after', true, false]);
+  assert.ok(textOf(b.m.tree).includes('1 giorno dopo, alle 10:00'));
+  b.pick('appointment_upcoming');
+  assert.deepEqual(b.state(), ['before', false, false]);
+  b.direction().onChange('after');
+  b.pick('appointment_upcoming');       // lo stesso evento: la direzione scelta resta
+  assert.deepEqual(b.state(), ['after', false, false]);
+  // salvata prima della correzione: si vede com'è, e che così non va
+  const old = await open(saved(2, 'Conferma', 'appointment_created'));
+  assert.deepEqual(old.state(), ['before', true, true]);
+  old.direction().onChange('after');
+  old.m.render();
+  assert.deepEqual(old.state(), ['after', true, false]);
+});
+
+test('elenco: la regola che non può partire lo dice (11-16)', async (t) => {
+  const m = await section(t, Automazioni, {}, {
+    '/api/automations/': [saved(1, 'Promemoria', 'appointment_upcoming'), saved(2, 'Conferma', 'appointment_created')],
+    '/api/automations/events-catalog': CATALOG,
+  });
+  const rows = findAll(m.tree, (el) => el.props?.className === 'dk-row').map(textOf);
+  assert.deepEqual(rows.map((r) => r.includes('da correggere')), [false, true]);
 });
 
 test('15-13: mettere in pausa dalla lista non cancella filtri e anticipo non salvati', () => {

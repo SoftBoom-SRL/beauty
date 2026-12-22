@@ -132,6 +132,7 @@ class AutomationsApiTests(TestCase):
         self.assertTrue(all(e["label_en"] for e in data["events"]))
         self.assertTrue(any(o["value"] == "contains" for o in data["operators"]))
         self.assertTrue(any(f["value"] == "reliability" for f in data["fields"]))
+        self.assertEqual(data["dated_events"], ["appointment_upcoming", "birthday"])
 
     def test_unknown_enums_and_out_of_scale_offsets_are_refused(self):
         # event="birtday" veniva salvato e spedito a Yourang: in dashboard la
@@ -149,6 +150,34 @@ class AutomationsApiTests(TestCase):
             with self.subTest(payload=payload):
                 self.assertEqual(self._post("/api/automations/", payload).status_code, 400, payload)
         self.assertFalse(Automation.objects.exists())
+
+    def test_before_is_only_for_events_with_a_known_date(self):
+        """11-16 della revisione del 22/12/2026: «1 giorno prima» dell'appuntamento
+        creato, scritto pensando al promemoria, restava attivo e non partiva mai."""
+        rule = {"name": "Promemoria", "offset_direction": "before", "offset_value": 1, "offset_unit": "days"}
+        for event in Automation.Event.values:
+            with self.subTest(event=event):
+                known = event in ("appointment_upcoming", "birthday")
+                resp = self._post("/api/automations/", dict(rule, event=event))
+                self.assertEqual(resp.status_code, 200 if known else 400, resp.content)
+                if not known:
+                    self.assertIn("Scegli «Dopo»", resp.json()["detail"])
+                # senza anticipo «prima» e «dopo» sono lo stesso istante
+                now = self._post("/api/automations/", dict(rule, event=event, offset_value=0))
+                self.assertEqual(now.status_code, 200, now.content)
+        # Una regola così salvata tempo fa si può ancora spegnere, non risalvare.
+        old = Automation.objects.create(
+            salon=self.salon, name="Vecchia", event="appointment_created",
+            offset_direction="before", offset_value=1, offset_unit="days",
+        )
+        resp = self._post(f"/api/automations/{old.id}/toggle")
+        self.assertEqual((resp.status_code, resp.json()["active"]), (200, False))
+        resp = self._put(f"/api/automations/{old.id}", dict(rule, event="appointment_created"))
+        self.assertEqual(resp.status_code, 400, resp.content)
+        resp = self._put(
+            f"/api/automations/{old.id}", dict(rule, event="appointment_created", offset_direction="after")
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
 
     def test_the_same_validation_applies_on_update(self):
         created = self._post("/api/automations/", {"name": "Ok", "event": "birthday"}).json()

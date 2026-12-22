@@ -1476,7 +1476,10 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
 - GET `/` ; POST/PUT/DELETE (su create/update: log + emit `automation.updated`
   con la definizione completa — Yourang si sincronizza da qui). Create e update
   salvano sotto il lock del salone; un PUT su un'automazione eliminata nel
-  frattempo → 404 «Automazione non trovata».
+  frattempo → 404 «Automazione non trovata». Un anticipo (`before`) si accetta
+  solo per gli eventi con una data già nota (`dated_events` del catalogo:
+  `appointment_upcoming`, `birthday`), altrimenti 400: gli altri si conoscono
+  quando succedono, e la regola non partirebbe mai.
 - POST `/{id}/toggle` → active on/off + emit `automation.updated`.
 - GET `/whatsapp-templates` → {state, templates, events, fields}: i modelli WhatsApp
   approvati su Yourang che una regola può inviare e i campi che ne riempiono i
@@ -1498,7 +1501,7 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   quando doveva partire: chi ha prenotato un'ora fa per domani lo sa già.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
-  visits, noshow_count) — serve al costruttore UI.
+  visits, noshow_count) + `dated_events` (i soli eventi con «prima») — serve al costruttore UI.
 - POST `/hook/{webhook_token}` (no auth): trigger esterno → log `automation.triggered` +
   emit `automation.triggered` {automation_id, payload ricevuto}. Token sconosciuto → 404.
   L'URL endpoint mostrato in dashboard (sola lettura) è `/api/automations/hook/<token>`.

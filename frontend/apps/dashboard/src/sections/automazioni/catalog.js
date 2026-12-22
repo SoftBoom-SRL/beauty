@@ -45,6 +45,17 @@ function offsetPhrase(dir, n, unitId, lang) {
   return `${n} ${ul} ${d}`;
 }
 
+/** «Prima» si può dire solo di un evento con una data già nota (`dated_events`
+ *  del catalogo: appuntamento in arrivo, compleanno). */
+export const canPrecede = (catalog, event) => !catalog.dated_events || catalog.dated_events.includes(event);
+
+/** «1 giorno prima» di un evento che si conosce solo quando succede: la regola
+ *  era attiva e non partiva mai (11-16 della revisione del 22/12/2026). Il
+ *  server ora la rifiuta; quelle salvate prima si segnalano. */
+export const impossibleTiming = (catalog, rule) => (
+  rule.offset_direction === 'before' && rule.offset_value > 0 && !canPrecede(catalog, rule.event)
+);
+
 /** Quando parte la regola, orario fisso compreso: «1 giorno prima, alle 10:00».
  *  L'orario è quello del giorno in cui cade l'anticipo o il ritardo (backend:
  *  automations.whatsapp.due_at): senza scriverlo qui, «1 giorno prima» e le

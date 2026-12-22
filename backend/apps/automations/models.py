@@ -21,6 +21,10 @@ class Automation(models.Model):
         NO_SHOW = "no_show", "Mancata presentazione"
         SLOT_FREED = "slot_freed", "Slot liberato"
 
+    # Gli eventi con una data già nota: solo prima di questi si può scrivere
+    # («1 giorno prima»). Gli altri si conoscono quando succedono.
+    DATED_EVENTS = (Event.APPOINTMENT_UPCOMING, Event.BIRTHDAY)
+
     class OffsetDirection(models.TextChoices):
         BEFORE = "before", "Prima"
         AFTER = "after", "Dopo"

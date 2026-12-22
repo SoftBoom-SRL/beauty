@@ -7,7 +7,7 @@ import { Icon, Toggle, EmptyState, toastApiError } from '@youty/shared';
 import { DkModal } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import Builder from './Builder.jsx';
-import { eventIcon, timingPhrase, catLabel } from './catalog.js';
+import { eventIcon, timingPhrase, catLabel, impossibleTiming } from './catalog.js';
 import { automationsApi } from '../../api/automations.js';
 import DelaySetting from './DelaySetting.jsx';
 
@@ -156,7 +156,11 @@ export default function AutomazioniSection() {
                       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 1 }}>
                         {catLabel(evItem, lang) || r.event} · {timingPhrase(r, lang).toLowerCase()}
                       </div>
-                      {r.active && (
+                      {impossibleTiming(catalog, r) ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 7, fontSize: 12, fontWeight: 700, color: 'var(--warn)' }}>
+                          <Icon name="alert" size={13} color="var(--warn)" />{t('da correggere: «prima» qui non è possibile', 'to fix: “before” is not possible here')}
+                        </div>
+                      ) : r.active && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 7, fontSize: 12, fontWeight: 600, color: 'var(--muted-2)' }}>
                           <Icon name="trend" size={13} color="var(--muted-2)" />— · {t('dati da Yourang (fase 2)', 'data from Yourang (phase 2)')}
                         </div>

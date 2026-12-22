@@ -66,9 +66,16 @@ class CatalogItemOut(Schema):
 
 
 class EventsCatalogOut(Schema):
+    """Le voci del costruttore di automazioni.
+
+    `dated_events`: gli eventi con una data già nota, i soli per cui la regola
+    può valere «prima» (`offset_direction: before`).
+    """
+
     events: list[CatalogItemOut]
     operators: list[CatalogItemOut]
     fields: list[CatalogItemOut]
+    dated_events: list[str]
 
 
 class WebhookTriggerOut(Schema):
