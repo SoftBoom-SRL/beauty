@@ -68,6 +68,7 @@ def settle_deposit_excess(appointment, excess, *, actor=None) -> None:
         + ("" if refund is not None else " a mano")
         + f" — {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "amount": str(excess)},
     )
 
@@ -231,6 +232,7 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
                     else "Caparra pagata dopo l'annullamento, da restituire"
                 )
                 + f" — {client_name}",
+                location=appointment.location_id,
                 payload={
                     "appointment_id": appointment.id,
                     "payment_intent_id": intent_id,
@@ -243,6 +245,7 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
                 appointment.salon,
                 "deposit.payment_ignored",
                 f"Pagamento caparra ricevuto ma non atteso ({appointment.deposit_status}) — {client_name}",
+                location=appointment.location_id,
                 payload={"appointment_id": appointment.id, "payment_intent_id": intent_id},
             )
             return "ignored", 0
@@ -253,6 +256,7 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
                 appointment.salon,
                 "deposit.payment_mismatch",
                 f"Pagamento caparra insufficiente — {client_name}",
+                location=appointment.location_id,
                 payload={
                     "appointment_id": appointment.id,
                     "payment_intent_id": intent_id,
@@ -280,6 +284,7 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
             appointment.salon,
             "deposit.paid",
             f"Acconto pagato — {client_name}",
+            location=appointment.location_id,
             payload={
                 "appointment_id": appointment.id,
                 "payment_intent_id": intent_id,
@@ -319,6 +324,7 @@ def refund_overpaid_deposit(appointment, intent_id: str, cents: int, account: st
         f"Caparra pagata in più (€ {excess}, link con l'importo di prima)"
         + (": restituita alla cliente" if refund is not None else ": da restituire a mano")
         + f" — {appointment.client.full_name}",
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "payment_intent_id": intent_id,
@@ -348,6 +354,7 @@ def refund_duplicate_deposit(appointment, intent_id: str, obj: dict, account: st
         "deposit.duplicate_payment",
         f"Seconda caparra incassata sullo stesso appuntamento — {appointment.client.full_name}"
         + ("" if refund is not None else " (rimborso da fare a mano)"),
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "payment_intent_id": intent_id,

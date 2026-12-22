@@ -230,6 +230,7 @@ def redeem_coupon(request, coupon_id: int, data: CouponRedeemIn):
         "coupon.redeemed",
         f"Coupon {coupon.code} utilizzato",
         actor=ctx.user,
+        location=sale.location_id if sale else None,
         payload={"coupon_id": coupon.id, "sale_id": data.sale_id},
     )
     return coupon

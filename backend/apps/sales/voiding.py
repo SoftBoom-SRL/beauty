@@ -200,7 +200,7 @@ def _undo_issued(sale: Sale, actor) -> None:
                 member.save(update_fields=["expires_on", "renewals", "updated_at"])
             log_activity(
                 sale.salon, "exclusive.voided", f"Exclusive Card annullata con la vendita #{sale.id}",
-                actor=actor, payload={"sale_id": sale.id, "client_id": sale.client_id},
+                actor=actor, location=sale.location_id, payload={"sale_id": sale.id, "client_id": sale.client_id},
             )
 
 
@@ -248,6 +248,7 @@ def _reopen(visit: Appointment, sale: Sale, actor) -> None:
         "appointment.reopened",
         f"Visita di {visit.client.full_name} riaperta: incasso annullato",
         actor=actor,
+        location=visit.location_id,
         payload={"appointment_id": visit.id, "status": visit.status, "voided_sale_id": sale.id},
     )
 
@@ -306,6 +307,7 @@ def void_sale(salon, sale_id: int, *, actor=None, from_shop: bool = False) -> di
             "sale.voided",
             f"Vendita #{sale.id} annullata € {sale.total}{client_label}",
             actor=actor,
+            location=sale.location_id,
             payload={
                 "sale_id": sale.id,
                 "kind": sale.kind,

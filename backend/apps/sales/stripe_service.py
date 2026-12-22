@@ -777,6 +777,7 @@ def _link_not_created(appointment, exc, *, suspend_hold: bool) -> None:
         "Link caparra non creato"
         + (": scadenza sospesa, lo slot non si libera da solo" if suspended else "")
         + f" — {appointment.client.full_name}",
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "error": str(exc)[:300],
@@ -893,6 +894,7 @@ def ensure_deposit_link(appointment, *, resend: bool = False, actor=None, reason
         "deposit.link_sent",
         f"{label} — {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "amount": str(appointment.deposit_amount)},
     )
     return appointment.deposit_payment_link

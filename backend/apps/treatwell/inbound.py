@@ -195,6 +195,7 @@ def _log(appt: Appointment, event_type: str, summary: str, treatwell_id: int, **
         appt.salon,
         event_type,
         summary,
+        location=appt.location_id,
         payload={"appointment_id": appt.id, "source": "treatwell", "treatwell_id": treatwell_id, **extra},
     )
 

@@ -316,6 +316,7 @@ def edit_appointment(
         "appointment.updated",
         f"Appuntamento di {appointment.client.full_name} aggiornato",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id},
     )
     # Cambiando i servizi cambia anche l'ora di fine: senza questo evento il
@@ -459,6 +460,7 @@ def move_appointment(
         "appointment.moved",
         f"Appuntamento di {appointment.client.full_name} spostato",
         actor=actor,
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "old_start": old_start.isoformat(),
@@ -678,6 +680,7 @@ def split_appointment(
         "appointment.split",
         f"{piece} di {client_name} spostato in un appuntamento a parte",
         actor=actor,
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "created_id": created.id,

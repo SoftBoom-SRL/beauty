@@ -326,6 +326,7 @@ def charge_no_show(request, appointment_id: int):
         "sale.no_show_charged",
         f"Addebito no-show € {amount} — {appointment.client.full_name}",
         actor=ctx.user,
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "amount": str(amount),

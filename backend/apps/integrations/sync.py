@@ -646,6 +646,7 @@ def _log_event(appt: Appointment, event_type: str, summary: str, event_id: str, 
         appt.salon,
         event_type,
         summary,
+        location=appt.location_id,
         payload={
             "appointment_id": appt.id,
             "source": "yourang",

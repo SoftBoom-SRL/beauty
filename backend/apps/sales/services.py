@@ -406,6 +406,7 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
                 "giftcard.paid",
                 f"Ricarica gift card {card.code}: +€{data['unit_price']} (cassa), saldo €{card.balance}",
                 actor=actor,
+                location=sale.location_id,
                 payload={"gift_card_id": card.id, "amount": str(data["unit_price"]), "method": paid_method,
                          "top_up": True, "sale_id": sale.id},
             )
@@ -595,6 +596,7 @@ def finalize_sale(
             "sale.created",
             f"Vendita {kind_label} € {total}{coupon_label}{due_label}{client_label}",
             actor=actor,
+            location=sale.location_id,
             payload={
                 "sale_id": sale.id,
                 "kind": str(kind),
@@ -654,6 +656,7 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
             "sale.settled",
             f"Saldo € {paid} del conto #{sale.id}{left_label}{client_label}",
             actor=actor,
+            location=sale.location_id,
             payload={
                 "sale_id": sale.id,
                 "amount": str(paid),

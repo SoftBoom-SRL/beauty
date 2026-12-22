@@ -296,6 +296,7 @@ def accrue_loyalty(sale, *, online_order: bool = False):
                         salon,
                         "loyalty.reward_misconfigured",
                         f"Premio fedeltà «{program.name}» non emesso: configurazione incompleta",
+                        location=sale.location_id,
                         payload={"client_id": client.id, "program_id": program.id},
                     )
                     break
@@ -318,6 +319,7 @@ def accrue_loyalty(sale, *, online_order: bool = False):
                     salon,
                     "loyalty.reward",
                     f"Premio fedeltà «{program.name}» per {client.full_name}: {reward['label']}",
+                    location=sale.location_id,
                     payload={
                         "client_id": client.id,
                         "program_id": program.id,
@@ -331,6 +333,7 @@ def accrue_loyalty(sale, *, online_order: bool = False):
                     "loyalty.reward_capped",
                     f"Programma «{program.name}»: raggiunto il tetto di {MAX_REWARDS_PER_SALE} "
                     "premi per vendita, i punti restanti restano sul saldo",
+                    location=sale.location_id,
                     payload={
                         "client_id": client.id,
                         "program_id": program.id,

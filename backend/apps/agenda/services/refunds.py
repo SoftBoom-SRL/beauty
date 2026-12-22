@@ -56,6 +56,7 @@ def settle_deposit_refund(appointment: Appointment, *, actor=None) -> Appointmen
             "deposit.refund_due",
             f"Caparra da rimborsare manualmente — {client_name}",
             actor=actor,
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id, "amount": str(appointment.deposit_amount)},
         )
     return appointment
@@ -183,6 +184,7 @@ def record_deposit_refund(
             else "deposit.refund_update",
             f"{label} — {appointment.client.full_name}",
             actor=actor,
+            location=appointment.location_id,
             payload={
                 "appointment_id": appointment.id,
                 "refunded": str(appointment.deposit_refunded_amount),
@@ -240,6 +242,7 @@ def mark_deposit_refunded(appointment: Appointment, *, actor=None) -> Appointmen
         "deposit.refunded",
         f"Caparra rimborsata — {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "amount": str(appointment.deposit_amount),

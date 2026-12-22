@@ -87,7 +87,7 @@ def create_cabin(request, data: CabinIn):
     cabin = Cabin.objects.create(salon=ctx.salon, **payload)
     log_activity(
         ctx.salon, "cabin.created", f"Cabina creata: {cabin.name}",
-        actor=ctx.user, payload={"cabin_id": cabin.id},
+        actor=ctx.user, location=cabin.location_id, payload={"cabin_id": cabin.id},
     )
     return cabin
 
@@ -123,7 +123,7 @@ def update_cabin(request, cabin_id: int, data: CabinIn):
     cabin.save()
     log_activity(
         ctx.salon, "cabin.updated", f"Cabina aggiornata: {cabin.name}",
-        actor=ctx.user, payload={"cabin_id": cabin.id},
+        actor=ctx.user, location=cabin.location_id, payload={"cabin_id": cabin.id},
     )
     return cabin
 
@@ -139,7 +139,7 @@ def delete_cabin(request, cabin_id: int):
     cabin.delete()
     log_activity(
         ctx.salon, "cabin.deleted", f"Cabina eliminata: {name}",
-        actor=ctx.user, payload={"cabin_id": cabin_id},
+        actor=ctx.user, location=cabin.location_id, payload={"cabin_id": cabin_id},
     )
     return OkOut()
 

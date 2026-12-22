@@ -140,6 +140,7 @@ def create_gift_card(
         "giftcard.created",
         _created_summary(card),
         actor=sold_by,
+        location=sale.location_id if sale else None,
         payload={
             "gift_card_id": card.id,
             "code": card.code,
@@ -156,6 +157,7 @@ def create_gift_card(
             "giftcard.paid",
             f"Incasso gift card {card.code}: €{card.initial_value} ({paid_method or 'n/d'})",
             actor=sold_by,
+            location=sale.location_id if sale else None,
             payload={"gift_card_id": card.id, "amount": str(card.initial_value), "method": paid_method},
         )
     return card

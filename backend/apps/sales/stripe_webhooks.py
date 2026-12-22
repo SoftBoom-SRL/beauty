@@ -169,6 +169,7 @@ def _account_recognised(appointment, account: str, metadata: dict) -> bool:
         appointment.salon,
         "deposit.payment_ignored",
         f"Evento Stripe da un account non riconosciuto — {appointment.client.full_name}",
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "account": account or "", "expected": expected or ""},
     )
     return False
@@ -217,6 +218,7 @@ def on_payment_intent_succeeded(obj: dict, metadata: dict, account: str = "") ->
             appointment.salon,
             "sale.no_show_paid",
             f"Addebito no-show incassato — {client_name}",
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id, "payment_intent_id": intent_id},
         )
         return
@@ -352,6 +354,7 @@ def _orphan_deposit_payment(obj: dict, metadata: dict, account: str) -> None:
         if log is None:
             log = log_activity(
                 salon, "deposit.orphan_payment", summary.format("rimborso in corso"),
+                location=None,  # la visita non c'è più: di che sede fosse non si sa
                 payload={**payload, "claimed_at": now.isoformat()},
             )
         elif (log.payload or {}).get("refund_status") != "in_progress":

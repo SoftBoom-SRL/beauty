@@ -4,10 +4,14 @@ In testa i fondamentali del core (CoreTests): log_activity ed emit_event, i
 valori predefiniti delle impostazioni, il valutatore delle condizioni.
 """
 
+import ast
 import datetime as dt
+import importlib
 import json
+import pathlib
 from unittest.mock import patch
 
+from django.apps import apps as django_apps
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -15,7 +19,7 @@ from common.conditions import evaluate
 from common.testing import bearer, post_json
 
 from .. import views
-from ..models import ActivityLog, Salon, SalonSettings
+from ..models import ActivityLog, Location, Salon, SalonSettings
 from ..services import emit_event, log_activity
 from .base import _owner
 
@@ -560,11 +564,180 @@ class StreamTicketTests(_Member):
             frames = list(
                 views.event_generator(
                     self.salon.id, start.id, scopes=["agenda", "sales"], max_seconds=0.05, poll=0,
-                    access_check=lambda: (False, ["agenda"]),
+                    access_check=lambda: (False, ["agenda"], None),
                 )
             )
         delivered = [e["type"] for batch in _frames_events(frames) for e in batch]
         self.assertEqual(delivered, ["appointment.moved"])
+
+
+class LocationTests(_Member):
+    """04-03 della revisione del 22/12/2026: di una sede che chi ascolta non vede
+    arriva solo il segnale per ricaricare, mai che cosa è successo né a chi."""
+
+    def setUp(self):
+        super().setUp()
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.nord = Location.objects.create(salon=self.salon, name="Nord")
+        self.role.scopes = ["agenda", "sales", "clients", "activity_log"]
+        self.role.save(update_fields=["scopes"])
+        self.membership.locations.set([self.centro])
+        self.start = log_activity(self.salon, "appointment.created", "Partenza", location=self.centro)
+        self.here = log_activity(
+            self.salon, "sale.created", "Incasso € 80 di Anna", actor=self.user, location=self.centro.id,
+            payload={"sale_id": 1},
+        )
+        self.there = log_activity(
+            self.salon, "sale.created", "Incasso € 310 di Bea", actor=self.user, location=self.nord,
+            payload={"sale_id": 2, "total": "310.00"},
+        )
+        self.shared = log_activity(self.salon, "client.updated", "Scheda di Carla", actor=self.user)
+
+    def _summaries(self, events):
+        return [(e["id"], e["summary"]) for e in events]
+
+    @property
+    def expected(self):
+        return [(self.here.id, "Incasso € 80 di Anna"), (self.there.id, ""), (self.shared.id, "Scheda di Carla")]
+
+    def _signal(self, events):
+        (event,) = [e for e in events if e["id"] == self.there.id]
+        event.pop("created_at")
+        return event
+
+    def _assert_only_a_signal(self, events):
+        self.assertEqual(self._summaries(events), self.expected)
+        self.assertEqual(self._signal(events), {
+            "id": self.there.id, "type": "sale.created", "summary": "", "actor_id": None,
+            "actor_name": "", "payload": {},
+        })
+
+    def test_polling_gives_only_a_signal_of_another_location(self):
+        data = self.client.get(f"/api/core/activity/feed?after={self.start.id}", **self._auth()).json()
+        self._assert_only_a_signal(data["events"])
+        self.assertEqual(data["cursor"], self.shared.id)
+
+    def test_the_stream_gives_only_a_signal_of_another_location(self):
+        ticket = self._ticket()
+        with patch.object(views, "STREAM_MAX_SECONDS", 0.05):
+            frames = b"".join(self._stream(ticket, after=self.start.id).streaming_content).decode()
+        self.assertNotIn("310", frames)
+        self._assert_only_a_signal([e for batch in _frames_events(frames.split("\n\n")) for e in batch])
+
+    def test_a_location_removed_mid_stream_stops_its_details(self):
+        with patch.object(views, "STREAM_ACCESS_CHECK_SECONDS", 0):
+            frames = list(
+                views.event_generator(
+                    self.salon.id, self.start.id, scopes=["sales", "clients"], max_seconds=0.05, poll=0,
+                    access_check=lambda: (False, ["sales", "clients"], frozenset({self.centro.id})),
+                )
+            )
+        self._assert_only_a_signal([e for batch in _frames_events(frames) for e in batch])
+
+    def test_who_sees_every_location_reads_everything(self):
+        self.membership.locations.clear()
+        data = self.client.get(f"/api/core/activity/feed?after={self.start.id}", **self._auth()).json()
+        self.assertEqual(
+            [e["summary"] for e in data["events"]],
+            ["Incasso € 80 di Anna", "Incasso € 310 di Bea", "Scheda di Carla"],
+        )
+        ticket = self._ticket()
+        with patch.object(views, "STREAM_MAX_SECONDS", 0.05):
+            frames = b"".join(self._stream(ticket, after=self.start.id).streaming_content).decode()
+        self.assertIn("310", frames)
+
+    def test_the_register_lists_only_her_locations_and_what_has_none(self):
+        rows = self.client.get("/api/core/activity", **self._auth()).json()
+        self.assertEqual([r["summary"] for r in rows["items"]], ["Scheda di Carla", "Incasso € 80 di Anna", "Partenza"])
+        self.assertEqual(rows["count"], 3)
+        # la ricerca non aggira il filtro
+        rows = self.client.get("/api/core/activity?q=Bea", **self._auth()).json()
+        self.assertEqual(rows["count"], 0)
+        owner = _owner(self.salon)
+        self.assertEqual(self.client.get("/api/core/activity", **owner).json()["count"], 4)
+
+
+# Che cosa, nel registro, ha sempre una sede: chi ne scrive una riga la dichiara
+# con `location=` (None compreso, quando la sede davvero non c'è).
+LOCATED_TYPES = (
+    "appointment.", "cabin.", "coupon.redeemed", "deposit.", "hr.", "loyalty.reward", "operator.", "order.received",
+    "pause.", "sale.", "sales_note.", "shop.order_", "stock.csv_loaded", "stock.sold", "stock.transferred",
+    "treatwell.", "waitlist.",
+)
+
+
+def calls_without_location() -> list[str]:
+    """Le chiamate a log_activity che parlano di una sede senza dire quale."""
+    backend = pathlib.Path(__file__).resolve().parents[3]
+    found = []
+    for path in sorted((backend / "apps").rglob("*.py")):
+        if "tests" in path.parts or "migrations" in path.parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "log_activity"):
+                continue
+            if any(k.arg == "location" for k in node.keywords):
+                continue
+            # le costanti dentro il tipo (anche in «a if … else b»); un tipo tutto
+            # calcolato non si sa di che cosa parla: la sede la deve dire
+            types = [n.value for n in ast.walk(node.args[1]) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+            if not types or any(t.startswith(LOCATED_TYPES) for t in types):
+                found.append(f"{path.relative_to(backend)}:{node.lineno}: {ast.unparse(node.args[1])}")
+    return found
+
+
+class LocationIsWrittenTests(TestCase):
+    """Una riga senza sede la leggono tutti: dimenticarla riapre il problema per
+    quel solo tipo, e nessun altro test se ne accorge."""
+
+    def test_every_row_about_a_location_says_which_one(self):
+        self.assertEqual(calls_without_location(), [])
+
+    def test_old_rows_get_the_location_of_what_they_talk_about(self):
+        from apps.agenda.models import Appointment
+        from apps.clients.models import Client
+        from apps.sales.models import Sale
+        from apps.staff.models import Operator
+
+        salon = Salon.objects.create(name="S", slug="s")
+        centro = Location.objects.create(salon=salon, name="Centro", is_default=True)
+        nord = Location.objects.create(salon=salon, name="Nord")
+        who = Client.objects.create(salon=salon, first_name="Anna", phone="+393330000001")
+        operator = Operator.objects.create(salon=salon, first_name="Giulia", location=nord)
+        slot = {"salon": salon, "client": who, "operator": operator, "start": timezone.now()}
+        visit = Appointment.objects.create(location=nord, **slot)
+        loose = Appointment.objects.create(**slot)
+        sale = Sale.objects.create(salon=salon, location=nord, kind=Sale.Kind.POS, total=10)
+        other = Salon.objects.create(name="Altro", slug="altro")
+        rows = {
+            "visita": log_activity(salon, "appointment.moved", "x", payload={"appointment_id": visit.id}),
+            "gesto annullato": log_activity(salon, "appointment.undone", "x", payload={"appointment_ids": [visit.id]}),
+            "vendita": log_activity(salon, "sale.created", "x", payload={"sale_id": sale.id}),
+            "vendita annullata": log_activity(
+                salon, "sale.voided", "x", payload={"sale_id": 987654, "appointment_ids": [visit.id]}),
+            "operatrice": log_activity(salon, "operator.updated", "x", payload={"operator_id": operator.id}),
+        }
+        left = {
+            "senza sede": log_activity(salon, "appointment.moved", "x", payload={"appointment_id": loose.id}),
+            "visita sparita": log_activity(salon, "appointment.moved", "x", payload={"appointment_id": 987654}),
+            "di tutto il salone": log_activity(salon, "client.updated", "x", payload={"client_id": visit.id}),
+            "altro salone": log_activity(other, "appointment.moved", "x", payload={"appointment_id": visit.id}),
+            "payload strano": log_activity(salon, "appointment.undone", "x", payload={"appointment_ids": []}),
+        }
+        kept = log_activity(salon, "sale.created", "x", location=centro, payload={"sale_id": sale.id})
+
+        migration = importlib.import_module("apps.core.migrations.0026_registro_sede")
+        migration.forwards(django_apps, None)
+        migration.forwards(django_apps, None)  # rilanciata non cambia niente
+
+        for name, row in rows.items():
+            row.refresh_from_db()
+            self.assertEqual(row.location_id, nord.id, name)
+        for name, row in left.items():
+            row.refresh_from_db()
+            self.assertIsNone(row.location_id, name)
+        kept.refresh_from_db()
+        self.assertEqual(kept.location_id, centro.id)
 
 
 class KeepaliveTests(TestCase):

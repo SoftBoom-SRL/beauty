@@ -207,9 +207,12 @@ non è mai dentro.
   `@youty/shared/format.js` (`salonDateParts`, `toDateStr`, `todayStr`,
   `isoAtMin`, …), mai dal fuso del dispositivo.
 - **Registro attività e feed live.** Ogni mutazione rilevante chiama
-  `log_activity(salon, type, summary, actor=…, payload=…)`. Chi vede quale
-  tipo di evento nel feed live della dashboard lo decide `LIVE_FEED_SCOPES` in
-  `core/livefeed.py`: un tipo che non vi compare non arriva a nessuno.
+  `log_activity(salon, type, summary, actor=…, location=…, payload=…)`. Chi vede
+  quale tipo di evento nel feed live della dashboard lo decide `LIVE_FEED_SCOPES`
+  in `core/livefeed.py`: un tipo che non vi compare non arriva a nessuno.
+  `location` è la sede di ciò che è successo: senza, la riga è di tutto il
+  salone. Un tipo nuovo che parla di una sede va aggiunto a `LOCATED_TYPES` in
+  `core/tests/test_activity.py`, che controlla che la sede sia scritta.
 - **Eventi per Yourang (outbox).** Il backend non manda messaggi: accoda
   eventi con `core.services.emit_event`; gli eventi di un appuntamento passano
   da `agenda.services.messages.emit_appointment_event`, che li trattiene per il

@@ -8,7 +8,7 @@ from ninja.pagination import LimitOffsetPagination, paginate
 
 from common.auth import staff_auth
 from common.media import stored_upload_name
-from common.permissions import require_owner, require_scope
+from common.permissions import allowed_location_ids, location_q, require_owner, require_scope
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -356,9 +356,12 @@ def list_activity(
     date_from: str = "",
     date_to: str = "",
 ):
+    """Il registro attività del salone, dal più recente. `type` è un prefisso
+    («sale»), `q` cerca nella descrizione. Chi vede solo alcune sedi trova le
+    righe di quelle e quelle senza sede (listino, clienti, impostazioni)."""
     ctx = request.auth
     require_scope(ctx, "activity_log")
-    qs = ActivityLog.objects.filter(salon=ctx.salon)
+    qs = ActivityLog.objects.filter(location_q(allowed_location_ids(ctx)), salon=ctx.salon)
     if type:
         qs = qs.filter(type__startswith=type)
     if q:
@@ -384,9 +387,13 @@ def activity_feed(request, after: int | None = None):
     solo gli eventi delle aree su cui ha il permesso: il feed non deve essere
     una scorciatoia per leggere in tempo reale incassi, magazzino o impostazioni
     a chi il permesso d'area li nega (lo stream SSE applica lo stesso filtro).
+    Di una sede che chi chiede non vede arriva solo il segnale per ricaricare:
+    tipo e data, con descrizione, autore e payload vuoti.
     """
     ctx = request.auth
-    return feed_page(ctx.salon, after, is_owner=ctx.is_owner, scopes=ctx.scopes)
+    return feed_page(
+        ctx.salon, after, is_owner=ctx.is_owner, scopes=ctx.scopes, location_ids=allowed_location_ids(ctx)
+    )
 
 
 @router.get("/outbox/status", auth=staff_auth, response=OutboxStatusOut)

@@ -169,6 +169,7 @@ def mark_deposit_cashed(appointment: Appointment, *, method: str = "cash", actor
         "deposit.cashed",
         f"Caparra incassata in salone — {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "amount": str(appointment.deposit_amount),
@@ -217,6 +218,7 @@ def release_for_unpaid_deposit(appointment: Appointment) -> Appointment:
         appointment.salon,
         "appointment.released",
         f"Slot liberato: caparra non versata — {appointment.client.full_name}",
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "client_id": appointment.client_id,
@@ -334,6 +336,7 @@ def process_deposit_holds(salon, *, now=None) -> dict:
                     salon,
                     "deposit.reminder",
                     f"Sollecito caparra — {appointment.client.full_name}",
+                    location=appointment.location_id,
                     payload={"appointment_id": appointment.id, "due_at": appointment.deposit_due_at.isoformat()},
                 )
                 result["reminded"] += 1
@@ -415,6 +418,7 @@ def restore_released(appointment: Appointment, *, actor=None, force: bool = Fals
         "appointment.restored",
         f"Appuntamento di {appointment.client.full_name} ripristinato",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "forced": force},
     )
     emit_appointment_event(appointment, "appointment.created")

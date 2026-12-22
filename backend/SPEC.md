@@ -37,6 +37,10 @@ in cui vivono le funzioni principali.
   (le sedi indicate più ciò che non ha sede, la regola dell'agenda), `visible_or_404(ctx, obj)`
   (un oggetto di una sede non consentita è un 404, come uno di un altro salone). Le clienti
   restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
+  Il registro attività (`GET /api/core/activity`) mostra le righe delle sedi consentite e quelle
+  senza sede. Il feed dal vivo (polling e stream SSE) consegna quelle delle altre sedi solo come
+  segnale per ricaricare: `id`, `type` e `created_at`, con `summary` e `actor_name` vuoti,
+  `actor_id` null e `payload` {}.
   DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
   membro (o di un invito in attesa), quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
   «tutte le sedi» in silenzio. La regola è `core.services.location_delete_blocker`, che
@@ -64,7 +68,9 @@ in cui vivono le funzioni principali.
   valida: usa il formato YYYY-MM-DD».
 - **Liste lunghe**: `@paginate(LimitOffsetPagination)` (vedi core/api.py).
 - **Registro attività**: ogni mutazione rilevante chiama
-  `core.services.log_activity(salon, type, summary, actor=ctx.user, payload={...})`.
+  `core.services.log_activity(salon, type, summary, actor=ctx.user, location=…, payload={...})`.
+  `location` (oggetto o id) è la sede di ciò che è successo: una riga senza sede la legge chi
+  vede anche solo un'altra sede. Lo controlla `core/tests/test_activity.py`.
 - **Outbox Yourang**: `core.services.emit_event(salon, event_type, payload)`.
   Eventi standard: `client.created`, `client.otp`, `client.marketing_consent`,
   `appointment.created`, `appointment.moved`, `appointment.updated`,

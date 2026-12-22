@@ -341,6 +341,7 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
                     conn.salon,
                     "treatwell.conflict",
                     f"Sul gestionale esterno: {op.conflict}",
+                    location=conn.location_id,
                     payload={"appointment_id": op.appointment_id, "source": "treatwell"},
                 )
         else:
@@ -354,6 +355,7 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
                     conn.salon,
                     "treatwell.failed",
                     f"Non scritto sul gestionale esterno: {op.last_error}",
+                    location=conn.location_id,
                     payload={"appointment_id": op.appointment_id, "source": "treatwell"},
                 )
             op.save()

@@ -388,6 +388,7 @@ def load_csv(request, data: LoadCsvIn):
         "stock.csv_loaded",
         f"Carico CSV: {loaded} righe caricate, {created} prodotti creati, {errors} errori",
         actor=ctx.user,
+        location=location,
         payload={"loaded": loaded, "created": created, "errors": errors},
     )
     return outcome
@@ -665,6 +666,7 @@ def receive_order_view(request, order_id: int, data: OrderReceiveIn):
         f"Ordine #{order.id} ricevuto ({order.status})"
         + (f" — {len(discrepancies)} discrepanze" if discrepancies else ""),
         actor=ctx.user,
+        location=location,
         payload={
             "order_id": order.id,
             "status": order.status,

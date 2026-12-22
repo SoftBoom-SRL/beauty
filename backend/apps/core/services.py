@@ -39,10 +39,19 @@ MAX_TYPE = 60
 
 
 def log_activity(salon, type: str, summary: str, *, actor=None, location=None, payload=None):
+    """Una riga del registro attività (e un evento del feed dal vivo).
+
+    `location`: la sede di ciò che è successo, come oggetto o come id (di solito
+    `visita.location_id`, che non costa una query). Va passata per tutto quello
+    che una sede ce l'ha (visite, vendite, pause, operatrici, cabine…): chi è
+    limitata ad altre sedi non deve leggerlo né nel registro né dal vivo
+    (`core.livefeed`). Senza sede la riga è di tutto il salone, e la legge
+    chiunque ne abbia il permesso d'area.
+    """
     actor_name = (actor.get_full_name() or actor.email) if actor else ""
     return ActivityLog.objects.create(
         salon=salon,
-        location=location,
+        location_id=getattr(location, "pk", location),
         actor=actor if (actor and getattr(actor, "pk", None)) else None,
         actor_name=actor_name[:MAX_ACTOR_NAME],
         type=str(type)[:MAX_TYPE],

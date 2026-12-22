@@ -7,9 +7,10 @@ import { test } from 'node:test';
 
 import { createBatcher, createSeen } from '../src/liveSeen.js';
 import { isChunkLoadError, reloadOnce, reloadPending, RELOAD_KEY, RELOAD_WINDOW_MS } from '../src/shell/chunkReload.js';
-import { find, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
+import { find, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 const { Topbar, useEscLayer } = await loadComponent('apps/dashboard/test/fixtures/topbar-livelli.js');
+const { useLiveFeed } = await loadComponent('apps/dashboard/src/app/liveFeed.js');
 
 const ev = (id, type = 'appointment.created') => ({ id, type, summary: `evento ${id}`, actor_id: 2 });
 
@@ -123,6 +124,49 @@ test('useLive: con i timer veri non chiama setTimeout come metodo (Illegal invoc
     globalThis.setTimeout = realSet;
     globalThis.clearTimeout = realClear;
   }
+});
+
+/* ---- il feed vero (app/liveFeed.js), con uno stream finto ---- */
+
+/** Monta useLiveFeed per l'utente 1; `push(eventi)` li consegna come lo stream. */
+async function liveFeed() {
+  installDom();
+  document.visibilityState = 'visible';
+  let source = null;
+  globalThis.EventSource = class {
+    constructor() { this.on = {}; source = this; }
+    addEventListener(type, fn) { this.on[type] = fn; }
+    close() {}
+  };
+  globalThis.__api = {
+    get: () => Promise.resolve({ cursor: 0, events: [] }),
+    post: () => Promise.resolve({ ticket: 'x' }),
+  };
+  const m = mount(() => useLiveFeed({ user: { id: 1 } }));
+  await tick();
+  return {
+    m,
+    push(events) {
+      source.on.events({ data: JSON.stringify({ cursor: events.at(-1).id, events }) });
+      return m.render();
+    },
+  };
+}
+
+test('di una sede che non si vede arriva solo il segnale: le viste si ricaricano, la campanella tace (04-03)', async () => {
+  const { m, push } = await liveFeed();
+  try {
+    const heard = [];
+    m.tree.subscribe(({ events, foreign }) => heard.push([events.map((e) => e.type), foreign.length]));
+    const signal = { id: 7, type: 'appointment.moved', summary: '', actor_id: null, actor_name: '', payload: {} };
+    let live = push([signal]);
+    assert.deepEqual(heard, [[['appointment.moved'], 1]], "l'agenda lo sente e si ricarica");
+    assert.deepEqual([live.events, live.unread], [[], 0], 'niente riga vuota e nessun numero sulla campanella');
+    // insieme a un'azione della propria sede: si vede e si conta solo quella
+    live = push([{ ...signal, id: 8 }, ev(9)]);
+    assert.deepEqual([live.events.map((e) => e.id), live.unread], [[9], 1]);
+    assert.equal(heard.length, 2);
+  } finally { m.unmount(); }
 });
 
 /* ---- la barra in alto: il tasto N ---- */

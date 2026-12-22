@@ -358,6 +358,7 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
                 automation.salon,
                 "automation.send_failed",
                 f"WhatsApp non inviato ({automation.name}) a {appointment.client.first_name}: {error}"[:255],
+                location=appointment.location_id,
                 payload={"automation_id": automation.id, "appointment_id": appointment.id},
             )
         return
