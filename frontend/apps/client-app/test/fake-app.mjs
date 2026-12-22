@@ -49,6 +49,10 @@ export function ProgressBar() { return null; }
 ProgressBar.stub = true;
 export function SignaturePad() { return null; }
 SignaturePad.stub = true;
+export function LangProvider() { return null; }
+LangProvider.stub = true;
+export function Toast() { return null; }
+Toast.stub = true;
 export const SALON_SLUG = 'the-parlour';
 // I file arrivano con un percorso relativo: come api.js, li porta sul dominio dell'API.
 export const mediaUrl = (path) => (path && path.startsWith('/') ? 'https://api.test' + path : path);
@@ -65,6 +69,8 @@ export const clientAuth = {
 `;
 const CTX = `
 export const useApp = () => globalThis.__ctx;
+export function AppProvider() { return null; }
+AppProvider.stub = true;
 export const SALON_SLUG = 'the-parlour';
 `;
 

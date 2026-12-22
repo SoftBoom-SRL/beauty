@@ -10,6 +10,7 @@ import { Meta } from '../components/Meta.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
 import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
+import { useSettling } from '../hooks/useSettling.js';
 import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { relLabel, fmtDayMed } from '../lib/dates.js';
 import { mapsUrl, downloadIcs } from '../lib/links.js';
@@ -124,7 +125,7 @@ export default function Home() {
 }
 
 function HomeLogged() {
-  const { t, lang, brand, client, setView, fireToast } = useApp();
+  const { t, lang, brand, client, setView, viewParams, fireToast } = useApp();
   const { data, error, reload } = useClientAppointments();
   const shop = useShop();
   const locations = useHomeLocations();
@@ -135,6 +136,8 @@ function HomeLogged() {
   const sm = next && statusMeta(next.status, t);
   const dm = next && depositMeta(next.deposit_status, t);
   const depAmt = next ? Number(next.deposit_amount || 0) : 0;
+  const justPaid = next?.id === viewParams?.paid && next?.deposit_status === 'required';
+  useSettling(justPaid, data, reload);
 
   return (
     <div style={{ paddingBottom: 40, position: 'relative' }}>
@@ -180,7 +183,7 @@ function HomeLogged() {
                 {apptPlaceLabel(next) && <Meta icon="mapPin" text={apptPlaceLabel(next)} />}
               </div>
               {/* caparra da versare: l'orario resta bloccato solo fino alla scadenza */}
-              <DepositDue appt={next} t={t} lang={lang} fireToast={fireToast} onStale={reload} />
+              <DepositDue appt={next} t={t} lang={lang} fireToast={fireToast} onStale={reload} justPaid={justPaid} />
               {/* primary card action — Sposta */}
               <button className="press" onClick={() => setView('sposta', { appt: next })}
                 style={{ width: '100%', minHeight: 50, marginTop: 18, borderRadius: 'var(--r-pill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'transparent', border: '1.5px solid var(--brand)', color: 'var(--brand-ink)', fontWeight: 700, fontSize: 15 }}>

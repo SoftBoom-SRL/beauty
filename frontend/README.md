@@ -73,7 +73,8 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 **Web app clienti** (`apps/client-app/src`): `routes.js` (tutte le viste, con
 `personal` e `nav`), `ctx.jsx` (brand, sessione, vista corrente), `api/client.js`
 (una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, `useShop`
-e `useCart` del negozio online, `useHomeLocations` per gli orari della Home, …),
+e `useCart` del negozio online, `useHomeLocations` per gli orari della Home,
+`useSettling` che rilegge finché un pagamento su Stripe non è registrato, …),
 `lib/` (funzioni pure: date nel fuso del salone, appuntamenti, catalogo,
 portafoglio, link, carrello in `shop.js`, orari delle sedi in `hours.js`),
 `components/` (`NotLoaded` al posto di un elenco che non è arrivato, `CallSalon` al posto

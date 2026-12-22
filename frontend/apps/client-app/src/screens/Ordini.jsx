@@ -8,6 +8,7 @@ import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
 import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useApiData } from '../hooks/useApiData.js';
+import { useSettling } from '../hooks/useSettling.js';
 import { fmtDayMed } from '../lib/dates.js';
 import { orderStatusLabel } from '../lib/shop.js';
 
@@ -15,6 +16,9 @@ export default function Ordini() {
   const { t, lang, brand, setView, viewParams, fireToast } = useApp();
   const { data: orders, error, reload } = useApiData(getShopOrders, [], { onError: (e) => toastApiError(e, fireToast, t) });
   const loading = !orders && !error;
+  // Quello appena pagato, finché il server non lo sa.
+  const justPaid = (o) => o.id === viewParams?.paid && o.status === 'pending_payment';
+  useSettling(!!orders?.some(justPaid), orders, reload);
 
   return (
     <div style={{ paddingBottom: 30 }}>
@@ -38,7 +42,7 @@ export default function Ordini() {
                   </div>
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 99, background: 'var(--brand-tint)', color: 'var(--brand-ink)', fontWeight: 700, fontSize: 12.5, marginBottom: 10 }}>
                     <Icon name={o.fulfilment === 'shipping' ? 'send' : 'mapPin'} size={13} color="var(--brand-ink)" />
-                    {orderStatusLabel(o, t)}
+                    {justPaid(o) ? t('Pagamento in registrazione', 'Recording your payment') : orderStatusLabel(o, t)}
                   </div>
                   {o.lines.map((l) => (
                     <div key={l.id} className="t-sm" style={{ display: 'flex', gap: 8 }}>
@@ -54,7 +58,9 @@ export default function Ordini() {
                     <span style={{ flex: 1 }}>{t('Totale', 'Total')}</span><span>{fmtEur(o.total, lang)}</span>
                   </div>
                   {o.tracking && <div className="t-sm" style={{ marginTop: 8 }}><b>{t('Spedizione:', 'Tracking:')}</b> {o.tracking}</div>}
-                  {o.checkout_url && (
+                  {justPaid(o) ? (
+                    <div className="t-sm" style={{ marginTop: 8 }}>{t('Ci vuole un attimo: non serve pagare di nuovo.', 'It takes a moment: no need to pay again.')}</div>
+                  ) : o.checkout_url && (
                     <a className="btn btn--brand btn--block press" href={o.checkout_url} style={{ marginTop: 12, height: 46, textDecoration: 'none' }}>
                       <Icon name="lock" size={16} color="var(--brand-on)" />{t('Paga ora', 'Pay now')}
                     </a>
