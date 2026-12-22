@@ -739,6 +739,8 @@ risposte in `presenters.py`.
   verso Yourang (`created_via=import`); fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
   clients_created, errors, warnings}; log `appointment.imported`. È un doppione la visita della stessa cliente, alla stessa
   ora e con la stessa operatrice: con lo stesso servizio anche se poi annullata, con un altro servizio solo se ancora viva.
+  E quella già importata dalla stessa riga (`Appointment.import_key`: ora, operatrice e servizio del file), ovunque sia
+  finita. Se quel giorno la cliente ha già lo stesso servizio a un'altra ora si importa con un avviso in `warnings`.
 - POST `/appointments/{id}/move` {start, operator_id?} (scope agenda) → rivalida slot,
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
   La scadenza di una caparra richiesta si ricalcola sull'orario nuovo (anche con

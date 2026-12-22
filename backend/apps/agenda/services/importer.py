@@ -6,16 +6,19 @@ riconosce la cliente, si rivalida la visita e la si scrive. Ogni visita ha il
 suo savepoint e il suo esito, come le righe dell'import clienti.
 """
 
+import datetime as dt
 import re
 from collections import defaultdict
 from decimal import Decimal
 
 from django.db import DataError, IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.clients.models import Client
 from apps.clients.search import APOSTROPHE_CLASS, strip_accents
+from common.days import in_days
 from common.money import MAX_MONEY
 from common.phone import canonical_phone, normalize_phone, phone_key
 
@@ -28,6 +31,9 @@ MAX_DURATION_MIN = 12 * 60  # lo stesso tetto della modifica di una visita
 
 FORCED_WARNING = (
     "Fuori turno, fuori orario o sopra un altro appuntamento: importato lo stesso, segnato «forzato»"
+)
+SAME_DAY_WARNING = (
+    "La cliente ha già quel giorno lo stesso servizio, alle {at}: controlla che non sia lo stesso appuntamento"
 )
 
 
@@ -170,12 +176,22 @@ def _resolve(salon, visit: dict, client, location):
     return priced, forced
 
 
+def _file_key(visit: dict) -> str:
+    """Come si riconosce la visita ricaricando il file: ora, operatrice e servizio scritti lì."""
+    first = visit["items"][0]
+    start = visit["start"].astimezone(dt.timezone.utc)
+    return f"{start:%Y-%m-%dT%H:%M} {first['operator_id']} {first['service_id']}"
+
+
 def _already_here(salon, client, visit: dict, written: set) -> bool:
     """La visita del file in agenda c'è già?
 
     Lo stesso file caricato due volte, o ripreso dopo un blocco fallito, non
     raddoppia l'agenda. Vale anche per una visita poi annullata: il salone
-    l'ha tolta apposta.
+    l'ha tolta apposta. E per una visita che nel frattempo la reception ha
+    spostato, o passato a una collega: si cercava solo all'ora e con
+    l'operatrice del file, e chi correggeva qualche riga e ricaricava tutto si
+    ritrovava la stessa cliente due volte (01-05 della revisione del 22/12/2026).
 
     E vale anche con un altro servizio, se la visita è ancora viva: la stessa
     cliente alla stessa ora con la stessa operatrice è arrivata per un'altra
@@ -186,15 +202,36 @@ def _already_here(salon, client, visit: dict, written: set) -> bool:
     file sono due visite.
     """
     first = visit["items"][0]
-    same = {"salon": salon, "client": client, "start": visit["start"], "items__operator_id": first["operator_id"]}
+    hers = Appointment.objects.filter(salon=salon, client=client)
+    there = Q(start=visit["start"], items__operator_id=first["operator_id"])
     return (
-        Appointment.objects.filter(**same, items__service_id=first["service_id"]).exists()
-        or Appointment.objects.filter(**same).exclude(status=Appointment.Status.CANCELLED).exclude(pk__in=written).exists()
+        hers.filter(Q(import_key=_file_key(visit)) | (there & Q(items__service_id=first["service_id"]))).exists()
+        or hers.filter(there).exclude(status=Appointment.Status.CANCELLED).exclude(pk__in=written).exists()
+    )
+
+
+def _same_day_twin(salon, client, visit: dict, written: set) -> Appointment | None:
+    """Un'altra visita di quel giorno con uno di quei servizi, che il file non sa di avere già.
+
+    Per quello che `_already_here` non può riconoscere: una visita importata
+    prima che si tenesse la chiave e poi spostata, o un orario corretto nel
+    file. Si importa lo stesso (due manicure al giorno esistono, con il
+    telefono di famiglia), ma chi importa lo legge.
+    """
+    return (
+        Appointment.objects.filter(
+            in_days("start", timezone.localdate(visit["start"])),
+            salon=salon, client=client, items__service_id__in=[item["service_id"] for item in visit["items"]],
+        )
+        .exclude(status=Appointment.Status.CANCELLED)
+        .exclude(pk__in=written)
+        .order_by("start")
+        .first()
     )
 
 
 def _import_one(salon, clients: _Clients, visit: dict, location, written: set) -> tuple:
-    """Scrive una visita. Ritorna (esito, scheda creata o None, forzata); esito = created | duplicate.
+    """Scrive una visita. Ritorna (esito, scheda creata o None, avvisi); esito = created | duplicate.
 
     `written`: gli id delle visite scritte da questo import, a cui si aggiunge la sua.
     """
@@ -204,8 +241,15 @@ def _import_one(salon, clients: _Clients, visit: dict, location, written: set) -
         raise _Refused("Appuntamento già passato: si importano solo quelli da oggi in poi")
     client = clients.find(visit)
     if client is not None and _already_here(salon, client, visit, written):
-        return "duplicate", None, False
+        return "duplicate", None, []
+    warnings = []
+    twin = _same_day_twin(salon, client, visit, written) if client is not None else None
+    if twin is not None:
+        at = f"{timezone.localtime(twin.start):%H:%M}"
+        warnings.append({"reason": SAME_DAY_WARNING.format(at=at), "client_id": client.id})
     resolved, forced = _resolve(salon, visit, client, location)
+    if forced:
+        warnings.append({"reason": FORCED_WARNING})
     new_client = None
     if client is None:
         client = new_client = clients.create(visit)
@@ -223,11 +267,12 @@ def _import_one(salon, clients: _Clients, visit: dict, location, written: set) -
         # L'origine dice che la conferma non è nostra: la leggono anche le
         # automazioni WhatsApp (`messages.confirmed_elsewhere`).
         created_via=Appointment.CreatedVia.IMPORT,
+        import_key=_file_key(visit),
         forced=forced,
     )
     _write_items(appointment, resolved)
     written.add(appointment.pk)
-    return "created", new_client, forced
+    return "created", new_client, warnings
 
 
 def import_visits(salon, visits: list[dict], *, location=None) -> dict:
@@ -253,7 +298,7 @@ def import_visits(salon, visits: list[dict], *, location=None) -> dict:
         try:
             with transaction.atomic():
                 lock_salon(salon)
-                outcome, new_client, forced = _import_one(salon, clients, visit, location, written)
+                outcome, new_client, notes = _import_one(salon, clients, visit, location, written)
         except _Refused as exc:
             errors.append({"row": index, "reason": exc.reason, "client_id": exc.client_id})
             continue
@@ -276,8 +321,7 @@ def import_visits(salon, visits: list[dict], *, location=None) -> dict:
                     "reason": "Telefono non riconosciuto: scheda creata col numero com'è, da correggere",
                     "client_id": new_client.id,
                 })
-        if forced:
-            warnings.append({"row": index, "reason": FORCED_WARNING})
+        warnings.extend({"row": index, **note} for note in notes)
 
     return {
         "created": created,

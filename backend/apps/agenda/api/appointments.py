@@ -87,7 +87,8 @@ def import_appointments(request, data: AppointmentImportIn):
 
     Servizi e operatrici arrivano già abbinati a quelli del salone. Nessuna
     conferma parte verso le clienti e nessuna caparra viene chiesta: sono
-    appuntamenti che loro hanno già. Ricaricare lo stesso file non li raddoppia.
+    appuntamenti che loro hanno già. Ricaricare lo stesso file non li raddoppia,
+    neanche quelli che nel frattempo sono stati spostati o passati a una collega.
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
