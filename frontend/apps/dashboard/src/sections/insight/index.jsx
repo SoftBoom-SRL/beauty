@@ -328,7 +328,7 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                 <div className="dk-card" style={{ padding: 20 }}>
                   <div className="t-meta" style={{ marginBottom: 16 }}>{t('Per categoria', 'By category')}</div>
-                  <CategoryBars rows={byCategory} lang={lang} />
+                  <CategoryBars rows={byCategory} lang={lang} t={t} />
                 </div>
                 <div className="dk-card" style={{ padding: 20 }}>
                   <div className="t-meta" style={{ marginBottom: 16 }}>{t('Occupazione per giorno', 'Occupancy by day')}</div>

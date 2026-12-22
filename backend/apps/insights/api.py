@@ -103,7 +103,10 @@ def get_revenue_by_category(
     request, period: str = "month", date: str | None = None, date_from: str | None = None,
     date_to: str | None = None, location_id: int | None = None,
 ):
-    """Il venduto del periodo per categoria di servizio; i prodotti in «Prodotti».
+    """Il venduto del periodo voce per voce: le categorie di servizi, i prodotti,
+    le gift card, i pacchetti, le Exclusive Card e «Altro» (servizi eliminati o
+    senza categoria, mancate presentazioni, spedizioni). La somma delle voci è
+    il `revenue` di `/kpis` per lo stesso periodo e la stessa sede.
 
     `location_id` (facoltativo): i numeri di quella sede, con i dati senza sede;
     403 se chi chiede non vede quella sede. Senza, tutto il salone (chi vede solo

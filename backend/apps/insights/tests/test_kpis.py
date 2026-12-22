@@ -74,7 +74,9 @@ class KpisMinimalDatasetTests(TestCase):
         self.assertEqual(result["clients_by_category"], [])
 
     def test_revenue_series_and_by_category_without_data(self):
-        self.assertEqual(revenue_by_category(self.salon, "month"), [{"category": "Prodotti", "revenue": 0}])
+        self.assertEqual(revenue_by_category(self.salon, "month"), [
+            {"kind": "product", "category": "Prodotti", "category_en": "Products", "revenue": 0},
+        ])
         series = revenue_series(self.salon, "month", "day")
         self.assertTrue(all(point["revenue"] == 0 for point in series))
 

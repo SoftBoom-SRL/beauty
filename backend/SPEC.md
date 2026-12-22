@@ -1524,8 +1524,11 @@ helper `periods.period_range(period, date)` → (start, end).
   già tolti da `cash_in`; il venduto del periodo del pagamento non cambia) }.
   Ogni KPI fallito per dati mancanti → 0, mai errore.
 - GET `/revenue-series?period=&granularity=day|week|month` → [{date, revenue, sales_count}] (sales_count = passaggi in cassa, senza le caparre).
-- GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
-  (righe service via service.category; righe product → "Prodotti").
+- GET `/revenue-by-category?period=` → [{kind, category, category_en, revenue}]: righe service
+  via service.category (`kind` service, category = name_it; tutte, anche a zero), righe product →
+  "Prodotti" (sempre), poi solo se non sono zero "Gift card", "Pacchetti", "Exclusive Card"
+  (`kind` = line_type) e "Altro" (`kind` other: servizi eliminati o senza categoria, mancate
+  presentazioni, spedizioni). Stessa base dei KPI, senza le caparre: la somma è `revenue`.
 - GET `/occupancy-by-weekday?period=` → [{weekday 0-6, occupancy_pct}].
 - GET `/services?period=` (anche `date_from`/`date_to`, `location_id`) → {total, revenue,
   by_operator:[{operator_id, name, count, revenue}], by_service:[{service_id, name_it,
