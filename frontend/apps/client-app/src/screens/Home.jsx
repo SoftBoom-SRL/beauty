@@ -171,7 +171,7 @@ function HomeLogged() {
                 {relLabel(next.start, lang, t)}
               </div>
               {/* details */}
-              <div style={{ fontFamily: 'var(--sans)', fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{apptServiceNames(next)}</div>
+              <div style={{ fontFamily: 'var(--sans)', fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{apptServiceNames(next, lang)}</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 12 }}>
                 <Meta icon="calendar" text={fmtDayMed(next.start, lang)} />
                 <Meta icon="clock" text={fmtTime(next.start) + ' · ' + fmtDur(apptMinutes(next))} />
@@ -188,7 +188,7 @@ function HomeLogged() {
               </button>
               {/* quick icon actions */}
               <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-                <button className="press" onClick={() => { downloadIcs(next, brand.name); fireToast({ msg: t('Evento aggiunto al calendario', 'Calendar event downloaded'), icon: 'check' }); }}
+                <button className="press" onClick={() => { downloadIcs(next, brand.name, lang); fireToast({ msg: t('Evento aggiunto al calendario', 'Calendar event downloaded'), icon: 'check' }); }}
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '12px 8px', borderRadius: 'var(--r-md)', background: 'var(--paper-2)', color: 'var(--ink-2)' }}>
                   <Icon name="calendar" size={20} color="var(--brand-ink)" />
                   <span style={{ fontSize: 11.5, fontWeight: 600, textAlign: 'center', lineHeight: 1.2 }}>{t('Aggiungi al calendario', 'Add to calendar')}</span>

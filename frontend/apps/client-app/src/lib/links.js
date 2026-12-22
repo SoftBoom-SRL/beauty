@@ -4,6 +4,7 @@
 // anche i test con `node --test`.
 import { parseISO } from '@youty/shared';
 import { apptMinutes, apptServiceNames } from './appointments.js';
+import { inLang } from './catalog.js';
 
 /** Google Maps: cerca il salone per nome. Con la sede della visita (`place`,
  *  l'`appt.location` che arriva solo con più sedi prenotabili) cerca il salone
@@ -25,7 +26,7 @@ function icsLocation(appt, brandName) {
 }
 
 /** Build an .ics data URL for an appointment (client-side add-to-calendar). */
-export function icsDataUrl(appt, brandName) {
+export function icsDataUrl(appt, brandName, lang) {
   // Orari in UTC (la Z finale): un .ics con l'ora "fluttuante" veniva
   // interpretato dal calendario nel fuso del telefono, e un appuntamento preso
   // dall'estero finiva in agenda all'ora sbagliata.
@@ -33,7 +34,7 @@ export function icsDataUrl(appt, brandName) {
   const fmt = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
   const start = parseISO(appt.start);
   const end = appt.end ? parseISO(appt.end) : new Date(start.getTime() + apptMinutes(appt) * 60000);
-  const summary = (apptServiceNames(appt) || 'Appuntamento') + (brandName ? ' — ' + brandName : '');
+  const summary = (apptServiceNames(appt, lang) || inLang('Appuntamento', 'Appointment', lang)) + (brandName ? ' — ' + brandName : '');
   const where = icsLocation(appt, brandName);
   const ics = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//youty//client-app//IT', 'BEGIN:VEVENT',
@@ -44,9 +45,9 @@ export function icsDataUrl(appt, brandName) {
   return 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
 }
 
-export function downloadIcs(appt, brandName) {
+export function downloadIcs(appt, brandName, lang) {
   const a = document.createElement('a');
-  a.href = icsDataUrl(appt, brandName);
+  a.href = icsDataUrl(appt, brandName, lang);
   a.download = 'appuntamento.ics';
   document.body.appendChild(a);
   a.click();

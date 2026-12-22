@@ -159,7 +159,7 @@ class GiftCardFlowTests(StaffRequestsMixin, TestCase):
         self.recipient = _make_client(self.salon, first_name="Sofia", phone="+393330002222")
         category = ServiceCategory.objects.create(salon=self.salon, name_it="Capelli")
         self.service = Service.objects.create(
-            salon=self.salon, category=category, name_it="Piega", duration_min=60, price=Decimal("40.00")
+            salon=self.salon, category=category, name_it="Piega", name_en="Blow-dry", duration_min=60, price=Decimal("40.00")
         )
         self.operator = Operator.objects.create(salon=self.salon, first_name="Giulia", last_name="B")
         self.operator.services.add(self.service)
@@ -187,7 +187,7 @@ class GiftCardFlowTests(StaffRequestsMixin, TestCase):
         self.assertEqual(len(wallet["gift_cards"]), 1)
         mine = wallet["gift_cards"][0]
         self.assertEqual(Decimal(mine["balance"]), Decimal("40.00"))
-        self.assertEqual(mine["gift_service_name"], "Piega")
+        self.assertEqual((mine["gift_service_name"], mine["gift_service_name_en"]), ("Piega", "Blow-dry"))
         self.assertEqual(mine["buyer_name"], self.buyer.full_name)
         self.assertTrue(mine["received"])
         # anche l'acquirente la vede, ma come carta comprata

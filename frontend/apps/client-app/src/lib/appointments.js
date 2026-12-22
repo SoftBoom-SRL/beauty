@@ -2,7 +2,7 @@
 // stessa prenotazione?» e le etichette degli elenchi.
 // Logica pura, senza React: la caricano anche i test con `node --test`.
 import { parseISO } from '@youty/shared';
-import { svcMinutes } from './catalog.js';
+import { inLang, svcMinutes } from './catalog.js';
 
 /** Scadenza della caparra da versare, in ms (null se non c'è). */
 export function depositDueMs(appt) {
@@ -44,9 +44,9 @@ export function sameBooking(appt, { start, serviceIds, locationId = null }) {
   return sortedIds(booked) === sortedIds(serviceIds || []);
 }
 
-/** I servizi di un appuntamento dell'elenco, «Taglio + Piega». */
-export function apptServiceNames(appt) {
-  return (appt.services || []).map((s) => s.name).join(' + ');
+/** I servizi di un appuntamento dell'elenco, «Taglio + Piega», nella lingua dell'app. */
+export function apptServiceNames(appt, lang) {
+  return (appt.services || []).map((s) => inLang(s.name, s.name_en, lang)).join(' + ');
 }
 
 /** Dove si svolge la visita, «Mare · Lungomare 5»; '' se non lo si dice.

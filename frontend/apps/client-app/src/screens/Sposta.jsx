@@ -133,7 +133,7 @@ export default function Sposta() {
       <div style={{ padding: '8px 22px' }}>
         {/* current appointment recap */}
         <div style={{ padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--brand-tint)', marginBottom: 16 }}>
-          <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--brand-ink)' }}>{apptServiceNames(appt)}</div>
+          <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--brand-ink)' }}>{apptServiceNames(appt, lang)}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 6 }}>
             <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
             <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />

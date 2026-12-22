@@ -3,6 +3,7 @@
 // Prenota e Prenotazioni).
 // Logica pura, senza React: la caricano anche i test con `node --test`.
 import { fmtEur, fmtNumber, parseISO, salonTzOpts } from '@youty/shared';
+import { inLang } from './catalog.js';
 
 /** Importo decimale dell'API ("50.00") → centesimi interi. Le somme si fanno
  *  in centesimi: sommando i decimali come numeri 0,10 + 0,20 non fa 0,30. */
@@ -102,6 +103,9 @@ const sessionCounts = (g) => {
   return { total, left };
 };
 
+/** Il trattamento della carta, nella lingua dell'app; '' per una carta in euro. */
+export const treatmentName = (g, lang) => inLang(g?.gift_service_name, g?.gift_service_name_en, lang);
+
 /** Le sedute che le restano: «Ti restano 3 sedute su 5», «Ultima seduta»,
  *  «1 seduta» per un trattamento singolo. */
 export function sessionsLeftLabel(g, t) {
@@ -139,14 +143,14 @@ export function coveredLabel(g, t) {
  *  regali, «Già pagato» se c'è un trattamento pagato da lei o un pacchetto) e
  *  che cosa copre, «Manicure · regalo di Carla» o «Manicure (pacchetto «Mani
  *  perfette», ti restano 3 sedute su 5)». */
-export function coveredSummary(gifts, t) {
+export function coveredSummary(gifts, t, lang) {
   const list = gifts || [];
   if (!list.length) return { title: '', text: '' };
   if (list.every((g) => treatmentKind(g) === 'gift')) {
     const from = giftFromName(list[0]);
     return {
       title: t('Coperto da gift card', 'Covered by a gift card'),
-      text: list.map((g) => g.gift_service_name).join(', ') + (from ? t(` · regalo di ${from}`, ` · a gift from ${from}`) : ''),
+      text: list.map((g) => treatmentName(g, lang)).join(', ') + (from ? t(` · regalo di ${from}`, ` · a gift from ${from}`) : ''),
     };
   }
   const detail = (g) => {
@@ -158,7 +162,7 @@ export function coveredSummary(gifts, t) {
   };
   return {
     title: t('Già pagato', 'Already paid'),
-    text: list.map((g) => `${g.gift_service_name} (${detail(g)})`).join(', '),
+    text: list.map((g) => `${treatmentName(g, lang)} (${detail(g)})`).join(', '),
   };
 }
 

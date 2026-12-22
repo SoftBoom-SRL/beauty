@@ -14,8 +14,8 @@ import { icsDataUrl, mapsUrl } from '../src/lib/links.js';
 const PREFIX = 'data:text/calendar;charset=utf-8,';
 
 /** Le righe dell'.ics, con il DTSTAMP (l'istante di adesso) controllato a parte. */
-function icsLines(appt, brandName) {
-  const url = icsDataUrl(appt, brandName);
+function icsLines(appt, brandName, lang) {
+  const url = icsDataUrl(appt, brandName, lang);
   assert.ok(url.startsWith(PREFIX));
   const lines = decodeURIComponent(url.slice(PREFIX.length)).split('\r\n');
   const stamp = lines.filter((l) => l.startsWith('DTSTAMP:'));
@@ -53,6 +53,12 @@ test('ics: senza servizi né salone, «Appuntamento» e niente LOCATION', () => 
   assert.ok(lines.includes('SUMMARY:Appuntamento'));
   assert.ok(lines.includes('DTEND:20261114T090000Z'));
   assert.equal(lines.some((l) => l.startsWith('LOCATION:')), false);
+});
+
+test('ics: in inglese il titolo dell\'evento è in inglese', () => {
+  const appt = { id: 9, start: '2026-11-14T10:00:00+01:00', services: [{ name: 'Taglio', name_en: 'Haircut' }] };
+  assert.ok(icsLines(appt, 'The Parlour', 'en').includes('SUMMARY:Haircut — The Parlour'));
+  assert.ok(icsLines({ ...appt, services: [] }, '', 'en').includes('SUMMARY:Appointment'));
 });
 
 test('indicazioni: ricerca su Google Maps col nome del salone', () => {

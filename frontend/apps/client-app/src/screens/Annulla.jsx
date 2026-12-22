@@ -88,7 +88,7 @@ export default function Annulla() {
 
         {/* appointment summary */}
         <div className="card" style={{ padding: 16, marginBottom: 24, boxShadow: 'none', border: '1px solid var(--hair)' }}>
-          <div style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{apptServiceNames(appt)}</div>
+          <div style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{apptServiceNames(appt, lang)}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 12 }}>
             <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
             <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />

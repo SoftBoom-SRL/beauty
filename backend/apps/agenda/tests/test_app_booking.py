@@ -1,4 +1,4 @@
-"""La prenotazione dall'app mandata due volte: una visita sola (12-02 della revisione del 22/12/2026)."""
+"""La prenotazione dall'app: mandata due volte fa una visita sola, e i servizi hanno anche il nome inglese."""
 
 from unittest import mock
 
@@ -12,7 +12,8 @@ BOOKINGS = "/api/agenda/client/appointments"
 
 
 class SentTwiceTests(RealShiftsTestBase):
-    """La risposta della prima richiesta si perde: l'app (o il browser) la rimanda con la stessa chiave."""
+    """La risposta della prima richiesta si perde: l'app (o il browser) la rimanda con la stessa chiave
+    (12-02 della revisione del 22/12/2026)."""
 
     def send(self, key="k1", hour=18, client=None, **extra):
         body = {
@@ -67,3 +68,23 @@ class SentTwiceTests(RealShiftsTestBase):
         self.assertEqual(other.status_code, 409)
         self.assertEqual(set(other.json()), {"detail"})
         self.assertFalse(Appointment.objects.filter(client=self.bea).exists())
+
+
+class ServiceNamesTests(RealShiftsTestBase):
+    """Chi usa l'app in inglese prenota «Haircut» e nelle sue prenotazioni leggeva «Taglio»
+    (12-07 della revisione del 22/12/2026)."""
+
+    def test_visits_and_waiting_list_carry_the_english_name(self):
+        self.cut30.name_en = "Haircut"
+        self.cut30.save()
+        names = (self.cut30.name_it, "Haircut")
+        body = {"items": [{"service_id": self.cut30.id, "operator_id": None}], "start": aware(self.day, 18).isoformat()}
+        booked = self.post(BOOKINGS, body, self.client_auth())
+        self.assertEqual(booked.status_code, 200, booked.content)
+        listed = self.client.get(BOOKINGS, **self.client_auth()).json()
+        for visit in (booked.json(), listed["upcoming"][0]):
+            self.assertEqual([(s["name"], s["name_en"]) for s in visit["services"]], [names])
+        joined = self.post("/api/agenda/client/waitlist", {"service_id": self.cut30.id}, self.client_auth())
+        waiting = self.client.get("/api/agenda/client/waitlist", **self.client_auth()).json()
+        for entry in (joined.json(), waiting[0]):
+            self.assertEqual((entry["service_name"], entry["service_name_en"]), names)

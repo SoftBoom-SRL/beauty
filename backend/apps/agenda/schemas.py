@@ -351,6 +351,8 @@ class ClientServiceOut(Schema):
     service_id: int
     operator_id: int
     name: str
+    # Vuoto se il salone non l'ha scritto: l'app in inglese usa allora `name`.
+    name_en: str = ""
     duration_min: int
     price: Decimal
 
@@ -452,6 +454,7 @@ class WaitlistOut(Schema):
     client_name: str
     service_id: int
     service_name: str
+    service_name_en: str = ""
     operator_id: Optional[int] = None
     operator_name: Optional[str] = None
     preference: str

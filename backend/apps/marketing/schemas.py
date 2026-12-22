@@ -397,6 +397,7 @@ class WalletGiftCardOut(Schema):
     # Carta "a trattamento": il servizio regalato (None = carta monetaria).
     gift_service_id: Optional[int] = None
     gift_service_name: Optional[str] = None
+    gift_service_name_en: str = ""
     # Chi l'ha regalata / ricevuta, per mostrarlo nel wallet.
     buyer_name: Optional[str] = None
     received: bool = False
@@ -420,6 +421,10 @@ class WalletGiftCardOut(Schema):
     @staticmethod
     def resolve_gift_service_name(obj):
         return obj.gift_service.name_it if obj.gift_service_id else None
+
+    @staticmethod
+    def resolve_gift_service_name_en(obj):
+        return obj.gift_service.name_en if obj.gift_service_id else ""
 
     @staticmethod
     def resolve_buyer_name(obj):

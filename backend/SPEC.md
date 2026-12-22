@@ -889,7 +889,9 @@ risposte in `presenters.py`.
   operatrici (403 se la permanenza passa da una sede che chi chiama non vede).
 
 **Endpoint cliente** (client_auth)
-- GET `/client/appointments` → futuri e passati (compatti).
+- GET `/client/appointments` → futuri e passati (compatti). I servizi hanno `name` (italiano)
+  e `name_en` (vuoto se il salone non l'ha scritto); in lista d'attesa `service_name` e
+  `service_name_en`, nel portafoglio `gift_service_name` e `gift_service_name_en`.
 - GET `/client/availability?date=&items=<JSON urlencoded>` → get_free_slots.
 - POST `/client/appointments` {items, start} → create_appointment via app;
   response include deposit_amount e deposit_status.

@@ -12,7 +12,7 @@ import { DashedEmpty } from '../components/DashedEmpty.jsx';
 import { NotLoaded } from '../components/NotLoaded.jsx';
 import {
   couponLabel, couponOrigin, fmtCredit, fmtExpiry, giftCardTotals, giftFromName, isUnpaid, myTreatments, sessionsLeftLabel,
-  treatmentIcon, treatmentOrigin,
+  treatmentIcon, treatmentName, treatmentOrigin,
 } from '../lib/wallet.js';
 
 export default function Wallet() {
@@ -68,7 +68,7 @@ export default function Wallet() {
                             <Icon name={treatmentIcon(g)} size={19} color="var(--brand-ink)" />
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 700, fontSize: 14.5 }}>{g.gift_service_name}</div>
+                            <div style={{ fontWeight: 700, fontSize: 14.5 }}>{treatmentName(g, lang)}</div>
                             <div className="t-sm" style={{ color: 'var(--muted)' }}>{treatmentOrigin(g, t)}</div>
                           </div>
                           {total > 1 && (
@@ -125,7 +125,7 @@ export default function Wallet() {
                   {cards.map((g) => {
                     const initial = Number(g.initial_value || 0);
                     const used = initial > 0 ? Math.round((1 - Number(g.balance) / initial) * 100) : 0;
-                    const gifted = g.gift_service_name;      // carta «a trattamento»
+                    const gifted = treatmentName(g, lang);   // carta «a trattamento»
                     const unpaid = isUnpaid(g);
                     // «da…» solo se gliel'ha regalata un'altra persona
                     const from = giftFromName(g);

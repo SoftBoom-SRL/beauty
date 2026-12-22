@@ -12,10 +12,11 @@ export function renderDone(p) {
   const day = fmtDayMed(booked.start, lang);
   const time = timeLabel(minutesOfDay(booked.start));
   // Stava prenotando ancora, e quella di prima, rimasta senza risposta, c'era (bookOnce.js).
+  const what = apptServiceNames(booked, lang);
   const [title, text] = alreadyBooked
     ? [t('Hai già prenotato', 'You are already booked'),
-      t(`La prenotazione di prima era arrivata: ${apptServiceNames(booked)}, ${day} alle ${time}. Per un altro orario spostala dalle tue prenotazioni.`,
-        `Your previous booking got through: ${apptServiceNames(booked)}, ${day} at ${time}. To change the time, move it from your bookings.`)]
+      t(`La prenotazione di prima era arrivata: ${what}, ${day} alle ${time}. Per un altro orario spostala dalle tue prenotazioni.`,
+        `Your previous booking got through: ${what}, ${day} at ${time}. To change the time, move it from your bookings.`)]
     : [t('Fatto!', 'All set!'),
       t(`Appuntamento confermato per ${day} alle ${time}. Ti abbiamo inviato la conferma su WhatsApp 💫`,
         `Appointment confirmed for ${day} at ${time}. We've sent your confirmation on WhatsApp 💫`)];

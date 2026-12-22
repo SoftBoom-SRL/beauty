@@ -12,7 +12,7 @@ import { STEP } from './steps.js';
 
 export function renderReview(p) {
   const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, noAnswer, confirm, setStep, clientNote, setClientNote, location } = p;
-  const covered = coveredSummary(giftedSelected, t);
+  const covered = coveredSummary(giftedSelected, t, lang);
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       {head(t('Conferma prenotazione', 'Confirm booking'))}

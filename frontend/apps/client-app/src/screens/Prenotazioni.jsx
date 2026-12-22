@@ -29,7 +29,7 @@ function ApptRow({ appt, t, lang, dim, actions, onSposta, onAnnulla, fireToast, 
   return (
     <div className="card" style={{ padding: 15, marginBottom: 10, boxShadow: 'none', border: '1px solid var(--hair)', opacity: dim ? 0.72 : 1 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 15, flex: 1, lineHeight: 1.25 }}>{apptServiceNames(appt)}</div>
+        <div style={{ fontWeight: 700, fontSize: 15, flex: 1, lineHeight: 1.25 }}>{apptServiceNames(appt, lang)}</div>
         <StatusChip status={appt.status} t={t} />
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>

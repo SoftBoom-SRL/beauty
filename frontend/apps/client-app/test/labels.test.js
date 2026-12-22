@@ -9,9 +9,9 @@ import { test } from 'node:test';
 
 import { ApiError, setSalonTz, toastApiError } from '@youty/shared';
 import { apptServiceNames } from '../src/lib/appointments.js';
-import { catIcon, svcLangName } from '../src/lib/catalog.js';
+import { catIcon, inLang, svcLangName } from '../src/lib/catalog.js';
 import { toastSlotTaken } from '../src/lib/errors.js';
-import { couponLabel, couponOrigin, fmtExpiry } from '../src/lib/wallet.js';
+import { couponLabel, couponOrigin, fmtExpiry, treatmentName } from '../src/lib/wallet.js';
 import { prefLabel, waitlistBody, WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT } from '../src/lib/waitlist.js';
 
 const tIt = (it) => it;
@@ -73,6 +73,17 @@ test('appuntamento: i servizi uniti da «+»', () => {
   assert.equal(apptServiceNames({ services: [{ name: 'Taglio' }, { name: 'Piega' }] }), 'Taglio + Piega');
   assert.equal(apptServiceNames({ services: [] }), '');
   assert.equal(apptServiceNames({}), '');
+});
+
+test('visite, lista d\'attesa e portafoglio: il servizio nella lingua dell\'app (12-07)', () => {
+  // La cliente prenotava «Haircut» e nelle sue prenotazioni leggeva «Taglio».
+  const visit = { services: [{ name: 'Taglio', name_en: 'Haircut' }, { name: 'Piega', name_en: '' }] };
+  assert.equal(apptServiceNames(visit, 'en'), 'Haircut + Piega');
+  assert.equal(apptServiceNames(visit, 'it'), 'Taglio + Piega');
+  const card = { gift_service_name: 'Taglio', gift_service_name_en: 'Haircut' };
+  assert.deepEqual([treatmentName(card, 'en'), treatmentName(card, 'it')], ['Haircut', 'Taglio']);
+  assert.equal(treatmentName({ gift_service_name: null, gift_service_name_en: '' }, 'en'), '');   // carta in euro
+  assert.equal(inLang('Taglio', undefined, 'en'), 'Taglio');            // un server di prima
 });
 
 test('portafoglio: la scadenza è un istante, letto sul calendario del salone', () => {

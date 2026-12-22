@@ -1,10 +1,13 @@
 // La lingua scelta dalla cliente (ctx.jsx): a schermo subito, e sulla scheda se ha la
-// sessione aperta, perché i messaggi WhatsApp partono nella lingua della scheda.
+// sessione aperta, perché i messaggi WhatsApp partono nella lingua della scheda. In
+// fondo, i nomi dei servizi nelle sue schermate.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { boot, fail, loadProvider, lost, net, pending, reply, setSession } from './fake-app.mjs';
-import { renderHook } from './load.mjs';
+import {
+  boot, fail, fakeCtx, loadProvider, loadScreen, lost, net, pending, reply, setSession, text,
+} from './fake-app.mjs';
+import { mount, renderHook } from './load.mjs';
 
 const { AppProvider } = await loadProvider();
 const GIADA = { access: 'x', client: { id: 1, first_name: 'Giada', last_name: 'Neri', lang: 'it' } };
@@ -96,3 +99,30 @@ test('sessione scaduta toccando la lingua: resta quella scelta, e si salva al pr
   ctx();
   assert.deepEqual(sent(), ['en', 'en']);
 }));
+
+test('visite, lista d’attesa e portafoglio dicono il servizio in inglese a chi usa l’app in inglese', async () => {
+  const VISIT = {
+    id: 1, status: 'confirmed', start: '2027-02-15T10:00:00+01:00', end: '2027-02-15T11:00:00+01:00', operator: { id: 5, name: 'Sole Rossi' },
+    services: [{ service_id: 1, name: 'Taglio', name_en: 'Haircut' }], deposit_status: 'none', deposit_amount: '0', gifts: [],
+  };
+  const ENTRY = { id: 2, service_id: 1, service_name: 'Taglio', service_name_en: 'Haircut', status: 'active', preference: 'any', exact_days: [], created_at: VISIT.start };
+  const CARD = {
+    id: 3, code: 'A', balance: '40.00', initial_value: '40.00', payment_status: 'paid', spendable: true, received: false,
+    recipient_name: '', gift_service_id: 1, gift_service_name: 'Taglio', gift_service_name_en: 'Haircut', kind: 'prepaid', sessions_total: 1, sessions_left: 1,
+  };
+  for (const [entry, path, data] of [
+    ['src/screens/Prenotazioni.jsx', '/api/agenda/client/appointments', { upcoming: [VISIT], past: [] }],
+    ['src/screens/Waitlist.jsx', '/api/agenda/client/waitlist', [ENTRY]],
+    ['src/screens/Wallet.jsx', '/api/marketing/client/wallet', { gift_cards: [CARD], coupons: [], loyalty: [] }],
+  ]) {
+    const { default: Screen } = await loadScreen(entry, ['DepositDue.jsx']);
+    fakeCtx({ lang: 'en', t: (it, en) => en });
+    const s = mount(Screen);
+    try {
+      await reply(pending('get', path)[0], data);
+      s.render();
+      assert.match(text(s), /Haircut/, entry);
+      assert.doesNotMatch(text(s), /Taglio/, entry);
+    } finally { s.unmount(); }
+  }
+});
