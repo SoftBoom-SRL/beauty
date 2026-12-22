@@ -212,7 +212,10 @@ def due_at(automation: Automation, appointment) -> dt.datetime:
 
 
 def _candidates(automation: Automation, now: dt.datetime):
-    """Appuntamenti per cui l'automazione può scattare ora (finestra larga, poi `due_at`)."""
+    """Appuntamenti per cui l'automazione scatta ora, riletti uno per uno prima di inviare.
+
+    Prima una finestra larga, poi l'ora precisa con `due_at`.
+    """
     from apps.agenda.models import Appointment  # lazy
     from apps.agenda.services.messages import confirmed_elsewhere  # lazy
 
@@ -242,13 +245,31 @@ def _candidates(automation: Automation, now: dt.datetime):
     # Mai prima che l'automazione esistesse: crearne una non deve scrivere
     # alle clienti delle ore passate.
     since = max(now - lookback, automation.created_at)
-    for appointment in qs:
+
+    def ready(appointment) -> bool:
         due = due_at(automation, appointment)
         # Il promemoria recuperato in ritardo (cron fermo, deploy) non parte più
         # a visita cominciata: «ti aspettiamo alle 10:28» arrivava alle 11, a
         # chi era già in cabina (05-13 della revisione del 22/12/2026).
         late = automation.event == Automation.Event.APPOINTMENT_UPCOMING and due < appointment.start <= now
-        if since <= due <= now and not late:
+        return since <= due <= now and not late
+
+    waiting = {a.pk: send_key(automation, a) for a in qs if ready(a)}
+    # Chi è già stata servita nei giri di prima si salta in blocco.
+    handled = set(
+        AutomationSend.objects.filter(automation=automation, key__in=waiting.values())
+        .exclude(status=AutomationSend.Status.FAILED, attempts__lt=MAX_ATTEMPTS)
+        .values_list("key", flat=True)
+    )
+    for pk, key in waiting.items():
+        if key in handled:
+            continue
+        # Riletta adesso, con gli stessi filtri: con quaranta promemoria e
+        # Yourang lento il giro dura minuti, e la visita annullata o spostata
+        # nel frattempo riceveva lo stesso «ti aspettiamo» (05-12 della
+        # revisione del 22/12/2026).
+        appointment = qs.filter(pk=pk).first()
+        if appointment is not None and ready(appointment):
             yield appointment
 
 

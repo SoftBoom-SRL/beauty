@@ -135,6 +135,26 @@ class RunTests(WhatsAppAutomationTestBase):
             run(start - dt.timedelta(minutes=5))
         send.assert_called_once()
 
+    def test_a_visit_cancelled_during_the_round_is_left_out(self):
+        """05-12 della revisione del 22/12/2026: il giro dura quanto le risposte di Yourang."""
+        self.automation()
+        start = timezone.now() + dt.timedelta(hours=24, minutes=5)
+        self.appointment(start)
+        second = self.appointment(start + dt.timedelta(minutes=1))
+        later = timezone.now() + dt.timedelta(minutes=10)
+
+        def cancel_the_second(*args, **kwargs):
+            Appointment.objects.filter(pk=second.pk).update(status=Appointment.Status.CANCELLED)
+
+        with patch(SEND, side_effect=cancel_the_second) as send:
+            self.assertEqual(run(later), {"sent": 1, "failed": 0, "skipped": 0})
+        send.assert_called_once()
+        # Nessuna traccia che la escluda: rimessa in agenda, il promemoria parte.
+        Appointment.objects.filter(pk=second.pk).update(status=Appointment.Status.CONFIRMED)
+        with patch(SEND) as send:
+            run(later + dt.timedelta(minutes=5))
+        send.assert_called_once()
+
     def test_no_message_for_appointments_from_before_the_automation(self):
         start = timezone.now() + dt.timedelta(hours=24, minutes=5)
         self.appointment(start)
