@@ -441,6 +441,57 @@ class FixedTimeTests(WhatsAppAutomationTestBase):
                 run(aware(self.MONDAY, hour, 3))
         self.assertEqual(send.call_count, 2)
 
+    def test_a_reminder_missed_in_the_morning_leaves_in_the_afternoon(self):
+        """Server fermo (o versione nuova messa in linea) all'ora del promemoria:
+        dopo due ore quello della vigilia si perdeva, e domani non viene nessuno
+        ad avvisare la cliente."""
+        self.automation(offset_value=1, offset_unit="days", send_time=dt.time(10))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        eve = self.MONDAY - dt.timedelta(days=1)
+
+        def visit(hour, *, touched):
+            appointment = self.appointment(aware(self.MONDAY, hour))
+            Appointment.objects.filter(pk=appointment.pk).update(updated_at=touched)
+            return appointment.pk
+
+        old = visit(15, touched=aware(eve, 9))
+        # prenotata (o spostata) dopo le 10 per domani: lo sa già
+        visit(16, touched=aware(eve, 14))
+        with patch(SEND) as send:
+            for hour in (7, 21, 23):
+                with self.subTest(hour=hour):  # troppo presto o troppo tardi per un messaggio
+                    run(aware(eve, hour, 30))
+                    send.assert_not_called()
+            run(aware(eve, 15, 30))
+            self.assertEqual([s.appointment_id for s in AutomationSend.objects.all()], [old])
+            run(aware(eve, 16, 30))
+            run(aware(self.MONDAY, 9, 30))
+        self.assertEqual(send.call_count, 1)
+
+    def test_a_reminder_missed_in_the_evening_waits_for_the_morning(self):
+        self.automation(offset_value=1, offset_unit="days", send_time=dt.time(18))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        eve = self.MONDAY - dt.timedelta(days=1)
+        for hour in (7, 15):
+            self.appointment(aware(self.MONDAY, hour))
+        Appointment.objects.update(updated_at=aware(eve, 9))
+        with patch(SEND) as send:
+            run(aware(eve, 22))
+            run(aware(self.MONDAY, 6))
+            send.assert_not_called()
+            run(aware(self.MONDAY, 8, 5))
+        # quella delle 7 è già cominciata
+        self.assertEqual([f"{timezone.localtime(s.appointment.start):%H}" for s in AutomationSend.objects.all()], ["15"])
+
+    def test_a_reminder_for_the_same_day_is_not_recovered_hours_later(self):
+        self.automation(offset_value=2, offset_unit="hours", send_time=dt.time(9))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        self.appointment(aware(self.MONDAY, 15))
+        Appointment.objects.update(updated_at=aware(self.MONDAY, 8))
+        with patch(SEND) as send:
+            run(aware(self.MONDAY, 11, 30))
+            send.assert_not_called()
+
     def test_the_round_finds_the_visits_at_both_ends_of_the_day(self):
         """La finestra larga dei candidati deve contenere ogni visita del giorno scritto."""
         reminder = self.automation(offset_value=1, offset_unit="days", send_time=dt.time(23, 55))

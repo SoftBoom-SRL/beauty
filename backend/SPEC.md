@@ -1304,6 +1304,9 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   calendario del salone: «1 giorno prima, 10:00» è la vigilia alle 10 per ogni visita del giorno dopo. Un
   promemoria non cade mai a visita cominciata (piuttosto alla stessa ora del giorno prima), un messaggio
   «dopo» mai prima dell'evento, e un ritardo in ore o minuti passa sempre per intero.
+  Un giro saltato (server fermo, rilascio) si recupera entro due ore, un «dopo la visita» entro 24. Anche
+  un promemoria per un altro giorno entro 24, ma dalle 8 alle 21 e solo se la visita non è cambiata da
+  quando doveva partire: chi ha prenotato un'ora fa per domani lo sa già.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
   visits, noshow_count) — serve al costruttore UI.

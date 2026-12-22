@@ -81,6 +81,11 @@ LOOKBACK = {
     Automation.Event.APPOINTMENT_UPCOMING: dt.timedelta(hours=2),
     Automation.Event.VISIT_COMPLETED: dt.timedelta(hours=24),
 }
+# Un promemoria per un giorno che deve ancora venire serve anche in ritardo:
+# quello delle 10 della vigilia, col server fermo fino all'ora di pranzo, parte
+# nel pomeriggio. Di sera no: si aspetta il mattino, se la visita è più tardi.
+LATE_REMINDER = dt.timedelta(hours=24)
+DAYTIME = (8, 21)  # ore del salone in cui parte un promemoria recuperato così
 MAX_ATTEMPTS = 3
 # Oltre questo tempo un invio ancora «in invio» è di un processo che non c'è
 # più: una chiamata a Yourang dura al massimo qualche decina di secondi.
@@ -217,6 +222,17 @@ def due_at(automation: Automation, appointment) -> dt.datetime:
     return at if at >= earliest else at + one_day
 
 
+def _still_useful(appointment, due: dt.datetime, now: dt.datetime) -> bool:
+    """Un promemoria perso da ore serve ancora? Sì, di giorno, se la visita è di un altro giorno.
+
+    E se era già così quando doveva partire: chi ha prenotato o spostato
+    mezz'ora fa per domani lo sa già, e lo riceverebbe insieme alla conferma.
+    """
+    start_day, due_day = timezone.localdate(appointment.start), timezone.localdate(due)
+    first, last = DAYTIME
+    return start_day > due_day and appointment.updated_at <= due and first <= timezone.localtime(now).hour < last
+
+
 def _candidates(automation: Automation, now: dt.datetime):
     """Appuntamenti per cui l'automazione scatta ora, riletti uno per uno prima di inviare.
 
@@ -225,7 +241,9 @@ def _candidates(automation: Automation, now: dt.datetime):
     from apps.agenda.models import Appointment  # lazy
     from apps.agenda.services.messages import confirmed_elsewhere  # lazy
 
-    lookback = LOOKBACK[automation.event]
+    upcoming = automation.event == Automation.Event.APPOINTMENT_UPCOMING
+    on_time = LOOKBACK[automation.event]
+    lookback = LATE_REMINDER if upcoming else on_time
     delta = _signed_offset(automation)
     # L'orario fisso (`send_time`) sposta l'invio fino a un giorno prima o dopo;
     # le ore in più coprono la durata della visita e il cambio dell'ora.
@@ -242,7 +260,7 @@ def _candidates(automation: Automation, now: dt.datetime):
             .exclude(status__in=Appointment.INACTIVE_STATUSES)
             .exclude(confirmed_elsewhere())
         )
-    elif automation.event == Automation.Event.APPOINTMENT_UPCOMING:
+    elif upcoming:
         qs = qs.filter(start__range=(lo, hi), status__in=Appointment.OPEN_STATUSES)
     else:
         qs = qs.filter(
@@ -254,11 +272,14 @@ def _candidates(automation: Automation, now: dt.datetime):
 
     def ready(appointment) -> bool:
         due = due_at(automation, appointment)
+        if not since <= due <= now:
+            return False
         # Il promemoria recuperato in ritardo (cron fermo, deploy) non parte più
         # a visita cominciata: «ti aspettiamo alle 10:28» arrivava alle 11, a
         # chi era già in cabina (05-13 della revisione del 22/12/2026).
-        late = automation.event == Automation.Event.APPOINTMENT_UPCOMING and due < appointment.start <= now
-        return since <= due <= now and not late
+        if upcoming and due < appointment.start <= now:
+            return False
+        return now - due <= on_time or _still_useful(appointment, due, now)
 
     waiting = {a.pk: send_key(automation, a) for a in qs if ready(a)}
     # Chi è già stata servita nei giri di prima si salta in blocco.
