@@ -29,21 +29,21 @@ const SERVICES = [
 const mounted = [];
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); });
 
-function setup() {
+function setup({ services = SERVICES, cards = [] } = {}) {
   installDom();
   const calls = { get: [], post: [] };
   globalThis.__api = {
     get: (url, opts) => {
       calls.get.push({ url, opts });
       if (url === '/api/agenda/availability') return Promise.resolve([{ start: at(600), assignment: [{ service_id: 3, operator_id: 1 }] }, { start: at(630), assignment: [{ service_id: 3, operator_id: 1 }] }]);
-      if (url === '/api/marketing/gift-cards') return Promise.resolve({ items: [] });
+      if (url === '/api/marketing/gift-cards') return Promise.resolve({ items: cards });
       return Promise.resolve([]);
     },
     post: (url, body) => { calls.post.push({ url, body }); return Promise.resolve({ id: 99, start: body.start, items: [] }); },
     put: () => Promise.resolve({}), patch: () => Promise.resolve({}), del: () => Promise.resolve({}),
   };
   globalThis.__dash = {
-    t: (it) => it, lang: 'it', services: SERVICES, serviceCategories: [{ id: 1, name_it: 'Capelli', color: '#FDE2E4' }], operators: OPS,
+    t: (it) => it, lang: 'it', services, serviceCategories: [{ id: 1, name_it: 'Capelli', color: '#FDE2E4' }], operators: OPS,
     fireToast: spy(), hasScope: () => true, locationId: null, setTab: spy(),
   };
   const props = { date: DAY, onClose: spy(), onCreated: spy() };
@@ -87,6 +87,22 @@ test('un servizio si sceglie e si toglie, come in «Nuova prenotazione»: niente
   g.pill('Taglio').props.onClick();
   g.render();
   assert.deepEqual(g.items(), []);
+});
+
+test('anche nel gruppo si prenota il servizio archiviato di cui la cliente ha ancora le sedute (07-05)', async () => {
+  const PEDICURE = { id: 5, name_it: 'Pedicure', duration_min: 45, soak_min: 0, price: '45.00', category_id: 1, active: false };
+  const card = { id: 31, kind: 'package', gift_service_id: 5, balance: '90.00', sessions_left: 2, status: 'active', payment_status: 'paid', recipient_client_id: 7 };
+  const g = setup({ services: [...SERVICES, PEDICURE], cards: [card] });
+  assert.equal(g.pill('Pedicure'), null, 'senza cliente non si sa di chi sono');
+  find(g.row.tree, (el) => el.type?.name === 'ClientPicker').props.onChange({ id: 7, full_name: 'Maria Russo' });
+  g.render();
+  await flush();
+  g.render();
+  g.pill('Pedicure').props.onClick();
+  g.render();
+  await flush();
+  const asked = g.calls.get.filter((x) => x.url === '/api/agenda/availability').at(-1).opts.params;
+  assert.deepEqual([asked.client_id, asked.items.map((i) => i.service_id)], [7, [5]]);
 });
 
 test('orari come in «Nuova prenotazione», scelto resta la riga con «Cambia orario»; il piede crea con il totale', async () => {

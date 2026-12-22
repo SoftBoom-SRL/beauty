@@ -10,14 +10,14 @@ import { ApiError, apiErrorText, toastApiError, Avatar, Icon, addDays, fmtDur, t
 import { useDash } from '../../../ctx.jsx';
 import { useEscLayer } from '../../../ui/layers.js';
 import { serviceColor } from '../../../ui/palette.js';
-import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { servicesAt } from '../../../app/locationPrices.js';
 import { placeName } from '../../../app/locationAccess.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import { initialsOf, firstName, fmtMoney, locationOperators, rowsForTeam } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
 import * as agendaApi from '../agendaApi.js';
 import { useGiftCards } from '../hooks/useGiftCards.js';
-import { relativeDateLabel } from './rules.js';
+import { canPick, prepaidClient, relativeDateLabel } from './rules.js';
 import { clientBlacklisted } from '../lib/marks.js';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import BookingShell, { BOOKING_PANEL_W, ReadOnlyNote } from './newappt/BookingShell.jsx';
@@ -265,18 +265,18 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
   const itemSeq = useRef(1);
   const locked = busy || row.status === 'creating' || row.status === 'done';
 
+  // i regali della cliente, accanto ai servizi coperti (come in «Nuova prenotazione»)
+  const giftFor = useGiftCards(row.client?.id);
   // Gli aggiuntivi (nail art) no: in fila con gli altri finirebbero da soli o
   // in testa, e il server li rifiuta. Si aggiungono poi dal dettaglio della
   // visita, sotto il loro servizio.
-  const activeServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && !s.is_addon);
+  const activeServices = (services || []).filter((s) => canPick(s, giftFor) && !s.is_addon);
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
   // fra chi lavora nella sede in cui si prenota, come in «Nuova prenotazione»
   const team = locationOperators(operators, locationId);
   const eligibleOps = (serviceId) => team.filter((o) => (o.service_ids || []).includes(serviceId));
-  // i regali della cliente, accanto ai servizi coperti (come in «Nuova prenotazione»)
-  const giftFor = useGiftCards(row.client?.id);
 
   /* ---- servizi: si scelgono e si tolgono come in «Nuova prenotazione»
    * (prima ogni clic aggiungeva un'altra copia dello stesso servizio) ---- */
@@ -308,11 +308,15 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
   /* ---- availability ---- */
   const [slots, setSlots] = useState([]); // null = loading, [] = none
   const itemsKey = JSON.stringify(row.items.map((i) => [i.service_id, i.operator_id]));
+  const prepaidFor = prepaidClient(row.items, svcOf, row.client?.id);
   useEffect(() => {
     if (!row.items.length || !row.date) { setSlots([]); return; }
     let alive = true;
     setSlots(null);
-    agendaApi.getAvailability({ date: row.date, location_id: locationId, items: row.items.map((i) => ({ service_id: i.service_id, operator_id: i.operator_id })) })
+    agendaApi.getAvailability({
+      date: row.date, location_id: locationId, items: row.items.map((i) => ({ service_id: i.service_id, operator_id: i.operator_id })),
+      ...(prepaidFor ? { client_id: prepaidFor } : {}),
+    })
       .then((res) => {
         if (!alive) return;
         setSlots(res);
@@ -320,7 +324,7 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
       })
       .catch((err) => { if (alive) { setSlots([]); toastApiError(err, fireToast, t); } });
     return () => { alive = false; };
-  }, [row.date, itemsKey, row.reloadKey, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [row.date, itemsKey, prepaidFor, row.reloadKey, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- orario: gli orari di «Nuova prenotazione» (TimeStep); scelto, resta
    * la riga dell'orario con «Cambia orario», e le schede restano corte ---- */

@@ -3,6 +3,7 @@
 // si prova con `node --test` (vedi apps/dashboard/test/modali-*.test.js) e le
 // regole che replicano il server stanno in un posto solo.
 import { fmtDur, isoAtMin, minutesOfDay, salonTzOpts, timeLabel, todayStr } from '@youty/shared';
+import { bookableAt } from '../../../app/locationPrices.js';
 import { insertAddonRow, isAddonItem, isAddonRow, prevTimedIndex } from '../lib/addons.js';
 import { elsewhereLabel, explainSlot } from '../lib/slots.js';
 
@@ -279,6 +280,20 @@ export function usableGiftCards(cards, clientId, now = Date.now()) {
     && (g.recipient_client_id === clientId
       || (g.recipient_client_id == null && !g.recipient_name && g.buyer_client_id === clientId)));
 }
+
+/** Si può scegliere in una prenotazione: un servizio del listino che in questa
+ *  sede si fa, o uno uscito dal listino che la cliente ha già pagato
+ *  (`giftFor`). Le sedute di un pacchetto restavano sulla scheda e, archiviato
+ *  il servizio, non c'era modo di prenotarle (07-05 della revisione del
+ *  22/12/2026): il server le prenota, dal banco e solo a lei. */
+export const canPick = (service, giftFor) => bookableAt(service) && (service.active !== false || !!giftFor(service.id));
+
+/** La cliente da mandare con la ricerca degli orari: solo se fra i servizi
+ *  scelti ce n'è uno uscito dal listino (`canPick`). Altrimenti null: gli orari
+ *  non dipendono da lei, e scegliendola non si ricaricano. */
+export const prepaidClient = (items, svcOf, clientId) => (
+  items.some((i) => svcOf(i.service_id)?.active === false) ? clientId ?? null : null
+);
 
 /* ---- orario scelto nel drawer «Nuova prenotazione» -------------------------- */
 

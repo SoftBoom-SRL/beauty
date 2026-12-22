@@ -24,6 +24,7 @@ from .deposits import (
     gift_covered_amount,
     manual_deposit_amount,
     manual_deposit_method,
+    prepaid_off_list,
     shrink_deposit_to_total,
 )
 from .freed_slots import _appointment_spans, _chain_spans, _spans_union, emit_with_freed_slots
@@ -123,6 +124,10 @@ def create_appointment(
         # Dalla dashboard l'operatrice indicata non dice che la cliente l'abbia
         # chiesta (si clicca la colonna libera): nessun segno, vedi `requested_flags`.
         "infer_requested": via != Appointment.CreatedVia.DASHBOARD,
+        # Un servizio tolto dal listino il banco lo prenota a chi l'ha già pagato.
+        "keep_service_ids": (
+            prepaid_off_list(salon, client.id, location) if via == Appointment.CreatedVia.DASHBOARD else ()
+        ),
     }
     forced = False
     try:
@@ -284,8 +289,10 @@ def edit_appointment(
             "exclude_appointment_id": appointment.id,
             "location": appointment.location,
             # i servizi già sulla visita restano modificabili anche se nel
-            # frattempo sono usciti dal listino
-            "keep_service_ids": {item.service_id for item in existing.values()},
+            # frattempo sono usciti dal listino, e quelli usciti che la cliente
+            # ha già pagato si possono aggiungere
+            "keep_service_ids": {item.service_id for item in existing.values()}
+            | prepaid_off_list(appointment.salon, appointment.client_id, appointment.location),
             "existing_items": existing,
             "ignore_client_id": appointment.client_id if client_overlap_ok else None,
             "any_operator": any_operator,

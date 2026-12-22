@@ -102,7 +102,7 @@ export default function ServiziSub({ services, loading, categories, operators, c
         <div data-archived-note className="t-sm" style={{ color: 'var(--muted)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Icon name="archive" size={15} color="var(--muted)" />
           <span><b style={{ color: 'var(--ink)' }}>{filtered.length}</b> {t(filtered.length === 1 ? 'archiviato' : 'archiviati', 'archived')}{filtered.length !== archived.length ? ` · ${t('su', 'of')} ${archived.length}` : ''}</span>
-          <span>{t('Non sono in lista e non si prenotano; restano nelle visite passate e nei pacchetti.', 'They are not listed and cannot be booked; they stay in past visits and packages.')}</span>
+          <span>{t('Non sono in lista e non si prenotano; restano nelle visite passate e nei pacchetti, che finché ne contengono uno non si vendono.', 'They are not listed and cannot be booked; they stay in past visits and in packages, which are not on sale while they include one.')}</span>
           <button className="dk-btn dk-btn--ghost" style={SMALL_BTN} onClick={() => setStatusF('all')}>{t('Torna alla lista', 'Back to the list')}</button>
         </div>
       ) : (

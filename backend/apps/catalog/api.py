@@ -403,8 +403,10 @@ def archive_service(request, service_id: int):
 
     Esce dalla lista dei servizi (la si ritrova col filtro «Archiviati») e,
     come uno in pausa, non si prenota più; le visite passate e i pacchetti
-    che lo contengono lo tengono, con il suo nome e il suo colore. Si
-    ripristina con `POST /services/{id}/restore`."""
+    che lo contengono lo tengono, con il suo nome e il suo colore. Un pacchetto
+    con un servizio archiviato non si vende più (`on_sale` falso); le sedute già
+    vendute lo staff le prenota lo stesso. Si ripristina con
+    `POST /services/{id}/restore`."""
     ctx = request.auth
     require_scope(ctx, "pricing")
     service = salon_get(Service, ctx, service_id)
@@ -443,7 +445,7 @@ def restore_service(request, service_id: int):
 @router.get("/packages", auth=staff_auth, response=list[PackageOut])
 def list_packages(request):
     ctx = request.auth
-    qs = Package.objects.filter(salon=ctx.salon).prefetch_related("items")
+    qs = Package.objects.filter(salon=ctx.salon).prefetch_related("items__service")
     return [package_out(p) for p in qs]
 
 
@@ -537,7 +539,7 @@ def public_services(request, salon: str, location_id: Optional[int] = None):
 
 @router.get("/public/packages", response=list[PublicPackageOut])
 def public_packages(request, salon: str):
-    """Pacchetti pubblici attivi, con dettaglio dei servizi inclusi."""
+    """Pacchetti in vendita, con dettaglio dei servizi inclusi."""
     s = get_salon_by_slug(salon)
     ratelimit.enforce_public(
         request, s, "packages", PUBLIC_CATALOG_MAX_PER_WINDOW, PUBLIC_CATALOG_WINDOW_SECONDS

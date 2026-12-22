@@ -629,6 +629,10 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
 - GET `/packages` + CRUD (scope pricing) — items nested nel payload
   {items:[{service_id, qty}]}, ricreati a ogni update; `validity_days` 1–3650 o null.
   Nel PUT `items` e `validity_days` assenti = invariati (null = senza scadenza).
+  `on_sale` in uscita: attivo e senza servizi in archivio (`services.packages_on_sale`).
+  Archiviato un servizio, i pacchetti che lo contengono non si vendono più (422 in cassa,
+  fuori dal listino pubblico e dal catalogo Yourang) finché non lo si toglie o ripristina; un
+  servizio solo in pausa non li ferma. Le sedute già vendute si prenotano dal banco (§7).
 - Pubblici (no auth, per la web app prima del login): GET `/public/services?salon=slug&location_id=`
   → categorie ordinate con servizi attivi {id, name_it, name_en, duration_min, soak_min,
   price, is_addon, addon_adds_time, addon_for}. Prezzo e durata della sede `location_id` (facoltativo; 404
@@ -870,7 +874,10 @@ risposte in `presenters.py`.
   POST `/waitlist/{id}/contacted` → status contacted, log; POST `/waitlist/{id}/waiting`
   → di nuovo active, e fra chi riceve `slot.freed` (404 per
   un'iscrizione di una sede che non è sua).
-- GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
+- GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots. Un servizio uscito
+  dal listino è un 404, salvo che la cliente l'abbia già pagato (una carta «a trattamento»
+  che può spendere, `deposits.prepaid_off_list`): con `client_id` si cerca lo stesso, e POST e
+  PUT `/appointments` dello staff glielo prenotano. Dall'app e dall'assistente vocale no.
   `exclude_appointment_id` (facoltativo): gli orari per spostare quella visita, con le sue
   righe al posto di `items`. Con `with_stay=true` solo quelli in cui ci sta tutta la
   permanenza: gli altri appuntamenti della cliente che POST
@@ -977,8 +984,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   righe gift_card vendute → `marketing.gift_cards.create_gift_card(...)` (con
   `gift_service_id` e `sessions` è una carta «a trattamento»; `kind` gift | prepaid,
   con prepaid la destinataria è la cliente stessa e serve la cliente);
-  righe package (`package_id`, del salone e attivo, prezzo di default quello del
-  pacchetto, sconto e omaggio ammessi, qty spezzata in righe da 1, serve la cliente) →
+  righe package (`package_id`, del salone e in vendita: 422 se disattivato o con un
+  servizio in archivio, che si nomina; prezzo di default quello del pacchetto, sconto e
+  omaggio ammessi, qty spezzata in righe da 1, serve la cliente) →
   `marketing.credits.create_package_credits(salon, package, client, amount=line.amount,
   sale, line, paid_method=<primo metodo>, actor)`: le sedute della cliente;
   `marketing.loyalty.accrue_loyalty(sale)`; log `sale.created`.

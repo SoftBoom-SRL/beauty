@@ -321,7 +321,8 @@ def get_free_slots(
     `items` sono le sue righe: non conta come occupato (altrimenti il suo
     stesso orario non verrebbe mai riproposto) e le operatrici delle righe si
     trattano come in `_slot_plan`.
-    keep_service_ids: servizi già sulla visita, ammessi anche se disattivati.
+    keep_service_ids: servizi ammessi anche se disattivati, perché già sulla
+    visita o già pagati dalla cliente (`deposits.prepaid_off_list`).
     any_operator: ricerca del banco, vedi `_slot_plan`.
     together: le altre visite che si spostano con quella, [(visita, minuti dal
     suo inizio)] (`stay.moving_together`). Nemmeno loro contano come occupate, e

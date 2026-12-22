@@ -77,11 +77,13 @@ def _packages_for(salon, blocks: list[dict]) -> dict:
 
     Letti prima di preparare le righe: senza prezzo una riga pacchetto vale il
     prezzo di listino. 404 per un pacchetto di un altro salone (come servizi e
-    prodotti in `_validate_references`), 422 per uno tolto dalla vendita: il
-    listino lo nasconde, e venderlo lo stesso emetterebbe sedute di un'offerta
-    che il salone ha chiuso.
+    prodotti in `_validate_references`), 422 per uno tolto dalla vendita o con un
+    servizio in archivio (`catalog.services.packages_on_sale`): il listino lo
+    nasconde, e venderlo lo stesso emetterebbe sedute di un'offerta che il
+    salone ha chiuso.
     """
     from apps.catalog.models import Package  # lazy
+    from apps.catalog.services import archived_services  # lazy
 
     ids = set()
     for block in blocks:
@@ -95,12 +97,20 @@ def _packages_for(salon, blocks: list[dict]) -> dict:
             ids.add(raw["package_id"])
     if not ids:
         return {}
-    packages = Package.objects.filter(salon=salon, id__in=ids).in_bulk()
+    packages = Package.objects.filter(salon=salon, id__in=ids).prefetch_related("items__service").in_bulk()
     if ids - set(packages):
         raise HttpError(404, "Pacchetto non trovato")
     for package in packages.values():
         if not package.active:
             raise HttpError(422, f"Il pacchetto «{package.name}» non è più in vendita")
+        archived = archived_services(package)
+        if archived:
+            names = ", ".join(service.name_it for service in archived)
+            raise HttpError(
+                422,
+                f"Il pacchetto «{package.name}» non si vende: contiene servizi in archivio ({names}). "
+                "Toglili dal pacchetto o ripristinali in Servizi",
+            )
     return packages
 
 

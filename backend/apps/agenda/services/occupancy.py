@@ -421,6 +421,8 @@ def _bookable_service(salon, service_id, *, keep_ids=(), location=None):
     `keep_ids` elenca i servizi già presenti su una visita esistente: quelli
     restano validi anche se il listino li ha ritirati, altrimenti spostare un
     appuntamento diventerebbe impossibile il giorno in cui si toglie un servizio.
+    Quando prenota lo staff ci sono anche quelli che la cliente ha già pagato
+    (`deposits.prepaid_off_list`).
 
     Con una sede (`location`) il servizio porta con sé il listino di quella sede
     (`catalog.services.terms_for` lo legge senza altre query), e se lì non si

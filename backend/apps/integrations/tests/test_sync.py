@@ -11,8 +11,9 @@ from unittest.mock import Mock, patch
 
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 
-from apps.catalog.models import Service, ServiceCategory
+from apps.catalog.models import Package, PackageItem, Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, Salon
 from apps.integrations import sync
@@ -375,6 +376,32 @@ class CatalogueRaceTests(TestCase):
         self.assertEqual(conn.catalogue_id, "cat-1")
         conn.refresh_from_db()
         self.assertEqual(conn.catalogue_id, "cat-1")
+
+
+@override_settings(**API_SETTINGS)
+class CataloguePackagesTests(TestCase):
+    def test_a_package_with_an_archived_service_is_not_offered(self):
+        """L'assistente legge il catalogo: come il listino, non deve proporre un
+        pacchetto che la cassa non vende (07-05 della revisione del 22/12/2026)."""
+        FakeHttp.reset()
+        salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        conn = _connection(salon, "org-q")
+        conn.catalogue_id = "cat-1"
+        conn.save()
+        cat = ServiceCategory.objects.create(salon=salon, name_it="Mani")
+        manicure = Service.objects.create(salon=salon, category=cat, name_it="Manicure", duration_min=30, price=20)
+        pedicure = Service.objects.create(
+            salon=salon, category=cat, name_it="Pedicure", duration_min=30, price=20,
+            active=False, archived_at=timezone.now(),
+        )
+        for name, service in (("Cinque manicure", manicure), ("Cinque pedicure", pedicure)):
+            package = Package.objects.create(salon=salon, name=name, price=90)
+            PackageItem.objects.create(package=package, service=service, qty=5)
+        with mock.patch.object(sync.YourangClient, "upsert_catalogue_item", return_value={}) as upsert, \
+                mock.patch("apps.integrations.client.httpx.Client", FakeHttp):
+            report = sync.sync_services(conn)
+        self.assertEqual([call.args[1]["name"] for call in upsert.call_args_list], ["Manicure", "Cinque manicure"])
+        self.assertEqual(report.items, 2)
 
 
 class FakeHttpResetTests(SimpleTestCase):

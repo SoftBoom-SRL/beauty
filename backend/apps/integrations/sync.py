@@ -20,7 +20,8 @@ from django.utils.dateparse import parse_datetime
 from apps.agenda.models import Appointment, AppointmentService
 from apps.agenda.services.external import cancelled_elsewhere, changed_elsewhere
 from apps.agenda.services.locking import lock_salon
-from apps.catalog.models import Package, Service, ServiceCategory
+from apps.catalog.models import Service, ServiceCategory
+from apps.catalog.services import packages_on_sale
 from apps.clients import archived
 from apps.clients.models import Client
 from apps.core.services import log_activity
@@ -488,7 +489,7 @@ def _sync_services(conn: YourangConnection, client: YourangClient) -> SyncReport
             svc.save(update_fields=["yourang_item_id"])
         report.items += 1
 
-    for pkg in Package.objects.filter(salon=salon, active=True):
+    for pkg in packages_on_sale(salon):
         _ensure_linked(conn)
         payload = {
             "name": pkg.name,

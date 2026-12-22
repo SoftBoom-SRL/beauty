@@ -3,6 +3,8 @@
 // in mezzo agli attivi, e dopo qualche stagione la lista era piena di spenti)
 // e si ritrova col filtro «Archiviati», da dove si ripristina. Archiviare si
 // annulla dal messaggio, e il servizio torna com'era: attivo o in pausa.
+// Un pacchetto che lo contiene non si vende più, e lo si dice (07-05 della
+// revisione del 22/12/2026).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -10,6 +12,8 @@ import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } fr
 
 const { default: ServiziSub } = await loadComponent('apps/dashboard/src/sections/servizi/ServiziSub.jsx');
 const { default: SvcEditModal } = await loadComponent('apps/dashboard/src/sections/servizi/SvcEditModal.jsx');
+const { default: PacchettiSub } = await loadComponent('apps/dashboard/src/sections/servizi/PacchettiSub.jsx');
+const { default: PkgEditModal } = await loadComponent('apps/dashboard/src/sections/servizi/PkgEditModal.jsx');
 const { default: ServiziSection } = await loadComponent('apps/dashboard/src/sections/servizi/index.jsx', {
   stubs: ['SubTabs.jsx', 'PacchettiSub.jsx', 'SvcEditModal.jsx', 'PkgEditModal.jsx'],
 });
@@ -130,11 +134,14 @@ test('scheda di un archiviato: lo dice in cima, si ripristina, e riattivarlo lo 
 
 /* ---- la sezione: chiamate e «Annulla» -------------------------------------- */
 
-function section(services) {
+function section(services, packages = []) {
   installDom();
   const calls = [];
   globalThis.__api = {
-    get: (url) => { calls.push(['GET', url]); return Promise.resolve(url === '/api/catalog/services' ? services : []); },
+    get: (url) => {
+      calls.push(['GET', url]);
+      return Promise.resolve({ '/api/catalog/services': services, '/api/catalog/packages': packages }[url] || []);
+    },
     post: (url, body) => {
       calls.push(['POST', url, body]);
       const id = Number(url.split('/')[4]);
@@ -183,4 +190,42 @@ test('archiviare uno in pausa: «Annulla» lo ripristina e resta in pausa; «Rip
   await sub(m).props.onRestore({ ...paused, archived_at: '2026-10-16T12:00:00Z' });
   assert.equal(calls.filter((c) => c[0] === 'POST').at(-1)[1], '/api/catalog/services/2/restore');
   assert.equal(toasts.at(-1).msg, '«Piega» è di nuovo in lista, in pausa: attivalo quando vuoi');
+});
+
+/* ---- i pacchetti che lo contengono ----------------------------------------- */
+
+const pkg = (id, name, ids, extra = {}) => ({
+  id, name, description: '', price: '80.00', active: true, on_sale: true, validity_days: null,
+  items: ids.map((sid, i) => ({ id: id * 10 + i, service_id: sid, qty: 1 })), ...extra,
+});
+
+test('archiviare un servizio dice quali pacchetti in vendita si fermano', async () => {
+  const { m, toasts } = section([svc(1, 'Taglio'), svc(2, 'Piega'), svc(3, 'Permanente', { active: false, archived_at: '2026-10-16T10:00:00Z' })], [
+    pkg(1, 'Taglio e piega', [1, 2]), pkg(2, 'Dieci pieghe', [2]), pkg(3, 'Spento', [1], { active: false }), pkg(4, 'Già fermo', [1, 3], { on_sale: false }),
+  ]);
+  await tick(); m.render();
+  await sub(m).props.onArchive(svc(1, 'Taglio'));
+  assert.equal(toasts.at(-1).msg, '«Taglio» archiviato: lo trovi col filtro Archiviati. Non si vende più, perché lo contiene: Taglio e piega');
+});
+
+test('scheda del pacchetto: acceso ma con un servizio in archivio, si legge che non si vende e perché', () => {
+  installDom();
+  const list = (packages) => mount(PacchettiSub, { packages, loading: false, services: SERVICES, canEdit: true, onEdit: spy(), onNew: spy(), t, lang: 'it' });
+  const note = (m, id) => find(find(m.tree, (el) => el.props?.['data-package'] === id), (el) => el.props?.['data-off-sale']);
+  const m = list([pkg(1, 'Taglio e permanente', [1, 3]), pkg(2, 'Taglio e piega', [1, 2]), pkg(3, 'Spento', [3], { active: false })]);
+  assert.equal(textOf(note(m, 1)), 'Non si vende: Permanente in archivio. Toglilo dal pacchetto o ripristinalo.');
+  assert.equal(note(m, 2), null, 'in pausa non è in archivio');
+  assert.equal(note(m, 3), null, 'spento è già «Non attivo»');
+
+  // aprendolo: quale togliere, e l'interruttore dice il vero
+  const modal = mount(PkgEditModal, { pkg: pkg(1, 'Taglio e permanente', [1, 3]), services: SERVICES, onSave: spy(), onDelete: spy(), onClose: spy(), t, lang: 'it' });
+  const marks = () => findAll(modal.tree, (el) => el.props?.['data-archived-item']);
+  const hint = () => find(modal.tree, (el) => el.type?.name === 'FRow' && el.props.label === 'Pacchetto attivo').props.hint;
+  assert.equal(marks().length, 1);
+  assert.equal(hint(), 'Non si vende finché contiene un servizio in archivio');
+  const steppers = findAll(modal.tree, (el) => el.type === 'button' && el.props['aria-label'] === 'Una seduta in meno');
+  steppers[1].props.onClick();
+  modal.render();
+  assert.equal(marks().length, 0);
+  assert.equal(hint(), 'Visibile e vendibile');
 });

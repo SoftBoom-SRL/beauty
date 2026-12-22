@@ -14,7 +14,7 @@ import DkConfirm from '../../../ui/DkConfirm.jsx';
 import FlowSteps from '../FlowSteps.jsx';
 import { useDash } from '../../../ctx.jsx';
 import { serviceColor } from '../../../ui/palette.js';
-import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { servicesAt } from '../../../app/locationPrices.js';
 import { placeName } from '../../../app/locationAccess.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
@@ -22,13 +22,14 @@ import {
   apptOperatorIds, teamFor,
 } from '../lib.js';
 import {
-  itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, minutesBetween, gapNotes, TERMINAL,
+  canPick, itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, minutesBetween, gapNotes, TERMINAL,
 } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';
 import * as agendaApi from '../agendaApi.js';
 import RescheduleFlow from './RescheduleFlow.jsx';
 import { useApptCopy } from '../hooks/useApptCopy.js';
 import { useDepositActions } from '../hooks/useDepositActions.js';
+import { useGiftCards } from '../hooks/useGiftCards.js';
 import { useLeaveGuard } from '../hooks/useLeaveGuard.js';
 import { useMoveFromPanel } from '../hooks/useMoveFromPanel.js';
 import DetailFooter from './detail/DetailFooter.jsx';
@@ -85,6 +86,8 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   const [savingItems, setSavingItems] = useState(false);
   const [justAdded, setJustAdded] = useState(null); // riga appena aggiunta: la si porta in vista
   const [addonFor, setAddonFor] = useState(null);   // servizio con la scelta degli aggiuntivi aperta
+  // aggiungendo un servizio: quelli già pagati, che si aggiungono anche fuori listino
+  const giftFor = useGiftCards(addingSvc || addonFor != null ? appt?.client?.id : null);
 
   // caparra: link di pagamento, incasso al banco, copia del link
   const { linkBusy, linkCopyFailed, sendDepositLink, cashDeposit, copyDepositLink, depositDraft, setDepositDraft } = useDepositActions({ apptRef, alive, adopt, t, fireToast, onMutate });
@@ -202,8 +205,8 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   const svcOf = (id) => visitServices.find((s) => s.id === id);
   // «Aggiungi servizio» offre i servizi veri; gli aggiuntivi (nail art) si
   // aggiungono col «+» sotto il servizio durante il quale si fanno
-  const activeServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && !isAddonService(s));
-  const addonServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
+  const activeServices = visitServices.filter((s) => canPick(s, giftFor) && !isAddonService(s));
+  const addonServices = visitServices.filter((s) => canPick(s, giftFor) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
   const eligibleOps = (serviceId) => team.filter((op) => (op.service_ids || []).includes(serviceId));

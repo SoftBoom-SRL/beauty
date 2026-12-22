@@ -294,6 +294,11 @@ class PackageOut(Schema):
     description: str
     price: Decimal
     active: bool
+    on_sale: bool = Field(
+        ...,
+        description="Falso se è disattivato o se contiene un servizio archiviato: "
+        "la cassa non lo vende e il listino pubblico non lo mostra",
+    )
     validity_days: Optional[int] = None
     items: list[PackageItemOut]
 
