@@ -247,32 +247,23 @@ def on_payment_intent_succeeded(obj: dict, metadata: dict, account: str = "") ->
     if outcome == "unowed":
         unowed_payments.give_back(appointment.salon, intent_id)
     elif outcome == "refund_due":
-        from apps.agenda.services.messages import appointment_event_key  # lazy
+        from apps.agenda.services.messages import appointment_event_key, deposit_payload  # lazy
         from apps.agenda.services.refunds import settle_deposit_refund  # lazy
 
         emit_event(
             appointment.salon,
             "deposit.paid_after_release",
-            {
-                "appointment_id": appointment.id,
-                "client_id": appointment.client_id,
-                "client_name": client_name,
-                "phone": appointment.client.contact_phone,
-                "lang": appointment.client.lang,
-                "amount": str(appointment.deposit_amount),
-            },
+            deposit_payload(appointment),
             coalesce_key=appointment_event_key(appointment.id),
         )
         settle_deposit_refund(appointment)
     elif outcome == "paid":
-        from apps.agenda.services.messages import appointment_event_key, deposit_paid_payload  # lazy
+        from apps.agenda.services.messages import appointment_event_key, deposit_payload  # lazy
 
-        # Lo stesso payload dell'incasso al banco: scritto qui a mano non
-        # portava le preferenze WhatsApp della cliente (vedi deposit_paid_payload).
         emit_event(
             appointment.salon,
             "deposit.paid",
-            deposit_paid_payload(appointment),
+            deposit_payload(appointment),
             coalesce_key=appointment_event_key(appointment.id),
         )
         if excess_cents > 0:

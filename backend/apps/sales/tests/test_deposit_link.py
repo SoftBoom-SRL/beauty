@@ -368,6 +368,32 @@ class LinkLifetimeTests(StripeTestBase):
         self.appointment.refresh_from_db()
         self.assertEqual(int(self.appointment.deposit_link_expires_at.timestamp()), session["expires_at"])
 
+    def test_every_deposit_message_says_where_and_how_she_wants_to_be_written_to(self):
+        """05-14: al link e alla caparra pagata a visita annullata mancavano sede e preferenze WhatsApp."""
+        from apps.core.models import Location
+
+        from .. import stripe_service
+        from ..stripe_webhooks import on_payment_intent_succeeded
+
+        mare = Location.objects.create(salon=self.salon, name="Mare", address="Lungomare 5")
+        Client.objects.filter(pk=self.client_obj.pk).update(wa=False, whatsapp_reminders=False)
+        Appointment.objects.filter(pk=self.appointment.pk).update(location=mare)
+        self.fake([
+            ("POST", "/v1/checkout/sessions", _session("cs_1")),
+            ("POST", "/v1/refunds", _refund("re_1", 3000, "pi_1")),
+        ])
+        appointment = Appointment.objects.get(pk=self.appointment.pk)
+        stripe_service.ensure_deposit_link(appointment)
+        Appointment.objects.filter(pk=appointment.pk).update(status="cancelled")
+        on_payment_intent_succeeded({"id": "pi_1", "amount_received": 3000}, self.metadata(), "acct_salon")
+        for event_type in ("deposit.payment_link", "deposit.paid_after_release"):
+            with self.subTest(event_type):
+                payload = OutboxEvent.objects.get(event_type=event_type).payload
+                self.assertEqual((payload["location"]["name"], payload["location"]["address"]), ("Mare", "Lungomare 5"))
+                self.assertEqual((payload["wa"], payload["whatsapp_reminders"]), (False, False))
+                self.assertEqual(payload["amount"], "30.00")
+                self.assertEqual(payload["services"][0]["name"], "Colore")
+
     def test_the_client_gets_a_new_link_when_the_session_has_expired(self):
         self._with_link(expires_at=timezone.now() - dt.timedelta(hours=1))
         http = self.fake([

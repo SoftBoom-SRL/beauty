@@ -892,29 +892,22 @@ def ensure_deposit_link(appointment, *, resend: bool = False, actor=None, reason
     if not (resend or not usable):
         return appointment.deposit_payment_link
     _renew_deposit_link(appointment, previous_usable=usable)
-    payload = {
-        "appointment_id": appointment.id,
-        "client_id": appointment.client_id,
-        "client_name": appointment.client.full_name,
-        "phone": appointment.client.contact_phone,
-        "lang": appointment.client.lang,
-        "amount": str(appointment.deposit_amount),
-        "url": appointment.deposit_payment_link,
-        "due_at": appointment.deposit_due_at.isoformat() if appointment.deposit_due_at else None,
-        "start": appointment.start.isoformat(),
-        "resend": resend,
-        "reason": reason,
-    }
     # Stessa chiave degli eventi dell'appuntamento: un messaggio della visita
     # in ritentativo non viene scavalcato (vedi flush_outbox). Non si fonde
     # con loro (le fusioni guardano solo i tipi `appointment.*`) e non aspetta
     # quelli solo trattenuti: il termine per pagare corre già.
-    from apps.agenda.services.messages import appointment_event_key  # lazy
+    from apps.agenda.services.messages import appointment_event_key, deposit_payload  # lazy
 
     emit_event(
         appointment.salon,
         "deposit.payment_link",
-        payload,
+        deposit_payload(
+            appointment,
+            url=appointment.deposit_payment_link,
+            due_at=appointment.deposit_due_at.isoformat() if appointment.deposit_due_at else None,
+            resend=resend,
+            reason=reason,
+        ),
         coalesce_key=appointment_event_key(appointment.id),
     )
     if reason == "amount_changed":
