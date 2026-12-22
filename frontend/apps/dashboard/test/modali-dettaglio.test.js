@@ -72,6 +72,29 @@ test('righe ricreate altrove (id nuovi): la mia modifica non si riporta e lo si 
   assert.equal(r.lost, 1);
 });
 
+test('un aggiuntivo non salvato resta sotto il suo servizio anche se la visita cambia sotto', () => {
+  // Nail art aggiunta al taglio, poi la visita spostata di un quarto d'ora: la
+  // riga nuova finiva in fondo, cioè sotto il colore e a chi lo fa.
+  const nail = { key: 'e8', id: undefined, service_id: 9, operator_id: 1, duration_min: 0, soak_min: 0, price: 10, name: 'Nail art', addon: true };
+  const base = visit();
+  const [taglio, colore] = draftOf(base);
+  const names = (r) => r.rows.map((x) => x.name);
+  const moved = visit({ start: '2026-09-24T08:15:00Z' });
+  const rows = [taglio, nail, colore, piega];
+  const r = rebaseDraft({ base, rows, note: '', theirs: moved });
+  assert.deepEqual(names(r), ['Taglio', 'Nail art', 'Colore', 'Piega']);
+  assert.equal(r.lost, 0);
+  // due aggiuntivi: nell'ordine in cui sono stati messi; sotto un servizio nuovo, con lui
+  const more = [taglio, nail, { ...nail, key: 'e10', name: 'Scrub' }, colore, piega, { ...nail, key: 'e11', name: 'Lucido' }];
+  assert.deepEqual(names(rebaseDraft({ base, rows: more, note: '', theirs: moved })), ['Taglio', 'Nail art', 'Scrub', 'Colore', 'Piega', 'Lucido']);
+  // una collega ha salvato i servizi (id nuovi): va sotto lo stesso servizio
+  const resaved = visit({ items: base.items.map((it) => ({ ...it, id: it.id + 100 })) });
+  assert.deepEqual(names(rebaseDraft({ base, rows, note: '', theirs: resaved })), ['Taglio', 'Nail art', 'Colore', 'Piega']);
+  // il taglio non c'è più: l'aggiuntivo non passa al colore, e lo si dice
+  const without = rebaseDraft({ base, rows: [taglio, nail, colore], note: '', theirs: visit({ items: [base.items[1]] }) });
+  assert.deepEqual([names(without), without.lost], [['Colore'], 1]);
+});
+
 test('una bozza pulita segue la versione nuova così com’è', () => {
   const base = visit();
   const theirs = visit({ items: [base.items[1]] });                 // taglio staccato in griglia

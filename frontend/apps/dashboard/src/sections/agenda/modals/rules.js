@@ -3,7 +3,7 @@
 // si prova con `node --test` (vedi apps/dashboard/test/modali-*.test.js) e le
 // regole che replicano il server stanno in un posto solo.
 import { fmtDur, isoAtMin, minutesOfDay, salonTzOpts, timeLabel, todayStr } from '@youty/shared';
-import { isAddonItem } from '../lib/addons.js';
+import { insertAddonRow, isAddonItem, isAddonRow, prevTimedIndex } from '../lib/addons.js';
 import { elsewhereLabel, explainSlot } from '../lib/slots.js';
 
 /** Scadenza della caparra, letta sull'orologio del SALONE («24/09, 18:00»).
@@ -95,7 +95,8 @@ const DRAFT_FIELDS = ['service_id', 'operator_id', 'duration_min', 'soak_min'];
  *  - quello che non si è toccato prende il valore nuovo (lo spostamento, il
  *    «Passa a», il servizio aggiunto da una collega);
  *  - quello che si è cambiato resta com'era nella bozza;
- *  - le righe tolte restano tolte, quelle aggiunte restano in fondo;
+ *  - le righe tolte restano tolte, quelle aggiunte restano in fondo; un
+ *    aggiuntivo invece resta sotto il servizio a cui lo si è aggiunto;
  *  - una modifica su una riga che nella versione nuova non c'è più (il server
  *    ricrea le righe a ogni salvataggio dei servizi) non si può riportare: si
  *    conta in `lost`, perché chi chiama lo dica.
@@ -104,7 +105,7 @@ export function rebaseDraft({ base, rows, note, theirs }) {
   const baseRows = new Map((base?.items || []).map((it) => [it.id, editRow(it, '')]));
   const mine = new Map((rows || []).filter((r) => r.id != null).map((r) => [r.id, r]));
   const touched = (m, b) => DRAFT_FIELDS.some((f) => m[f] !== b[f]);
-  const out = [];
+  let out = [];
   const theirIds = new Set();
   for (const it of theirs?.items || []) {
     theirIds.add(it.id);
@@ -123,7 +124,20 @@ export function rebaseDraft({ base, rows, note, theirs }) {
     const m = mine.get(id);
     if (!m || touched(m, b)) lost += 1;               // tolta o cambiata su una riga sparita
   }
-  for (const r of rows || []) if (r.id == null) out.push(r);   // servizi aggiunti nella bozza
+  // I servizi aggiunti nella bozza vanno in fondo. Un aggiuntivo no: in fondo
+  // finiva sotto l'ultimo servizio. Nail art aggiunta alla manicure e poi la
+  // visita spostata di un quarto d'ora: la nail art passava alla pedicure, e a
+  // chi la fa.
+  for (const [i, r] of (rows || []).entries()) {
+    if (r.id != null) continue;
+    if (!isAddonRow(r)) { out.push(r); continue; }
+    const under = rows[prevTimedIndex(rows, i)];
+    // le righe salvate da una collega hanno id nuovi: vale lo stesso servizio
+    const parent = out.find((x) => x.key === under?.key)
+      || out.find((x) => !isAddonRow(x) && x.service_id === under?.service_id);
+    if (parent) out = insertAddonRow(out, parent.key, r);
+    else lost += 1;                                    // il suo servizio non c'è più
+  }
   const baseNote = base?.note || '';
   const mineNote = note ?? baseNote;
   return { rows: out, note: mineNote === baseNote ? (theirs?.note || '') : mineNote, lost };
