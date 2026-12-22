@@ -212,6 +212,34 @@ class RunTests(WhatsAppAutomationTestBase):
         first, second = send.call_args_list
         self.assertEqual(first.kwargs["idempotency_key"], second.kwargs["idempotency_key"])
 
+    def test_a_send_cut_off_by_a_deploy_is_taken_up_again(self):
+        """05-11 della revisione del 22/12/2026: la riga restava «in invio» per sempre."""
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=SystemExit) as killed, self.assertRaises(SystemExit):
+            run(later)
+        with patch(SEND) as send:
+            # Presa in carico da poco: potrebbe essere di un altro giro ancora vivo.
+            run(later)
+            send.assert_not_called()
+            AutomationSend.objects.update(updated_at=timezone.now() - dt.timedelta(minutes=6))
+            self.assertEqual(run(later)["sent"], 1)
+        self.assertEqual(killed.call_args.kwargs["idempotency_key"], send.call_args.kwargs["idempotency_key"])
+        self.assertEqual(AutomationSend.objects.get().status, AutomationSend.Status.SENT)
+
+    def test_a_send_that_kills_the_process_is_not_retried_forever(self):
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=SystemExit) as send:
+            for _ in range(5):
+                try:
+                    run(later)
+                except SystemExit:
+                    AutomationSend.objects.update(updated_at=timezone.now() - dt.timedelta(minutes=6))
+        self.assertEqual(send.call_count, 3)
+
     def test_refused_template_is_not_retried_and_lands_in_the_activity_log(self):
         self.automation()
         self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))

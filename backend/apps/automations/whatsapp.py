@@ -19,6 +19,7 @@ import logging
 import httpx
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .models import Automation, AutomationSend
@@ -81,6 +82,9 @@ LOOKBACK = {
     Automation.Event.VISIT_COMPLETED: dt.timedelta(hours=24),
 }
 MAX_ATTEMPTS = 3
+# Oltre questo tempo un invio ancora «in invio» è di un processo che non c'è
+# più: una chiamata a Yourang dura al massimo qualche decina di secondi.
+STALE_SENDING = dt.timedelta(minutes=5)
 
 
 class TemplatesUnavailable(Exception):
@@ -258,7 +262,7 @@ def _candidates(automation: Automation, now: dt.datetime):
     # Chi è già stata servita nei giri di prima si salta in blocco.
     handled = set(
         AutomationSend.objects.filter(automation=automation, key__in=waiting.values())
-        .exclude(status=AutomationSend.Status.FAILED, attempts__lt=MAX_ATTEMPTS)
+        .exclude(_to_retry())
         .values_list("key", flat=True)
     )
     for pk, key in waiting.items():
@@ -345,24 +349,41 @@ def parameter_values(automation: Automation, appointment) -> list[str]:
 # ---- Il giro -----------------------------------------------------------------
 
 
+def _to_retry() -> Q:
+    """Gli invii da riprendere, finché restano tentativi: falliti, o rimasti «in invio».
+
+    Un deploy che fermava il container fra la presa in carico e la risposta di
+    Yourang lasciava la riga «in invio» per sempre, e quel promemoria non
+    partiva più (05-11 della revisione del 22/12/2026). Riprenderla è innocuo:
+    la chiave di idempotenza è la stessa, e se il messaggio era già partito
+    Yourang non ne manda un secondo.
+    """
+    status = AutomationSend.Status
+    stale = Q(status=status.SENDING, updated_at__lt=timezone.now() - STALE_SENDING)
+    return Q(attempts__lt=MAX_ATTEMPTS) & (Q(status=status.FAILED) | stale)
+
+
 def _claim(automation: Automation, appointment, key: str) -> AutomationSend | None:
-    """La riga di questo invio, presa in carico; None se è già fatto o di un altro giro."""
+    """La riga di questo invio, presa in carico; None se è già fatto o di un altro giro.
+
+    Il tentativo si conta qui, non a invio finito: un processo che muore ogni
+    volta sullo stesso messaggio non lo ritenta all'infinito.
+    """
     try:
         # Il savepoint tiene in piedi la transazione intorno quando la riga c'è già.
         with transaction.atomic():
             return AutomationSend.objects.create(
                 automation=automation, client=appointment.client, appointment=appointment, key=key,
+                attempts=1,
             )
     except IntegrityError:
         pass
-    send = AutomationSend.objects.filter(automation=automation, key=key).first()
-    if send is None or send.status != AutomationSend.Status.FAILED or send.attempts >= MAX_ATTEMPTS:
-        return None
-    # Ritento: chi aggiorna la riga da «fallito» a «in invio» la prende.
-    claimed = AutomationSend.objects.filter(
-        pk=send.pk, status=AutomationSend.Status.FAILED
-    ).update(status=AutomationSend.Status.SENDING)
-    return send if claimed else None
+    # Ritento: la prende chi la riporta «in invio», gli altri giri non la trovano più.
+    rows = AutomationSend.objects.filter(automation=automation, key=key)
+    claimed = rows.filter(_to_retry()).update(
+        status=AutomationSend.Status.SENDING, attempts=F("attempts") + 1, updated_at=timezone.now()
+    )
+    return rows.get() if claimed else None
 
 
 def _error_text(exc: Exception) -> tuple[str, bool]:
@@ -384,11 +405,10 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
     from apps.core.services import log_activity  # lazy
     from common.phone import normalize_phone
 
-    send.attempts += 1
     reason = skip_reason(automation, appointment.client)
     if reason:
         send.status, send.error = AutomationSend.Status.SKIPPED, reason
-        send.save(update_fields=["status", "error", "attempts", "updated_at"])
+        send.save(update_fields=["status", "error", "updated_at"])
         return
     try:
         client_api.send_whatsapp_template(
@@ -414,7 +434,7 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
             )
         return
     send.status, send.error = AutomationSend.Status.SENT, ""
-    send.save(update_fields=["status", "error", "attempts", "updated_at"])
+    send.save(update_fields=["status", "error", "updated_at"])
 
 
 def run(now: dt.datetime | None = None) -> dict:
