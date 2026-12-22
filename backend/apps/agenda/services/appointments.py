@@ -357,6 +357,7 @@ def move_appointment(
     client_overlap_ok: bool = False,
     any_operator: bool = False,
     undo_steps: list | None = None,
+    location=None,
 ) -> Appointment:
     """Sposta l'appuntamento (items con lo stesso delta, essendo sequenziali da start).
 
@@ -375,10 +376,16 @@ def move_appointment(
     non un conflitto — e l'appuntamento NON viene marcato come forzato.
     `undo_steps`: chi sposta più visite con un gesto solo (`stay.move_stay`) riceve
     qui lo stato prima e dopo di ognuna, e registra lui il gesto annullabile.
+    `location`: la sede su cui si controlla una visita che non ne ha una (l'app e
+    l'assistente cercano gli orari nella principale, `_client_move_location`).
+    Con gli orari del salone, più corti di quelli della sede, la cliente
+    sceglieva un orario proposto dall'app e riceveva 409 ogni volta (01-09
+    della revisione del 22/12/2026). La visita resta senza sede.
     """
     if not allow_past and new_start < timezone.now():
         raise HttpError(400, "Non è possibile spostare l'appuntamento a un orario già passato")
     _lock_and_reload(appointment)
+    place = appointment.location or location
     before = undo_log.appointment_snapshot(appointment)
     old_start = appointment.start
     old_operator_id = appointment.operator_id
@@ -417,10 +424,8 @@ def move_appointment(
             ],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
-            cabins=cabins_at(
-                [(item.service, item.duration_min, item.soak_min) for item in items], appointment.location
-            ),
-            location=appointment.location,
+            cabins=cabins_at([(item.service, item.duration_min, item.soak_min) for item in items], place),
+            location=place,
         )
         if not allow_past:
             # Dall'app cliente la posa di un'altra cliente resta intoccabile:

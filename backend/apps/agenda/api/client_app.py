@@ -208,6 +208,7 @@ def client_move_appointment(request, appointment_id: int, data: ClientMoveIn):
     )
     appointment = appointment_services.move_appointment(
         appointment, data.start, operator=operator, from_operator=from_operator, allow_past=False,
+        location=availability_services._client_move_location(ctx.salon, appointment),
     )
     return _client_appointment_out(
         appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)

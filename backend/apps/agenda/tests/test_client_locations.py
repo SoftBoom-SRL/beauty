@@ -160,6 +160,25 @@ class ChosenLocationTests(ClientLocationsTestBase):
         operators = {a["operator_id"] for s in res.json() for a in s["assignment"]}
         self.assertEqual(operators, {self.marta.id})
 
+    def test_a_visit_without_location_moves_to_the_times_the_app_offers(self):
+        """01-09 della revisione del 22/12/2026: l'app offriva le 18:30 del Centro (9–21) e poi rispondeva 409."""
+        self.settings_row.opening_hours_week = {str(d): [["09:00", "18:00"]] for d in range(7)}
+        self.settings_row.location_opening_hours = {
+            str(self.centro.id): {str(d): [["09:00", "21:00"]] for d in range(7)},
+        }
+        self.settings_row.save()
+        visit = self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        self.assertIsNone(visit.location_id)
+        slots = self.client_slots(exclude_appointment_id=visit.id).json()
+        evening = aware(self.day, 18, 30).isoformat()
+        self.assertIn(evening, {s["start"] for s in slots})
+        res = post_json(
+            self.client, f"/api/agenda/client/appointments/{visit.id}/move", {"start": evening}, **self.client_auth()
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        visit.refresh_from_db()
+        self.assertEqual((visit.start, visit.location_id), (aware(self.day, 18, 30), None))
+
 
 class WithoutChoiceTests(ClientLocationsTestBase):
     """Senza `location_id` l'app lavora sulla sede principale, esattamente come prima."""

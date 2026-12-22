@@ -791,7 +791,7 @@ def appointments_reply(salon, customer_phone) -> dict:
 
 def reschedule_reply(salon, data) -> dict:
     from apps.agenda.services.appointments import move_appointment
-    from apps.agenda.services.availability import _client_move_reassignment
+    from apps.agenda.services.availability import _client_move_location, _client_move_reassignment
     from apps.agenda.services.transitions import client_notice_ok
 
     try:
@@ -811,6 +811,7 @@ def reschedule_reply(salon, data) -> dict:
         operator, from_operator = _client_move_reassignment(salon, appointment, start)
         appointment = move_appointment(
             appointment, start, operator=operator, from_operator=from_operator, allow_past=False,
+            location=_client_move_location(salon, appointment),
         )
     except HttpError as err:
         if err.status_code != 409:

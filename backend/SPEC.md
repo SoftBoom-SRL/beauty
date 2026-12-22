@@ -818,7 +818,8 @@ risposte in `presenters.py`.
   Una sede di un altro salone → 404; una sede che il titolare non ha reso
   prenotabile online → 400 «Questa sede non si prenota online: contatta il salone».
   Nello spostamento (`exclude_appointment_id`, `/move`) non conta: si resta sulla
-  sede della visita.
+  sede della visita (la principale per una visita senza sede, in ricerca e in conferma,
+  anche dall'assistente vocale; la visita resta senza sede).
 - Sede della visita nelle risposte (`ClientAppointmentOut.location`, anche in GET
   `/client/appointments`): `{id, name, address, phone}` solo se le sedi prenotabili
   online sono più di una (la sede della visita, la principale per una visita senza

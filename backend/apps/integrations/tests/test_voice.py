@@ -747,6 +747,27 @@ class VoiceLocationTests(VoiceLocationTestBase):
         self.assertEqual(data["location"], "Riviera Mare")
         self.assertTrue(data["times"])
 
+    def test_a_visit_without_location_moves_to_the_times_the_agent_reads(self):
+        """01-09 della revisione del 22/12/2026: orari della principale letti al telefono e poi rifiutati."""
+        self.settings_row.opening_hours_week = {str(d): [["09:00", "18:00"]] for d in range(7)}
+        self.settings_row.location_opening_hours = {
+            str(self.centro.id): {str(d): [["09:00", "21:00"]] for d in range(7)},
+        }
+        self.settings_row.save()
+        visit = self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        self.assertIsNone(visit.location_id)
+        res = post_json(
+            self.client, "/api/integrations/voice/appointments/reschedule",
+            {
+                "appointment_id": str(visit.id), "customer_phone": self.anna.phone,
+                "date": self.day.isoformat(), "time": "18:30",
+            },
+            **self.auth,
+        )
+        self.assertTrue(res.json()["success"], res.content)
+        visit.refresh_from_db()
+        self.assertEqual(visit.start, aware(self.day, 18, 30))
+
     def test_the_new_client_rule_counts_only_the_operators_of_the_location(self):
         # La collega scelta per le clienti nuove lavora al mare: in centro la
         # manicure resta a chi c'è, invece di non trovare nessun orario.
