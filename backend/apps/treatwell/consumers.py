@@ -36,6 +36,7 @@ per sicurezza, una volta al minuto dal database del portale.
 import asyncio
 import itertools
 import logging
+import time
 
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
@@ -55,6 +56,10 @@ CALL_TIMEOUT = 45
 LAST_WORDS = 8
 
 DISCONNECTED = {"error": "Plugin scollegato", "code": "DISCONNECTED"}
+# I numeri delle chiamate non si ripetono mai, nemmeno dopo un riavvio: un plugin
+# che si ricollega può spedire anche la risposta di una chiamata di prima, e con
+# i numeri da capo passava per la risposta di una chiamata nuova.
+CALL_IDS = itertools.count(int(time.time() * 1000))
 
 
 class BridgeConsumer(AsyncJsonWebsocketConsumer):
@@ -65,7 +70,6 @@ class BridgeConsumer(AsyncJsonWebsocketConsumer):
 
     async def connect(self):
         self._calls: dict[int, asyncio.Future] = {}
-        self._ids = itertools.count(1)
         self._unplugged = False   # nessuno esegue più le chiamate di questa connessione
         self._last_seen = 0.0
         self._working: asyncio.Future | None = None
@@ -116,7 +120,7 @@ class BridgeConsumer(AsyncJsonWebsocketConsumer):
     async def call(self, method, path, query=None, body=None):
         if self._unplugged:
             return DISCONNECTED
-        call_id = next(self._ids)
+        call_id = next(CALL_IDS)
         fut = self._calls[call_id] = asyncio.get_running_loop().create_future()
         try:
             await self.send_json({"type": "call", "id": call_id, "method": method, "path": path, "query": query, "body": body})

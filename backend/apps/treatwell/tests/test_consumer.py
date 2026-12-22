@@ -243,6 +243,16 @@ class ConsumerTests(TransactionTestCase):
         await old.disconnect()
         await new.disconnect()
 
+    async def test_a_late_answer_does_not_pass_for_the_one_of_a_new_call(self):
+        """Il plugin ricollegato spedisce anche le risposte di prima: i numeri non si ripetono."""
+        old, plugin = await self.plugged(FakeTreatwell())
+        used = {msg["id"] for msg in plugin.seen if msg["type"] == "call"}
+        await old.disconnect()
+        new, _ = await self.plug(self.a.key)
+        self.assertEqual((await new.receive_json_from())["type"], "welcome")
+        self.assertNotIn((await new.receive_json_from())["id"], used)
+        await new.disconnect()
+
     async def test_the_old_connection_that_closes_late_does_not_say_offline(self):
         """06-29: il plugin si è già ricollegato, e il pannello diceva «Plugin spento»."""
         tw = FakeTreatwell()
