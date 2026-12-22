@@ -364,6 +364,50 @@ def refunded_amount(order: ShopOrder) -> Decimal:
     return min(from_cents(_refunds_done_cents(order.stripe_refunds)), order.total)
 
 
+def _cancel_unpaid(salon, order_id: int, *, reason: str, why: str, actor=None) -> ShopOrder:
+    """Annulla sotto lock un ordine in attesa di pagamento. 400 se non lo è, o non lo è più."""
+    with transaction.atomic():
+        _lock_salon(salon)
+        order = _locked_order(salon, order_id)
+        if order.status != ShopOrder.Status.PENDING_PAYMENT:
+            raise HttpError(400, f"L'ordine è già «{order.get_status_display()}»")
+        order.status = ShopOrder.Status.CANCELLED
+        order.cancel_reason = reason
+        order.cancelled_at = timezone.now()
+        order.save(update_fields=["status", "cancel_reason", "cancelled_at", "updated_at"])
+        log_activity(
+            salon, "shop.order_cancelled", f"Ordine online n. {order.code} annullato ({why})",
+            actor=actor, location=order.location, payload={"order_id": order.id, "client_id": order.client_id},
+        )
+    return order
+
+
+def close_unpaid_orders(salon, *, reachable: bool = True) -> None:
+    """Il salone non ha più Stripe: gli ordini in attesa di pagamento si annullano, e i loro link si chiudono.
+
+    Il link restava pagabile per mezz'ora, e di un account scollegato l'evento del
+    pagamento può non arrivare più: soldi al salone e ordine «scaduto» (02-10
+    della revisione del 22/12/2026). Un ordine che la cliente ha appena pagato si
+    registra adesso, finché l'account si raggiunge. `reachable`: False quando
+    l'accesso l'ha già tolto il titolare da Stripe, e i link non si toccano più.
+    """
+    from apps.sales.stripe_service import expire_shop_checkout  # lazy: i test lo sostituiscono
+
+    from .payments import settle_completed_session
+
+    pending = ShopOrder.objects.select_related("salon").filter(
+        salon=salon, status=ShopOrder.Status.PENDING_PAYMENT, paid_at__isnull=True
+    )
+    for order in pending:
+        # Un link che non si chiude può essere già stato pagato.
+        if reachable and not expire_shop_checkout(order) and settle_completed_session(order):
+            continue
+        try:
+            _cancel_unpaid(salon, order.pk, reason="stripe_disconnected", why="non pagato, Stripe scollegato")
+        except HttpError:
+            continue  # pagato o annullato nel frattempo
+
+
 def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) -> ShopOrder:
     """Annulla un ordine. In attesa di pagamento: si chiude e basta (anche il link su Stripe).
 
@@ -380,21 +424,7 @@ def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) 
         if not can_refund:
             raise HttpError(403, "Il rimborso di un ordine pagato lo fa il titolare")
         return refund_order(salon, order_id, actor=actor)
-    if order.status != ShopOrder.Status.PENDING_PAYMENT:
-        raise HttpError(400, f"L'ordine è già «{order.get_status_display()}»")
-    with transaction.atomic():
-        _lock_salon(salon)
-        order = _locked_order(salon, order_id)
-        if order.status != ShopOrder.Status.PENDING_PAYMENT:
-            raise HttpError(400, f"L'ordine è già «{order.get_status_display()}»")
-        order.status = ShopOrder.Status.CANCELLED
-        order.cancel_reason = "staff"
-        order.cancelled_at = timezone.now()
-        order.save(update_fields=["status", "cancel_reason", "cancelled_at", "updated_at"])
-        log_activity(
-            salon, "shop.order_cancelled", f"Ordine online n. {order.code} annullato (non pagato)",
-            actor=actor, location=order.location, payload={"order_id": order.id, "client_id": order.client_id},
-        )
+    order = _cancel_unpaid(salon, order_id, reason="staff", why="non pagato", actor=actor)
     from apps.sales.stripe_service import expire_shop_checkout  # lazy
 
     # Dopo il commit e senza fermarsi su un errore: se la cliente paga

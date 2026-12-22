@@ -417,6 +417,7 @@ def connect_disconnect(salon) -> int:
     `suspend_pending_deposits`).
     """
     from apps.core.models import SalonSettings  # lazy
+    from apps.shop.orders import close_unpaid_orders  # lazy: il negozio è un'app a parte
 
     salon_settings, _ = SalonSettings.objects.get_or_create(salon=salon)
     account_id = salon_settings.stripe_account_id
@@ -425,6 +426,7 @@ def connect_disconnect(salon) -> int:
         # revoca un pagamento su quell'account non ci arriverebbe più, e la
         # caparra resterebbe «richiesta» con i soldi già sul conto del salone.
         close_pending_deposit_links(salon)
+        close_unpaid_orders(salon)
     if account_id and oauth_available():
         # Solo gli account collegati con OAuth si revocano: quelli creati dal
         # portale restano del titolare su Stripe, il portale smette di usarli.
@@ -444,16 +446,18 @@ def account_revoked(account: str) -> list[tuple]:
     restava salvato: il pannello diceva «Collegato» e ogni link caparra
     falliva con un errore Stripe. Qui i link non si possono più chiudere (non
     abbiamo più accesso), quindi si toglie solo la scadenza alle caparre in
-    attesa. Ritorna [(salone, caparre sospese)], vuota se nessun salone usa
-    l'account.
+    attesa e si annullano gli ordini online da pagare. Ritorna [(salone, caparre
+    sospese)], vuota se nessun salone usa l'account.
     """
     from apps.core.models import SalonSettings  # lazy
+    from apps.shop.orders import close_unpaid_orders  # lazy: il negozio è un'app a parte
 
     if not account:
         return []
     revoked = []
     for salon_settings in SalonSettings.objects.select_related("salon").filter(stripe_account_id=account):
         _forget_salon_account(salon_settings)
+        close_unpaid_orders(salon_settings.salon, reachable=False)
         revoked.append((salon_settings.salon, suspend_pending_deposits(salon_settings.salon)))
     return revoked
 

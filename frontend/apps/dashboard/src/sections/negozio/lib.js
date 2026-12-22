@@ -44,6 +44,7 @@ export function cancelReasonLabel(reason, t) {
     case 'checkout_failed': return t('Pagamento non avviato', 'Payment not started');
     // la cliente ha rifatto il carrello prima di pagare: vale l'ordine nuovo
     case 'replaced': return t('Sostituito da un nuovo ordine della cliente', 'Replaced by a newer order from the client');
+    case 'stripe_disconnected': return t('Stripe scollegato prima del pagamento', 'Stripe disconnected before the payment');
     default: return '';
   }
 }

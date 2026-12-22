@@ -48,6 +48,7 @@ test('stati, motivi e filtri hanno sempre un testo', () => {
   assert.equal(cancelReasonLabel('out_of_stock', t), 'Prodotto esaurito al momento del pagamento');
   assert.equal(cancelReasonLabel('stripe', t), 'Rimborso fatto dalla dashboard di Stripe');
   assert.equal(cancelReasonLabel('replaced', t), 'Sostituito da un nuovo ordine della cliente');
+  assert.equal(cancelReasonLabel('stripe_disconnected', t), 'Stripe scollegato prima del pagamento');
   assert.equal(cancelReasonLabel('', t), '');
   assert.deepEqual(orderFilters(t).map(([k]) => k), ['open', 'pending', 'done', 'closed', '']);
 });
