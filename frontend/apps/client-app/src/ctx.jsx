@@ -1,8 +1,10 @@
 // ctx.jsx — AppProvider for the client web app: branding boot, session, view routing.
 // Gli schermi lo leggono con useApp().
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { apiErrorText, clientAuth, mediaUrl, SALON_SLUG, setSalonTz, storedLang, useT, useToastHost } from '@youty/shared';
-import { getBranding } from './api/client.js';
+import {
+  apiErrorText, clientAuth, mediaUrl, SALON_SLUG, setSalonTz, storedLang, toastApiError, useT, useToastHost,
+} from '@youty/shared';
+import { getBranding, updateMe } from './api/client.js';
 import { makeBrand } from './theme.js';
 
 /* Il salone servito da questa pagina è il primo segmento del path
@@ -23,7 +25,6 @@ export function AppProvider({ children }) {
    * lavora in inglese apriva comunque in italiano. Si guarda il valore SALVATO
    * ALL'AVVIO perché il provider riscrive la chiave al primo render. */
   const langChosen = useRef(storedLang() !== null);
-  const setLangChosen = useCallback((next) => { langChosen.current = true; setLang(next); }, [setLang]);
 
   /* ---- white-label branding boot ---- */
   const [brand, setBrand] = useState(null);
@@ -115,6 +116,60 @@ export function AppProvider({ children }) {
   /* ---- toast ---- */
   const { fireToast, toastProps } = useToastHost();
 
+  /* ---- lingua toccata dalla cliente ----
+   * A schermo cambia subito. Con la sessione aperta si salva anche sulla scheda, perché
+   * conferme e promemoria WhatsApp partono nella lingua della scheda: dal pulsante in
+   * alto cambiava solo lo schermo, e a chi era passata all'inglese continuavano ad
+   * arrivare in italiano (12-07 della revisione del 22/12/2026). Scelta prima di entrare
+   * si salva all'accesso. `cardLang` è la lingua della scheda: null finché non si sa, poi
+   * quella letta dal Profilo o salvata da qui. */
+  const [cardLang, setCardLang] = useState(null);
+  const langSave = useRef({ busy: false, next: null });
+  const langToSave = useRef(false);
+  /* Una richiesta alla volta, e dopo l'ultima lingua toccata: EN e subito dopo IT
+   * potevano arrivare al server a rovescio (voce 34). Se non riesce, schermo e scheda
+   * tornano a `before`; senza `before.lang` (all'accesso) si resta come si è, in
+   * silenzio: lo dice il Profilo. */
+  const saveLang = useCallback(async (next, before) => {
+    const q = langSave.current;
+    q.next = next;
+    setCardLang(next);
+    if (q.busy) return;
+    q.busy = true;
+    let saved = null;
+    try {
+      while (q.next && q.next !== saved) {
+        const l = q.next;
+        q.next = null;
+        await updateMe({ lang: l });
+        saved = l;
+      }
+      setCardLang(saved);   // il Profilo può aver letto intanto la scheda di prima
+    } catch (err) {
+      setCardLang(saved || before.cardLang);
+      if (!clientAuth.getSession()) langToSave.current = true;   // sessione scaduta: al prossimo accesso
+      else if (before.lang) {
+        setLang(saved || before.lang);
+        toastApiError(err, fireToast, tNow.current);
+      }
+    } finally {
+      q.busy = false;
+      q.next = null;
+    }
+  }, [setLang, fireToast]);
+  const chooseLang = useCallback((next) => {
+    langChosen.current = true;
+    setLang(next);
+    if (session) saveLang(next, { lang, cardLang });
+    else langToSave.current = true;
+  }, [setLang, session, saveLang, lang, cardLang]);
+  useEffect(() => {
+    if (!session) { setCardLang(null); return; }
+    if (!langToSave.current) return;
+    langToSave.current = false;
+    if (session.client?.lang !== lang) saveLang(lang, { cardLang: session.client?.lang || null });
+  }, [session]); // eslint-disable-line react-hooks/exhaustive-deps -- solo all'accesso, con la lingua di quel momento
+
   /* ---- viste: stato in memoria, non URL (vedi shared/src/salon.js) ---- */
   const [view, setViewRaw] = useState('home');
   const [viewParams, setViewParams] = useState({});
@@ -136,7 +191,7 @@ export function AppProvider({ children }) {
   }, [setView, fireToast, t]);
 
   const ctx = {
-    t, lang, setLang: setLangChosen,
+    t, lang, setLang: chooseLang, cardLang, setCardLang,
     brand, reloadBrand: loadBrand, brandError,
     session, client,
     authOpen, openAuth, closeAuth,

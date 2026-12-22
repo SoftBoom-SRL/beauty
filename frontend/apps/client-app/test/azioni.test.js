@@ -85,12 +85,9 @@ test('Profilo: promemoria e consenso subito a video, indietro se il server rifiu
     s.render();
     assert.equal(stubs(s, 'Toggle')[1].props.on, false);
     assert.deepEqual(toasts[3], { msg: 'Errore di rete', icon: 'alert' });
-    // lingua: si cambia subito e si salva sulla scheda
+    // lingua: la cambia e la salva sulla scheda il contesto (vedi lingua.test.js)
+    await tap(s, 'IT');                                          // già quella, a schermo e sulla scheda
     await tap(s, 'EN');
-    assert.deepEqual(langs, ['en']);
-    assert.deepEqual(pending('put', '/api/auth/client/me')[2].args, [{ lang: 'en' }]);
-    await reply(pending('put', '/api/auth/client/me')[2], { ...ME, lang: 'en', whatsapp_reminders: false });
-    await tap(s, 'IT');                                          // la lingua del contesto è ancora «it»
     assert.deepEqual(langs, ['en']);
     // uscita: prima la home, poi la sessione chiusa, poi il toast
     await tap(s, 'Esci');
@@ -100,56 +97,30 @@ test('Profilo: promemoria e consenso subito a video, indietro se il server rifiu
   } finally { s.unmount(); }
 });
 
-test('Profilo: la lingua scelta durante un salvataggio si salva dopo; se il server rifiuta torna quella salvata (voce 34)', async () => {
-  const { langs, toasts } = fakeCtx({});
-  // qui la lingua del contesto cambia davvero, come in ctx.jsx
+test('Profilo: se la scheda ha un’altra lingua lo dice, e toccare quella già a schermo la sistema (12-07)', async () => {
+  // Passata all'inglese dal pulsante in alto: EN era già scelto e toccarlo non faceva niente.
+  const { langs } = fakeCtx({ lang: 'en' });
   const ctx = globalThis.__ctx;
-  ctx.setLang = (l) => { langs.push(l); ctx.lang = l; };
   const s = mount(Profilo);
-  const puts = () => pending('put', '/api/auth/client/me');
+  const HINT = /I messaggi ti arrivano in inglese: tocca IT/;    // il `t` finto dà sempre l'italiano
   try {
-    await reply(pending('get', '/api/auth/client/me')[0], ME);          // sulla scheda «it»
+    await tap(s, 'EN');                                           // la scheda non è ancora arrivata
+    assert.deepEqual(langs, []);
+    assert.doesNotMatch(text(s), HINT);
+    await reply(pending('get', '/api/auth/client/me')[0], ME);
     s.render();
-    // EN e subito dopo IT, col primo salvataggio ancora in volo
+    s.render();
+    assert.equal(ctx.cardLang, 'it');
+    assert.match(text(s), HINT);
     await tap(s, 'EN');
+    assert.deepEqual(langs, ['en']);
+    ctx.cardLang = 'en';
+    s.render();
+    assert.doesNotMatch(text(s), HINT);
+    await tap(s, 'EN');
+    assert.deepEqual(langs, ['en']);
     await tap(s, 'IT');
-    assert.equal(ctx.lang, 'it');
-    assert.deepEqual(puts().map((c) => c.args), [[{ lang: 'en' }]]);
-    await reply(puts()[0], { ...ME, lang: 'en' });
-    s.render();
-    // finito il primo, si salva l'ultima scelta: sul server non resta «en»
-    assert.deepEqual(puts().map((c) => c.args), [[{ lang: 'en' }], [{ lang: 'it' }]]);
-    await reply(puts()[1], { ...ME, lang: 'it' });
-    s.render();
-    assert.equal(puts().length, 2);
-    // anche dietro al salvataggio dei promemoria
-    stubs(s, 'Toggle')[0].props.onChange(false);
-    s.render();
-    await tap(s, 'EN');
-    assert.equal(puts().length, 3);
-    await reply(puts()[2], { ...ME, whatsapp_reminders: false });
-    s.render();
-    assert.deepEqual(puts()[3].args, [{ lang: 'en' }]);
-    await reply(puts()[3], { ...ME, whatsapp_reminders: false, lang: 'en' });
-    s.render();
-    // IT, EN e di nuovo IT col salvataggio di IT in volo: l'ultima scelta è
-    // già quella salvata, niente da salvare
-    await tap(s, 'IT');
-    await tap(s, 'EN');
-    await tap(s, 'IT');
-    await reply(puts()[4], { ...ME, whatsapp_reminders: false, lang: 'it' });
-    s.render();
-    assert.equal(puts().length, 5);
-    assert.equal(ctx.lang, 'it');
-    // il salvataggio che non riesce: a schermo torna la lingua salvata
-    await tap(s, 'EN');
-    assert.equal(ctx.lang, 'en');
-    await fail(puts()[5], 500, 'Non salvato');
-    s.render();
-    assert.equal(ctx.lang, 'it');
-    assert.deepEqual(toasts.slice(-1), [{ msg: 'Non salvato', icon: 'alert' }]);
-    assert.equal(puts().length, 6);
-    assert.deepEqual(langs, ['en', 'it', 'en', 'it', 'en', 'it', 'en', 'it']);
+    assert.deepEqual(langs, ['en', 'it']);
   } finally { s.unmount(); }
 });
 

@@ -215,8 +215,10 @@ openModal('newappt', { prefill: { start, operatorId } });
   aggiornano da soli; dopo una propria scrittura che li cambia si chiama
   `reload.<catalogo>()`. Il feed può consegnare due volte lo stesso evento
   (contratto C20): si deduplica per id.
-- Web app: `useApp()` espone `t, lang, setLang, brand, session, client,
-  fireToast, view, setView(view, params?), viewParams, logout`.
+- Web app: `useApp()` espone `t, lang, setLang, cardLang, brand, session, client,
+  fireToast, view, setView(view, params?), viewParams, logout`. `setLang` è la
+  scelta della cliente: con la sessione aperta la salva anche sulla scheda, perché i
+  messaggi WhatsApp partono in quella lingua (`cardLang`).
 
 ## Interfaccia
 

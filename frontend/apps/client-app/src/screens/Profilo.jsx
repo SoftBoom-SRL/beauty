@@ -17,9 +17,11 @@ import { consentsEntryVisible } from '../lib/consents.js';
 import { useShop } from '../hooks/useShop.js';
 
 export default function Profilo() {
-  const { t, lang, setLang, brand, client, setView, fireToast, logout } = useApp();
+  const { t, lang, setLang, cardLang, setCardLang, brand, client, setView, fireToast, logout } = useApp();
   const profile = useApiData(getMe, [], { onError: (e) => toastApiError(e, fireToast, t) });
   const { data: me, setData: setMe } = profile;
+  // La lingua della scheda la tiene il contesto: la cambia anche il pulsante in alto.
+  React.useEffect(() => { if (me?.lang) setCardLang(me.lang); }, [me?.lang, setCardLang]);
   // Richieste attive in lista d'attesa e punti fedeltà sono un di più: se non
   // arrivano non si dicono (i punti restano «—»), senza toast. Il conto si fa
   // appena arriva la risposta.
@@ -29,8 +31,6 @@ export default function Profilo() {
   const shop = useShop();
   const [saving, setSaving] = React.useState(false);
   const [consentBusy, setConsentBusy] = React.useState(false);
-  // La lingua toccata mentre un altro salvataggio era in corso (vedi chooseLang).
-  const [langQueued, setLangQueued] = React.useState(null);
   // «Privacy e consensi», aperta dentro il Profilo. All'apertura il Profilo
   // chiede solo se il salone l'ha accesa (spenta di serie: niente voce, come
   // prima); la pagina carica i suoi dati quando la cliente la apre. Senza
@@ -40,8 +40,7 @@ export default function Profilo() {
   // «Riprova» richiede tutto quello che non era arrivato, non solo i suoi dati.
   const retry = () => [profile, waitlist, loyalty, consentsApp].forEach((d) => { if (d.error) d.reload(); });
 
-  /* `onFail(prev)`: dopo che la scheda è tornata com'era (`prev`). */
-  const saveMe = async (patch, localToo, onFail) => {
+  const saveMe = async (patch, localToo) => {
     if (saving) return;
     setSaving(true);
     const prev = me;
@@ -52,37 +51,18 @@ export default function Profilo() {
       if (localToo) localToo(updated);
     } catch (err) {
       setMe(prev);
-      if (onFail) onFail(prev);
       toastApiError(err, fireToast, t);
     } finally {
       setSaving(false);
     }
   };
 
-  /* Lingua: cambia subito a schermo e si salva sulla scheda, perché conferme e
-   * promemoria WhatsApp partono nella lingua della scheda. Toccata mentre un
-   * altro salvataggio era in corso, saveMe usciva senza fare niente: EN e
-   * subito dopo IT, e l'app era in italiano con «en» sul server, senza che la
-   * cliente potesse accorgersene (voce 34). Ora la scelta aspetta la fine del
-   * salvataggio in corso e poi si salva l'ultima. Se il salvataggio della
-   * lingua non riesce, a schermo torna quella salvata (la scelta in coda cade
-   * con lui: la cliente vede l'errore e riprova). */
-  const saveLang = (l) => saveMe({ lang: l }, null, (prev) => {
-    setLangQueued(null);
-    setLang(prev?.lang || lang);   // scheda non ancora letta: la lingua di prima
-  });
-  const chooseLang = (l) => {
-    if (l === lang) return;
-    setLang(l);
-    if (saving) setLangQueued(l);
-    else saveLang(l);
-  };
-  React.useEffect(() => {
-    if (saving || langQueued === null) return;
-    setLangQueued(null);
-    // già quella della scheda (EN, IT, EN col primo EN salvato): niente da salvare
-    if (langQueued !== me?.lang) saveLang(langQueued);
-  }, [saving, langQueued]); // eslint-disable-line react-hooks/exhaustive-deps -- saveLang e me sono quelli di questo render
+  /* Lingua: a schermo e sulla scheda insieme (setLang di ctx.jsx). Chi era passata
+   * all'inglese dal pulsante in alto prima che salvasse anche la scheda vede EN già
+   * scelto e riceve i messaggi in italiano: glielo si dice, e toccare EN lo sistema
+   * (il tocco sulla lingua già a schermo non faceva niente, 12-07). */
+  const otherCardLang = !!cardLang && cardLang !== lang;
+  const chooseLang = (l) => { if (l !== lang || otherCardLang) setLang(l); };
 
   /* Consenso alle comunicazioni promozionali (contratto C12). Dato dal form
    * pubblico o in salone, finora non si poteva più togliere dall'app: nessuna
@@ -201,7 +181,14 @@ export default function Profilo() {
         <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px' }}>
             <Icon name="globe" size={18} color="var(--brand)" />
-            <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Lingua', 'Language')}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <span className="t-sm" style={{ color: 'var(--muted)' }}>{t('Lingua', 'Language')}</span>
+              {otherCardLang && (
+                <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>
+                  {t('I messaggi ti arrivano in inglese: tocca IT per averli in italiano.', 'Your messages arrive in Italian: tap EN to get them in English.')}
+                </div>
+              )}
+            </div>
             <div style={{ display: 'flex', gap: 4, background: 'var(--paper-2)', borderRadius: 99, padding: 3 }}>
               {['it', 'en'].map((l) => (
                 <button key={l} className="press"

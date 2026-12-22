@@ -2,6 +2,8 @@
 // '@youty/shared' con gli aiuti puri veri (format, health, labels, phone, apiErrors,
 // sendOnce, ui/meta) e api/clientAuth finti, il contesto finto (useApp) e un'API che
 // risponde quando lo dice la prova (ogni chiamata aspetta la sua risposta).
+// `loadProvider` carica invece il contesto vero (ctx.jsx), con lingua, toast e
+// sessione finti in `boot`.
 // Non è un file di test: lo importano i *.test.js.
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +91,7 @@ export function fakeCtx(extra = {}) {
     t: (it) => it, lang: 'it', brand: BRAND, session: null, viewParams: {},
     setView: (v, params) => views.push([v, params]),
     setLang: (l) => langs.push(l),
+    cardLang: null, setCardLang: (l) => { ctx.cardLang = l; },
     fireToast: (o) => toasts.push(o),
     ...extra,
   };
@@ -100,6 +103,44 @@ export function fakeCtx(extra = {}) {
   };
   globalThis.__ctx = ctx;
   return { toasts, views, langs };
+}
+
+/** Il mondo del contesto vero: la lingua dell'app, la sessione aperta e i toast mostrati. */
+export const boot = (globalThis.__boot = { lang: 'it', session: null, toasts: [], onSession: [] });
+const BOOT_SHARED = `
+import * as apiErrors from ${at('apiErrors.js')};
+// la stessa classe degli errori che costruiscono fail() e gli schermi
+const E = globalThis.__fakeApiErrors || (globalThis.__fakeApiErrors = apiErrors);
+export const { ApiError, apiErrorText, toastApiError } = E;
+const N = globalThis.__net;
+N.ApiError = E.ApiError;
+const B = globalThis.__boot;
+// t, setLang e fireToast stabili come quelli veri (t cambia solo con la lingua)
+const T = { it: (it) => it, en: (it, en) => en };
+const setLang = (l) => { B.lang = l; };
+const fireToast = (o) => { B.toasts.push(o); };
+export const useT = () => ({ t: T[B.lang], lang: B.lang, setLang });
+export const useToastHost = () => ({ fireToast, toastProps: {} });
+export const storedLang = () => null;
+export const setSalonTz = () => {};
+export const mediaUrl = (p) => p;
+export const SALON_SLUG = 'the-parlour';
+export const clientAuth = {
+  getSession: () => B.session,
+  subscribe: (fn) => { B.onSession.push(fn); return () => { B.onSession = B.onSession.filter((f) => f !== fn); }; },
+  logout: () => {},
+};
+const call = (method) => (path, ...args) => N.call(method, path, args);
+export const api = { get: call('get'), put: call('put') };
+`;
+
+/** Il contesto vero, da montare con renderHook: { AppProvider }. */
+export const loadProvider = () => loadModule('src/ctx.jsx', { shared: BOOT_SHARED, react: true });
+
+/** La cliente entra (`{ access, client }`) o la sessione finisce (null). */
+export function setSession(session) {
+  boot.session = session;
+  boot.onSession.forEach((fn) => fn(session));
 }
 
 /** Le chiamate registrate finora, senza le Promise: [metodo, percorso, ...argomenti]. */
