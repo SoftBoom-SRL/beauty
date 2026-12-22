@@ -24,6 +24,24 @@ export function dueLocationNames(sales, salon, cashLocationId) {
  *  riga nello Storico sembrava ancora pagata e basta. */
 export const saleRefunds = (sale) => (Array.isArray(sale?.refunds) ? sale.refunds : []);
 
+/** Che cosa smette di valere annullando l'incasso: gift card, sedute dei
+ *  pacchetti ed Exclusive Card emesse da quel conto (`_undo_issued` del server),
+ *  una frase per tipo; [] se non ne ha. La conferma parlava solo di storico e
+ *  magazzino, e la carta già in mano alla cliente non funzionava più senza che
+ *  nessuno l'avesse letto (10-10 della revisione del 22/12/2026). */
+export function voidedCards(sale, t) {
+  const of = (type) => (sale?.lines || []).filter((l) => l.line_type === type);
+  const gifts = of('gift_card').map((l) => l.gift_card_code).filter(Boolean);
+  const packages = of('package');
+  const names = [...new Set(packages.map((l) => l.package_name).filter(Boolean))].join(', ');
+  return [
+    gifts.length === 1 && t(`La gift card ${gifts[0]} non varrà più, anche se è già stata consegnata.`, `Gift card ${gifts[0]} will stop working, even if it was already handed over.`),
+    gifts.length > 1 && t(`Le gift card ${gifts.join(', ')} non varranno più, anche se sono già state consegnate.`, `Gift cards ${gifts.join(', ')} will stop working, even if they were already handed over.`),
+    packages.length > 0 && t(`Le sedute prepagate${names && ` (${names})`} non varranno più.`, `The prepaid sessions${names && ` (${names})`} will stop working.`),
+    of('membership').length > 0 && t('L’Exclusive Card torna com’era prima di questo conto.', 'The Exclusive Card goes back to how it was before this sale.'),
+  ].filter(Boolean);
+}
+
 /** Importo della riga PRIMA del buono sconto, come su uno scontrino: righe,
  *  poi «Buono −X», poi il totale. Il server ora scrive `amount` al netto della
  *  quota di buono della riga (`coupon_share`), così le righe sommano il totale
