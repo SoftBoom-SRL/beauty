@@ -142,10 +142,11 @@ def _refunded_blocker(sale: Sale) -> str:
     online rimborsato lo Storico diceva «si annulla dal Negozio online», come se
     il rimborso alla cliente fosse ancora da fare.
     """
-    refund = sale.refunds.order_by("created_at", "id").first()
-    if refund is None:
+    refunds = list(sale.refunds.order_by("created_at", "id"))
+    # Restituita solo in parte: il resto è ancora da rimborsare, dal negozio.
+    if not refunds or sum(r.amount for r in refunds) < sale.total:
         return ""
-    day = timezone.localtime(refund.created_at).strftime("%d/%m/%Y")
+    day = timezone.localtime(refunds[-1].created_at).strftime("%d/%m/%Y")
     return f"Già rimborsata il {day}: non c'è più niente da annullare"
 
 

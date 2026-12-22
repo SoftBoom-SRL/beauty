@@ -18,7 +18,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.services import default_location, log_activity
-from common.money import CENT
+from common.money import CENT, from_cents, to_cents
 
 from . import services
 from .models import ShopListing, ShopOrder, ShopOrderLine
@@ -38,6 +38,9 @@ PAID_STATES = (
 )
 # Rimborsi che valgono come «fatto» (pending: Stripe ci sta lavorando).
 REFUND_DONE = ("succeeded", "pending", "requires_action")
+# La voce di `stripe_refunds` di un pagamento che Stripe dice già restituito,
+# senza dire con quale rimborso (vedi `stripe_service.refund_shop_order`).
+ALREADY_REFUNDED = "già-restituito"
 # Da quali stati si arriva a ciascuno stato che il salone può dare a mano.
 TRANSITIONS = {
     ShopOrder.Status.READY: (ShopOrder.Status.PAID,),
@@ -327,13 +330,20 @@ def refund_due(order: ShopOrder) -> bool:
     )
 
 
+def refunded_amount(order: ShopOrder) -> Decimal:
+    """Quanto è già tornato alla cliente secondo Stripe (i rimborsi in corso non contano ancora)."""
+    from apps.agenda.services.refund_ledger import _refunds_done_cents  # lazy
+
+    return min(from_cents(_refunds_done_cents(order.stripe_refunds)), order.total)
+
+
 def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) -> ShopOrder:
     """Annulla un ordine. In attesa di pagamento: si chiude e basta (anche il link su Stripe).
 
     Pagato (o pronto, spedito, completato): rimborso su Stripe, la merce torna a
     magazzino e i punti fedeltà si tolgono; la vendita si annulla come dalla
     cassa (`sales.voiding`) se è dello stesso giorno, altrimenti resta e il
-    rimborso esce dalla cassa di oggi (`_record_refund`). Il rimborso lo decide
+    rimborso esce dalla cassa di oggi (`_close_refunded`). Il rimborso lo decide
     il titolare (`can_refund`), come l'annullo di una vendita in cassa.
     """
     order = ShopOrder.objects.filter(pk=order_id, salon=salon).first()
@@ -369,15 +379,11 @@ def cancel_order(salon, order_id: int, *, actor=None, can_refund: bool = False) 
 
 def refund_order(salon, order_id: int, *, actor=None) -> ShopOrder:
     """Rimborso intero su Stripe, poi (sotto lock) ordine rimborsato, merce a magazzino e vendita
-    annullata (stesso giorno) o rimborso in cassa oggi (giorno successivo), vedi `_record_refund`.
+    annullata (stesso giorno) o rimborso in cassa oggi (giorno successivo), vedi `_close_refunded`.
 
     Prima si controlla che la vendita si possa annullare: se no il rimborso
-    non parte (422 con il motivo). Il rimborso sta fuori dalla transazione,
-    come tutte le chiamate a Stripe; con la chiave per ordine due richieste
-    insieme non restituiscono due volte, e la seconda trova l'ordine già
-    rimborsato.
+    non parte (422 con il motivo).
     """
-    from apps.sales.stripe_service import refund_shop_order  # lazy: i test lo sostituiscono
     from apps.sales.voiding import content_blocker  # lazy
 
     order = ShopOrder.objects.select_related("sale", "salon").filter(pk=order_id, salon=salon).first()
@@ -391,15 +397,173 @@ def refund_order(salon, order_id: int, *, actor=None) -> ShopOrder:
         reason = content_blocker(order.sale)
         if reason:
             raise HttpError(422, reason)
-    refund = refund_shop_order(order)
-    refund_status = (refund or {}).get("status") or ""
-    if refund is None or refund_status not in REFUND_DONE:
+    refunded = ask_refund(order, actor=actor, reason="staff")
+    if refunded is None:
         raise HttpError(400, "Rimborso non riuscito su Stripe: riprova, o rimborsa dalla dashboard di Stripe")
-    return _record_refund(salon, order_id, refund, actor=actor, reason="staff")
+    return refunded
 
 
-def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: str) -> ShopOrder:
-    """Scrive il rimborso riuscito: ordine rimborsato, merce a magazzino, punti tolti, log ed evento.
+def ask_refund(order: ShopOrder, *, actor=None, reason: str) -> ShopOrder | None:
+    """Chiede a Stripe di restituire tutto quello che resta e ne scrive l'esito; None se non rimborsa.
+
+    Fuori da ogni transazione, come tutte le chiamate a Stripe: con la chiave
+    per ordine due richieste insieme non restituiscono due volte, e la seconda
+    trova l'ordine già rimborsato. Un rifiuto si conta fra i tentativi non
+    riusciti, perché quello dopo parta con una chiave nuova
+    (`stripe_service.refund_shop_order`).
+    """
+    from apps.agenda.services.refund_ledger import _failed_refunds  # lazy
+    from apps.sales.stripe_service import refund_shop_order  # lazy: i test lo sostituiscono
+
+    refund = refund_shop_order(order)
+    if refund is None:
+        return None
+    refund_id, cents, status = refund.get("id") or "", int(refund.get("amount") or 0), refund.get("status") or ""
+    if status not in REFUND_DONE:
+        attempt = f"tentativo-{_failed_refunds(order.stripe_refunds) + 1}"
+        record_refund(order.salon, order.id, refund_id=refund_id or attempt, cents=cents, status="failed")
+        return None
+    return record_refund(
+        order.salon, order.id, refund_id=refund_id, cents=cents, status=status, whole=True,
+        actor=actor, reason=reason,
+    )
+
+
+def record_refund(salon, order_id: int, *, refund_id: str = "", cents: int = 0, status: str = "",
+                  floor_cents: int = 0, whole: bool = False, actor=None, reason: str = "stripe") -> ShopOrder:
+    """Scrive quello che Stripe dice di un rimborso e ne ricava lo stato dell'ordine.
+
+    Ci passano il rimborso chiesto da qui, quello automatico (`payments._auto_refund`)
+    e gli eventi di Stripe, compresi i rimborsi fatti a mano dalla sua dashboard.
+    Quelli si perdevano: l'ordine restava «pagato», con la vendita in cassa e la
+    merce fuori dal magazzino, e «Annulla e rimborsa» non poteva più allinearlo
+    perché Stripe rispondeva «già rimborsato» (02-01 della revisione del 22/12/2026).
+
+    - Restituito tutto, o in viaggio: ordine rimborsato (`_close_refunded`).
+    - Restituita una parte: l'ordine resta in piedi e la parte esce dalla cassa.
+    - Un rimborso già contato che Stripe poi non riesce a fare: l'ordine torna
+      «da rimborsare». Prima restava «Rimborsato» con i soldi ancora al salone,
+      e nessuno se ne accorgeva (02-02).
+
+    Un evento ripetuto, o più vecchio di quello già scritto, non cambia niente.
+    `whole`: è il rimborso di tutto quello che restava, anche se di qualche
+    rimborso parziale precedente non è arrivato l'evento.
+    """
+    from apps.agenda.services.refund_ledger import (  # lazy
+        REFUND_GONE,
+        _refunds_committed_cents,
+        _refunds_done_cents,
+        _with_refund,
+    )
+
+    with transaction.atomic():
+        _lock_salon(salon)
+        order = _locked_order(salon, order_id)
+        total = to_cents(order.total)
+        before = order.stripe_refunds or {}
+        key = refund_id or (ALREADY_REFUNDED if whole else "")
+        if whole:
+            others = {k: row for k, row in before.items() if k != key}
+            cents = max(int(cents or 0), total - _refunds_committed_cents(others))
+            if order.status == ShopOrder.Status.REFUNDED:
+                _claim_refund(order, actor=actor, reason=reason)
+        refunds, outdated = _with_refund(before, refund_id=key, cents=cents, status=status, floor_cents=floor_cents)
+        if refunds == before:
+            return order
+        order.stripe_refunds = refunds
+        if refund_id and not outdated:
+            order.refund_id = refund_id
+        if _refunds_committed_cents(refunds) >= total:
+            order.refund_status = "succeeded" if _refunds_done_cents(refunds) >= total else "pending"
+            if order.status != ShopOrder.Status.REFUNDED:
+                _close_refunded(order, actor=actor, reason=reason)
+                return order
+        elif order.status == ShopOrder.Status.REFUNDED:
+            # Solo un rimborso che Stripe dichiara non riuscito riapre l'ordine.
+            if status in REFUND_GONE and not outdated:
+                _reopen_refund(order)
+        else:
+            _record_partial(order, before)
+        order.save()
+    return order
+
+
+def _claim_refund(order: ShopOrder, *, actor, reason: str) -> None:
+    """Il rimborso chiesto da qui l'ha già scritto il suo evento, arrivato prima della risposta di Stripe.
+
+    L'evento non sa chi ha premuto «Rimborsa»: senza, il registro non diceva
+    chi era stato e l'ordine risultava rimborsato dalla dashboard di Stripe.
+    """
+    from apps.core.models import ActivityLog  # lazy
+
+    if order.cancel_reason == "stripe":
+        ShopOrder.objects.filter(pk=order.pk).update(cancel_reason=reason)
+        order.cancel_reason = reason
+    if actor is not None:
+        ActivityLog.objects.filter(
+            salon=order.salon, type="shop.order_refunded", actor=None, payload__order_id=order.id,
+        ).update(actor=actor)
+
+
+def _refund_key(order: ShopOrder) -> str:
+    """La chiave del rimborso dell'ordine in cassa (`SaleRefund.key`)."""
+    return f"shop_order:{order.id}"
+
+
+def _record_partial(order: ShopOrder, before: dict) -> None:
+    """Una parte dei soldi è tornata alla cliente (dalla dashboard di Stripe: da qui il rimborso è intero).
+
+    L'ordine resta com'è. La parte restituita esce dalla cassa di oggi, come il
+    rimborso intero di un giorno successivo: se no «Incassato oggi» contava
+    denaro che non c'è più. Merce e punti non cambiano. Un ordine annullato e
+    ancora da rimborsare in cassa non ha più niente da togliere.
+    """
+    from apps.agenda.services.refund_ledger import _refund_moves, _refunds_done_cents  # lazy
+    from apps.sales.refunds import sync_partial_refunds  # lazy
+
+    if order.status in PAID_STATES and order.sale is not None:
+        sync_partial_refunds(
+            order.sale, _refund_moves(order.stripe_refunds), key=_refund_key(order), method="card",
+            reason=f"Rimborso parziale ordine online n. {order.code}",
+        )
+    done, done_before = _refunds_done_cents(order.stripe_refunds), _refunds_done_cents(before)
+    if done == done_before:
+        return
+    what = "rimborso parziale su Stripe" if done > done_before else "rimborso parziale non riuscito su Stripe"
+    who = f" — {order.client.full_name}" if order.client else ""
+    log_activity(
+        order.salon, "shop.order_partially_refunded",
+        f"Ordine online n. {order.code}: {what}, restituiti in tutto € {from_cents(done)} su € {order.total}{who}",
+        location=order.location,
+        payload={
+            "order_id": order.id, "client_id": order.client_id, "refunded": str(from_cents(done)),
+            "total": str(order.total),
+        },
+    )
+
+
+def _reopen_refund(order: ShopOrder) -> None:
+    """Il rimborso già contato non è riuscito: i soldi sono ancora al salone, l'ordine è «da rimborsare».
+
+    La vendita già annullata (o il rimborso già uscito dalla cassa), la merce e
+    i punti restano come sono: quel denaro è della cliente, e il rimborso che si
+    rifà da «Rimborsa» trova la cassa già a posto e non la tocca due volte.
+    """
+    order.status = ShopOrder.Status.CANCELLED
+    order.refund_status = "failed"
+    order.refunded_at = None
+    who = f" — {order.client.full_name}" if order.client else ""
+    log_activity(
+        order.salon, "shop.order_refund_failed",
+        f"Ordine online n. {order.code}: Stripe non è riuscito a restituire i soldi, "
+        f"rimborsa di nuovo dal Negozio online{who}",
+        location=order.location,
+        payload={"order_id": order.id, "client_id": order.client_id, "refund_id": order.refund_id},
+    )
+
+
+def _close_refunded(order: ShopOrder, *, actor=None, reason: str) -> None:
+    """L'ordine diventa rimborsato: merce a magazzino, punti tolti, log ed evento. Sotto lock, da `record_refund`.
 
     La vendita dell'ordine: nello stesso giorno di cassa del pagamento si
     annulla come dalla cassa (`sales.voiding.void_sale`). In un giorno
@@ -407,65 +571,62 @@ def _record_refund(salon, order_id: int, refund: dict, *, actor=None, reason: st
     cassa di oggi (`sales.refunds.refund_sale`, decisione del titolare): prima
     la vendita si cancellava anche dieci giorni dopo, e il giorno e il mese del
     pagamento, già chiusi, perdevano l'incasso a posteriori mentre il giorno del
-    rimborso non mostrava nessuna uscita (rilievo 28).
+    rimborso non mostrava nessuna uscita (rilievo 28). Quello che era già tornato
+    in parte è già uscito: oggi esce solo il resto.
     """
-    from apps.sales.refunds import refund_sale, same_cash_day  # lazy
+    from apps.sales.refunds import partial_refunds, refund_sale, same_cash_day  # lazy
     from apps.sales.voiding import void_sale  # lazy
 
-    with transaction.atomic():
-        _lock_salon(salon)
-        order = _locked_order(salon, order_id)
-        if order.status == ShopOrder.Status.REFUNDED:
-            return order  # l'ha già scritto un'altra richiesta
-        now = timezone.now()
-        order.status = ShopOrder.Status.REFUNDED
-        order.refunded_at = now
-        order.cancelled_at = order.cancelled_at or now
-        order.cancel_reason = order.cancel_reason or reason
-        order.refund_id = refund.get("id") or ""
-        order.refund_status = refund.get("status") or ""
-        voided = sale_refund = None
-        if order.sale_id:
-            same_day = same_cash_day(order.sale, now)
-            try:
-                with transaction.atomic():
-                    if same_day:
-                        voided = void_sale(salon, order.sale_id, actor=actor, from_shop=True)
-                    else:
-                        sale_refund = refund_sale(
-                            salon, order.sale_id, amount=order.total, method="card",
-                            key=f"shop_order:{order.id}", reason=f"Rimborso ordine online n. {order.code}",
-                            actor=actor,
-                        )
-            except (HttpError, DatabaseError) as exc:
-                # I soldi sono già tornati alla cliente: l'ordine è rimborsato
-                # comunque, la vendita resta e la si sistema a mano dalla cassa.
-                # Anche un errore del database (il savepoint lo annulla da solo)
-                # non deve lasciare «pagato» un ordine già rimborsato su Stripe.
-                if isinstance(exc, DatabaseError):
-                    logger.exception("Annullo della vendita #%s dell'ordine %s non riuscito", order.sale_id, order.id)
-                done = "non si è annullata" if same_day else "non ha registrato il rimborso in cassa"
-                log_activity(
-                    salon, "shop.order_refund_unvoided",
-                    f"Ordine online n. {order.code} rimborsato, ma la vendita #{order.sale_id} {done}: {exc}",
-                    actor=actor, location=order.location,
-                    payload={"order_id": order.id, "sale_id": order.sale_id},
-                )
-            else:
+    salon = order.salon
+    now = timezone.now()
+    order.status = ShopOrder.Status.REFUNDED
+    order.refunded_at = now
+    order.cancelled_at = order.cancelled_at or now
+    order.cancel_reason = order.cancel_reason or reason
+    voided = sale_refund = None
+    if order.sale_id:
+        same_day = same_cash_day(order.sale, now)
+        partial = partial_refunds(salon, _refund_key(order))
+        try:
+            with transaction.atomic():
                 if same_day:
-                    # La vendita non c'è più: la riga in memoria non deve riscriverne l'id.
-                    order.sale = None
-        order.save()
-        who = f" — {order.client.full_name}" if order.client else ""
-        log_activity(
-            salon, "shop.order_refunded", f"Ordine online n. {order.code} rimborsato € {order.total}{who}",
-            actor=actor, location=order.location,
-            payload={
-                "order_id": order.id, "client_id": order.client_id, "total": str(order.total),
-                "refund_id": order.refund_id, "refund_status": order.refund_status,
-                "voided_sale_id": voided["sale_id"] if voided else None, "reason": order.cancel_reason,
-                "sale_refund_id": sale_refund.id if sale_refund else None,
-            },
-        )
-        emit_order_event(order, "shop.order_refunded")
-    return order
+                    # Con la vendita sparisce tutto l'incasso, anche la parte già uscita.
+                    partial.delete()
+                    voided = void_sale(salon, order.sale_id, actor=actor, from_shop=True)
+                else:
+                    sale_refund = refund_sale(
+                        salon, order.sale_id, amount=order.total - sum(r.amount for r in partial), method="card",
+                        key=_refund_key(order), reason=f"Rimborso ordine online n. {order.code}",
+                        actor=actor,
+                    )
+        except (HttpError, DatabaseError) as exc:
+            # I soldi sono già tornati alla cliente: l'ordine è rimborsato
+            # comunque, la vendita resta e la si sistema a mano dalla cassa.
+            # Anche un errore del database (il savepoint lo annulla da solo)
+            # non deve lasciare «pagato» un ordine già rimborsato su Stripe.
+            if isinstance(exc, DatabaseError):
+                logger.exception("Annullo della vendita #%s dell'ordine %s non riuscito", order.sale_id, order.id)
+            done = "non si è annullata" if same_day else "non ha registrato il rimborso in cassa"
+            log_activity(
+                salon, "shop.order_refund_unvoided",
+                f"Ordine online n. {order.code} rimborsato, ma la vendita #{order.sale_id} {done}: {exc}",
+                actor=actor, location=order.location,
+                payload={"order_id": order.id, "sale_id": order.sale_id},
+            )
+        else:
+            if same_day:
+                # La vendita non c'è più: la riga in memoria non deve riscriverne l'id.
+                order.sale = None
+    order.save()
+    who = f" — {order.client.full_name}" if order.client else ""
+    log_activity(
+        salon, "shop.order_refunded", f"Ordine online n. {order.code} rimborsato € {order.total}{who}",
+        actor=actor, location=order.location,
+        payload={
+            "order_id": order.id, "client_id": order.client_id, "total": str(order.total),
+            "refund_id": order.refund_id, "refund_status": order.refund_status,
+            "voided_sale_id": voided["sale_id"] if voided else None, "reason": order.cancel_reason,
+            "sale_refund_id": sale_refund.id if sale_refund else None,
+        },
+    )
+    emit_order_event(order, "shop.order_refunded")

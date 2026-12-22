@@ -112,7 +112,7 @@ def sync_deposit_refunds(appointment) -> None:
     sulla carta; quelli confermati a mano con il metodo con cui la caparra era
     stata incassata.
     """
-    from apps.agenda.services.refund_ledger import REFUND_DONE, REFUND_FLOOR_KEY, _refunds_done_cents  # lazy
+    from apps.agenda.services.refund_ledger import _refund_moves  # lazy
 
     deposit_sale = Sale.objects.filter(deposit_appointment=appointment).first()
     if deposit_sale is None:
@@ -121,21 +121,9 @@ def sync_deposit_refunds(appointment) -> None:
     manual_method = first_payment.method if first_payment is not None else Payment.Method.OTHER
     refunds = appointment.deposit_refunds or {}
     wanted: dict[str, tuple[int, str]] = {}
-    explained = 0
-    for key, row in refunds.items():
-        if key == REFUND_FLOOR_KEY or (row.get("status") or "") != REFUND_DONE:
-            continue
-        cents = int(row.get("amount_cents") or 0)
-        if cents <= 0:
-            continue
-        explained += cents
-        wanted[f"{appointment.id}:{key}"] = (cents, manual_method if row.get("manual") else Payment.Method.CARD)
-    # La parte del pavimento non spiegata dalle righe riuscite, al netto dei
-    # rimborsi ancora in volo o falliti (vedi agenda.services.refund_ledger._refunds_done_cents):
-    # un rimborso in corso non esce dalla cassa prima di essere avvenuto.
-    unexplained = _refunds_done_cents(refunds) - explained
-    if unexplained > 0:
-        wanted[f"{appointment.id}:{REFUND_FLOOR_KEY}"] = (unexplained, Payment.Method.CARD)
+    for key, cents in _refund_moves(refunds).items():
+        manual = (refunds.get(key) or {}).get("manual")
+        wanted[f"{appointment.id}:{key}"] = (cents, manual_method if manual else Payment.Method.CARD)
 
     existing = {
         row.key: row

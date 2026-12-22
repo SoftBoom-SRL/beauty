@@ -1,7 +1,8 @@
-"""Eventi Stripe degli ordini del negozio: pagamento arrivato, link scaduto, pagamento fallito.
+"""Eventi Stripe degli ordini del negozio: pagamento arrivato, link scaduto, pagamento fallito, rimborso.
 
 Ci arrivano da `sales.stripe_webhooks.handle_event` quando i metadata dicono
-`kind=shop_order`. Stripe manda lo stesso pagamento più volte e per più strade
+`kind=shop_order`; i rimborsi, che non li portano, quando il pagamento è di un
+ordine (`on_refund`). Stripe manda lo stesso pagamento più volte e per più strade
 (`checkout.session.completed` e `payment_intent.succeeded` quasi insieme):
 il primo che arriva fa tutto, sotto il lock del salone e della riga
 dell'ordine, gli altri trovano `paid_at` già scritto e non fanno niente.
@@ -257,22 +258,43 @@ def _auto_refund(salon, order: ShopOrder) -> None:
 
     Fuori dalla transazione, come ogni chiamata a Stripe. Se Stripe non
     rimborsa, l'ordine resta «da rimborsare»: il titolare lo vede e lo
-    rimborsa con «Rimborsa» (stessa chiave, niente doppio rimborso).
+    rimborsa con «Rimborsa», o dalla dashboard di Stripe (`on_refund`).
     """
-    from apps.sales.stripe_service import refund_shop_order  # lazy: i test lo sostituiscono
+    from .orders import ask_refund
 
-    from .orders import REFUND_DONE, _record_refund
-
-    refund = refund_shop_order(order)
-    status = (refund or {}).get("status") or ""
-    if refund is not None and status in REFUND_DONE:
-        _record_refund(salon, order.id, refund, reason=order.cancel_reason or "cancelled")
+    if ask_refund(order, reason=order.cancel_reason or "cancelled") is not None:
         return
-    ShopOrder.objects.filter(pk=order.pk).update(refund_status="failed", updated_at=timezone.now())
-    log_activity(
-        salon, "shop.order_refund_failed",
-        f"Ordine online n. {order.code}: rimborso automatico non riuscito, rimborsa dal Negozio online",
-        location=order.location, payload={"order_id": order.id, "client_id": order.client_id},
+    with transaction.atomic():
+        order = _lock(salon, order.id)
+        if order is None or order.status == ShopOrder.Status.REFUNDED:
+            return  # la risposta si è persa, ma il rimborso c'è: l'ha già scritto il suo evento
+        order.refund_status = "failed"
+        order.save(update_fields=["refund_status", "updated_at"])
+        log_activity(
+            salon, "shop.order_refund_failed",
+            f"Ordine online n. {order.code}: rimborso automatico non riuscito, rimborsa dal Negozio online",
+            location=order.location, payload={"order_id": order.id, "client_id": order.client_id},
+        )
+
+
+def on_refund(facts: dict, account: str = "") -> None:
+    """Un rimborso sul pagamento di un ordine: chiesto da qui, automatico o fatto a mano su Stripe.
+
+    Il Refund non porta i metadata dell'ordine: lo si riconosce dal
+    PaymentIntent, e dall'account su cui il pagamento è arrivato. `facts` è
+    quello che `sales.stripe_webhooks._refund_facts` legge dall'evento.
+    """
+    from .orders import record_refund
+
+    order = ShopOrder.objects.select_related("salon").filter(stripe_payment_intent_id=facts["intent_id"]).first()
+    if order is None:
+        return
+    if (order.stripe_account or "") != (account or ""):
+        logger.warning("Rimborso Stripe dell'ordine %s da un account non riconosciuto (%r)", order.id, account)
+        return
+    record_refund(
+        order.salon, order.id, refund_id=facts["refund_id"], cents=facts["cents"], status=facts["status"],
+        floor_cents=facts["floor_cents"],
     )
 
 

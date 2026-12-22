@@ -151,7 +151,8 @@ Le app, con i moduli di dominio principali:
   vetrina, pezzi tenuti dagli ordini in attesa), `orders.py` (carrello →
   ordine → link Stripe, stati, annullo e rimborso), `payments.py` (eventi Stripe
   degli ordini: pagato → vendita con `sales.services`, scaduto, esaurito →
-  rimborso), `notify.py` (eventi `shop.*` per Yourang, mail al salone),
+  rimborso, rimborsi fatti dalla dashboard di Stripe; i conti sono quelli della
+  caparra, `agenda.services.refund_ledger`), `notify.py` (eventi `shop.*` per Yourang, mail al salone),
   `presenters.py`. Le chiamate a Stripe stanno in `sales/stripe_service.py`.
 
 ### 1.2 `backend/common/`

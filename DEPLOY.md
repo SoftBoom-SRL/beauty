@@ -508,7 +508,8 @@ Eventi da selezionare su entrambi: `checkout.session.completed`,
 `charge.refund.updated`, `refund.created`, `refund.updated`, `refund.failed`.
 Gli eventi `refund.*` non sono facoltativi: portano ogni rimborso con il suo
 stato, e senza di loro una caparra con un rimborso ancora in corso (o fallito)
-può risultare detraibile per l'importo sbagliato al checkout.
+può risultare detraibile per l'importo sbagliato al checkout, e un ordine del
+negozio online il cui rimborso non è riuscito resta «Rimborsato».
 Per il negozio online (app `shop`, spento finché un titolare non lo accende)
 servono anche, sull'endpoint degli account collegati, `checkout.session.expired`,
 `checkout.session.async_payment_succeeded` e `checkout.session.async_payment_failed`:

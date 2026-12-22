@@ -15,12 +15,11 @@ from common.money import from_cents, to_cents
 from ..models import Appointment
 from .locking import _lock_row
 from .refund_ledger import (
-    _REFUND_STATUS_RANK,
     REFUND_DONE,
-    REFUND_FLOOR_KEY,
     REFUND_GONE,
     _refund_sums,
     _refunds_done_cents,
+    _with_refund,
 )
 
 
@@ -84,7 +83,7 @@ def record_deposit_refund(
     I rimborsi si conservano uno per id Stripe: lo stesso evento ripetuto non
     conta due volte e un aggiornamento successivo (pending → succeeded, oppure
     → failed) corregge quello registrato prima — ma non lo riporta indietro:
-    un evento vecchio arrivato tardi non conta (vedi `_REFUND_STATUS_RANK`).
+    un evento vecchio arrivato tardi non conta (vedi `refund_ledger._with_refund`).
     «Rimborsata» si scrive solo quando i rimborsi RIUSCITI coprono l'intera
     caparra; un rimborso parziale lascia la caparra pagata e riduce soltanto la
     quota detraibile al checkout.
@@ -107,19 +106,9 @@ def record_deposit_refund(
     # il secondo commit cancellava la voce del primo e al checkout si detraeva
     # denaro già tornato alla cliente.
     _lock_row(appointment)
-    refunds = dict(appointment.deposit_refunds or {})
-    ignored_update = False
-    if refund_id:
-        known = refunds.get(refund_id) or {}
-        rank = _REFUND_STATUS_RANK.get(status or "", 0)
-        if known and _REFUND_STATUS_RANK.get(known.get("status") or "", 0) > rank:
-            ignored_update = True
-        else:
-            refunds[refund_id] = {**known, "amount_cents": int(cents or 0), "status": status}
-    if floor_cents:
-        floor = refunds.get(REFUND_FLOOR_KEY) or {}
-        if int(floor_cents) > int(floor.get("amount_cents") or 0):
-            refunds[REFUND_FLOOR_KEY] = {"amount_cents": int(floor_cents), "status": "floor"}
+    refunds, ignored_update = _with_refund(
+        appointment.deposit_refunds, refund_id=refund_id, cents=cents, status=status, floor_cents=floor_cents,
+    )
 
     done = _refunds_done_cents(refunds)
     in_flight = _refund_sums(refunds)[1]

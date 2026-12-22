@@ -146,10 +146,20 @@ class ShopOrder(TimeStampedModel):
     # Perché è stato annullato: «expired» (pagamento non arrivato in tempo),
     # «out_of_stock» (esaurito fra l'ordine e il pagamento: rimborsato),
     # «staff» (annullato dal salone), «payment_failed», «replaced» (la cliente
-    # ha rifatto il carrello prima di pagarlo: lo sostituisce l'ordine nuovo).
+    # ha rifatto il carrello prima di pagarlo: lo sostituisce l'ordine nuovo),
+    # «stripe» (rimborsato a mano dalla dashboard di Stripe).
     cancel_reason = models.CharField(max_length=40, blank=True, default="")
     refund_id = models.CharField(max_length=255, blank=True, default="")
     refund_status = models.CharField(max_length=40, blank=True, default="")
+    # Tutti i rimborsi del pagamento, uno per id Stripe, con le stesse regole di
+    # quelli della caparra (`Appointment.deposit_refunds`, conti in
+    # `agenda.services.refund_ledger`): anche quelli parziali o fatti dalla
+    # dashboard di Stripe, e quelli non riusciti. `db_default`: il codice di
+    # prima, che durante il deploy crea ordini senza conoscere la colonna, non
+    # deve andare in errore.
+    stripe_refunds = models.JSONField(
+        default=dict, blank=True, db_default=models.Value({}, models.JSONField())
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]

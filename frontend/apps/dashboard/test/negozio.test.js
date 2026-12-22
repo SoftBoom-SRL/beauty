@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import {
   cancelReasonLabel, linesSummary, listingCandidates, onlinePriceBody, orderActions, orderBadge,
-  orderFilters, orderStatusMeta, settingsBody, showcaseBadge,
+  orderFilters, orderStatusMeta, partlyRefunded, refundLeft, settingsBody, showcaseBadge,
 } from '../src/sections/negozio/lib.js';
 import { needsShopState, shopNavVisible } from '../src/app/shopNav.js';
 
@@ -44,10 +44,23 @@ test('stati, motivi e filtri hanno sempre un testo', () => {
     const meta = orderStatusMeta(s, t);
     assert.ok(meta.label && meta.color.startsWith('var(') && meta.tint.startsWith('var('), s);
   }
-  assert.equal(cancelReasonLabel('out_of_stock', t), 'Prodotto esaurito al momento del pagamento: rimborsato');
+  // «rimborsato» lo dice lo stato: il rimborso può anche non essere riuscito
+  assert.equal(cancelReasonLabel('out_of_stock', t), 'Prodotto esaurito al momento del pagamento');
+  assert.equal(cancelReasonLabel('stripe', t), 'Rimborso fatto dalla dashboard di Stripe');
   assert.equal(cancelReasonLabel('replaced', t), 'Sostituito da un nuovo ordine della cliente');
   assert.equal(cancelReasonLabel('', t), '');
   assert.deepEqual(orderFilters(t).map(([k]) => k), ['open', 'pending', 'done', 'closed', '']);
+});
+
+test('rimborso parziale fatto da Stripe: si rimborsa solo quello che resta', () => {
+  const order = { status: 'paid', total: '37.00', refunded_amount: '10.10' };
+  assert.equal(refundLeft(order), '26.90');
+  assert.equal(partlyRefunded(order), true);
+  // niente di restituito, tutto restituito, o un server di prima che non manda il campo
+  assert.equal(refundLeft({ total: '37.00' }), '37.00');
+  assert.equal(partlyRefunded({ total: '37.00' }), false);
+  assert.equal(partlyRefunded({ total: '37.00', refunded_amount: '0.00' }), false);
+  assert.equal(partlyRefunded({ total: '37.00', refunded_amount: '37.00' }), false);
 });
 
 test('in attesa col link già scaduto: si legge «non pagato»', () => {

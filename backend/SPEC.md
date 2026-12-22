@@ -1683,8 +1683,9 @@ acceso ma per le clienti è chiuso.
   PaymentIntent e account Stripe, `checkout_url`/`checkout_expires_at`, `sale`
   OneToOne "sales.Sale" (related_name `shop_order`), istanti di ogni stato,
   `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed |
-  replaced),
-  `refund_id`/`refund_status`. `ShopOrderLine`: nome, qty, prezzo e importo copiati
+  replaced | stripe),
+  `refund_id`/`refund_status` (l'ultimo rimborso), `stripe_refunds` JSON (tutti, uno per
+  id Stripe, con le regole di `Appointment.deposit_refunds`). `ShopOrderLine`: nome, qty, prezzo e importo copiati
   al momento dell'ordine (listing e prodotto SET_NULL).
 
 **Regole** (`services.py`, `orders.py`, `payments.py`)
@@ -1718,12 +1719,26 @@ acceso ma per le clienti è chiuso.
   `refund_status=failed` e log `shop.order_refund_failed` (il titolare lo rimborsa).
   `checkout.session.expired` / `async_payment_failed` → `cancelled` (expired |
   payment_failed), niente vendita né scarico.
+- Rimborsi raccontati da Stripe (`refund.*`, `charge.refunded`): quelli il cui
+  PaymentIntent non è di una caparra passano a `payments.on_refund`, che riconosce
+  l'ordine dall'intent e dall'account e chiama `orders.record_refund`. Valgono anche per
+  i rimborsi fatti a mano dalla dashboard di Stripe; un evento ripetuto o vecchio non
+  cambia niente.
+  - Restituito tutto (anche in più parti, anche ancora «pending») → come il rimborso dal
+    gestionale: `refunded` (`cancel_reason=stripe`), vendita, merce, punti, evento.
+  - Restituita una parte → l'ordine resta com'è, la parte esce dalla cassa del giorno
+    (`SaleRefund` con chiave `shop_order:<id>:<refund>`), log
+    `shop.order_partially_refunded`; merce e punti non cambiano.
+  - Un rimborso già contato che Stripe fallisce (`refund.failed`) → `cancelled` con
+    `refund_status=failed` e `refund_due`, log `shop.order_refund_failed`; vendita, merce
+    e cassa restano come sono e il nuovo rimborso non le tocca due volte.
 - Stati dal salone (`orders.set_status`): paid → ready → shipped (solo spedizioni) →
   completed (anche direttamente); eventi `shop.order_ready`, `shop.order_shipped`.
 - Annullo (`orders.cancel_order`): non pagato → `cancelled` (staff) e link chiuso su
   Stripe. Pagato → solo il titolare: controllo `sales.voiding.content_blocker`,
-  rimborso intero su Stripe (chiave per ordine), poi `refunded` ed evento
-  `shop.order_refunded`. La vendita dell'ordine:
+  rimborso intero su Stripe (chiave per ordine; nuova dopo un rifiuto, la stessa se la
+  risposta non è arrivata), poi `refunded` ed evento `shop.order_refunded`. Stripe che
+  risponde «già rimborsato» vale come rimborso riuscito. La vendita dell'ordine:
   - rimborso nello stesso giorno di cassa del pagamento → vendita annullata con
     `void_sale(from_shop=True)` (merce a magazzino, punti tolti, log `sale.voided`),
     l'ordine non punta più nessuna vendita;
