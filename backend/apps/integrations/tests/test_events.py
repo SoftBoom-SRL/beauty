@@ -454,12 +454,25 @@ class RemoteCancelTests(_EventCase):
         Appointment.objects.filter(pk=appt.pk).update(
             deposit_status=Appointment.DepositStatus.PAID, deposit_amount=20
         )
-        with mock.patch("apps.integrations.sync.settle_deposit_refund") as settle:
+        with mock.patch("apps.agenda.services.external.settle_deposit_refund") as settle, \
+                self.captureOnCommitCallbacks(execute=True):
             sync.cancel_event(self.conn, "evt-dep")
         appt.refresh_from_db()
         self.assertEqual(appt.deposit_status, Appointment.DepositStatus.REFUND_DUE)
         self.assertFalse(appt.cancelled_late)
         settle.assert_called_once()
+
+    def test_the_link_of_an_unpaid_deposit_is_closed(self):
+        """Il link restava pagabile per una visita che non c'era più."""
+        appt = self._import("evt-link")
+        Appointment.objects.filter(pk=appt.pk).update(
+            deposit_status=Appointment.DepositStatus.REQUIRED, deposit_amount=20,
+            deposit_payment_link="https://checkout.stripe.com/c/pay/1", deposit_checkout_session_id="cs_1",
+        )
+        with mock.patch("apps.sales.stripe_service.expire_deposit_checkout") as expire, \
+                self.captureOnCommitCallbacks(execute=True):
+            sync.cancel_event(self.conn, "evt-link")
+        expire.assert_called_once()
 
     def test_remote_status_cancelled_goes_through_the_same_path(self):
         appt = self._import("evt-st")
