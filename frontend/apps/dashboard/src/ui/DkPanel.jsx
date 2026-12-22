@@ -97,7 +97,7 @@ export default function DkPanel({ title, sub, onClose, foot, width = 560, childr
       </div>
       {head}
       <div className="dk-modalbody scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 20px 18px' }}>{children}</div>
-      {foot && <div style={{ padding: '12px 20px 14px', borderTop: '1px solid var(--hair)', background: 'var(--surface-2)', flexShrink: 0 }}>{foot}</div>}
+      {foot && <div className="dk-panelfoot" style={{ padding: '12px 20px 14px', borderTop: '1px solid var(--hair)', background: 'var(--surface-2)', flexShrink: 0 }}>{foot}</div>}
     </div>
   );
 }
