@@ -182,10 +182,13 @@ export default function AgendaSection() {
     setGroupOpen(true);
   }, [deepLink, setDeepLink, canWrite, noWrite]);
   const pickMode = modal?.name === 'newappt';
-  const openNewAppt = useCallback((prefill) => {
+  /* `at`: la sede in cui si prenota. Di solito quella a video (lo spazio
+   * cliccato è suo); «Riprenota» di uno slot liberato la prende dalla visita:
+   * da Prati una cliente di Africano finiva prenotata a Prati (09-05). */
+  const openNewAppt = useCallback((prefill, at = locationId) => {
     if (!canWrite) { noWrite(); return; }
-    openModal('newappt', { prefill: prefill || {}, onCreated: () => refetchAllRef.current() });
-  }, [canWrite, noWrite, openModal, refetchAllRef]);   // la ref è stabile
+    openModal('newappt', { prefill: prefill || {}, onCreated: () => refetchAllRef.current() }, { locationId: at });
+  }, [canWrite, noWrite, openModal, refetchAllRef, locationId]);   // la ref è stabile
   /* Con la prenotazione aperta, un clic in griglia SCEGLIE l'orario: aprire un
    * altro drawer (vista settimana) o il dettaglio di un blocco sostituiva quello
    * in corso, e cliente, servizi e nota scritti al telefono sparivano. */
@@ -228,7 +231,7 @@ export default function AgendaSection() {
       appointment: a,
       onMutate: () => { refetchAllRef.current(); extraMutate?.(); reloadOpenAppt(a.id); },
       onShowDate: setDate,
-    });
+    }, { locationId: a.location_id });   // l'agenda va nella sede della visita, finché il pannello è aperto
   };
 
   /* Appuntamento scelto dalla ricerca della barra in alto (deepLink
@@ -430,7 +433,7 @@ export default function AgendaSection() {
           waitlist={waitlist}
           released={released}
           onRestore={(a) => restoreReleased(a)}
-          onRebook={(a) => openNewAppt({ clientId: a.client?.id, clientName: a.client?.full_name, serviceIds: (a.items || []).map((i) => i.service_id), date })}
+          onRebook={(a) => openNewAppt({ clientId: a.client?.id, clientName: a.client?.full_name, serviceIds: (a.items || []).map((i) => i.service_id), date }, a.location_id)}
           onOpenAppt={(a) => openApptDetail(a)}
           onOpenLog={() => { setDeepLink && setDeepLink('log-today'); setTab('impostazioni'); }}
           onOpenWaitlist={() => openModal('waitlist')}

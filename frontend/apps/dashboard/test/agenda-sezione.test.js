@@ -431,6 +431,26 @@ test('giorno o sede cambiati mentre uno spostamento è in volo: a video resta qu
   assert.deepEqual(s.dg()?.props.allRows.flatMap((r) => r.appointments.map((a) => a.id)), [43]);
 });
 
+test('la sede con cui si aprono pannello e prenotazione: della visita, della richiesta, o quella a video (09-05)', async () => {
+  const g = setup({ dash: { locationId: 1 }, storage: { 'dk-agenda-rail': '1' } });
+  await ready(g);
+  const opened = () => g.dash.openModal.calls.at(-1);
+  const rail = () => find(g.m.tree, (el) => el.type?.name === 'RightRail').props;
+  // «Riprenota» di una visita liberata ad Africano, guardando Prati
+  rail().onRebook({ ...sara, location_id: 2 });
+  assert.deepEqual([opened()[0], opened()[2]], ['newappt', { locationId: 2 }]);
+  g.dg().props.onOpenAppt({ ...sara, location_id: 2 });
+  assert.deepEqual([opened()[0], opened()[2]], ['apptdetail', { locationId: 2 }]);
+  // uno spazio cliccato è della sede a video: anche col pannello di Africano ancora aperto
+  globalThis.__dash.locationId = 2;
+  g.render();
+  await ready(g);
+  g.dg().props.onSlotMenu(1, 11 * 60, 300, 300, { ok: true, code: 'ok', label: 'Disponibile' });
+  g.render();
+  g.button('Nuovo appuntamento').props.onClick();
+  assert.deepEqual([opened()[0], opened()[2]], ['newappt', { locationId: 2 }]);
+});
+
 test('il filtro «Team» vale anche in settimana, senza l\'interruttore dei turni', async () => {
   const g = setup();
   await ready(g);

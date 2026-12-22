@@ -16,6 +16,7 @@ import {
   addonMinutes, locationOperators, rowsForTeam,
 } from '../lib.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { placeName } from '../../../app/locationAccess.js';
 import ClientPicker from '../ClientPicker.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import { clientBlacklisted } from '../lib/marks.js';
@@ -39,7 +40,15 @@ import { depositIssue, depositToApi, halfDeposit } from '../lib/deposit.js';
 const svcName = (s, lang) => (lang === 'en' && s?.name_en ? s.name_en : s?.name_it || '');
 
 export default function NewApptModal({ prefill, onClose, onCreated }) {
-  const { t, lang, services: catalog, serviceCategories, operators, fireToast, hasScope, settings, agendaPick, setAgendaPick, setTab, locationId } = useDash();
+  const {
+    t, lang, services: catalog, serviceCategories, operators, fireToast, hasScope, settings, agendaPick, setAgendaPick, setTab,
+    salon, locationId: activeLocationId, panelLocationId,
+  } = useDash();
+  /* La sede in cui si prenota: quella con cui il cassetto è stato aperto («Proponi»
+   * di una richiesta, «Riprenota»), che resta anche passando a un'altra sezione,
+   * altrimenti quella attiva (app/useActiveLocation.js). */
+  const locationId = panelLocationId ?? activeLocationId;
+  const place = placeName(salon, locationId);
   // Il listino della sede in cui si prenota (app/locationPrices.js): prezzo e
   // durata della sede, come li scrive il server sulla visita. Senza listino
   // per sede è il listino di sempre.
@@ -284,6 +293,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
       const link = res?.deposit_status === 'required' ? res.deposit_payment_link : null;
       fireToast({
         msg: t(`${timeLabel(minutesOfDay(res.start))} · appuntamento creato per ${firstName(client.full_name)}`, `${timeLabel(minutesOfDay(res.start))} · appointment created for ${firstName(client.full_name)}`)
+          + (place ? ' · ' + place : '')
           + (res?.deposit_status === 'required' ? t(' · caparra da versare', ' · deposit due') : '')
           + (res?.deposit_status === 'paid' ? t(' · caparra registrata', ' · deposit recorded') : ''),
         icon: 'check',
@@ -313,7 +323,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
 
   /* ---- chrome del drawer: lo stesso della prenotazione di gruppo (BookingShell) ---- */
   const shell = ({ title, sub, foot, children }) => (
-    <BookingShell title={title} sub={sub} foot={foot} onClose={onClose} zIndex={zIndex} t={t}>{children}</BookingShell>
+    <BookingShell title={title} place={place} sub={sub} foot={foot} onClose={onClose} zIndex={zIndex} t={t}>{children}</BookingShell>
   );
 
   /* ---- sola lettura ---- */

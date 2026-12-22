@@ -93,7 +93,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   const openMate = async (id) => {
     try {
       const full = await agendaApi.getAppointment(id);
-      openModal('apptdetail', { appointment: full, onMutate, onShowDate });
+      openModal('apptdetail', { appointment: full, onMutate, onShowDate }, { locationId: full.location_id });
     } catch (err) { toastApiError(err, fireToast, t); }
   };
 
@@ -419,7 +419,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   };
   const checkout = async () => {
     if (!(await saveFirst()) || !alive.current) return;
-    openModal('sell', { appointment: apptRef.current, onDone: onMutate });
+    openModal('sell', { appointment: apptRef.current, onDone: onMutate }, { locationId: apptRef.current.location_id });
   };
   const startReschedule = async () => {
     if (!(await saveFirst()) || !alive.current) return;
@@ -447,7 +447,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       const wl = await agendaApi.getWaitlist();
       if (!alive.current) return;
       const matches = wlMatches(wl, freed);
-      if (matches.length) { openModal('freedslot', { appointment: freed, matches }); return; }
+      if (matches.length) { openModal('freedslot', { appointment: freed, matches }, { locationId: freed.location_id }); return; }
     } catch { /* ignore — just close */ }
     if (alive.current) onClose();
   }

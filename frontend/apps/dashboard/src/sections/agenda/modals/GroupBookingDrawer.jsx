@@ -11,6 +11,7 @@ import { useDash } from '../../../ctx.jsx';
 import { useEscLayer } from '../../../ui/layers.js';
 import { serviceColor } from '../../../ui/palette.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { placeName } from '../../../app/locationAccess.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import { initialsOf, firstName, fmtMoney, locationOperators, rowsForTeam } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
@@ -31,7 +32,7 @@ const rowPrice = (row, services) => row.items.reduce((sum, it) => sum + Number((
 const noop = () => {};
 
 export default function GroupBookingDrawer({ date, onClose, onCreated }) {
-  const { t, lang, services: catalog, fireToast, hasScope, locationId } = useDash();
+  const { t, lang, services: catalog, fireToast, hasScope, salon, locationId } = useDash();
   // il listino della sede in cui si prenota: i totali sono quelli che le visite avranno
   const services = servicesAt(catalog, locationId);
   const canWrite = hasScope('agenda');
@@ -123,7 +124,7 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
   /* ---- guscio: lo stesso di «Nuova prenotazione» (BookingShell) ---- */
   const shell = (body, footer) => (
     <BookingShell
-      title={t('Prenotazione di gruppo', 'Group booking')} sub={t('Prenota più clienti in una sola sessione', 'Book several clients in one session')}
+      title={t('Prenotazione di gruppo', 'Group booking')} place={placeName(salon, locationId)} sub={t('Prenota più clienti in una sola sessione', 'Book several clients in one session')}
       foot={footer} onClose={onClose} closeDisabled={batchRunning} zIndex={zIndex} t={t}
     >
       {body}

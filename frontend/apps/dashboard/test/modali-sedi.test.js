@@ -4,7 +4,8 @@
 // salone. Federica di Africano, scelta a Prati, dava «Nessun orario libero»
 // (falso) e un rifiuto anche forzando; un servizio aggiunto nasceva suo e il
 // salvataggio falliva; con «Passa a» la visita di Prati finiva a chi lavora ad
-// Africano.
+// Africano. 09-05: «Proponi» dalla lista d'attesa e «Riprenota» prenotavano
+// nella sede che si guardava, senza scriverla da nessuna parte.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
@@ -15,6 +16,9 @@ const STEPS = ['BookingShell', 'BookingFoot', 'DateBar', 'ServiceStep', 'TimeSte
 const AG = 'apps/dashboard/src/sections/agenda/modals/';
 const { default: NewApptModal } = await loadComponent(AG + 'NewApptModal.jsx', { stubs: ['ClientPicker.jsx'], expand: STEPS });
 const { default: GroupBookingDrawer } = await loadComponent(AG + 'GroupBookingDrawer.jsx', { stubs: ['ClientPicker.jsx'], expand: STEPS });
+const { default: WaitlistModal } = await loadComponent(AG + 'WaitlistModal.jsx');
+const { default: FreedSlotModal } = await loadComponent(AG + 'FreedSlotModal.jsx');
+const { default: RightRail } = await loadComponent('apps/dashboard/src/sections/agenda/RightRail.jsx', { expand: ['WaitListRail'] });
 const { default: ApptDetailModal } = await loadComponent(AG + 'ApptDetailModal.jsx', {
   expand: ['DetailFooter', 'ClientMetaBar', 'WhoWhenCard', 'NoteEditor', 'MarginSection', 'ServicesReadOnly', 'ServicesEditor', 'StayCard'],
 });
@@ -31,6 +35,7 @@ const OPS = [
   { id: 3, first_name: 'Zoe', initials: 'Z', service_ids: [5], location_id: PRATI },
   { id: 4, first_name: 'Bea', initials: 'B', service_ids: [3, 4], location_id: null },
 ];
+const SALON = { name: 'Beauty', locations: [{ id: PRATI, name: 'Prati' }, { id: AFRICANO, name: 'Africano' }] };
 const SERVICES = [
   { id: 3, name_it: 'Taglio', duration_min: 30, soak_min: 0, price: '35.00', category_id: 1 },
   { id: 4, name_it: 'Colore', duration_min: 60, soak_min: 0, price: '60.00', category_id: 1 },
@@ -136,4 +141,66 @@ test('prenotazione di gruppo: anche qui, e cambiando sede chi non c\'è non rest
   globalThis.__dash = { ...globalThis.__dash, locationId: AFRICANO };
   await render();
   assert.deepEqual(rowEl().props.row.items.map((i) => i.operator_id), [null]);
+});
+
+/* ---- 09-05: la sede di «Proponi» e «Riprenota» ---- */
+const wait = (fn) => { const real = globalThis.setTimeout; globalThis.setTimeout = (f) => { f(); return 0; }; try { fn(); } finally { globalThis.setTimeout = real; } };
+const ILARIA = { id: 5, client_id: 225, client_name: 'Ilaria Colonna', service_id: 5, service_name: 'Pedicure', operator_id: null, status: 'active', preference: 'any', location_id: AFRICANO, location_name: 'Africano', created_at: at(600) };
+
+test('«Proponi» prenota nella sede chiesta dalla cliente, non in quella che si guarda', async () => {
+  const g = setup(WaitlistModal, {}, { salon: SALON });
+  globalThis.__api.get = () => Promise.resolve([ILARIA, { ...ILARIA, id: 6, client_name: 'Rita Neri', location_id: null, location_name: '' }]);
+  const m = mount(WaitlistModal, { onClose: spy() });
+  mounted.push(m);
+  await flush();
+  m.render();
+  const buttons = findAll(m.tree, (el) => el.type === 'button' && textOf(el) === 'Proponi');
+  wait(() => buttons.forEach((b) => b.props.onClick()));
+  assert.deepEqual(g.dash.openModal.calls.map(([name, props, opts]) => [name, props.prefill.clientName, opts.locationId]), [
+    ['newappt', 'Ilaria Colonna', AFRICANO],
+    ['newappt', 'Rita Neri', null],             // le va bene qualsiasi sede: quella della postazione
+  ]);
+});
+
+test('lo slot liberato si propone, e si riprenota, nella sua sede', async () => {
+  const appointment = visit({ location_id: AFRICANO, operator_id: 1, items: [item(411, 5, 1, 'Pedicure')] });
+  const g = setup(FreedSlotModal, { appointment, matches: [ILARIA] }, { salon: SALON });
+  wait(() => {
+    find(g.m.tree, (el) => el.type === 'button' && textOf(el) === 'Proponi lo slot').props.onClick();
+    find(g.m.tree, (el) => el.type === 'button' && textOf(el) === 'Nuova prenotazione').props.onClick();
+  });
+  assert.deepEqual(g.dash.openModal.calls.map(([name, , opts]) => [name, opts]), [['newappt', { locationId: AFRICANO }], ['newappt', { locationId: AFRICANO }]]);
+});
+
+test('il cassetto prenota nella sede con cui è stato aperto, e la scrive in alto e nell\'avviso', async () => {
+  const prefill = { clientId: 7, clientName: 'Ilaria Colonna', serviceIds: [5], date: DAY, start: at(600) };
+  // si è passati a un'altra sezione: la sede attiva è di nuovo Prati, il cassetto resta ad Africano
+  const g = setup(NewApptModal, { prefill }, { salon: SALON, locationId: PRATI, panelLocationId: AFRICANO });
+  globalThis.__api.get = ((get) => (url, opts) => (url === '/api/agenda/availability' ? (g.calls.get.push({ url, opts }), Promise.resolve([{ start: at(600), assignment: [{ service_id: 5, operator_id: 1 }] }])) : get(url, opts)))(globalThis.__api.get);
+  await g.settle();
+  const place = () => textOf(find(g.m.tree, (el) => el.props?.['data-place'] === ''));
+  assert.equal(place(), 'Africano');
+  assert.equal(g.calls.get.filter((x) => x.url === '/api/agenda/availability').at(-1).opts.params.location_id, AFRICANO);
+  find(g.m.tree, (el) => el.type?.name === 'BookingFoot').props.create();
+  await flush();
+  assert.equal(g.calls.post.find((x) => x.url === '/api/agenda/appointments').body.location_id, AFRICANO);
+  assert.match(g.dash.fireToast.calls.at(-1)[0].msg, /appuntamento creato per Maria · Africano$/);
+  // con una sede sola niente da scrivere
+  const one = setup(NewApptModal, { prefill }, { salon: { locations: [SALON.locations[0]] } });
+  assert.equal(find(one.m.tree, (el) => el.props?.['data-place'] === ''), null);
+  const group = setup(GroupBookingDrawer, { date: DAY }, { salon: SALON, locationId: AFRICANO });
+  assert.equal(textOf(find(group.m.tree, (el) => el.props?.['data-place'] === '')), 'Africano');
+});
+
+test('nella colonna di destra lista d\'attesa e «da richiamare» dicono la sede', () => {
+  installDom();
+  globalThis.__dash = { t: (it) => it, lang: 'it', showRevenue: false, hasScope: () => true, salon: SALON, location: SALON.locations[0] };
+  const released = [visit({ id: 8, location_id: AFRICANO, deposit_amount: '10.00', client: { id: 9, full_name: 'Sonia Ruggiero' } })];
+  const rail = (salon) => { globalThis.__dash.salon = salon; const m = mount(RightRail, { summary: null, waitlist: [ILARIA], released }); return m.tree; };
+  const cards = (tree) => { const el = find(tree, (x) => x.type?.name === 'ReleasedRail'); const m = mount(el.type, el.props); return textOf(m.tree); };
+  const tree = rail(SALON);
+  assert.match(textOf(tree), /Ilaria Colonna.*Pedicure · .* · Africano/);
+  assert.match(cards(tree), /Taglio · Africano/);
+  const single = rail({ locations: [SALON.locations[0]] });
+  assert.doesNotMatch(textOf(single) + cards(single), /Africano/);
 });

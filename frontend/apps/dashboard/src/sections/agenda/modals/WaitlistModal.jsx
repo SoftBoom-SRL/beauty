@@ -33,11 +33,12 @@ export default function WaitlistModal({ onClose }) {
     finally { setBusyId(null); }
   }
 
+  // nella sede che ha chiesto lei, non in quella che si sta guardando (09-05)
   function propose(w) {
     onClose();
     setTimeout(() => openModal('newappt', {
       prefill: { clientId: w.client_id, clientName: w.client_name, serviceIds: [w.service_id], operatorId: w.operator_id || undefined },
-    }), MODAL_SWAP_MS);
+    }, { locationId: w.location_id }), MODAL_SWAP_MS);
   }
 
   /* ranking presentation: active first, then longest-waiting first */

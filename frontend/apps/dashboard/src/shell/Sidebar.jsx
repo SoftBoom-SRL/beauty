@@ -151,8 +151,10 @@ function LocationSwitcher() {
 
   const pick = (l) => {
     setOpen(false);
-    if (l.id === locationId) return;
+    // anche se è già quella a video: può essere la sede del pannello aperto,
+    // che chiudendolo se ne andrebbe (useActiveLocation)
     setLocationId(l.id);
+    if (l.id === locationId) return;
     fireToast({ msg: t('Sede attiva: ', 'Active location: ') + l.name, icon: 'mapPin' });
   };
 

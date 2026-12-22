@@ -2,7 +2,7 @@
 // caparra non pagata), AI opportunities placeholder, waitlist top-3
 import React from 'react';
 import { Avatar, Icon, fmtDateIt, minutesOfDay, timeLabel, toDateStr } from '@youty/shared';
-import { siteCount } from '../../app/locationAccess.js';
+import { placeName, siteCount } from '../../app/locationAccess.js';
 import { useDash } from '../../ctx.jsx';
 import { fmtMoney, initialsOf, prefLabel, svcLabel } from './lib.js';
 import { cashUpLines } from './modals/rules.js';
@@ -20,7 +20,7 @@ export default function RightRail({ summary, waitlist, released, onRestore, onRe
           Resta la traccia perché l'operatrice richiami e decida. */}
       {(released || []).length > 0 && (
         <div style={{ marginTop: showRevenue ? 20 : 0, paddingTop: showRevenue ? 20 : 0, borderTop: showRevenue ? '4px solid var(--surface-2)' : 'none' }}>
-          <ReleasedRail t={t} lang={lang} released={released} canWrite={hasScope('agenda')} onRestore={onRestore} onRebook={onRebook} onOpenAppt={onOpenAppt} />
+          <ReleasedRail t={t} lang={lang} salon={salon} released={released} canWrite={hasScope('agenda')} onRestore={onRestore} onRebook={onRebook} onOpenAppt={onOpenAppt} />
         </div>
       )}
 
@@ -45,7 +45,7 @@ export default function RightRail({ summary, waitlist, released, onRestore, onRe
 
       {/* lista d'attesa */}
       <div style={{ marginTop: 20, paddingTop: 20, borderTop: '4px solid var(--surface-2)' }}>
-        <WaitListRail t={t} waitlist={active} onOpen={onOpenWaitlist} />
+        <WaitListRail t={t} salon={salon} waitlist={active} onOpen={onOpenWaitlist} />
       </div>
     </React.Fragment>
   );
@@ -118,7 +118,8 @@ function DailyCashUp({ t, lang, summary, onOpenLog, locationName }) {
 }
 
 /* ---- da richiamare: appuntamenti liberati per caparra non pagata ---- */
-function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpenAppt }) {
+/* Le visite di tutte le sedi: con più d'una, ogni scheda dice la sua (09-05). */
+function ReleasedRail({ t, lang, salon, released, canWrite, onRestore, onRebook, onOpenAppt }) {
   const [open, setOpen] = React.useState(true);
   const list = open ? released : released.slice(0, 2);
   return (
@@ -141,7 +142,7 @@ function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpen
                 <button onClick={() => onOpenAppt && onOpenAppt(a)} style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.client?.full_name}</div>
                   <div className="t-sm tabnum" style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-                    {fmtDateIt(toDateStr(a.start), { weekday: false })} · {timeLabel(minutesOfDay(a.start))} · {svcLabel(a)}
+                    {fmtDateIt(toDateStr(a.start), { weekday: false })} · {timeLabel(minutesOfDay(a.start))} · {svcLabel(a)}{placeName(salon, a.location_id) ? ' · ' + placeName(salon, a.location_id) : ''}
                   </div>
                 </button>
                 {a.client?.phone && (
@@ -179,7 +180,7 @@ function ReleasedRail({ t, lang, released, canWrite, onRestore, onRebook, onOpen
 }
 
 /* ---- waiting list rail (top 3) ---- */
-function WaitListRail({ t, waitlist, onOpen }) {
+function WaitListRail({ t, salon, waitlist, onOpen }) {
   if (!waitlist || waitlist.length === 0) {
     return (
       <div>
@@ -205,7 +206,7 @@ function WaitListRail({ t, waitlist, onOpen }) {
             <Avatar initials={initialsOf(w.client_name)} size={30} color="var(--clay)" />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.client_name}</div>
-              <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.service_name} · {prefLabel(w, t)}</div>
+              <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.service_name} · {prefLabel(w, t)}{placeName(salon, w.location_id) ? ' · ' + placeName(salon, w.location_id) : ''}</div>
             </div>
           </button>
         ))}

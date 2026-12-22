@@ -28,6 +28,8 @@ export default function FreedSlotModal({ appointment, matches: rawMatches, onClo
     return parts.join(' · ');
   };
 
+  // lo slot è della sede della visita, che può non essere quella a video (09-05)
+  const at = { locationId: appointment.location_id };
   const propose = (w) => {
     onClose();
     setTimeout(() => openModal('newappt', {
@@ -39,7 +41,7 @@ export default function FreedSlotModal({ appointment, matches: rawMatches, onClo
         // prenotazione si apriva sulla data sbagliata.
         start: appointment.start, date: toDateStr(appointment.start),
       },
-    }), MODAL_SWAP_MS);
+    }, at), MODAL_SWAP_MS);
   };
 
   async function markContacted(w) {
@@ -135,7 +137,7 @@ export default function FreedSlotModal({ appointment, matches: rawMatches, onClo
         <Icon name="plus" size={15} color="var(--muted-2)" />
         <span className="t-sm" style={{ color: 'var(--muted-2)', flex: 1 }}>{t("Vuoi proporre lo slot a un'altra cliente?", 'Want to propose this slot to another client?')}</span>
         <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 13 }} onClick={() => { onClose(); setTimeout(() => openModal('waitlist'), MODAL_SWAP_MS); }}>{t("Apri lista d'attesa", 'Open waiting list')}</button>
-        <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 13 }} onClick={() => { onClose(); setTimeout(() => openModal('newappt', { prefill: { start: appointment.start, operatorId: appointment.operator_id, date: toDateStr(appointment.start) } }), MODAL_SWAP_MS); }}>{t('Nuova prenotazione', 'New booking')}</button>
+        <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 13 }} onClick={() => { onClose(); setTimeout(() => openModal('newappt', { prefill: { start: appointment.start, operatorId: appointment.operator_id, date: toDateStr(appointment.start) } }, at), MODAL_SWAP_MS); }}>{t('Nuova prenotazione', 'New booking')}</button>
       </div>
     </DkModal>
   );
