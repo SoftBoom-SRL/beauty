@@ -488,10 +488,10 @@ def recount_absence(request, operator_id: int, absence_id: int):
 def get_performance(request, operator_id: int, months: int = 6, location_id: int = None):
     """Serie mensile: incassi (null senza il permesso vendite), vendite, servizi
     svolti (`services_count`: righe di visita chiuse fatte da lei, senza gli
-    aggiuntivi come la nail art) e occupazione
-    (minuti prenotati / minuti di turno, la regola di Analisi).
+    aggiuntivi come la nail art), clienti servite (`clients_count`, ognuna una
+    volta al mese) e occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
     `location_id` (403 se non è fra le sedi di chi chiama): incassi, vendite,
-    servizi e occupazione solo di quella sede (e quelli senza sede); per chi
+    servizi, clienti e occupazione solo di quella sede (e quelli senza sede); per chi
     gira fra le sedi, al denominatore dell'occupazione i suoi turni di quella
     sede, come Analisi per sede. Senza, chi vede solo alcune sedi conta le sue."""
     ctx = request.auth

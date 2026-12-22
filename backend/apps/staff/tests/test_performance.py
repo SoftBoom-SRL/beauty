@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from apps.agenda.models import Appointment
 from apps.catalog.models import Service
+from apps.clients.models import Client
 from apps.core.models import Salon
 from apps.sales.models import Sale, SaleLine
 from common.testing import aware
@@ -48,8 +49,8 @@ class PerformanceSeriesTests(TestCase):
     def test_series_is_built_with_a_bounded_number_of_queries(self):
         from ..stats import performance_series
 
-        # una query per l'incasso, una per i servizi svolti: mai una per mese
-        with self.assertNumQueries(2):
+        # una query per l'incasso, una per i servizi svolti, una per le clienti: mai una per mese
+        with self.assertNumQueries(3):
             series = performance_series(self.operator, months=24)
         self.assertEqual(len(series), 24)
         self.assertEqual(series[-1]["month"], timezone.localdate().strftime("%Y-%m"))
@@ -205,6 +206,50 @@ class SecondaryOperatorTests(_StaffSetup):
         self._visit(noon, [(self.color, self.anna), (self.cut, self.bea)])
         rows = {o["id"]: o for o in self.client.get("/api/staff/", **auth).json()}
         self.assertEqual(rows[self.bea.id]["today_clients"], 1)
+
+
+class ClientsServedTests(_StaffSetup):
+    """11-15 della revisione del 22/12/2026: fra i numeri del mese «Clienti serviti» era il
+    totale di sempre, e cambiava con la ricerca scritta nell'elenco delle clienti."""
+
+    def setUp(self):
+        super().setUp()
+        self.last_month = (timezone.localdate().replace(day=1) - dt.timedelta(days=1)).replace(day=1)
+        self.month_before = (self.last_month - dt.timedelta(days=1)).replace(day=1)
+
+    def _count(self, month, **kw):
+        from ..stats import performance_series
+
+        rows = performance_series(self.anna, months=3, **kw)
+        return next(r["clients_count"] for r in rows if r["month"] == month.strftime("%Y-%m"))
+
+    def test_each_client_counts_once_a_month(self):
+        self._visit(aware(self.last_month, 9), [(self.cut, self.anna)])
+        # ancora lei, dentro la visita di Bea
+        self._visit(aware(self.last_month + dt.timedelta(days=7), 9), [(self.color, self.bea), (self.cut, self.anna)])
+        other = self._visit(aware(self.last_month, 11), [(self.color, self.anna)])
+        vera = Client.objects.create(salon=self.salon, first_name="Vera", phone="+393339998877")
+        Appointment.objects.filter(pk=other.pk).update(client=vera)
+        for status in ("cancelled", "no_show"):
+            gone = self._visit(aware(self.last_month, 15), [(self.color, self.anna)])
+            nina = Client.objects.create(salon=self.salon, first_name=f"Nina {status}")
+            Appointment.objects.filter(pk=gone.pk).update(client=nina, status=status)
+        self._visit(aware(self.month_before, 9), [(self.cut, self.anna)])
+        self.assertEqual(self._count(self.last_month), 2)
+        self.assertEqual(self._count(self.month_before), 1)
+        # fra un'ora: non è ancora una cliente servita
+        self._visit(timezone.now() + dt.timedelta(hours=1), [(self.cut, self.anna)])
+        self.assertEqual(self._count(timezone.localdate()), 0)
+
+    def test_by_location(self):
+        from apps.core.models import Location
+
+        north = Location.objects.create(salon=self.salon, name="Nord", is_default=True)
+        centre = Location.objects.create(salon=self.salon, name="Centro")
+        visit = self._visit(aware(self.last_month, 9), [(self.cut, self.anna)])
+        Appointment.objects.filter(pk=visit.pk).update(location=north)
+        self.assertEqual(self._count(self.last_month, location_ids=frozenset({north.id})), 1)
+        self.assertEqual(self._count(self.last_month, location_ids=frozenset({centre.id})), 0)
 
 
 class OperatorOccupancyTests(_StaffSetup):

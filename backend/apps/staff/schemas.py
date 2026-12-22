@@ -237,6 +237,9 @@ class PerformanceOut(Schema):
     # incasso), non gli scontrini di `sales_count`, e senza gli aggiuntivi. Non è
     # un dato di cassa.
     services_count: int = 0
+    # Clienti servite nel mese, ognuna una volta sola (visite già cominciate,
+    # senza annullate e no-show). Neanche questo è un dato di cassa.
+    clients_count: int = 0
     cash_hidden: bool = False
     # Occupazione del mese (stessa regola di Analisi): minuti dei suoi servizi
     # negli stati che occupano / minuti delle sue finestre di turno. Null se

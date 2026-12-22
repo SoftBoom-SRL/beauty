@@ -511,6 +511,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   da lei (anche dentro la visita di una collega e anche senza incasso), non gli
   scontrini di `sales_count`; solo i trattamenti principali, gli aggiuntivi
   (`is_addon`) non contano; non è un dato di cassa (`stats.services_done_by_month`).
+  `clients_count`: le clienti servite nel mese, ognuna una volta sola, con le visite
+  di `/{id}/clients` (`stats.clients_by_month`).
   `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
   sede, anche al numeratore dell'occupazione; al denominatore, per chi gira fra le sedi
   (senza sede), i suoi turni di quella sede e quelli senza sede, come Analisi per sede.

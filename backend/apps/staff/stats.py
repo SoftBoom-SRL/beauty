@@ -169,10 +169,46 @@ def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict
     return {row["month"].strftime("%Y-%m"): row["n"] for row in rows if row["month"] is not None}
 
 
+def _past_visits(operator, location_ids=None):
+    """Le visite già cominciate in cui l'operatrice ha fatto almeno un servizio,
+    senza annullate e no-show; `location_ids` (None = tutte): di quelle sedi e
+    quelle senza sede.
+
+    Non solo quelle in cui è la principale: chi fa i servizi secondari perdeva
+    le sue clienti dall'elenco (09-04). Sottoquery e non join, così ogni visita
+    resta una riga sola e i conteggi non si gonfiano.
+    """
+    involved = Q(operator=operator) | Q(
+        pk__in=AppointmentService.objects.filter(operator=operator).values("appointment_id")
+    )
+    return Appointment.objects.filter(
+        involved, location_q(location_ids), start__lt=timezone.now()
+    ).exclude(status__in=["cancelled", "no_show"])
+
+
+def clients_by_month(operator, since: date_cls, location_ids=None) -> dict[str, int]:
+    """{"YYYY-MM": clienti servite} dell'operatrice dal giorno `since`, ognuna una
+    volta sola per mese (le visite di `served_clients`).
+
+    La linguetta Performance contava l'elenco delle clienti di sempre, che
+    cambiava anche con la ricerca scritta nella linguetta accanto: cercata
+    «Rossi», «Clienti serviti» diventava 2 (11-15 della revisione del 22/12/2026).
+    """
+    rows = (
+        _past_visits(operator, location_ids)
+        .filter(start__gte=day_bounds(since)[0])
+        .annotate(month=TruncMonth("start"))
+        .values("month")
+        .annotate(n=Count("client_id", distinct=True))
+    )
+    return {row["month"].strftime("%Y-%m"): row["n"] for row in rows if row["month"] is not None}
+
+
 def performance_series(operator, months: int = 6, location_ids=None) -> list[dict]:
-    """Serie mensile {month, revenue, sales_count, services_count} sugli ultimi `months` mesi
-    (incluso quello corrente). `services_count`: i servizi svolti nel mese
-    (`services_done_by_month`, senza gli aggiuntivi), non gli scontrini.
+    """Serie mensile {month, revenue, sales_count, services_count, clients_count} sugli
+    ultimi `months` mesi (incluso quello corrente). `services_count`: i servizi svolti
+    nel mese (`services_done_by_month`, senza gli aggiuntivi), non gli scontrini;
+    `clients_count`: le clienti servite nel mese (`clients_by_month`).
 
     `location_ids` (None = tutte) conta solo le vendite di quelle sedi e quelle
     senza sede, come il resto dei dati per sede (`common.permissions.location_q`):
@@ -224,7 +260,9 @@ def performance_series(operator, months: int = 6, location_ids=None) -> list[dic
             row["products_revenue"] or Decimal("0"),
         )
 
-    done = services_done_by_month(operator, date_cls(first_year, first_month, 1), location_ids)
+    since = date_cls(first_year, first_month, 1)
+    done = services_done_by_month(operator, since, location_ids)
+    served = clients_by_month(operator, since, location_ids)
     series = []
     for y, m in month_starts:
         key = f"{y:04d}-{m:02d}"
@@ -232,7 +270,7 @@ def performance_series(operator, months: int = 6, location_ids=None) -> list[dic
         series.append({
             "month": key, "revenue": revenue, "sales_count": sales_count,
             "services_revenue": services, "products_revenue": products,
-            "services_count": done.get(key, 0),
+            "services_count": done.get(key, 0), "clients_count": served.get(key, 0),
         })
     return series
 
@@ -245,17 +283,7 @@ def served_clients(operator, q: str = "", location_ids=None) -> list[dict]:
     Centro leggeva le clienti e gli incassi anche di Nord (04-04 della revisione
     del 22/12/2026).
     """
-    now = timezone.now()
-    # Le visite in cui l'operatrice ha fatto almeno un servizio, non solo
-    # quelle in cui è la principale: chi fa i servizi secondari perdeva le sue
-    # clienti dall'elenco (09-04). Sottoquery e non join, così ogni visita
-    # resta una riga sola e il conteggio delle visite non si gonfia.
-    involved = Q(operator=operator) | Q(
-        pk__in=AppointmentService.objects.filter(operator=operator).values("appointment_id")
-    )
-    qs = Appointment.objects.filter(involved, location_q(location_ids), start__lt=now).exclude(
-        status__in=["cancelled", "no_show"]
-    )
+    qs = _past_visits(operator, location_ids)
     if q:
         qs = qs.filter(words_filter(q, "client__first_name", "client__last_name", "client__phone"))
     # Le visite sono i GIORNI (nel fuso del salone) con un appuntamento, come
