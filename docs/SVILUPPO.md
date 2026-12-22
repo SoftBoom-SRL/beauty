@@ -59,7 +59,10 @@ Le app, con i moduli di dominio principali:
   `api/` diviso per pubblico (`staff.py`, `team.py`, `client.py`),
   `sessions.py` (validità della sessione staff, permessi, payload di sessione:
   una sola implementazione), `team.py` (regole su ruoli e inviti),
-  `provisioning.py` (fondazione di un salone nuovo).
+  `invitations.py` (mail, link e accettazione), `credentials.py` (l'account
+  nato da un invito passa a chi dimostra di avere quella email),
+  `login_attempts.py` (il tetto ai tentativi di password, uguale per login e
+  inviti), `provisioning.py` (fondazione di un salone nuovo).
 - **clients** — anagrafica. `services.py` (`client_facts`, `client_stats`: il
   contratto usato da agenda e automazioni), `fields.py` (campi della scheda e
   consensi), `profiles.py` (creazione, modifica, archivio), `search.py`

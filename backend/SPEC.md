@@ -139,6 +139,10 @@ in cui vivono le funzioni principali.
 **Models**
 - `User(AbstractUser)`: `username = None`, `email` unique = USERNAME_FIELD, `first_name/last_name`.
   Manager custom `UserManager` (create_user/create_superuser via email). REQUIRED_FIELDS = [].
+  `email_proven` bool default True: False per gli account nati da un invito (il link lo vede anche
+  chi invita) o da un'identità Yourang con email non verificata. Al primo accesso con un'identità
+  Yourang verificata, `credentials.claim_account` butta la password e chiude le sessioni di prima;
+  i saloni restano. Lo stesso fa `create_salon` quando dà un salone a un account così.
 - `Role`: salon FK, name, `scopes` JSONField (lista di scope), is_system bool. unique (salon, name).
 - `Membership`: user FK, salon FK, role FK null/blank (il titolare può non avere ruolo),
   is_owner bool default False. unique (user, salon).
@@ -182,7 +186,9 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   (o tutte, o il titolare) → 403; non modifica né elimina un ruolo che ha chi vede altre sedi
   (membri o inviti in attesa) → 403; e gestisce (codice, link, rimando, annullo) solo gli
   inviti che stanno nelle sue sedi (`common.permissions.within_my_locations`).
-- CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400).
+- CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400). Il ruolo di sistema
+  «Supporto Yourang» lo dà solo «Accedi con Yourang» a un'email verificata dei domini del supporto:
+  assegnarlo a un membro o in un invito, o dare quel nome a un altro ruolo → 400.
 - POST `/invitations` {email, role_id, operator_id?, location_ids?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
   se la posta è configurata (API Mailgun con `MAILGUN_API_KEY`/`MAILGUN_DOMAIN`, o SMTP con `EMAIL_HOST`), `emit_event(salon,"team.invitation",{…, accept_url, email_sent})`
@@ -191,15 +197,19 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   salone → 400). Chi è limitato ad alcune sedi invita solo dentro le sue e con almeno una sede
   (403 altrimenti); `operator_id` di una sede che non vede → 404, e chi è limitato collega solo
   operatrici delle sue sedi (una senza sede → 403, come PUT `/api/staff/{id}`). InvitationOut porta
-  `location_ids` ([] = tutte).
+  `location_ids` ([] = tutte). In un salone dimostrativo (`Salon.is_demo`) creare, rimandare e
+  accettare un invito → 403.
   GET `/invitations` (scope team): codice e link solo a chi
   può concedere quel ruolo. POST `/invitations/{id}/resend` (rimanda e rinnova 7 giorni),
-  DELETE `/invitations/{id}` (annulla).
+  DELETE `/invitations/{id}` (annulla). Togliere un membro annulla gli inviti che aveva in sospeso;
+  all'accettazione chi ha invitato deve far ancora parte del team e poter ancora dare quel ruolo e
+  quelle sedi (400 altrimenti). Chi rimanda un invito ne diventa il mittente.
 - GET `/invitations/preview?token=` (no auth, tetto per IP): salone, ruolo, email, stato,
   `has_account`/`has_password`, `location_names` (solo i nomi delle sedi dell'invito;
   vuoto se vale per tutte le sedi o il salone ne ha una sola).
 - POST `/invitations/accept` {token, password, first_name?, last_name?} (no auth) → account
-  nuovo (nome e password) o esistente con quell'email (la sua password) + Membership con
+  nuovo (nome e password) o esistente con quell'email (la sua password, con lo stesso tetto di
+  tentativi per account del login → 429) + Membership con
   il ruolo e le sedi dell'invito, scheda Staff collegata se l'invito la porta → token di login.
 - POST `/invitations/accept-session` {token} (staff auth, email dell'account = email
   dell'invito): per chi entra con Yourang → sessione nel salone dell'invito.

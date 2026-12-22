@@ -38,7 +38,9 @@ from ..team import (
     invitation_out,
     make_owner,
     member_out,
+    require_assignable,
     require_can_touch_role,
+    require_free_role_name,
     require_grantable,
     require_invitation_within,
     require_member_within,
@@ -120,6 +122,7 @@ def set_member_role(request, member_id: int, data: MemberRoleIn):
         require_member_within(ctx, membership)
     if role is not None:
         require_grantable(ctx, role.scopes or [])
+        require_assignable(role)
     membership.role = role
     membership.save(update_fields=["role"])
     log_activity(
@@ -204,13 +207,15 @@ def remove_member(request, member_id: int):
     from apps.staff.models import Operator  # lazy: lo staff dipende dagli account
 
     Operator.objects.filter(salon=ctx.salon, user=membership.user).update(user=None)
+    revoked = inv.revoke_invitations_of(ctx.salon, membership.user)
     membership.delete()
     log_activity(
         ctx.salon,
         "team.member_removed",
-        f"Membro rimosso dal team: {email}",
+        f"Membro rimosso dal team: {email}"
+        + (f" (annullati gli inviti che aveva in sospeso: {revoked})" if revoked else ""),
         actor=ctx.user,
-        payload={"email": email},
+        payload={"email": email, "revoked_invitations": revoked},
     )
     return OkOut()
 
@@ -231,6 +236,7 @@ def create_role(request, data: RoleIn):
     require_scope(ctx, "team")
     validate_scopes(data.scopes)
     require_grantable(ctx, data.scopes)
+    require_free_role_name(data.name)
     if Role.objects.filter(salon=ctx.salon, name=data.name).exists():
         raise HttpError(400, "Esiste già un ruolo con questo nome")
     role = Role.objects.create(salon=ctx.salon, name=data.name, scopes=data.scopes)
@@ -260,6 +266,7 @@ def update_role(request, role_id: int, data: RoleIn):
     if role.is_system:
         raise HttpError(400, "I ruoli di sistema non sono modificabili")
     require_grantable(ctx, data.scopes)
+    require_free_role_name(data.name)
     if Role.objects.filter(salon=ctx.salon, name=data.name).exclude(id=role.id).exists():
         raise HttpError(400, "Esiste già un ruolo con questo nome")
     role.name = data.name
@@ -355,6 +362,7 @@ def create_invitation(request, data: InvitationIn):
     # L'invito è l'altra strada per fabbricarsi permessi: chi invita sceglie
     # l'email, quindi l'account che nasce è suo a tutti gli effetti.
     require_grantable(ctx, role.scopes or [])
+    require_assignable(role)
     operator = None
     if data.operator_id is not None:
         from apps.staff.models import Operator  # lazy: lo staff dipende dagli account

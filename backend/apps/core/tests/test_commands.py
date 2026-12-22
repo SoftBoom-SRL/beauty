@@ -55,6 +55,16 @@ class CreateSalonOwnerTests(TestCase):
         # la password resta la sua, e il login porta al salone nuovo
         self.assertEqual(self._login("anna@x.it"), "secondo")
 
+    def test_an_account_born_from_an_invitation_loses_the_password_it_had(self):
+        """Quella password può averla scelta chi invitava (revisione 22/12, 04-01):
+        dare il salone all'account com'era voleva dire darlo anche a lui."""
+        User.objects.create_user(email="anna@x.it", password="pw-lunga-123", email_proven=False)
+        out = StringIO()
+        call_command("create_salon", name="Secondo", slug="secondo", owner_email="anna@x.it", stdout=out)
+        owner = User.objects.get(email="anna@x.it")
+        self.assertFalse(owner.has_usable_password())
+        self.assertIn("changepassword anna@x.it", out.getvalue())
+
     def test_a_new_owner_is_stored_lowercase_without_a_usable_password(self):
         _create(email="  Bea.Rossi@Esempio.IT ")
         owner = User.objects.get(email="bea.rossi@esempio.it")

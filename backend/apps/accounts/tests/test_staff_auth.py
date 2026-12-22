@@ -92,7 +92,7 @@ class StaffLoginThrottleTests(TestCase):
         )
 
     def test_repeated_wrong_passwords_get_throttled(self):
-        from ..api.staff import LOGIN_MAX_PER_ACCOUNT
+        from ..login_attempts import LOGIN_MAX_PER_ACCOUNT
 
         statuses = [self._login("sbagliata").status_code for _ in range(LOGIN_MAX_PER_ACCOUNT)]
         self.assertEqual(set(statuses), {401})

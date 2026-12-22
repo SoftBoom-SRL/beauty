@@ -27,9 +27,9 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
     ordering = ("email",)
     list_display = ("email", "first_name", "last_name", "is_active", "is_staff")
     search_fields = ("email", "first_name", "last_name")
-    list_filter = ("is_active", "is_staff", "is_superuser")
+    list_filter = ("is_active", "is_staff", "is_superuser", "email_proven")
     fieldsets = (
-        (None, {"fields": ("email", "password")}),
+        (None, {"fields": ("email", "email_proven", "password")}),
         ("Anagrafica", {"fields": ("first_name", "last_name")}),
         (
             "Permessi",
