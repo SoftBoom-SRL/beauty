@@ -159,7 +159,9 @@ export default function WaitlistNew() {
             {pref === 'exact' && (
               <div style={{ marginTop: 12 }} className="fade-in">
                 <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 8 }}>
-                  {t('Scegli i giorni e l’orario. Ti avvisiamo se si libera (o il più vicino).', 'Pick the days and time. We’ll alert you if it frees up (or the closest).')}
+                  {exactTime
+                    ? t('Scegli i giorni e l’orario. Ti avvisiamo se si libera (o il più vicino).', 'Pick the days and time. We’ll alert you if it frees up (or the closest).')
+                    : t('Scegli i giorni. Senza un orario va bene tutto il giorno.', 'Pick the days. Without a time, any time of day is fine.')}
                 </div>
                 <div className="t-meta" style={{ marginBottom: 8 }}>{t('Giorni', 'Days')}</div>
                 <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>

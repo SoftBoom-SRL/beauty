@@ -257,6 +257,13 @@ test('Aggiungersi alla lista d\'attesa: il servizio arrivato da Prenota, l\'orar
     findAll(t.tree, (el) => el.type === 'button' && textOf(el) === 'S')[0].props.onClick();   // tolto il sabato
     t.render();
     assert.equal(button(t.tree, /Conferma richiesta/).props.disabled, true);
+    // l'ora tolta dal campo: il server rifiutava "" (12-11 della revisione del 22/12/2026)
+    findAll(t.tree, (el) => el.type === 'button' && textOf(el) === 'S')[0].props.onClick();
+    findAll(t.tree, (el) => el.type === 'input' && el.props.type === 'time')[0].props.onChange({ target: { value: '' } });
+    t.render();
+    assert.match(text(t), /Scegli i giorni\. Senza un orario va bene tutto il giorno\./);
+    await tap(t, /Conferma richiesta/);
+    assert.deepEqual(pending('post', '/api/agenda/client/waitlist')[1].args, [{ service_id: 11, preference: 'exact', exact_days: [5], exact_time: null }]);
   } finally { t.unmount(); }
 });
 
