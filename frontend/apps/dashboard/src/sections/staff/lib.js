@@ -1,6 +1,6 @@
 // lib.js — staff section helpers: availability meta (prototype AVAIL_STATUS styling),
 // minutes↔"HH:MM" conversions, weekly-pattern (de)serialization, local GD palette.
-import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, amountText, todayStr } from '@youty/shared';
+import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, amountText, fmtNumber, todayStr } from '@youty/shared';
 
 /* ---- availability / absence meta — ported from prototype AVAIL_STATUS ----
  * Keys follow the API: absence type ∈ vacation | holiday | sick | training | other | permit, plus the
@@ -555,7 +555,7 @@ export function hrNum(value, lang) {
   if (value == null || value === '') return '—';
   const n = Number(value);
   if (!Number.isFinite(n)) return '—';
-  return n.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { maximumFractionDigits: 2 });
+  return fmtNumber(n, lang, { maximumFractionDigits: 2 });
 }
 
 /** Il residuo: null se il monte non è gestito (allora non si mostra), e

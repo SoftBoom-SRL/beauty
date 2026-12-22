@@ -1,5 +1,5 @@
 // lib.js — Magazzino: API-enum metadata + pure helpers shared by the sub-tabs.
-import { fmtTime, salonTzOpts } from '@youty/shared';
+import { fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
 
 /* ---- stock_state (server-computed: low / warning / ok) ---- */
 export const STOCK_META = {
@@ -46,7 +46,7 @@ export const UNIT_OPTIONS = ['pz', 'flaconi', 'tubi', 'ml', 'g', 'vasetti', 'con
 export const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
 /** arrotondamento commerciale ai centesimi (l'EPSILON evita 8.414999…) */
 export const round2 = (x) => Math.round((num(x) + Number.EPSILON) * 100) / 100;
-export const fmtQty = (x, lang) => num(x).toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT');
+export const fmtQty = (x, lang) => fmtNumber(num(x), lang);
 /** fmtEur renders 0 as "Gratis" — for stock values we want €0 */
 export const eur0 = (n, lang, fmtEur) => (num(n) === 0 ? '€0' : fmtEur(num(n), lang));
 
@@ -130,7 +130,7 @@ export function restockRowsBody(lines) {
 export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
   const tt = (it, en) => (lang === 'en' ? en : it);
   const loc = lang === 'en' ? 'en-GB' : 'it-IT';
-  const eur = (n) => '€' + num(n).toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const eur = (n) => '€' + fmtNumber(num(n), lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // la data del buono è quella del salone, non del dispositivo che stampa
   const today = new Date().toLocaleDateString(loc, salonTzOpts({ day: '2-digit', month: 'long', year: 'numeric' }));
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -44,6 +44,8 @@ test('15-07: la frase della regola dice che l’etichetta non c’è più', () =
   assert.equal(s, 'Etichetta cliente = etichetta non trovata: A rischio');
   const ok = ruleSentence({ op: 'and', rules: [{ field: 'categories', cmp: 'contains', value: 'Da seguire' }] }, fields, t, 'it');
   assert.equal(ok, 'Etichetta cliente = Da seguire');
+  const spent = { op: 'and', rules: [{ field: 'total_spent', cmp: 'lt', value: 1200 }] };
+  assert.equal(ruleSentence(spent, fields, t, 'it'), 'Totale speso < €1.200,00');
 });
 
 test('menu senza valore: un trattino, non la prima opzione', () => {

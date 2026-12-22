@@ -13,12 +13,13 @@ const services = [{ id: 4, name_it: 'Piega', name_en: 'Blow-dry' }];
 
 test('sconto percentuale e gift card con la loro etichetta, non un numero nudo', () => {
   assert.equal(rewardLabel({ reward_type: 'discount_pct', reward_value: '20.00' }, services, 'it'), 'Sconto 20%');
-  assert.equal(rewardLabel({ reward_type: 'gift_card', reward_value: '20.00' }, services, 'it'), 'Gift card da €20');
+  assert.equal(rewardLabel({ reward_type: 'gift_card', reward_value: '20.00' }, services, 'it'), 'Gift card da €20,00');
   assert.equal(rewardLabel({ reward_type: 'discount_pct', reward_value: '15.00' }, services, 'en'), '15% discount');
 });
 
 test('buono a importo e servizio omaggio col nome del listino', () => {
-  assert.equal(rewardLabel({ reward_type: 'coupon_amount', reward_value: '10.00' }, services, 'it'), 'Buono da €10');
+  assert.equal(rewardLabel({ reward_type: 'coupon_amount', reward_value: '10.00' }, services, 'it'), 'Buono da €10,00');
+  assert.equal(rewardLabel({ reward_type: 'coupon_amount', reward_value: '12.50' }, services, 'en'), '€12.50 coupon');
   assert.equal(rewardLabel({ reward_type: 'free_service', reward_value: '0', reward_service_id: 4 }, services, 'it'), 'Piega');
   assert.equal(rewardLabel({ reward_type: 'free_service', reward_value: '0', reward_service_id: 4 }, services, 'en'), 'Blow-dry');
   // servizio tolto dal listino: resta un'etichetta leggibile

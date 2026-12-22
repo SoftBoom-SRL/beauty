@@ -1,6 +1,7 @@
 // meta.js — local metadata for the marketing enums this section renders
 // (coupon.origin/status, gift-card.status/payment_status, loyalty enums). These are
 // section-specific, not shared across the app, so they live here rather than in @youty/shared.
+import { fmtEurNoFree } from '@youty/shared';
 
 export const COUPON_ORIGIN_META = {
   manual: { it: 'Manuale', en: 'Manual', color: 'var(--ink-2)', bg: 'var(--paper-2)', icon: 'coupon' },
@@ -133,14 +134,15 @@ export const LOYALTY_COLORS = ['#6366F1', '#B26A4F', '#6FB89A', '#5FAEC9', '#9B8
  * has no API equivalent, so the label is always derived, not editable free text. */
 export function composeReward(rewardType, rewardValue, serviceName, lang) {
   const v = Number(rewardValue) || 0;
+  const amount = fmtEurNoFree(v, lang);
   switch (rewardType) {
     case 'discount_pct': return lang === 'en' ? `${v}% discount` : `Sconto ${v}%`;
     case 'free_service': return serviceName || (lang === 'en' ? 'Free service' : 'Servizio omaggio');
     // Non si può più scegliere (né qui né dall'API: il banco non saprebbe
     // riscattarlo), ma un programma salvato prima resta da etichettare.
     case 'free_product': return lang === 'en' ? 'Free product' : 'Prodotto omaggio';
-    case 'gift_card': return lang === 'en' ? `€${v} gift card` : `Gift card da €${v}`;
+    case 'gift_card': return lang === 'en' ? `${amount} gift card` : `Gift card da ${amount}`;
     case 'coupon_amount':
-    default: return lang === 'en' ? `€${v} coupon` : `Buono da €${v}`;
+    default: return lang === 'en' ? `${amount} coupon` : `Buono da ${amount}`;
   }
 }

@@ -54,13 +54,13 @@ test('banco: il prodotto porta la giacenza, la gift card il destinatario', () =>
 
 test('il nome della gift card scrive l’importo come ogni prezzo, nella lingua dell’interfaccia (voce 41)', () => {
   // era il numero così com'è: «€12.5», «€1000»; ora come fmtEur scrive ogni
-  // prezzo (in italiano le migliaia si separano da 10.000 in su)
+  // prezzo
   assert.equal(giftLineName(12.5, 'it'), 'Gift card · €12,50');
-  assert.equal(giftLineName(1000, 'it'), 'Gift card · €1000,00');
+  assert.equal(giftLineName(1000, 'it'), 'Gift card · €1.000,00');
   assert.equal(giftLineName(12.5, 'en'), 'Gift card · €12.50');
   assert.equal(giftLineName(1000, 'en'), 'Gift card · €1,000.00');
   assert.equal(checkoutGiftLine('gl3', 7, 12.5, '', 'en').name, 'Gift card · €12.50');
-  assert.equal(counterGiftLine('g3', 1000, '', 'it').name, 'Gift card · €1000,00');
+  assert.equal(counterGiftLine('g3', 1000, '', 'it').name, 'Gift card · €1.000,00');
 });
 
 test('sconti: omaggi a zero; al banco vale quello della riga, altrimenti quello sulla vendita', () => {

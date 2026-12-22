@@ -1,7 +1,8 @@
 // fmtEurNoFree e fmtEurOrZero: gli importi dove lo zero è «€0» e non il
 // «Gratis» dei listini. Si confrontano con le copie che devono sostituire,
-// riportate com'erano (4ecefc8), su numeri, stringhe decimali dell'API e
-// valori che numeri non sono: prenderne il posto non deve cambiare una cifra.
+// riportate com'erano (4ecefc8; da allora è cambiato solo il punto delle
+// migliaia, che c'è sempre), su numeri, stringhe decimali dell'API e valori che
+// numeri non sono: prenderne il posto non deve cambiare una cifra.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -12,7 +13,7 @@ import { fmtEur, fmtEurNoFree, fmtEurOrZero } from '../src/format.js';
 function staffEur(v, lang) {
   const n = Number(v) || 0;
   if (n === 0) return '€0';
-  return '€' + n.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return '€' + n.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 // profile/index.jsx e insight/index.jsx (eur, con lang dalla chiusura)
 const kpiEur = (n, lang) => {

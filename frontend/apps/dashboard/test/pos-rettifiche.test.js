@@ -42,7 +42,7 @@ test('la rettifica tiene il totale, cambia qualcosa e ha il motivo', () => {
   const [group] = correctionGroups([cash, card]);
   const ok = [{ method: 'card', amount: '100' }];
   assert.equal(correctionError(ok, group, 'Pagato con la carta', t), '');
-  assert.match(correctionError([{ method: 'card', amount: '90' }], group, 'motivo', t), /Il totale deve restare € 100,00/);
+  assert.match(correctionError([{ method: 'card', amount: '90' }], group, 'motivo', t), /Il totale deve restare €100,00/);
   assert.equal(correctionGap([{ method: 'card', amount: '90' }], group), 1000);
   assert.equal(correctionGap([{ method: 'card', amount: '110' }], group), -1000);
   assert.equal(correctionError(initialRows(group), group, 'motivo', t), 'I pagamenti sono già così');

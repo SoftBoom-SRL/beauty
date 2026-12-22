@@ -149,7 +149,9 @@ e colore.
   mezzanotte del salone), `addDays`. Mai il fuso del dispositivo.
 - Gli importi arrivano come stringhe decimali (`"35.00"`). Per mostrarli
   `fmtEur(Number(x), lang)`; `fmtEurOrZero` e `fmtEurNoFree` quando lo zero va
-  scritto «€0» (le due differiscono sul valore mancante). I conti si fanno in
+  scritto «€0» (le due differiscono sul valore mancante); un numero che non è un
+  importo con `fmtNumber(x, lang)`. Mai `toLocaleString` da solo: in italiano
+  mette il punto delle migliaia solo da diecimila in su. I conti si fanno in
   centesimi interi con l'arrotondamento del server (vedi
   `sections/pos/money.js`).
 - Un importo scritto a mano si legge solo con `amount.js` («1.250» sono

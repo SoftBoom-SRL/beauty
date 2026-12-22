@@ -79,6 +79,7 @@ test('«Permesso» è un tipo a sé, in coda; «Festività» resta festività', 
 test('i numeri del riepilogo e il residuo', () => {
   assert.equal(hrNum('6.0', 'it'), '6');
   assert.equal(hrNum('61.25', 'it'), '61,25');
+  assert.equal(hrNum('1040', 'it'), '1.040');   // le ore di un anno
   assert.equal(hrNum(null, 'it'), '—');
   assert.equal(residualOf(null), null);
   assert.deepEqual(residualOf('-2.0'), { value: -2, over: true });

@@ -2,7 +2,7 @@
 // trattamenti già pagati, coupon, scadenze (usate da Wallet, GiftCard,
 // Prenota e Prenotazioni).
 // Logica pura, senza React: la caricano anche i test con `node --test`.
-import { fmtEur, parseISO, salonTzOpts } from '@youty/shared';
+import { fmtEur, fmtNumber, parseISO, salonTzOpts } from '@youty/shared';
 
 /** Importo decimale dell'API ("50.00") → centesimi interi. Le somme si fanno
  *  in centesimi: sommando i decimali come numeri 0,10 + 0,20 non fa 0,30. */
@@ -63,10 +63,7 @@ export function giftCardTotals(cards) {
  *  come un prezzo e scrive «Gratis», e chi aveva solo carte ancora da pagare
  *  leggeva «Saldo gift card: Gratis». */
 export function fmtCredit(amountCents, lang) {
-  return '€' + (amountCents / 100).toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return '€' + fmtNumber(amountCents / 100, lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** Gift card «a trattamento» che coprono un servizio prenotabile. */
@@ -196,7 +193,7 @@ export function apptGiftLabel(g, t) {
  *  premi fedeltà `discount_pct` possono avere decimali; arrotondando la
  *  cliente leggeva uno sconto che la cassa non le faceva. */
 export function fmtPct(value, lang) {
-  return Number(value || 0).toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { maximumFractionDigits: 2 });
+  return fmtNumber(value || 0, lang, { maximumFractionDigits: 2 });
 }
 
 export function fmtExpiry(iso, lang, t) {
