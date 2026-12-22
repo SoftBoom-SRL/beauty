@@ -10,9 +10,10 @@ from django.utils import timezone
 from apps.agenda.models import Appointment, AppointmentService
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
-from apps.core.models import ActivityLog, Salon
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from apps.inventory.models import Product, Supplier
 from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
+from apps.marketing.wallet import client_wallet
 from apps.staff.models import Operator
 from common.testing import bearer, post_json, postgres_row_locks
 
@@ -128,6 +129,49 @@ class VoidSaleTests(TestCase):
         self.assertEqual(self._void(sale).status_code, 200)
         account.refresh_from_db()
         self.assertEqual(account.points, 0)
+
+    def _points_program(self, **fields):
+        return LoyaltyProgram.objects.create(**{
+            "salon": self.salon, "name": "Punti", "type": LoyaltyProgram.Type.POINTS,
+            "earn_metric": LoyaltyProgram.EarnMetric.PER_EURO, "earn_ratio": Decimal("1"),
+            "reward_type": LoyaltyProgram.RewardType.COUPON_AMOUNT, "reward_value": Decimal("10"),
+            "threshold": 50, "enrollment": LoyaltyProgram.Enrollment.AUTO, **fields,
+        })
+
+    def test_un_conto_annullato_e_rifatto_non_regala_un_altro_premio(self):
+        """03-02: il conto si annulla proprio per rifarlo, e ogni volta usciva un buono nuovo."""
+        program = self._points_program()
+        for _ in range(3):
+            self.assertEqual(self._void(self._checkout()).status_code, 200)
+        account = LoyaltyAccount.objects.get(program=program, client=self.sofia)
+        # Il premio è rimasto a lei: finché il conto non si rifà, i punti che è costato mancano.
+        self.assertEqual(account.points, -50)
+        self.assertEqual(client_wallet(self.salon, self.sofia)["loyalty"][0]["points"], 0)
+        self._checkout()
+        account.refresh_from_db()
+        self.assertEqual(account.points, 0)
+        self.assertEqual(self.sofia.coupons.count(), 1)
+        self.assertEqual(OutboxEvent.objects.filter(event_type="loyalty.reward").count(), 1)
+
+    def test_si_tolgono_i_punti_che_aveva_dato_anche_se_il_programma_e_cambiato(self):
+        program = self._points_program(threshold=1000)
+        sale = self._checkout()
+        LoyaltyProgram.objects.filter(pk=program.pk).update(earn_ratio=Decimal("3"))
+        later = self._points_program(name="Nato dopo", threshold=1000)
+        LoyaltyAccount.objects.create(program=later, client=self.sofia, points=70)
+        LoyaltyAccount.objects.filter(program=program).update(points=80)  # 50 del conto, 30 di prima
+        self.assertEqual(self._void(sale).status_code, 200)
+        self.assertEqual(
+            dict(LoyaltyAccount.objects.values_list("program_id", "points")), {program.id: 30, later.id: 70}
+        )
+
+    def test_le_vendite_di_prima_si_ricalcolano_e_non_vanno_sotto_zero(self):
+        program = self._points_program(threshold=1000)
+        sale = self._checkout()
+        Sale.objects.filter(pk=sale.pk).update(loyalty_points=None)
+        LoyaltyAccount.objects.filter(program=program).update(points=20)
+        self.assertEqual(self._void(sale).status_code, 200)
+        self.assertEqual(LoyaltyAccount.objects.get(program=program).points, 0)
 
     def test_vendita_al_banco_senza_appuntamento(self):
         res = post_json(self.client, "/api/sales/pos", {

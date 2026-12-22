@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Icon, Avatar, EmptyState, toastApiError } from '@youty/shared';
 import Pager from './Pager.jsx';
 import ClientPicker from './ClientPicker.jsx';
-import { LOYALTY_TYPES } from './meta.js';
+import { LOYALTY_TYPES, loyaltyProgress } from './meta.js';
 import { shortDate } from './dates.js';
 import { loyaltyApi } from '../../api/marketing.js';
 
@@ -98,7 +98,7 @@ export default function LoyaltyMembersDrawer({ program, onClose, t, lang, fireTo
           <React.Fragment>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {items.map((a) => {
-                const pct = program.threshold ? Math.min(100, Math.round((a.points * 100) / program.threshold)) : 0;
+                const { pct } = loyaltyProgress(a.points, program.threshold);
                 return (
                   <div key={a.id} className="dk-card" style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 12, boxShadow: 'none', border: '1px solid var(--hair)' }}>
                     <Avatar initials={initials(a.client_name)} size={38} />

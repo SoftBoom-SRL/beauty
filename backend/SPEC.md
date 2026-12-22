@@ -1222,6 +1222,12 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   se points ≥ threshold → scala threshold + crea Coupon origin=loyalty
   (percent se discount_pct, altrimenti amount con value=reward_value) +
   emit `loyalty.reward` {client, program, coupon_code} + log.
+  I punti dati restano scritti sulla vendita (`Sale.loyalty_points`, {id programma: punti}).
+- `loyalty.reverse_loyalty(sale)` (vendita annullata o rimborsata): toglie quei punti. Un
+  premio già emesso resta della cliente, quindi il saldo può andare sotto zero di quanto è
+  costato (nell'app lei legge 0) e tornare in pari con le spese dopo: un conto annullato e
+  rifatto non regala un secondo premio. Le vendite di prima del campo si ricalcolano con le
+  regole di oggi e non scendono sotto zero.
 - `coupons.validate_coupon(salon, code, client=None)` → coupon attivo non scaduto
   (e del cliente se client-bound), altrimenti HttpError 404/422.
 

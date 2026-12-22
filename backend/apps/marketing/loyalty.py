@@ -243,12 +243,16 @@ def accrue_loyalty(sale, *, online_order: bool = False):
     """Accredita punti per la vendita su ogni programma attivo; alla soglia genera
     un Coupon origin=loyalty ed emette `loyalty.reward`. No-op se la vendita è anonima.
 
+    Quello che ha dato resta scritto sulla vendita (`Sale.loyalty_points`): serve
+    a toglierlo se si annulla (`reverse_loyalty`).
+
     `online_order`: la vendita di un ordine del negozio online, che la cassa
     registra prima che l'ordine la punti (vedi `_loyalty_basis`)."""
     client = sale.client
     if client is None:
         return
     salon = sale.salon
+    given = {}
     basis = None  # calcolata al primo programma che serve, poi riusata
     for program in LoyaltyProgram.objects.filter(salon=salon, active=True):
         # Lettura del saldo, emissione dei premi e scrittura stanno in una sola
@@ -346,19 +350,40 @@ def accrue_loyalty(sale, *, online_order: bool = False):
             LoyaltyAccount.objects.filter(pk=account.pk).update(
                 points=F("points") + (points - account.points)
             )
+            given[str(program.pk)] = earned
+    sale.loyalty_points = given
+    sale.save(update_fields=["loyalty_points"])
 
 
 def reverse_loyalty(sale):
-    """Toglie i punti che la vendita aveva accreditato (vendita annullata in cassa).
+    """Toglie i punti che la vendita aveva accreditato (annullata o rimborsata).
 
-    I punti si ricalcolano con le regole di oggi (`_points_earned`): un
-    programma cambiato nel frattempo può togliere più o meno di quanto aveva
-    dato. Il saldo non scende sotto zero, e un premio già emesso resta della
-    cliente: si toglie solo quello che c'è.
+    Un premio già emesso resta della cliente, che l'ha già ricevuto o visto
+    nell'app: quindi il saldo può andare sotto zero, di quanto è costato il
+    premio, e tornare in pari con le spese dopo. Si fermava a zero, e un conto
+    annullato e rifatto col metodo giusto le regalava un secondo premio (03-02
+    della revisione del 22/12/2026).
     """
     client = sale.client
     if client is None:
         return
+    if sale.loyalty_points is None:
+        _reverse_unrecorded(sale)
+        return
+    for program_id, earned in sale.loyalty_points.items():
+        LoyaltyAccount.objects.filter(program_id=program_id, client=client).update(points=F("points") - earned)
+    sale.loyalty_points = {}
+    sale.save(update_fields=["loyalty_points"])
+
+
+def _reverse_unrecorded(sale) -> None:
+    """Come `reverse_loyalty`, per le vendite di prima, che non dicono quanti punti avevano dato.
+
+    Si ricalcolano con le regole di oggi (`_points_earned`): un programma
+    cambiato nel frattempo può togliere più o meno di quanto aveva dato, e per
+    questo il saldo non scende sotto zero.
+    """
+    client = sale.client
     basis = None
     for program in LoyaltyProgram.objects.filter(salon=sale.salon, active=True):
         with transaction.atomic():

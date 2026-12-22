@@ -61,6 +61,10 @@ class Sale(models.Model):
     # di TUTTI gli incassi, anche quelli senza scontrino: la cassa del giorno e
     # lo storico cliente li devono mostrare, distinti (Beauty Boutique, 10/2026).
     receipt_issued = models.BooleanField(default=True, db_default=True)
+    # Punti e timbri dati da questa vendita, {id del programma: punti}: annullandola
+    # se ne tolgono altrettanti (`marketing.loyalty.reverse_loyalty`). Null = vendita
+    # di prima del 22/12/2026, di cui non si sa: si ricalcolano.
+    loyalty_points = models.JSONField(null=True, blank=True, editable=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { setSalonTz } from '@youty/shared';
 import { addMonthsClamped, endOfSalonDayIso, expiryInMonthsIso, salonDay, shortDate } from '../src/sections/fedelta/dates.js';
 import { adjustBody, movementLabel } from '../src/sections/fedelta/movements.js';
-import { couponUsesLabel, earnFields, earnMetricsFor, effectiveStatus, isMaskedCode, maxUsesFor, STAMP_METRICS, usesMode } from '../src/sections/fedelta/meta.js';
+import { couponUsesLabel, earnFields, earnMetricsFor, effectiveStatus, isMaskedCode, loyaltyProgress, maxUsesFor, STAMP_METRICS, usesMode } from '../src/sections/fedelta/meta.js';
 
 test('tessera a timbri: mai «per euro», rapporto 1 (C18)', () => {
   // il modello vuoto della dashboard nasce per_euro: scegliendo «A timbri» partiva così,
@@ -112,4 +112,11 @@ test('bonus carta VIP: vale la soglia più alta raggiunta', async () => {
   assert.equal(vipBonusCents([], '500'), 0);
   assert.equal(vipBonusCents(null, '500'), 0);
   assert.equal(vipBonusCents(rules, ''), 0);
+});
+
+test('03-02: il saldo sotto zero di chi ha il premio di un conto annullato', () => {
+  assert.deepEqual(loyaltyProgress(-50, 100), { pct: 0, reached: false, left: 150 });
+  assert.deepEqual(loyaltyProgress(45, 100), { pct: 45, reached: false, left: 55 });
+  assert.deepEqual(loyaltyProgress(120, 100), { pct: 100, reached: true, left: 0 });
+  assert.deepEqual(loyaltyProgress(null, 10), { pct: 0, reached: false, left: 10 });
 });
