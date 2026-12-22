@@ -19,7 +19,8 @@ export default function ServicesAssign({ services, categories, selected, onToggl
   const nameRef = useRef(null);
 
   const active = services.filter((s) => s.active !== false);
-  const match = (s) => !q || svcLabel(s, lang).toLowerCase().includes(q.toLowerCase());
+  const needle = q.trim().toLowerCase();
+  const match = (s) => !needle || svcLabel(s, lang).toLowerCase().includes(needle);
   const groups = [...(categories || [])].sort((a, b) => a.order - b.order)
     .map((c) => ({ cat: c, items: active.filter((s) => s.category_id === c.id && match(s)) }))
     .filter((g) => g.items.length);
@@ -56,6 +57,11 @@ export default function ServicesAssign({ services, categories, selected, onToggl
   };
 
   const total = active.length, on = active.filter((s) => selected.includes(s.id)).length;
+  /* «Tutti» sono quelli che si vedono: con «piega» nel filtro abilitava anche i
+   * servizi nascosti, e l'operatrice diventava prenotabile per tutto il listino
+   * (nota dell'area 11, revisione del 22/12/2026). */
+  const shown = active.filter(match).map((s) => s.id);
+  const allShownOn = shown.every((id) => selected.includes(id));
   const inputSm = { ...inputCss, padding: '8px 10px', fontSize: 13.5 };
 
   return (
@@ -72,9 +78,11 @@ export default function ServicesAssign({ services, categories, selected, onToggl
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Filtra servizi…', 'Filter services…')} style={{ fontSize: 13 }} />
           </div>
         )}
-        {canTeam && (
-          <button type="button" className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 12px' }} onClick={() => onBulk(active.map((s) => s.id), on < total)}>
-            {on < total ? t('Seleziona tutti', 'Select all') : t('Deseleziona tutti', 'Clear all')}
+        {canTeam && shown.length > 0 && (
+          <button type="button" data-all-services className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 12px' }} onClick={() => onBulk(shown, !allShownOn)}>
+            {needle
+              ? (allShownOn ? t(`Deseleziona i trovati (${shown.length})`, `Clear those found (${shown.length})`) : t(`Seleziona i trovati (${shown.length})`, `Select those found (${shown.length})`))
+              : (allShownOn ? t('Deseleziona tutti', 'Clear all') : t('Seleziona tutti', 'Select all'))}
           </button>
         )}
       </div>

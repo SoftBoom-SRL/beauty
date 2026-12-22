@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 import {
   changedOperatorFields, formFromDetail, perfStats, sameOperatorField, sameWeeks, weeksFromShifts,
@@ -99,6 +99,36 @@ test('nuova operatrice: fra i servizi da abilitare niente in pausa né archiviat
   const m = mount(NewOperatorModal, { onClose: spy(), onCreated: spy() });
   const chips = findAll(m.tree, (el) => el.type === 'button' && ['Taglio', 'Permanente', 'Piega estiva'].includes(textOf(el)));
   assert.deepEqual(chips.map(textOf), ['Taglio']);
+  m.unmount();
+});
+
+// nota dell'area 11, revisione del 22/12/2026
+test('servizi della scheda: con un filtro «tutti» sono quelli trovati, non il listino intero', async () => {
+  installDom();
+  const { default: ServicesAssign } = await loadComponent('apps/dashboard/src/sections/staff/ServicesAssign.jsx');
+  const svc = (id, name, extra = {}) => ({ id, name_it: name, name_en: '', category_id: 1, duration_min: 30, price: '20.00', active: true, ...extra });
+  const onBulk = spy();
+  const props = {
+    services: [svc(1, 'Piega corta'), svc(2, 'Piega lunga'), svc(3, 'Taglio'), svc(4, 'Colore'), svc(5, 'Piega vecchia', { active: false }), ...[6, 7, 8, 9, 10].map((n) => svc(n, 'Unghie ' + n))],
+    categories: [{ id: 1, name_it: 'Capelli', name_en: 'Hair', color: '#000', order: 1 }],
+    selected: [1], onToggle: spy(), onBulk, canTeam: true, canPricing: false, onCreated: spy(), t: (it) => it, lang: 'it', fireToast: spy(),
+  };
+  const m = mount(ServicesAssign, props);
+  const all = () => find(m.tree, (el) => el.props?.['data-all-services'] !== undefined);
+  const filter = (value) => { find(m.tree, (el) => el.type === 'input').props.onChange({ target: { value } }); m.render(); };
+  assert.equal(textOf(all()), 'Seleziona tutti');
+  filter('piega ');
+  assert.equal(textOf(all()), 'Seleziona i trovati (2)');
+  all().props.onClick();
+  assert.deepEqual(onBulk.calls, [[[1, 2], true]]);
+  props.selected = [1, 2];
+  m.render();
+  assert.equal(textOf(all()), 'Deseleziona i trovati (2)');
+  filter('massaggio');
+  assert.equal(all(), null, 'niente trovati, niente da selezionare');
+  filter('');
+  all().props.onClick();
+  assert.deepEqual(onBulk.calls.at(-1), [[1, 2, 3, 4, 6, 7, 8, 9, 10], true]);
   m.unmount();
 });
 
