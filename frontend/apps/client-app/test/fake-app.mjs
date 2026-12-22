@@ -1,6 +1,6 @@
 // Il mondo finto in cui girano gli schermi dell'app cliente nei test: un
 // '@youty/shared' con gli aiuti puri veri (format, health, labels, phone, apiErrors,
-// ui/meta) e api/clientAuth finti, il contesto finto (useApp) e un'API che
+// sendOnce, ui/meta) e api/clientAuth finti, il contesto finto (useApp) e un'API che
 // risponde quando lo dice la prova (ogni chiamata aspetta la sua risposta).
 // Non è un file di test: lo importano i *.test.js.
 import { dirname, join } from 'node:path';
@@ -31,6 +31,7 @@ export * from ${at('format.js')};
 export * from ${at('health.js')};
 export * from ${at('labels.js')};
 export { isPlausiblePhone } from ${at('phone.js')};
+export { forgetSent, leftUnknown, sendOnce, unanswered } from ${at('sendOnce.js')};
 export { statusMeta, depositMeta } from ${at('ui/meta.js')};
 const E = globalThis.__fakeApiErrors || (globalThis.__fakeApiErrors = apiErrors);
 export const { ApiError, apiErrorText, toastApiError } = E;
@@ -107,6 +108,14 @@ export const pending = (method, path) => net.log.filter((c) => c.method === meth
 export async function reply(entry, data) { entry.d.resolve(data); await settle(); }
 export async function fail(entry, status, message) { entry.d.reject(new net.ApiError(status, message)); await settle(); }
 export async function lost(entry) { entry.d.reject(new TypeError('Failed to fetch')); await settle(); }
+
+/** La chiave della prenotazione mandata, e il suo corpo senza (che la chiave ci sia è già provato qui). */
+export const bookingKey = (post) => post.args[0].request_key;
+export function bookingSent(post) {
+  const { request_key: key, ...body } = post.args[0];
+  if (!/^[0-9a-f]{32}$/.test(key || '')) throw new Error(`prenotazione senza chiave: ${key}`);
+  return body;
+}
 
 /** Tocca un pulsante di uno schermo montato e ridisegna, e ancora dopo aver
  *  lasciato girare l'azione asincrona fin dove arriva senza risposte nuove

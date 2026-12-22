@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { isoAtMin, todayStr } from '@youty/shared';
 import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../src/lib/locations.js';
-import { calls, fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
+import { bookingSent, calls, fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
 import { findAll, mount } from './load.mjs';
 
 const { default: Prenota } = await loadScreen('src/screens/prenota/index.jsx', ['DepositDue.jsx']);
@@ -109,7 +109,7 @@ test('con più sedi: si sceglie la sede e listino, operatrici, orari e prenotazi
     assert.match(text(s), /SedeMare/);
     await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
-    assert.deepEqual(post[0].args, [{ items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600), location_id: 2 }]);
+    assert.deepEqual(bookingSent(post[0]), { items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600), location_id: 2 });
     await reply(post[0], { id: 77, start: isoAtMin(today, 600), deposit_status: 'none', deposit_amount: '0.00' });
     s.render();
     assert.match(text(s), /Fatto!.*Mare · Lungomare 5/);
@@ -182,7 +182,7 @@ test('con una sede sola nessun passo in più e nessuna sede nelle chiamate', asy
     // le chiamate di sempre: niente location_id da nessuna parte
     assert.doesNotMatch(JSON.stringify(calls()), /location_id/);
     assert.equal(pending('get', '/api/catalog/public/services').length, 1);
-    assert.deepEqual(pending('post', '/api/agenda/client/appointments')[0].args, [{ items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600) }]);
+    assert.deepEqual(bookingSent(pending('post', '/api/agenda/client/appointments')[0]), { items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600) });
   } finally { s.unmount(); }
 });
 

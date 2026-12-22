@@ -896,6 +896,12 @@ risposte in `presenters.py`.
   Facoltativo `client_note` (max 500): la nota della cliente per il salone.
   Cliente in lista nera → 403 «Per prenotare contatta il salone» (anche POST
   `/client/waitlist`).
+  Facoltativo `request_key`, come per gli incassi (`core.once.record_once`): la stessa
+  richiesta con la stessa chiave ritorna la visita già creata, senza un secondo messaggio
+  né un secondo link della caparra; se cambia solo `client_note` vale l'ultima; 409 se il
+  resto è un altro o se la visita intanto è stata annullata. L'app la manda sempre, la
+  ripete finché non ha una risposta, e prima di prenotare un altro orario controlla che
+  quella rimasta senza risposta non ci sia (`screens/prenota/bookOnce.js`).
 - POST `/client/appointments/{id}/move` {start} → consentito solo se mancano ≥
   settings.CLIENT_MOVE_CANCEL_MIN_HOURS ore (altrimenti 400 con messaggio policy); rivalida slot.
 - POST `/client/appointments/{id}/cancel` → stessa policy; oltre il limite → 400

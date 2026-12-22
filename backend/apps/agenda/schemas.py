@@ -6,6 +6,7 @@ from ninja import Field, Schema
 from pydantic import field_validator
 
 from apps.core.services import location_opening_week
+from common.schemas import SentOnceIn
 
 # Servizi per richiesta. La ricerca di disponibilità prova ogni slot della
 # giornata per ogni servizio: senza tetto una sola richiesta con qualche
@@ -99,7 +100,7 @@ class AppointmentCreateIn(Schema):
 MAX_CLIENT_NOTE = 500
 
 
-class ClientAppointmentCreateIn(Schema):
+class ClientAppointmentCreateIn(SentOnceIn):
     items: list[ItemIn] = Field(..., max_length=MAX_ITEMS_PER_REQUEST)
     start: dt.datetime
     # «Note per il salone», facoltativa: finisce in `client_note`, accanto (non

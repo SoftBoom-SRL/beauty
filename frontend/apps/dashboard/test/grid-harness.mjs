@@ -86,8 +86,8 @@ export function jsx(type, props, key) {
 export const jsxs = jsx;
 `;
 
-/* @youty/shared: gli helper veri di format.js, amount.js, health.js, labels.js, apiErrors.js
- * e clipboard.js, componenti muti, api finta. */
+/* @youty/shared: gli helper veri di format.js, amount.js, health.js, labels.js, apiErrors.js,
+ * sendOnce.js e clipboard.js, componenti muti, api finta. */
 const SHARED = `
 import * as apiErrors from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'apiErrors.js'))};
 export * from ${JSON.stringify(FORMAT)};
@@ -96,6 +96,7 @@ export * from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'health.
 export * from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'labels.js'))};
 // la copia negli appunti vera: usa navigator e document di globalThis, che il test imposta
 export { copyText } from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'clipboard.js'))};
+export { forgetSent, leftUnknown, sendOnce, unanswered } from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'sendOnce.js'))};
 export { onColor } from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'brandColor.js'))};
 export const Avatar = () => null;
 export const EmptyState = () => null;

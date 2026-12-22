@@ -3,10 +3,10 @@ import React from 'react';
 import { Icon } from '@youty/shared';
 import { PrivacyNote } from '../../components/PrivacyNote.jsx';
 import { StickyCta } from '../../components/StickyCta.jsx';
-import { BlockedNotice } from './parts.jsx';
+import { BlockedNotice, NoAnswerNotice } from './parts.jsx';
 
 export function renderOtp(p) {
-  const { t, brand, head, ident, otp, setOtp, otpErr, blocked, codeSurelySent, booking, sendBookingOtp, registerAndOtp, verifyAndBook } = p;
+  const { t, brand, head, ident, otp, setOtp, otpErr, blocked, codeSurelySent, booking, noAnswer, sendBookingOtp, registerAndOtp, verifyAndBook } = p;
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       {head(t('Conferma il numero', 'Confirm your number'))}
@@ -42,6 +42,7 @@ export function renderOtp(p) {
       </div>
       <div style={{ flex: 1 }} />
       <StickyCta>
+        {noAnswer && <NoAnswerNotice t={t} />}
         <button className="btn btn--brand btn--block press" disabled={otp.length !== 6 || booking} style={{ opacity: otp.length === 6 && !booking ? 1 : 0.5 }} onClick={verifyAndBook}>
           <Icon name="check" size={18} color="var(--brand-on)" />
           {booking ? t('Conferma…', 'Confirming…') : t('Conferma prenotazione', 'Confirm booking')}

@@ -1,21 +1,20 @@
 // usePrenota.js — lo stato e le azioni della prenotazione (schermo Prenota):
 // la sede (con più sedi), servizi scelti, operatrici idonee, orari del giorno
 // con la guardia sulle risposte superate, regali già pagati, il codice via SMS
-// di chi non ha la sessione e il POST dell'appuntamento a prova di secondo
-// tentativo.
+// di chi non ha la sessione e la prenotazione, mandata una volta sola (bookOnce.js).
 import React from 'react';
-import { ApiError, SALON_SLUG, isPlausiblePhone, toDateStr, toastApiError } from '@youty/shared';
-import { createAppointment, getAppointments, getAvailability, getPublicAvailability, getWallet } from '../../api/client.js';
+import { ApiError, SALON_SLUG, isPlausiblePhone, leftUnknown, toDateStr, toastApiError } from '@youty/shared';
+import { getAvailability, getPublicAvailability, getWallet } from '../../api/client.js';
 import { useOtpFlow } from '../../hooks/useOtpFlow.js';
 import { usePublicLocations, usePublicOperators, usePublicServices } from '../../hooks/usePublicCatalog.js';
 import { useTodayKey } from '../../hooks/useTodayKey.js';
-import { sameBooking } from '../../lib/appointments.js';
 import { visitMinutes } from '../../lib/catalog.js';
 import { nextDays } from '../../lib/dates.js';
 import { toastSlotTaken } from '../../lib/errors.js';
 import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../../lib/locations.js';
 import { giftServiceCards } from '../../lib/wallet.js';
 import { addonsOf, bookingItems, keepOffered, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
+import { bookOnce, findSent, isUnknown } from './bookOnce.js';
 import { bookingBody } from './note.js';
 import { STEP } from './steps.js';
 
@@ -59,6 +58,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const [slots, setSlots] = React.useState(null);       // null = loading
   const [booking, setBooking] = React.useState(false);
   const [booked, setBooked] = React.useState(null);     // AppointmentOut on success
+  const [alreadyBooked, setAlreadyBooked] = React.useState(false);  // `booked` è di un invio di prima
   const [ident, setIdent] = React.useState({ first_name: '', last_name: '', phone: '' });
   const [clientNote, setClientNote] = React.useState('');  // «Note per il salone», facoltative
   const [otp, setOtp] = React.useState('');
@@ -180,37 +180,22 @@ export function usePrenota({ t, lang, session, fireToast }) {
   }, [days, session, locationId, JSON.stringify(items)]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (step === STEP.TIME) loadSlots(dayIdx); }, [step, dayIdx, loadSlots]);
 
-  /* ---- creazione dell'appuntamento, a prova di secondo tentativo ----
-   * Con la rete ballerina il primo POST può essere ANDATO A BUON FINE e la
-   * risposta perdersi: la cliente vede un errore, ritocca «Conferma» e si
-   * ritrova due appuntamenti (il backend non rifiuta due prenotazioni della
-   * stessa cliente sullo stesso orario, e con «Prima disponibile» il secondo
-   * prende un'altra operatrice, occupando due slot). Prima di riprovare LA
-   * STESSA prenotazione si va a vedere se l'appuntamento esiste già: stesso
-   * orario E stessi servizi. Col solo orario, il taglio già fissato alle 10:00
-   * passava per la manicure appena tentata alle 10:00, e dopo un primo POST
-   * perso per strada (rete, 502 durante un deploy) compariva «Fatto!» per una
-   * manicure che non esisteva (16-08).
-   * La via più pulita — una chiave di idempotenza inviata col POST — richiede
-   * un campo nuovo nello schema del backend: vedi rapporto. */
-  const postedFor = React.useRef(null);
-  const findBooked = async (startIso, ids) => {
-    try {
-      const data = await getAppointments();
-      return (data?.upcoming || []).find((a) => sameBooking(a, startIso, ids)) || null;
-    } catch { return null; }
+  const request = slot && withLocation(bookingBody(items, slot.start, clientNote), locationId);
+  // Mandata e rimasta senza risposta: lo dicono i passi con «Conferma» (NoAnswerNotice).
+  const noAnswer = !booking && !!request && isUnknown(request);
+  const finish = (visit, already = false) => {
+    setBooked(visit);
+    setAlreadyBooked(already);
+    setStep(STEP.DONE);
   };
-  const createAppointmentOnce = async () => {
-    // Anche la sede: stesso orario e stessi servizi in un'altra sede non sono
-    // la stessa prenotazione.
-    const attempt = slot.start + '|' + [...serviceIds].sort((a, b) => a - b).join(',') + '|' + (locationId || '');
-    if (postedFor.current === attempt) {
-      const existing = await findBooked(slot.start, serviceIds);
-      if (existing) return existing;
-    }
-    postedFor.current = attempt;
-    return createAppointment(withLocation(bookingBody(items, slot.start, clientNote), locationId));
-  };
+  // Tornata agli orari dopo una risposta persa: se la visita c'è, il suo orario
+  // non è più libero proprio perché è suo. Senza elenco si guarda alla conferma.
+  React.useEffect(() => {
+    if (step !== STEP.TIME || !session) return undefined;
+    let alive = true;
+    findSent().then((visit) => { if (alive && visit) finish(visit, true); }).catch(() => {});
+    return () => { alive = false; };
+  }, [step, session]);
 
   /* La prenotazione, uguale da «Conferma» con la sessione e dopo il codice
    * via SMS: il 409 vuol dire che l'orario l'ha appena preso un'altra, e si
@@ -223,18 +208,27 @@ export function usePrenota({ t, lang, session, fireToast }) {
    * per un disegno. */
   const book = async () => {
     try {
-      const appt = await createAppointmentOnce();
-      setBooked(appt);
-      setStep(STEP.DONE);
+      const before = await findSent(request);
+      if (before) { finish(before, true); return; }
+    } catch {
+      // Un'altra prenotazione è partita e non si sa com'è andata: mandarne una
+      // seconda alla cieca è proprio il modo di averne due.
+      fireToast({ msg: t('Non sappiamo ancora se la prenotazione di prima è passata: controlla la connessione e riprova', 'We still don’t know if your previous booking went through: check your connection and try again'), icon: 'alert' });
+      return;
+    }
+    try {
+      finish(await bookOnce(request));
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         toastSlotTaken(fireToast, t);
         setSlot(null);
         setSlots(null);
         setStep(STEP.TIME);
-      } else {
-        toastApiError(err, fireToast, t);
+        return;
       }
+      const made = leftUnknown(err) ? await findSent().catch(() => null) : null;
+      if (made) finish(made);
+      else toastApiError(err, fireToast, t);
     }
   };
 
@@ -313,7 +307,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
     step, setStep, startBooking, locations, multiLocation, location, chooseLocation, confirmLocation,
     cats, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
     dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots,
-    booking, booked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
+    booking, noAnswer, booked, alreadyBooked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
     giftFor, giftedSelected, svcs, s, dur, price, eligibleOperators, splitVisit, selectedOperator,
     confirm, sendBookingOtp, registerAndOtp, verifyAndBook,
   };

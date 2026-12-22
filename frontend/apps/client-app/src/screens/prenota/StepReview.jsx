@@ -6,12 +6,12 @@ import { StickyCta } from '../../components/StickyCta.jsx';
 import { catIcon, svcLangName } from '../../lib/catalog.js';
 import { fmtDayMed } from '../../lib/dates.js';
 import { coveredSummary, treatmentIcon } from '../../lib/wallet.js';
-import { StepBar } from './parts.jsx';
+import { NoAnswerNotice, StepBar } from './parts.jsx';
 import { CLIENT_NOTE_MAX } from './note.js';
 import { STEP } from './steps.js';
 
 export function renderReview(p) {
-  const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, confirm, setStep, clientNote, setClientNote, location } = p;
+  const { t, lang, brand, session, head, s, svcs, slot, dur, selectedOperator, price, giftedSelected, booking, noAnswer, confirm, setStep, clientNote, setClientNote, location } = p;
   const covered = coveredSummary(giftedSelected, t);
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -83,6 +83,7 @@ export function renderReview(p) {
       </div>
       <div style={{ flex: 1 }} />
       <StickyCta>
+        {noAnswer && <NoAnswerNotice t={t} />}
         <button className="btn btn--brand btn--block press" disabled={booking} style={{ opacity: booking ? 0.6 : 1 }}
           onClick={() => (session ? confirm() : setStep(STEP.DETAILS))}>
           <Icon name="check" size={18} color="var(--brand-on)" />

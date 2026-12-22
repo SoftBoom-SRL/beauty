@@ -51,13 +51,17 @@ test('durata di un appuntamento = dall\'inizio alla fine, posa compresa', () => 
 test('riprova: è la stessa prenotazione solo con lo stesso orario E gli stessi servizi', () => {
   const taglio = { start: '2026-09-24T10:00:00+02:00', status: 'confirmed', services: [{ service_id: 1 }] };
   const start = '2026-09-24T08:00:00.000Z'; // stesso istante, scritto come lo manda la disponibilità
-  assert.equal(sameBooking(taglio, start, [2]), false);
-  assert.equal(sameBooking(taglio, start, [1]), true);
+  assert.equal(sameBooking(taglio, { start, serviceIds: [2] }), false);
+  assert.equal(sameBooking(taglio, { start, serviceIds: [1] }), true);
   const coppia = { ...taglio, services: [{ service_id: 2 }, { service_id: 1 }] };
-  assert.equal(sameBooking(coppia, start, [1, 2]), true);
-  assert.equal(sameBooking(coppia, start, [1]), false);
-  assert.equal(sameBooking({ ...taglio, status: 'cancelled' }, start, [1]), false);
-  assert.equal(sameBooking(taglio, '2026-09-24T08:30:00.000Z', [1]), false);
+  assert.equal(sameBooking(coppia, { start, serviceIds: [1, 2] }), true);
+  assert.equal(sameBooking(coppia, { start, serviceIds: [1] }), false);
+  assert.equal(sameBooking({ ...taglio, status: 'cancelled' }, { start, serviceIds: [1] }), false);
+  assert.equal(sameBooking(taglio, { start: '2026-09-24T08:30:00.000Z', serviceIds: [1] }), false);
+  // la sede conta solo se si sanno tutte e due
+  const mare = { ...taglio, location: { id: 2 } };
+  assert.deepEqual([null, 2, 1].map((locationId) => sameBooking(mare, { start, serviceIds: [1], locationId })), [true, true, false]);
+  assert.equal(sameBooking(taglio, { start, serviceIds: [1], locationId: 1 }), true);
 });
 
 // Rilievo #34: la sede della visita si dice solo quando il server la manda

@@ -44,7 +44,7 @@ log del backend.
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, chi ha qualcosa di non salvato (`useGuard.js`), colori delle operatrici, schermate di avvio |
 | `app/sections.js` | i nomi delle sezioni e le loro linguette, per il menu, il titolo in alto e le pagine |
 | `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`; che cosa tocca chi è limitata: `withinMyLocations`, `canEditOperator`; le sedi di un invito), selettore del salone (`salons_count`) e chiave della dashboard (`dashboardKey`: persona e salone) |
-| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `api/sendOnce.js`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
+| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `sendOnce` di `@youty/shared`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
 | `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useKeepOnScreen`, `useStoredState`, `useOnModalClosed`, `useLatest`, `useLeaveGuard` (prima di perdere qualcosa di non salvato si chiede) |
 | `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `ConflictBox` (il 409 delle visite che restano fuori: quali, e «Salva comunque»), `UnsavedDialog` (la domanda di `useLeaveGuard`), `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), `DateInput` (il campo «giorno» di ciò che si ricarica a ogni data: dice solo una data piena), …; `appendPage` per «Carica altre» (elenchi a blocchi, senza righe doppie); `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `print.js` la finestra da stampare (ordine al fornitore, gift card) e `qr.js` il QR di un codice, senza librerie; `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |
@@ -84,7 +84,8 @@ il suo interruttore, la dichiarazione di salute; chiamate in `api/consents.js`,
 logica pura in `lib/consents.js`), `theme.js`.
 
 **Pacchetto condiviso** (`packages/shared/src`): `api.js` (client HTTP),
-`apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `staffAuth.js` /
+`apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `sendOnce.js` (la chiave
+degli incassi e delle prenotazioni dall'app, e gli invii rimasti senza risposta), `staffAuth.js` /
 `clientAuth.js` (sessioni), `salon.js`, `i18n.jsx`, `format.js` (date nel fuso
 del salone, euro, durate), `amount.js` (importi scritti a mano), `labels.js` (`nameIn`, mesi e giorni), `phone.js`,
 `clipboard.js` (`copyText`: copia negli appunti con un ripiego, e dice se è riuscita),

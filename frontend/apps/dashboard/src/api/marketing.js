@@ -1,8 +1,7 @@
 // api/marketing.js — endpoint del marketing (/api/marketing): coupon, gift
 // card, programmi fedeltà con le iscritte, comunicazioni.
 // (Regole comuni ai moduli di api/: vedi l'intestazione di core.js.)
-import { api } from '@youty/shared';
-import { sendOnce } from './sendOnce.js';
+import { api, sendOnce } from '@youty/shared';
 
 export const couponsApi = {
   list: (params) => api.get('/api/marketing/coupons', { params }),

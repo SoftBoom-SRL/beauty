@@ -6,8 +6,8 @@ import { test } from 'node:test';
 
 import { isoAtMin, todayStr } from '@youty/shared';
 import { CLIENT_NOTE_MAX, bookingBody } from '../src/screens/prenota/note.js';
-import { fakeCtx, loadScreen, pending, reply, tap } from './fake-app.mjs';
-import { button, findAll, mount } from './load.mjs';
+import { bookingSent, fakeCtx, loadScreen, pending, reply, tap } from './fake-app.mjs';
+import { findAll, mount } from './load.mjs';
 
 const { default: Prenota } = await loadScreen('src/screens/prenota/index.jsx', ['DepositDue.jsx']);
 
@@ -53,9 +53,9 @@ test('la nota scritta al riepilogo arriva al salone', async () => {
     assert.equal(field.props.maxLength, CLIENT_NOTE_MAX);
     field.props.onChange({ target: { value: 'Arrivo con il passeggino' } });
     s.render();
-    button(s.tree, /Conferma prenotazione/).props.onClick();
+    await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
-    assert.deepEqual(post[0].args, [{ items: ITEMS, start, client_note: 'Arrivo con il passeggino' }]);
+    assert.deepEqual(bookingSent(post[0]), { items: ITEMS, start, client_note: 'Arrivo con il passeggino' });
   } finally { s.unmount(); }
 });
 
@@ -64,8 +64,8 @@ test('senza nota la prenotazione è quella di sempre', async () => {
   const s = mount(Prenota);
   try {
     const start = await toReview(s);
-    button(s.tree, /Conferma prenotazione/).props.onClick();
+    await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
-    assert.deepEqual(post[0].args, [{ items: ITEMS, start }]);
+    assert.deepEqual(bookingSent(post[0]), { items: ITEMS, start });
   } finally { s.unmount(); }
 });

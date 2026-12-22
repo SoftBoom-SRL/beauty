@@ -36,6 +36,20 @@ export function SummaryChip({ svcs, dur, price, lang }) {
   );
 }
 
+/** Sopra «Conferma» dopo una risposta persa: l'avviso dell'errore sparisce in pochi
+ *  secondi, e senza questo la cliente non sa se ha prenotato né se può riprovare. */
+export function NoAnswerNotice({ t }) {
+  return (
+    <div role="status" style={{ display: 'flex', gap: 10, padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--warn-tint)', marginBottom: 12 }}>
+      <Icon name="alert" size={18} color="var(--warn)" />
+      <div style={{ flex: 1, fontSize: 13.5, lineHeight: 1.45, color: 'var(--ink-2)' }}>
+        {t('Il salone non ha risposto. Tocca di nuovo «Conferma prenotazione»: se la prima era arrivata, non ne facciamo un’altra.',
+          'The salon did not answer. Tap “Confirm booking” again: if the first one got through, we won’t make another.')}
+      </div>
+    </div>
+  );
+}
+
 /* «Numero già registrato»: o la scheda c'è ed è attiva (il codice chiesto
  * poco fa è arrivato davvero, basta inserirlo) o è disattivata e da qui non
  * si entra. Non potendo distinguere, si dicono entrambe le cose. La
