@@ -18,6 +18,7 @@ from django.utils import timezone
 from apps.agenda.models import Appointment, AppointmentService
 from apps.clients.search import words_filter
 from apps.sales.models import SaleLine
+from common.days import day_bounds, in_days
 from common.permissions import location_q
 
 # Tetto ai mesi della serie di rendimento: il parametro arriva dalla query
@@ -102,15 +103,13 @@ def today_clients_by_operator(operators, on_date: date_cls | None = None, locati
     on_date = on_date or timezone.localdate()
     excluded = ["cancelled", "no_show"]
     pairs = set(
-        Appointment.objects.filter(operator_id__in=ids, start__date=on_date)
+        Appointment.objects.filter(in_days("start", on_date), operator_id__in=ids)
         .filter(location_q(location_ids))
         .exclude(status__in=excluded)
         .values_list("operator_id", "client_id")
     )
     pairs.update(
-        AppointmentService.objects.filter(
-            operator_id__in=ids, appointment__start__date=on_date
-        )
+        AppointmentService.objects.filter(in_days("appointment__start", on_date), operator_id__in=ids)
         .filter(location_q(location_ids, "appointment__location"))
         .exclude(appointment__status__in=excluded)
         .values_list("operator_id", "appointment__client_id")
@@ -139,7 +138,7 @@ def services_done_by_month(operator, since: date_cls, location_ids=None) -> dict
         AppointmentService.objects.filter(
             operator=operator,
             appointment__status=Appointment.Status.CLOSED,
-            appointment__start__date__gte=since,
+            appointment__start__gte=day_bounds(since)[0],
             service__is_addon=False,
         )
         .filter(location_q(location_ids, "appointment__location"))
@@ -180,7 +179,7 @@ def performance_series(operator, months: int = 6, location_ids=None) -> list[dic
     rows = (
         SaleLine.objects.filter(
             operator=operator,
-            sale__created_at__date__gte=date_cls(first_year, first_month, 1),
+            sale__created_at__gte=day_bounds(date_cls(first_year, first_month, 1))[0],
         )
         .filter(location_q(location_ids, "sale__location"))
         .annotate(month=TruncMonth("sale__created_at"))
@@ -318,7 +317,7 @@ def occupancy_series(operator, months: int = 6, location_ids=None) -> list[dict]
             AppointmentService.objects.filter(
                 operator=operator,
                 appointment__status__in=_OCCUPIED_STATUSES,
-                appointment__start__date__gte=month_starts[0],
+                appointment__start__gte=day_bounds(month_starts[0])[0],
             )
             .filter(location_q(location_ids, "appointment__location"))
             .annotate(month=TruncMonth("appointment__start"))

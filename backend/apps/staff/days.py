@@ -22,6 +22,7 @@ from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
+from common.days import in_days
 from common.permissions import can_see_location, location_q, open_location, require_location
 
 from .models import Absence, Operator, ShiftOverride
@@ -96,8 +97,8 @@ def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[
 
     appointments = (
         Appointment.objects.filter(
+            in_days("start", day),
             salon_id=operator.salon_id,
-            start__date=day,
             status__in=_PENDING_STATUSES,
             removed_from_agenda_at__isnull=True,
         )

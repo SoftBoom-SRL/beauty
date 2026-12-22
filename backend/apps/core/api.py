@@ -8,6 +8,7 @@ from ninja.files import UploadedFile
 from ninja.pagination import LimitOffsetPagination, paginate
 
 from common.auth import staff_auth
+from common.days import day_bounds
 from common.media import stored_upload_name
 from common.permissions import (
     allowed_location_ids,
@@ -405,9 +406,9 @@ def list_activity(
     if q:
         qs = qs.filter(summary__icontains=q)
     if date_from:
-        qs = qs.filter(created_at__date__gte=_activity_date(date_from, "Data iniziale"))
+        qs = qs.filter(created_at__gte=day_bounds(_activity_date(date_from, "Data iniziale"))[0])
     if date_to:
-        qs = qs.filter(created_at__date__lte=_activity_date(date_to, "Data finale"))
+        qs = qs.filter(created_at__lt=day_bounds(_activity_date(date_to, "Data finale"))[1])
     return qs
 
 

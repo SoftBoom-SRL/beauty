@@ -15,6 +15,7 @@ from ninja.pagination import LimitOffsetPagination, paginate
 from apps.core.models import Location
 from apps.core.services import emit_event, log_activity
 from common.auth import staff_auth
+from common.days import day_bounds
 from common.media import stored_upload_name
 from common.permissions import (
     location_q,
@@ -422,9 +423,9 @@ def _filter_movements(qs, kind: str, date_from: str, date_to: str):
     if kind:
         qs = qs.filter(kind=kind)
     if d := _filter_day(date_from):
-        qs = qs.filter(created_at__date__gte=d)
+        qs = qs.filter(created_at__gte=day_bounds(d)[0])
     if d := _filter_day(date_to):
-        qs = qs.filter(created_at__date__lte=d)
+        qs = qs.filter(created_at__lt=day_bounds(d)[1])
     # Ordine univoco sotto la paginazione, come per i prodotti (09-10).
     return qs.order_by("-created_at", "-id")
 

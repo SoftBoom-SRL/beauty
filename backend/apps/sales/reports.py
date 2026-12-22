@@ -16,18 +16,12 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.clients.search import words_filter
+from common.days import day_bounds, in_days
 from common.money import CENT
 from common.permissions import location_q
 
 from . import serializers
 from .models import CashAdjustment, CashCorrection, DepositRefund, Payment, Sale, SaleLine, SaleRefund
-
-
-def day_bounds(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
-    """Il giorno `day` del salone come istanti [inizio, fine)."""
-    start = timezone.make_aware(dt.datetime.combine(day, dt.time.min))
-    end = timezone.make_aware(dt.datetime.combine(day + dt.timedelta(days=1), dt.time.min))
-    return start, end
 
 
 def _location_ids(value):
@@ -174,7 +168,7 @@ def day_summary(salon, today: dt.date, location_ids=None) -> dict:
     """
     zero = Decimal("0.00")
     location_ids = _location_ids(location_ids)
-    of_today = Sale.objects.filter(salon=salon, created_at__date=today).filter(location_q(location_ids))
+    of_today = Sale.objects.filter(in_days("created_at", today), location_q(location_ids), salon=salon)
     deposits = of_today.filter(deposit_appointment__isnull=False)
     qs = of_today.filter(deposit_appointment__isnull=True)
     agg = qs.aggregate(total=Sum("total"), count=Count("id"))
@@ -187,7 +181,7 @@ def day_summary(salon, today: dt.date, location_ids=None) -> dict:
     deposit_used = qs.aggregate(t=Sum("deposit_deducted"))["t"] or zero
     deposit_cashed = deposits.aggregate(t=Sum("total"))["t"] or zero
     deposit_refunded = (
-        DepositRefund.objects.filter(salon=salon, created_at__date=today)
+        DepositRefund.objects.filter(in_days("created_at", today), salon=salon)
         .filter(location_q(location_ids, "appointment__location"))
         .aggregate(t=Sum("amount"))["t"]
         or zero
@@ -256,9 +250,9 @@ def sales_history(
         if kind:
             qs = qs.filter(kind=kind)
     if d := _filter_day(date_from):
-        qs = qs.filter(created_at__date__gte=d)
+        qs = qs.filter(created_at__gte=day_bounds(d)[0])
     if d := _filter_day(date_to):
-        qs = qs.filter(created_at__date__lte=d)
+        qs = qs.filter(created_at__lt=day_bounds(d)[1])
     if q:
         qs = qs.filter(words_filter(q, "client__first_name", "client__last_name"))
     if client_id:
@@ -321,7 +315,7 @@ def day_money(salon, day: dt.date, location_id=None, *, cash_location_ids=None) 
 
     zero = Decimal("0.00")
     visits = (
-        Appointment.objects.filter(salon=salon, start__date=day)
+        Appointment.objects.filter(in_days("start", day), salon=salon)
         .exclude(status__in=[Appointment.Status.CANCELLED, Appointment.Status.NO_SHOW])
         .prefetch_related("items")
     )

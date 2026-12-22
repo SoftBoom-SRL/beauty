@@ -13,6 +13,7 @@ from collections import defaultdict
 from django.db.models import Q
 from ninja.errors import HttpError
 
+from common.days import in_days
 from common.intervals import merge_intervals
 
 from ..models import Appointment, Pause
@@ -54,7 +55,7 @@ def _busy_map(
     appointments = (
         # una visita incassata tolta dall'agenda non occupa più lo slot
         Appointment.objects.filter(
-            salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
+            in_days("start", previous, day), salon=salon, removed_from_agenda_at__isnull=True
         )
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
         .prefetch_related("items")
@@ -77,7 +78,7 @@ def _busy_map(
                 )
             offset = active_end + item.soak_min
 
-    for pause in Pause.objects.filter(salon=salon, start__date__in=(previous, day)):
+    for pause in Pause.objects.filter(in_days("start", previous, day), salon=salon):
         start_day, start = day_and_minute(pause.start)
         if start_day != day:
             start -= 1440  # iniziata ieri: oggi conta solo la coda dopo mezzanotte
@@ -130,9 +131,8 @@ def busy_elsewhere(salon, first_day: dt.date, last_day: dt.date, location_ids, o
     one_day = dt.timedelta(days=1)
     appointments = (
         Appointment.objects.filter(
+            in_days("start", first_day - one_day, last_day),
             salon=salon,
-            start__date__gte=first_day - one_day,
-            start__date__lte=last_day,
             location__isnull=False,
             removed_from_agenda_at__isnull=True,
             items__operator_id__in=list(operator_ids),
@@ -244,7 +244,7 @@ def _cabin_load(
     previous = day - dt.timedelta(days=1)
     appointments = (
         Appointment.objects.filter(
-            salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
+            in_days("start", previous, day), salon=salon, removed_from_agenda_at__isnull=True
         )
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
         # il listino per sede dei servizi, per la cabina di ogni voce (una query)

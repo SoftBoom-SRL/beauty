@@ -24,6 +24,8 @@ import logging
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from common.days import day_bounds
+
 from .models import ActivityLog, Location, OutboxEvent, Salon, SalonSettings
 
 logger = logging.getLogger("youty.events")
@@ -454,7 +456,7 @@ def location_delete_blocker(location, *, deleting=()) -> str | None:
     # Da oggi, non da adesso: la visita in corso va prima chiusa. Quelle rimaste
     # aperte nei giorni passati no, c'è chi le lascia così a centinaia.
     ahead = Appointment.objects.filter(
-        location=location, status__in=Appointment.OPEN_STATUSES, start__date__gte=timezone.localdate()
+        location=location, status__in=Appointment.OPEN_STATUSES, start__gte=day_bounds(timezone.localdate())[0]
     ).count()
     if ahead:
         return (

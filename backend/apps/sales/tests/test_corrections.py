@@ -16,10 +16,11 @@ from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, Location, Salon
 from apps.staff.models import Operator
+from common.days import day_bounds
 from common.testing import bearer, post_json
 
 from ..models import CashAdjustment, CashCorrection, Payment, Sale
-from ..reports import cash_movements, day_bounds, day_summary
+from ..reports import cash_movements, day_summary
 
 
 class CorrectionTestBase(TestCase):

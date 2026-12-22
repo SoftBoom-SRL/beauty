@@ -1,8 +1,11 @@
 """Viste dell'agenda (giorno, settimana, intervallo, dettaglio): colonne, permessi, regali."""
 
 import datetime as dt
+import re
 from decimal import Decimal
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -536,9 +539,6 @@ class WeekShiftsTests(RealShiftsTestBase):
         self.assertEqual((row["out_of_team"], row["windows"]), ("before", []))
 
     def test_the_shifts_do_not_cost_a_query_per_operator(self):
-        from django.db import connection
-        from django.test.utils import CaptureQueriesContext
-
         auth = self.staff_auth()
         monday = (self.day - dt.timedelta(days=self.day.weekday())).isoformat()
         with CaptureQueriesContext(connection) as two:
@@ -549,6 +549,28 @@ class WeekShiftsTests(RealShiftsTestBase):
             res = self.client.get("/api/agenda/week", {"start": monday}, **auth)
         self.assertEqual(len(res.json()[0]["shifts"]), 5)
         self.assertEqual(len(five.captured_queries), len(two.captured_queries))
+
+
+class DayQueriesTests(RealShiftsTestBase):
+    """01-12 della revisione del 22/12/2026: le righe di un giorno si cercano fra due mezzanotti."""
+
+    def test_no_view_turns_every_start_into_a_date(self):
+        """Con `start__date` l'indice (salone, inizio) non serve: si leggevano tutte le visite di sempre."""
+        self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        auth = self.staff_auth()
+        day = self.day.isoformat()
+        items = f'[{{"service_id": {self.cut30.id}}}]'
+        for url, params in (
+            ("/api/agenda/day", {"date": day}),
+            ("/api/agenda/week", {"start": day}),
+            ("/api/agenda/range", {"start": day, "end": day}),
+            ("/api/agenda/pauses", {"date": day}),
+            ("/api/agenda/availability", {"date": day, "items": items}),
+        ):
+            with self.subTest(url), CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get(url, params, **auth).status_code, 200)
+            casts = [q["sql"] for q in queries if re.search(r"cast_date|::date", q["sql"])]
+            self.assertEqual(casts, [])
 
 
 # ---- 16/10: i soldi di un giorno, sulla testata in vista settimana ---------------

@@ -9,6 +9,7 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from common.auth import staff_auth
+from common.days import in_days
 from common.permissions import (
     can_see_location,
     location_q,
@@ -35,8 +36,8 @@ from .params import _parse_day
 router = Router()
 
 
-def _visible_appointments(salon, location_ids, **dates):
-    """Le visite non annullate del periodo (`dates`), con la cliente, in ordine d'inizio.
+def _visible_appointments(salon, location_ids, first_day, last_day=None):
+    """Le visite non annullate fra quei giorni compresi, con la cliente, in ordine d'inizio.
 
     Fuori anche le visite incassate tolte dall'agenda (`remove_from_agenda`).
 
@@ -46,7 +47,9 @@ def _visible_appointments(salon, location_ids, **dates):
     vista aggiunge i suoi prefetch.
     """
     appointments = (
-        Appointment.objects.filter(salon=salon, removed_from_agenda_at__isnull=True, **dates)
+        Appointment.objects.filter(
+            in_days("start", first_day, last_day), salon=salon, removed_from_agenda_at__isnull=True
+        )
         .exclude(status=Appointment.Status.CANCELLED)
         .select_related("client")
         .order_by("start")
@@ -131,12 +134,12 @@ def agenda_day(request, date: str, location_id: int = None):
     # giorno faceva tre query per colonna invece di tre in tutto.
     operators = _operators_qs(ctx.salon).filter(location_q(scope))
 
-    appointments = _visible_appointments(ctx.salon, scope, start__date=day).prefetch_related(
+    appointments = _visible_appointments(ctx.salon, scope, day).prefetch_related(
         # la cabina di ogni voce nella sede della visita (presenters._cabin_name)
         "items__service__cabin", "items__service__location_overrides__cabin", "items__operator"
     )
     pauses = (
-        Pause.objects.filter(salon=ctx.salon, start__date=day)
+        Pause.objects.filter(in_days("start", day), salon=ctx.salon)
         .select_related("operator")
         .order_by("start")
     )
@@ -240,9 +243,7 @@ def agenda_week(request, start: str, location_id: int = None):
     from apps.staff.services import today_status  # lazy
 
     appointments = list(
-        _visible_appointments(
-            ctx.salon, scope, start__date__gte=days[0], start__date__lte=days[-1]
-        ).prefetch_related("items__service")
+        _visible_appointments(ctx.salon, scope, days[0], days[-1]).prefetch_related("items__service")
     )
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
     first_days = first_visit_index(ctx.salon, [a.client_id for a in appointments])
@@ -424,9 +425,7 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
     )
     operators = [o for o in operators if _in_scope(o, scope)]
     appointments = list(
-        _visible_appointments(
-            ctx.salon, scope, start__date__gte=first_day, start__date__lte=last_day
-        ).prefetch_related("items__service")
+        _visible_appointments(ctx.salon, scope, first_day, last_day).prefetch_related("items__service")
     )
     gifts = gift_index(ctx.salon, [a.client_id for a in appointments])
     hide_codes = _codes_hidden(ctx)

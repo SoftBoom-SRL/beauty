@@ -15,10 +15,11 @@ from django.utils import timezone
 from apps.accounts.models import Membership, Role, User
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, Location, Salon
+from common.days import day_bounds
 from common.testing import bearer, post_json
 
 from ..models import Payment, Sale, SaleLine
-from ..reports import day_bounds, day_register, day_summary, method_totals
+from ..reports import day_register, day_summary, method_totals
 
 
 class _TwoLocationsSetup:
