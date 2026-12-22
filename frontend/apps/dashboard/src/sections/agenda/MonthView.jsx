@@ -8,7 +8,7 @@ import { useDash } from '../../ctx.jsx';
 import { DOW_IT, DOW_EN, MONTHS_IT, MONTHS_EN, dowIndex, fmtMoney, opDisplay, LIVE_DEBOUNCE_MONTH_MS } from './lib.js';
 import { monthGrid, filterDay, monthSummary, loadTone, LOAD_TONES, pctLabel, EMPTY_DAY } from './monthLib.js';
 import * as agendaApi from './agendaApi.js';
-import { useLatest } from './hooks/useLatest.js';
+import { useLatest } from '../../hooks/useLatest.js';
 import { useAgendaLive } from './hooks/useAgendaLive.js';
 import StatTile from './month/StatTile.jsx';
 import Legend from './month/Legend.jsx';

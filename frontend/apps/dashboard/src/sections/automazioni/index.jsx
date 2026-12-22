@@ -12,7 +12,7 @@ import { automationsApi } from '../../api/automations.js';
 import DelaySetting from './DelaySetting.jsx';
 
 export default function AutomazioniSection() {
-  const { t, lang, fireToast, hasScope, settings, session, reload } = useDash();
+  const { t, lang, fireToast, hasScope, settings, session, reload, leavePage } = useDash();
   const canWrite = hasScope('marketing');
 
   const [rules, setRules] = useState(null);      // null = loading
@@ -83,17 +83,22 @@ export default function AutomazioniSection() {
     }
   };
 
-  /* ---- after save in the builder: refetch + select the saved rule ---- */
-  const onSaved = async (saved) => {
-    try {
-      await refetch();
-      setSel(saved.id);
-    } catch (err) {
-      toastErr(err);
-    }
+  /* ---- scegliere una regola: se la bozza aperta non è salvata si chiede (Builder) ---- */
+  const choose = (id) => { if (id !== sel) leavePage(() => setSel(id)); };
+
+  /* La regola salvata entra subito in elenco, e nel costruttore, con la risposta
+   * del server: aspettando la rilettura, se quella cadeva una regola nuova
+   * restava «nuova», e al secondo «Salva» ne nasceva un'altra uguale (due
+   * messaggi a ogni cliente, 11-10 della revisione del 22/12/2026). */
+  const onSaved = (saved) => {
+    setRules((l) => (l.some((r) => r.id === saved.id) ? l.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...l]));
+    setSel(saved.id);
+    refetch().catch(toastErr);
   };
 
   const loading = rules === null || catalog === null;
+  // una rilettura dal feed live che cade lascia l'elenco com'era, e con lui la bozza aperta
+  const failed = loadError && loading;
   const activeCount = (rules || []).filter((r) => r.active).length;
   const curRule = sel !== 'new' ? (rules || []).find((r) => r.id === sel) : null;
 
@@ -110,7 +115,7 @@ export default function AutomazioniSection() {
               <div className="t-body" style={{ color: 'var(--muted)', marginTop: 4 }}>{t('Decidi quando partono, a chi e quale messaggio WhatsApp inviano.', 'Decide when they fire, to whom and which WhatsApp message they send.')}</div>
             </div>
             {canWrite && !loading && (
-              <button className="dk-btn dk-btn--clay" style={{ height: 38, padding: '0 14px', fontSize: 13.5, flexShrink: 0 }} onClick={() => setSel('new')}>
+              <button className="dk-btn dk-btn--clay" style={{ height: 38, padding: '0 14px', fontSize: 13.5, flexShrink: 0 }} onClick={() => choose('new')}>
                 <Icon name="plus" size={15} color="#fff" />{t('Nuova', 'New')}
               </button>
             )}
@@ -118,7 +123,7 @@ export default function AutomazioniSection() {
         </div>
         <DelaySetting t={t} settings={settings} isOwner={!!session?.is_owner} reload={reload} fireToast={fireToast} onError={toastErr} />
         <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
-          {loadError ? (
+          {failed ? (
             <EmptyState
               icon="alert"
               title={t('Errore di caricamento', 'Loading error')}
@@ -134,14 +139,14 @@ export default function AutomazioniSection() {
               title={t('Nessuna automazione', 'No automations')}
               sub={t('Crea la prima regola: evento, tempi e filtri.', 'Create your first rule: event, timing and filters.')}
               action={canWrite ? t('Nuova automazione', 'New automation') : undefined}
-              onAction={() => setSel('new')}
+              onAction={() => choose('new')}
             />
           ) : (
             rules.map((r) => {
               const on = r.id === sel;
               const evItem = catalog.events.find((e) => e.value === r.event);
               return (
-                <div key={r.id} className="dk-row" onClick={() => setSel(r.id)} style={{ padding: '13px 14px', borderRadius: 14, marginBottom: 4, background: on ? 'var(--surface)' : 'transparent', boxShadow: on ? 'var(--sh-sm)' : 'none', opacity: r.active ? 1 : 0.68 }}>
+                <div key={r.id} className="dk-row" onClick={() => choose(r.id)} style={{ padding: '13px 14px', borderRadius: 14, marginBottom: 4, background: on ? 'var(--surface)' : 'transparent', boxShadow: on ? 'var(--sh-sm)' : 'none', opacity: r.active ? 1 : 0.68 }}>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
                     <div style={{ width: 38, height: 38, borderRadius: 11, background: r.active ? 'var(--clay-tint)' : 'var(--paper-2)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
                       <Icon name={eventIcon(r.event)} size={19} color={r.active ? 'var(--clay-ink)' : 'var(--muted)'} />
@@ -175,7 +180,7 @@ export default function AutomazioniSection() {
 
       {/* ---- right: builder ---- */}
       <div className="scroll" style={{ flex: 1, overflowY: 'auto' }}>
-        {loadError ? null : loading ? (
+        {failed ? null : loading ? (
           <BuilderSkeleton />
         ) : sel === 'new' ? (
           <Builder key="new" rule={null} catalog={catalog} canWrite={canWrite} onSaved={onSaved} />

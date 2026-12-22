@@ -47,7 +47,7 @@ function MatchList({ title, names, options, value, onChange, t }) {
 }
 
 export default function ImportApptsModal({ onClose }) {
-  const { t, lang, fireToast, services, operators, locationId, setSelClient, setTab } = useDash();
+  const { t, lang, fireToast, services, operators, locationId, setSelClient, setTab, leavePage } = useDash();
   const [step, setStep] = useState(1);
   const [file, setFile] = useState(null);
   const [encoding, setEncoding] = useState('auto');
@@ -149,7 +149,7 @@ export default function ImportApptsModal({ onClose }) {
     } finally { setBusy(false); }
   };
 
-  const openClient = (id) => { setSelClient(id); setTab('clienti'); onClose(); };
+  const openClient = (id) => { leavePage(() => { setSelClient(id); setTab('clienti'); }); onClose(); };
 
   const warnLabel = (w) => {
     const cut = w.indexOf(':');

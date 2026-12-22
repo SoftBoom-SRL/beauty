@@ -3,6 +3,7 @@
 // che leggono le sezioni; i pezzi stanno in app/:
 //   app/useCatalogs.js        salone, operatrici, servizi, categorie + reload
 //   app/liveFeed.js           feed live (SSE + polling) → `live`
+//   app/useGuard.js           chi ha qualcosa di non salvato, prima di andare via
 //   app/useActiveLocation.js  sede attiva, ricordata sulla postazione (l'agenda
 //                             segue quella del pannello aperto)
 //   app/locationAccess.js     sedi visibili (profili sede) e selettore del salone
@@ -15,9 +16,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { staffAuth, useT, useToastHost } from '@youty/shared';
 import { createBatcher } from './liveSeen.js';
 import { useStoredState } from './hooks/useStoredState.js';
+import { useLatest } from './hooks/useLatest.js';
 import { useCatalogs, useLiveCatalogs } from './app/useCatalogs.js';
 import { useLiveFeed } from './app/liveFeed.js';
 import { useActiveLocation } from './app/useActiveLocation.js';
+import { useGuard } from './app/useGuard.js';
 import { visibleLocations, withClosedLocations } from './app/locationAccess.js';
 import { OP_FALLBACK_PALETTE, useOperatorColors } from './app/useOperatorColors.js';
 import { BootError, BootSkeleton } from './app/BootScreens.jsx';
@@ -81,10 +84,14 @@ export function DashboardProvider({ children }) {
   /* ---- navigation ---- */
   const [tab, setTabRaw] = useState('agenda');
   const [subTab, setSubTab] = useState(null);
+  /* Una pagina con modifiche non salvate (la scheda di un'operatrice, una regola)
+   * si registra con `guardPage`: chi cambia sezione passa da lei. */
+  const [guardPage, leavePage] = useGuard();
+  const tabRef = useLatest(tab);
   const setTab = useCallback((id, sub) => {
-    setTabRaw(id);
-    setSubTab(sub != null ? sub : null);
-  }, []);
+    const go = () => { setTabRaw(id); setSubTab(sub != null ? sub : null); };
+    if (id === tabRef.current) go(); else leavePage(go);   // la stessa sezione resta montata
+  }, [leavePage, tabRef]);
 
   /* ---- modal / drawer hosts ----
    * Ogni openModal ha un id crescente: il dispatcher lo usa come key, così una
@@ -102,12 +109,7 @@ export function DashboardProvider({ children }) {
    * telefono spariva in silenzio (09-13 della revisione del 22/12/2026).
    * `leaveModal(go)` è lo stesso passaggio per chi, oltre ad aprire o chiudere,
    * fa altro (cambia giorno, o sezione): si fa tutto insieme, dopo la risposta. */
-  const modalGuard = useRef(null);
-  const guardModal = useCallback((ask) => {
-    modalGuard.current = ask;
-    return () => { if (modalGuard.current === ask) modalGuard.current = null; };
-  }, []);
-  const leaveModal = useCallback((go) => { if (modalGuard.current) modalGuard.current(go); else go(); }, []);
+  const [guardModal, leaveModal] = useGuard();
   const openModal = useCallback(
     (name, props, { locationId: at = null } = {}) => leaveModal(() => setModal({ id: ++modalSeq.current, name, props, locationId: at })),
     [leaveModal],
@@ -165,7 +167,7 @@ export function DashboardProvider({ children }) {
     operators, services, serviceCategories, clientCategories,
     reload,
     tab, setTab, subTab, setSubTab,
-    openModal, closeModal, modal, guardModal, leaveModal,
+    openModal, closeModal, modal, guardModal, leaveModal, guardPage, leavePage,
     drawer, setDrawer,
     fireToast, toastProps,
     live,
@@ -180,7 +182,7 @@ export function DashboardProvider({ children }) {
   }), [
     t, lang, setLang, session, hasScope, salon, settings, locations, allLocations, locationId, setLocationId, location, panelLocationId,
     operators, services, serviceCategories, clientCategories, reload, tab, setTab, subTab,
-    openModal, closeModal, modal, guardModal, leaveModal, drawer, fireToast, toastProps, live, search, selClient, deepLink,
+    openModal, closeModal, modal, guardModal, leaveModal, guardPage, leavePage, drawer, fireToast, toastProps, live, search, selClient, deepLink,
     agendaPick, setAgendaPick, agendaDate, showRevenue, setShowRevenue, opColors, setOpColor,
   ]);
 

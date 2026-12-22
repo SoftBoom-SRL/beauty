@@ -313,7 +313,7 @@ test('lo Staff: schede o turni del team; dai turni la scheda si apre sui turni, 
   assert.ok(find(m.tree, (el) => el.type?.name === 'TeamRoster'), 'si torna ai turni');
 });
 
-test('nella scheda si passa all\'operatrice dopo sulla stessa linguetta, ma non con modifiche in sospeso', async () => {
+test('nella scheda si passa all\'operatrice dopo sulla stessa linguetta; con modifiche in sospeso si chiede prima', async () => {
   installDom();
   const detail = { id: 8, first_name: 'Inés', last_name: 'Marin', initials: 'IM', color: '#1A237E', role_title: '', location_id: null, user_id: null, service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts: [] };
   globalThis.__api = {
@@ -336,15 +336,17 @@ test('nella scheda si passa all\'operatrice dopo sulla stessa linguetta, ma non 
   assert.ok(textOf(m.tree).includes('2/3'));
   btn('Operatrice precedente').props.onClick();
   assert.deepEqual(onSwitch.calls, [[7]]);
-  // un turno cambiato e non salvato: non si passa, e si dice perché
+  // un turno cambiato e non salvato: prima la domanda (pagine-non-salvate.test.js)
   const pattern = find(m.tree, (el) => el.type?.name === 'ShiftPattern');
   assert.ok(pattern, 'si è aperta sui turni');
   const weeks = pattern.props.weeks.map((w) => ({ days: w.days.map((d, i) => (i === 0 ? { hours: '9–19', brk: '' } : d)) }));
   pattern.props.setWeeks(weeks);
   m.render();
   btn('Operatrice successiva').props.onClick();
-  assert.equal(onSwitch.calls.length, 1);
-  assert.match(fireToast.calls.at(-1)[0].msg, /modifiche non salvate/);
+  m.render();
+  const question = find(m.tree, (el) => el.type?.name === 'UnsavedDialog').props;
+  assert.deepEqual([question.open, onSwitch.calls.length], [true, 1]);
+  assert.match(question.message, /Inés Marin.*turni/);
 });
 
 test('i turni nuovi lasciano fuori una visita: si chiede, e il ciclo parte insieme ai turni', async () => {

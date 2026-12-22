@@ -9,7 +9,7 @@
 // modale perché riaprendone un altro la copia vecchia non valga più.
 import { useCallback, useRef, useState } from 'react';
 import * as agendaApi from '../agendaApi.js';
-import { useLatest } from './useLatest.js';
+import { useLatest } from '../../../hooks/useLatest.js';
 
 /** Ritorna { modalRef (il modale aperto adesso), reloadOpenAppt(id),
  *  openAppt (la copia più fresca che si ha, o null senza pannello) }. */

@@ -8,8 +8,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { API_URL, Icon, Toggle, toastApiError } from '@youty/shared';
 import { DkSeg } from '../../ui/index.js';
-import { mergeRuleDraft } from './draft.js';
+import UnsavedDialog from '../../ui/UnsavedDialog.jsx';
+import { mergeRuleDraft, sameRuleDraft } from './draft.js';
 import { useDash } from '../../ctx.jsx';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard.js';
 import DkCondRow, { defaultRule } from './DkCondRow.jsx';
 import { DkStepper, DkCopyField, DkTrigStep, MiniMetric, DkEventMenu } from './controls.jsx';
 import MessageCard from './MessageCard.jsx';
@@ -52,6 +54,7 @@ const QUICK = [
   { id: 'all', label: { it: 'Tutti', en: 'All' }, rule: null },
 ];
 
+/** `onSaved(regola)`: salvata; chi ospita la mette in elenco e la mostra. */
 export default function Builder({ rule, catalog, canWrite, onSaved }) {
   const { t, lang, fireToast, clientCategories } = useDash();
   const [draft, setDraft] = useState(() => initDraft(rule, catalog));
@@ -82,6 +85,13 @@ export default function Builder({ rule, catalog, canWrite, onSaved }) {
     if (conflicts.length) setStale(true);
   }, [rule]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* Un'altra regola, «Nuova» o un'altra sezione con la bozza non salvata: si
+   * chiede. Prima spariva, e con lei il messaggio appena composto (11-08 della
+   * revisione del 22/12/2026). */
+  const opened = useMemo(() => initDraft(base, catalog), [base, catalog]);
+  const dirty = canWrite && !sameRuleDraft(draft, opened);
+  const { asking, stay, discard } = useLeaveGuard(() => dirty, { page: true });
+
   const ev = useMemo(
     () => catalog.events.find((e) => e.value === draft.event) || catalog.events[0] || { value: draft.event, label_it: draft.event, label_en: draft.event },
     [catalog.events, draft.event],
@@ -97,11 +107,12 @@ export default function Builder({ rule, catalog, canWrite, onSaved }) {
     ? draft.conds.length === 1 && draft.conds[0].field === q.rule.field && draft.conds[0].cmp === q.rule.cmp && draft.conds[0].value === q.rule.value
     : draft.conds.length === 0);
 
-  /* ---- save (POST new / PUT existing) ---- */
+  /* ---- save (POST new / PUT existing) ---- true se è andata */
   const save = async () => {
+    if (saving) return false;
     if (!draft.name.trim()) {
       fireToast({ msg: t('Dai un nome all’automazione', 'Give the automation a name'), icon: 'alert' });
-      return;
+      return false;
     }
     const payload = {
       name: draft.name.trim(),
@@ -126,9 +137,14 @@ export default function Builder({ rule, catalog, canWrite, onSaved }) {
         : await automationsApi.create(payload);
       fireToast({ msg: t('Automazione salvata', 'Automation saved'), icon: 'check' });
       setStale(false);
+      // si riparte da ciò che è salvato; quello scritto nel frattempo resta da salvare
+      setDraft((d) => mergeRuleDraft(d, draft, initDraft(saved, catalog)).draft);
+      setBase(saved);
       onSaved(saved);
+      return true;
     } catch (err) {
       toastApiError(err, fireToast, t);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -352,6 +368,11 @@ export default function Builder({ rule, catalog, canWrite, onSaved }) {
           lang={lang}
         />
       </div>
+
+      <UnsavedDialog open={asking} busy={saving} t={t} onStay={stay} onDiscard={discard}
+        message={rule ? t(`Le modifiche a «${rule.name}» non sono ancora salvate.`, `The changes to “${rule.name}” are not saved yet.`)
+          : t('La nuova automazione non è ancora salvata.', 'The new automation is not saved yet.')}
+        onSave={async () => { if (await save()) discard(); else stay(); }} />
     </div>
   );
 }

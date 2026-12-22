@@ -30,7 +30,7 @@ import RescheduleFlow from './RescheduleFlow.jsx';
 import { useApptCopy } from '../hooks/useApptCopy.js';
 import { useDepositActions } from '../hooks/useDepositActions.js';
 import { useGiftCards } from '../hooks/useGiftCards.js';
-import { useLeaveGuard } from '../hooks/useLeaveGuard.js';
+import { useLeaveGuard } from '../../../hooks/useLeaveGuard.js';
 import { useMoveFromPanel } from '../hooks/useMoveFromPanel.js';
 import DetailFooter from './detail/DetailFooter.jsx';
 import ClientMetaBar from './detail/ClientMetaBar.jsx';
@@ -47,7 +47,7 @@ import ServicesEditor from './detail/ServicesEditor.jsx';
 import ReasonPicker from './detail/ReasonPicker.jsx';
 import WhoCancels from './detail/WhoCancels.jsx';
 import StayCard from './detail/StayCard.jsx';
-import UnsavedDialog from './detail/UnsavedDialog.jsx';
+import UnsavedDialog from '../../../ui/UnsavedDialog.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 
 // Motivazioni predefinite: il titolare può sostituirle dalle Impostazioni
@@ -512,9 +512,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     reason, setReason, reasonNote, setReasonNote, t,
     onCustomise: session?.is_owner ? () => leave(() => { onClose(); setDeepLink('reasons'); setTab('impostazioni'); }) : null,
   };
+  const name = appt.client?.full_name || t('questa cliente', 'this client');
   const unsaved = (
-    <UnsavedDialog open={asking} name={appt.client?.full_name || t('questa cliente', 'this client')} itemsDirty={itemsDirty} noteDirty={noteDirty}
-      busy={savingItems} t={t} onStay={stayHere} onDiscard={leaveUnsaved}
+    <UnsavedDialog open={asking} busy={savingItems} t={t} onStay={stayHere} onDiscard={leaveUnsaved}
+      message={itemsDirty && noteDirty ? t(`Servizi e nota di ${name} non sono ancora salvati.`, `${name}: services and note are not saved yet.`)
+        : itemsDirty ? t(`Le modifiche ai servizi di ${name} non sono ancora salvate.`, `${name}: the changes to the services are not saved yet.`)
+          : t(`La nota di ${name} non è ancora salvata.`, `${name}: the note is not saved yet.`)}
       // salvato, si va da sé (useLeaveGuard); se non si può salvare si resta, e l'avviso dice perché
       onSave={async () => { if (!(await saveFirst()) && alive.current) stayHere(); }} />
   );

@@ -41,12 +41,12 @@ log del backend.
 | `main.jsx`, `App.jsx`, `LoginPage.jsx` | avvio, sessione, accesso |
 | `InvitePage.jsx` | `/invito/<codice>`: chi è invitata entra nel team (fuori dalla shell, come i popup) |
 | `ctx.jsx` | il contesto (`DashboardProvider`, `useDash`, `useLive`): una facciata che mette insieme i pezzi di `app/` |
-| `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, colori delle operatrici, schermate di avvio |
+| `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, chi ha qualcosa di non salvato (`useGuard.js`), colori delle operatrici, schermate di avvio |
 | `app/sections.js` | i nomi delle sezioni e le loro linguette, per il menu, il titolo in alto e le pagine |
 | `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`; che cosa tocca chi è limitata: `withinMyLocations`, `canEditOperator`; le sedi di un invito), selettore del salone (`salons_count`) e chiave della dashboard (`dashboardKey`: persona e salone) |
 | `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `api/sendOnce.js`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
-| `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useKeepOnScreen`, `useStoredState`, `useOnModalClosed` |
-| `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `ConflictBox` (il 409 delle visite che restano fuori: quali, e «Salva comunque»), `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), `DateInput` (il campo «giorno» di ciò che si ricarica a ogni data: dice solo una data piena), …; `appendPage` per «Carica altre» (elenchi a blocchi, senza righe doppie); `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `layers.js` è lo stack unico del tasto Esc |
+| `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useKeepOnScreen`, `useStoredState`, `useOnModalClosed`, `useLatest`, `useLeaveGuard` (prima di perdere qualcosa di non salvato si chiede) |
+| `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `ConflictBox` (il 409 delle visite che restano fuori: quali, e «Salva comunque»), `UnsavedDialog` (la domanda di `useLeaveGuard`), `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), `DateInput` (il campo «giorno» di ciò che si ricarica a ogni data: dice solo una data piena), …; `appendPage` per «Carica altre» (elenchi a blocchi, senza righe doppie); `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |
 | `modals/` | `registry.js` (nome → modale) e `DkModals.jsx` (chi li apre) |
 | `oauth/` | finestre di collegamento a Yourang e Stripe (`popup.js`) |
@@ -180,12 +180,19 @@ openModal('newappt', { prefill: { start, operatorId } });
   quella della postazione, che non cambia; le altre sezioni, la Cassa per prima,
   vedono sempre quella della postazione (`app/useActiveLocation.js`).
 - Un modale con qualcosa di non salvato lo dice al contesto con
-  `guardModal(ask)` (nel pannello della visita, `useLeaveGuard`): chi lo chiude o
-  ne apre un altro passa da `ask(go)`, che chiede e chiama `go` quando si può
-  andare. Chi, oltre ad aprire o chiudere, cambia giorno o sezione mette tutto
-  dentro `leaveModal(() => …)`: si fa insieme, dopo la risposta. Alla domanda
-  Esc e la «x» riportano al modale; «non salvare» è un pulsante (`onCancel` di
-  `DkConfirm`).
+  `guardModal(ask)` (`useLeaveGuard(pending)`, come il pannello della visita): chi
+  lo chiude o ne apre un altro passa da `ask(go)`, che chiede e chiama `go` quando
+  si può andare. Chi, oltre ad aprire o chiudere, cambia giorno o sezione mette
+  tutto dentro `leaveModal(() => …)`: si fa insieme, dopo la risposta. Alla domanda
+  (`ui/UnsavedDialog.jsx`) Esc e la «x» riportano dov'era; «Esci senza salvare» è
+  un pulsante.
+- Lo stesso per una pagina (la scheda di un'operatrice, un'automazione, le
+  impostazioni delle prenotazioni): `useLeaveGuard(pending, { page: true })` si
+  registra con `guardPage`, e `setTab` verso un'altra sezione passa di lì da solo.
+  Chi insieme alla sezione cambia altro (`setSelClient`, `setDeepLink`) o esce
+  dalla dashboard mette tutto in `leavePage(() => …)`: se si resta, non deve
+  succedere niente. Dentro la pagina, la freccia «indietro» e le altre righe usano
+  il `leave` di `useLeaveGuard`.
 - `newappt` è l'unico modo di creare un appuntamento: è un drawer a destra
   senza velo, e mentre è aperto l'agenda è in «scelta orario» (un clic su uno
   slot libero chiama `setAgendaPick`). Per scegliere una cliente c'è
@@ -193,8 +200,8 @@ openModal('newappt', { prefill: { start, operatorId } });
 - `useDash()` espone: `t, lang, setLang, session, hasScope, salon, settings,
   locations, locationId, setLocationId, location, panelLocationId, operators, services,
   serviceCategories, clientCategories, reload.*(), tab, setTab(id, sub?), subTab,
-  setSubTab, openModal, closeModal, modal, guardModal, leaveModal, drawer, setDrawer, fireToast,
-  toastProps, live, search, setSearch, selClient, setSelClient, deepLink,
+  setSubTab, openModal, closeModal, modal, guardModal, leaveModal, guardPage,
+  leavePage, drawer, setDrawer, fireToast, toastProps, live, search, setSearch, selClient, setSelClient, deepLink,
   setDeepLink, agendaPick, setAgendaPick, agendaDate, setAgendaDate,
   showRevenue, setShowRevenue, opColors, setOpColor, opPalette`.
 - **I dati condivisi restano aggiornati**: una sezione che mostra dati che

@@ -7,7 +7,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ApiError, toastApiError } from '@youty/shared';
 import * as agendaApi from '../agendaApi.js';
 import { nothingToUndoText, undoneText } from '../lib/toastText.js';
-import { useLatest } from './useLatest.js';
+import { useLatest } from '../../../hooks/useLatest.js';
 
 /** Ritorna { undoing, undoLast(entryId?), undoMark(), undoAfter(mark, onDone?) }.
  *  `dateRef`/`setDate`: il giorno a video, su cui si salta se l'annullamento

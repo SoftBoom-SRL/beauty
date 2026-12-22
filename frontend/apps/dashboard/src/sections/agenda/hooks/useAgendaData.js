@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toastApiError } from '@youty/shared';
 import * as agendaApi from '../agendaApi.js';
-import { useLatest } from './useLatest.js';
+import { useLatest } from '../../../hooks/useLatest.js';
 import { useDash } from '../../../ctx.jsx';
 import { posLocationParams } from '../../../app/locationAccess.js';
 

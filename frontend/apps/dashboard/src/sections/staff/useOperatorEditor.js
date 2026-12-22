@@ -88,27 +88,29 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
    * non torna indietro. La lunghezza del ciclo va insieme ai turni: scritta
    * prima, da sola, restava anche quando i turni venivano rifiutati. Se coi
    * turni nuovi restano fuori visite già prenotate il server risponde 409 e
-   * niente è cambiato: `conflict` lo dice, `confirmShifts` salva lo stesso. */
+   * niente è cambiato: `conflict` lo dice, `confirmShifts` salva lo stesso.
+   * Tornano true se è tutto salvato, null se i turni aspettano quella
+   * conferma, false se qualcosa non va (l'avviso dice che cosa). */
   const pendingRefresh = useRef(false);
   const savingRef = useRef(false);   // sincrono: lo stato `saving` arriva solo al render dopo
   const saveParts = async ({ basics, shifts, force = false }) => {
-    if (saving || !form || !detail) return;
+    if (saving || !form || !detail) return false;
     const changes = basics ? changedOperatorFields(form, detail) : {};
     const doBasics = Object.keys(changes).length > 0;
     const doShifts = shifts && shiftsDirty;
     if (!doBasics && !doShifts) {
       fireToast({ msg: t('Nessuna modifica da salvare', 'Nothing to save'), icon: 'info' });
-      return;
+      return true;
     }
     if (doBasics && (!String(form.first_name).trim() || !String(form.last_name).trim())) {
       fireToast({ msg: t('Nome e cognome sono obbligatori', 'First and last name are required'), icon: 'alert' });
-      return;
+      return false;
     }
     let rows = null;
     if (doShifts) {
       try { rows = shiftsFromWeeks(weeks, t); } catch (err) {
         fireToast({ msg: err.message, icon: 'alert' });
-        return;
+        return false;
       }
     }
     setSaving(basics ? 'all' : 'shifts');
@@ -137,13 +139,14 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
             : t('Modifiche salvate', 'Changes saved'),
         icon: 'check',
       });
+      return true;
     } catch (err) {
-      if (isConflict(err)) {
-        setConflict(apiErrorText(err, t));
-        // l'anagrafica intanto è salvata: la conferma riguarda solo i turni
-        if (basicsSaved) fireToast({ msg: t('Anagrafica salvata; i turni aspettano la conferma', 'Profile saved; the shifts wait for your confirmation'), icon: 'info' });
-      } else { setConflict(null); toastErr(err); }
       if (basicsSaved) reload.operators().catch(() => {});
+      if (!isConflict(err)) { setConflict(null); toastErr(err); return false; }
+      setConflict(apiErrorText(err, t));
+      // l'anagrafica intanto è salvata: la conferma riguarda solo i turni
+      if (basicsSaved) fireToast({ msg: t('Anagrafica salvata; i turni aspettano la conferma', 'Profile saved; the shifts wait for your confirmation'), icon: 'info' });
+      return null;
     } finally {
       savingRef.current = false;
       setSaving(null);

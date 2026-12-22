@@ -182,7 +182,7 @@ function topbar(tab, extra = {}) {
     t: (it) => it, lang: 'it', tab, setTab: () => {}, search: '', setSearch: () => {}, openModal, modal: null,
     session: { user: { id: 1, name: 'Sole Rossi' } }, live: null, agendaDate: null,
     // come il contesto vero: la barra lo usa per la ricerca degli appuntamenti
-    hasScope: () => true, setDeepLink: () => {}, ...extra,
+    hasScope: () => true, setDeepLink: () => {}, leavePage: (go) => go(), ...extra,
   };
   return { m: mount(Topbar), fire: (e) => dom.fire('keydown', e), openModal };
 }
@@ -249,6 +249,13 @@ test('«Prenotazione di gruppo» nel menu di «Prenota» porta all\'agenda col d
     btn('Prenotazione di gruppo').props.onClick();
     assert.deepEqual(setDeepLink.calls, [['group-booking']]);
     assert.deepEqual(setTab.calls, [['agenda']]);
+    // con una pagina non salvata si chiede prima: chi resta non trova il drawer aperto più tardi
+    globalThis.__dash.leavePage = () => {};
+    m.render();
+    find(m.tree, (el) => el.type === 'button' && el.props['aria-label'] === 'Altre creazioni').props.onClick();
+    m.render();
+    btn('Prenotazione di gruppo').props.onClick();
+    assert.deepEqual([setDeepLink.calls.length, setTab.calls.length], [1, 1]);
   } finally { m.unmount(); }
   const ro = topbar('pos', { hasScope: () => false, setDeepLink, setTab });
   try {
@@ -307,8 +314,8 @@ test('«Torna a yourang» con un conto aperto al banco chiede prima di uscire', 
   const assign = spy();
   Object.assign(globalThis.window, { matchMedia: () => ({ matches: true }), location: { assign, origin: 'https://beauty.test' } });
   const posDraft = { current: { cart: [{ key: 'p7' }] } };
-  let guard = (go) => go();
-  globalThis.__dash = { t: (it) => it, leaveModal: (go) => guard(go), posDraft };
+  let guard = (go) => go(), pageGuard = (go) => go();
+  globalThis.__dash = { t: (it) => it, leaveModal: (go) => guard(go), leavePage: (go) => pageGuard(go), posDraft };
   const m = mount(YourangReturn);
   const click = () => { find(m.tree, (el) => el.type === 'a').props.onClick({ preventDefault() {} }); m.render(); };
   const ask = () => find(m.tree, (el) => el.props?.confirmLabel === 'Esci').props;
@@ -321,11 +328,15 @@ test('«Torna a yourang» con un conto aperto al banco chiede prima di uscire', 
     click();
     ask().onConfirm();
     assert.equal(assign.calls.length, 1);
-    // carrello vuoto: si esce subito, ma non con una nota non salvata nel pannello
+    // carrello vuoto: si esce subito, ma non con una nota o una pagina non salvata
     posDraft.current = { cart: [] };
     click();
     assert.equal(assign.calls.length, 2);
     guard = () => {};
+    click();
+    assert.equal(assign.calls.length, 2);
+    guard = (go) => go();
+    pageGuard = () => {};
     click();
     assert.equal(assign.calls.length, 2);
   } finally { m.unmount(); }

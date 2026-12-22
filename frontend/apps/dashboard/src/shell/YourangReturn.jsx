@@ -66,7 +66,7 @@ const prefersReducedMotion = () =>
 // di reduced-motion accorcia le due fasi animate e non può toccare 'holding',
 // perciò il timer viene azzerato qui.
 export default function YourangReturn() {
-  const { t, leaveModal, posDraft } = useDash();
+  const { t, leaveModal, leavePage, posDraft } = useDash();
   const [phase, setPhase] = useState('idle');
   const [askLeave, setAskLeave] = useState(false);   // c'è un conto aperto: si esce davvero?
   const navigated = useRef(false);
@@ -135,12 +135,12 @@ export default function YourangReturn() {
     setPhase('entering');
   }, []);
 
-  // Uscendo la pagina si butta via: la nota non salvata e il conto aperto al banco
-  // sono solo qui, e si chiede prima.
+  // Uscendo la pagina si butta via: la nota o i turni non salvati e il conto
+  // aperto al banco sono solo qui, e si chiede prima.
   const handleClick = (event) => {
     if (!SAFE_URL.test(YOURANG_URL)) return;
     event.preventDefault();
-    leaveModal(() => { if (posDraft.current?.cart.length) setAskLeave(true); else go(); });
+    leaveModal(() => leavePage(() => { if (posDraft.current?.cart.length) setAskLeave(true); else go(); }));
   };
 
   const handleSweepEnd = useCallback(() => {

@@ -3,11 +3,12 @@
 // Turni e ferie (weekly pattern PUT /{id}/shifts + absences CRUD),
 // Performance (GET /{id}/performance bar chart), Clienti serviti (GET /{id}/clients),
 // HR (solo col permesso «team»: ferie, permessi, malattia, contratti — HrTab).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { HIDDEN, bookedNotice, eur, opName } from './lib.js';
 import { useOperatorEditor } from './useOperatorEditor.js';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard.js';
 import { staffApi } from '../../api/staff.js';
 import { canEditOperator } from '../../app/locationAccess.js';
 import ProfileTab from './ProfileTab.jsx';
@@ -18,6 +19,7 @@ import ServedClients from './ServedClients.jsx';
 import HrTab from './HrTab.jsx';
 import SubTabs from '../../ui/SubTabs.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
+import UnsavedDialog from '../../ui/UnsavedDialog.jsx';
 
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
  *  `onSwitch(id)`: passa a un'altra operatrice restando sulla stessa linguetta. */
@@ -34,23 +36,39 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
     canEditProfile, conflict, confirmShifts, dropConflict,
   } = useOperatorEditor({ id, onBack, canTeam });
   const [staffTab, setStaffTab] = useState(initialTab || 'anagrafica');
+  const [hrDraft, setHrDraft] = useState(false);   // un contratto o un monte in scrittura (HrTab)
+  const saveHr = useRef(null);
+  /* Chi se ne va (la freccia «indietro», un'altra operatrice, una cliente, la
+   * barra laterale) con qualcosa di non salvato lo sente chiedere: la freccia
+   * usciva e basta, e i turni appena scritti sparivano (11-08 della revisione
+   * del 22/12/2026). */
+  const unsaved = [
+    basicsDirty && t('anagrafica', 'profile'), shiftsDirty && t('turni', 'shifts'), hrDraft && t('HR', 'HR'),
+  ].filter(Boolean);
+  const { asking, stay, discard, leave } = useLeaveGuard(() => unsaved.length > 0, { page: true, about: id });
+  /* Il «Salva» in alto e quello della domanda: tutto ciò che è cambiato. */
+  const [savingAll, setSavingAll] = useState(false);
+  const saveEverything = async () => {
+    setSavingAll(true);
+    let ok = basicsDirty || shiftsDirty ? await saveAll() : true;
+    if (ok && hrDraft && !(await saveHr.current())) { ok = false; setStaffTab('hr'); }
+    setSavingAll(false);
+    return ok;
+  };
+  /* Salvato tutto si va da sé (useLeaveGuard). I turni che lasciano fuori
+   * visite chiedono la loro conferma, e intanto questa domanda si fa da parte;
+   * se qualcosa non si salva si resta, e l'avviso dice perché. */
+  const saveAndLeave = async () => { if (await saveEverything() === false) stay(); };
+
   /* Le operatrici attive in fila, per passare dall'una all'altra senza tornare
    * all'elenco: controllare i turni del team voleva dire aprire e chiudere
-   * nove schede (il titolare, 16/10). Con modifiche in sospeso non si passa:
-   * andrebbero perse senza dirlo. */
+   * nove schede (il titolare, 16/10). */
   const team = operators || [];
   const at = team.findIndex((o) => o.id === id);
   const neighbour = (step) => (at < 0 || team.length < 2 ? null : team[(at + step + team.length) % team.length]);
-  const switchTo = (o) => {
-    if (!o || !onSwitch) return;
-    if (basicsDirty || shiftsDirty) {
-      fireToast({ msg: t('Ci sono modifiche non salvate: salvale prima di passare a un’altra operatrice.', 'There are unsaved changes: save them before switching stylist.'), icon: 'alert' });
-      return;
-    }
-    onSwitch(o.id);
-  };
+  const switchTo = (o) => { if (o && onSwitch) leave(() => onSwitch(o.id)); };
 
-  const openClient = (cid) => { setSelClient(cid); setTab('clienti'); };
+  const openClient = (cid) => leave(() => { setSelClient(cid); setTab('clienti'); });
 
   /* Elimina: senza storico la scheda sparisce; con appuntamenti o vendite
    * resta archiviata fra le non attive, perché incassi e visite passate
@@ -97,7 +115,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
     <div className="dk-page" style={{ maxWidth: 1180 }}>
       {/* header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 22 }}>
-        <button className="dk-iconbtn" onClick={onBack} aria-label={t('Torna all’elenco', 'Back to the list')}><Icon name="chevL" size={20} /></button>
+        <button className="dk-iconbtn" onClick={() => leave(onBack)} aria-label={t('Torna all’elenco', 'Back to the list')}><Icon name="chevL" size={20} /></button>
         <Avatar initials={initials} size={56} color={color} ring />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: 'var(--serif)', fontSize: 26, fontWeight: 500, lineHeight: 1.1 }}>{opName(form)}</div>
@@ -119,10 +137,10 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
           <Icon name="clock" size={13} color="var(--muted-2)" />{t('Timbrature e commissioni: fase 2', 'Time clock & commissions: phase 2')}
         </span>
         {canTeam && (
-          <button className="dk-btn dk-btn--clay" onClick={saveAll} disabled={!!saving || (!basicsDirty && !shiftsDirty)}
-            title={basicsDirty || shiftsDirty ? undefined : t('Nessuna modifica da salvare', 'Nothing to save')}
-            style={{ opacity: saving || (!basicsDirty && !shiftsDirty) ? 0.6 : 1 }}>
-            <Icon name="check" size={17} color="#fff" />{saving === 'all' ? t('Salvataggio…', 'Saving…') : t('Salva', 'Save')}
+          <button className="dk-btn dk-btn--clay" onClick={saveEverything} disabled={!!saving || savingAll || !unsaved.length}
+            title={unsaved.length ? undefined : t('Nessuna modifica da salvare', 'Nothing to save')}
+            style={{ opacity: saving || savingAll || !unsaved.length ? 0.6 : 1 }}>
+            <Icon name="check" size={17} color="#fff" />{savingAll ? t('Salvataggio…', 'Saving…') : t('Salva', 'Save')}
           </button>
         )}
       </div>
@@ -138,7 +156,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
           ...(canTeam ? [['hr', t('HR', 'HR')]] : []),
         ]}
         extra={(k) => {
-          const pending = (k === 'anagrafica' && basicsDirty) || (k === 'turni' && shiftsDirty);
+          const pending = (k === 'anagrafica' && basicsDirty) || (k === 'turni' && shiftsDirty) || (k === 'hr' && hrDraft);
           return pending && <span title={t('Modifiche non salvate', 'Unsaved changes')} style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--clay)' }} />;
         }} />
 
@@ -191,11 +209,19 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
         <ServedClients clients={clients} q={clientQ} setQ={setClientQ} onOpen={openClient} rev={rev} t={t} lang={lang} />
       )}
 
-      {/* ── HR: ferie, permessi, malattia, contratti ── */}
-      {staffTab === 'hr' && canTeam && <HrTab operatorId={id} t={t} lang={lang} fireToast={fireToast} />}
+      {/* ── HR: ferie, permessi, malattia, contratti ──
+        * Con un contratto a metà resta montata anche dietro un'altra linguetta. */}
+      {canTeam && (staffTab === 'hr' || hrDraft) && (
+        <div hidden={staffTab !== 'hr'}>
+          <HrTab operatorId={id} onDraft={setHrDraft} saveRef={saveHr} t={t} lang={lang} fireToast={fireToast} />
+        </div>
+      )}
+
+      <UnsavedDialog open={asking && !conflict} busy={!!saving || savingAll} t={t} onStay={stay} onDiscard={discard} onSave={saveAndLeave}
+        message={t(`Nella scheda di ${opName(form)} ci sono modifiche non salvate: ${unsaved.join(', ')}.`, `${opName(form)}: there are unsaved changes (${unsaved.join(', ')}).`)} />
 
       {/* i turni nuovi lasciano fuori visite già prenotate: si salva solo confermando */}
-      <DkConfirm open={!!conflict} onClose={dropConflict} onConfirm={confirmShifts} busy={!!saving} danger={false}
+      <DkConfirm open={!!conflict} onClose={() => { dropConflict(); stay(); }} onConfirm={confirmShifts} busy={!!saving} danger={false}
         title={t('Visite fuori dai turni nuovi', 'Visits outside the new shifts')} message={conflict}
         confirmLabel={t('Salva comunque', 'Save anyway')} cancelLabel={t('Annulla', 'Cancel')} />
     </div>

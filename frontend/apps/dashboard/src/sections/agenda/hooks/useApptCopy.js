@@ -9,7 +9,7 @@ import { ApiError } from '@youty/shared';
 import { useLive } from '../../../ctx.jsx';
 import { apptVersion, editRow, eventConcerns, isOlder, itemsSig, rebaseDraft, TERMINAL } from '../modals/rules.js';
 import * as agendaApi from '../agendaApi.js';
-import { useLatest } from './useLatest.js';
+import { useLatest } from '../../../hooks/useLatest.js';
 
 /** Ritorna la copia (`appt`, `apptRef` per chi è in volo), la bozza (`note`,
  *  `editItems` con `mkEditItems`/`itemSeq` per le righe nuove, `addingSvc`,
