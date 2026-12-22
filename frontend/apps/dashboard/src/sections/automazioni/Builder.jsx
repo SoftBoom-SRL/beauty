@@ -15,7 +15,7 @@ import { DkStepper, DkCopyField, DkTrigStep, MiniMetric, DkEventMenu } from './c
 import MessageCard from './MessageCard.jsx';
 import { automationsApi } from '../../api/automations.js';
 import {
-  eventIcon, eventHint, OFFSET_UNITS, offsetPhrase,
+  eventIcon, eventHint, OFFSET_UNITS, timingPhrase,
   catLabel,
 } from './catalog.js';
 
@@ -216,7 +216,7 @@ export default function Builder({ rule, catalog, canWrite, onSaved }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 13, padding: '10px 13px', background: 'var(--clay-tint)', borderRadius: 11 }}>
           <Icon name="clock" size={15} color="var(--clay-ink)" />
           <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--clay-ink)' }}>
-            {offsetPhrase(draft.offset_direction, draft.offset_value, draft.offset_unit, lang)} · {catLabel(ev, lang).toLowerCase()}
+            {timingPhrase(draft, lang)} · {catLabel(ev, lang).toLowerCase()}
           </span>
         </div>
         <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--hair)' }}>

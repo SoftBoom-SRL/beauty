@@ -277,6 +277,7 @@ def create_operator(request, data: OperatorIn):
         "operator.created",
         f"Nuova operatrice: {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id},
     )
     return _operator_out(operator, ctx)
@@ -310,6 +311,7 @@ def update_operator(request, operator_id: int, data: OperatorPatchIn):
         "operator.updated",
         f"Operatrice aggiornata: {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id},
     )
     return _operator_out(operator, ctx)
@@ -335,6 +337,7 @@ def set_operator_color(request, operator_id: int, data: OperatorColorIn):
         "operator.updated",
         f"Colore in agenda di {operator.first_name} aggiornato",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "color": operator.color},
     )
     return _operator_out(operator, ctx)
@@ -356,6 +359,7 @@ def delete_operator(request, operator_id: int):
         "operator.deleted",
         f"Operatrice {'eliminata' if deleted else 'archiviata'}: {name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator_id, "deleted": deleted},
     )
     return {"ok": True, "deleted": deleted}
@@ -375,6 +379,7 @@ def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
         "operator.shifts_updated",
         f"Turni aggiornati per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "shifts_count": len(shifts)},
     )
     return list(operator.shifts.all())
@@ -405,6 +410,7 @@ def create_absence(request, operator_id: int, data: AbsenceIn):
         "operator.absence_created",
         f"Assenza registrata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "absence_id": absence.id},
     )
     return absence
@@ -425,6 +431,7 @@ def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
         "operator.absence_updated",
         f"Assenza aggiornata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "absence_id": absence.id},
     )
     return absence
@@ -442,6 +449,7 @@ def delete_absence(request, operator_id: int, absence_id: int):
         "operator.absence_deleted",
         f"Assenza eliminata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id},
     )
     return OkOut()
@@ -557,6 +565,7 @@ def set_day(request, operator_id: int, day: str, data: ShiftOverrideIn, location
         f"Orario del {on.strftime('%d/%m/%Y')} cambiato per {name}"
         + (" (riposo)" if override.is_rest else ""),
         actor=ctx.user,
+        location=override.location_id or operator.location_id,
         payload={"operator_id": operator.id, "date": on.isoformat(), "rest": override.is_rest,
                  "visits_outside": len(outside), "location_id": override.location_id},
     )
@@ -581,6 +590,7 @@ def clear_day(request, operator_id: int, day: str, location_id: int = None):
             "operator.shift_override_deleted",
             f"Ripristinato il turno del {on.strftime('%d/%m/%Y')} per {operator.first_name} {operator.last_name}",
             actor=ctx.user,
+            location=operator.location_id,
             payload={"operator_id": operator.id, "date": on.isoformat()},
         )
     return _day_out(ctx, operator_id, on, view)
@@ -605,6 +615,7 @@ def mark_day_absence(request, operator_id: int, day: str, data: DayAbsenceIn, lo
         "operator.absence_created",
         f"Assenza registrata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "absence_id": absence.id},
     )
     return _day_out(ctx, operator_id, on, view)
@@ -640,6 +651,7 @@ def set_leave_allowance(request, operator_id: int, year: int, data: LeaveAllowan
         "hr.leave_allowance_updated",
         f"Monte ferie e permessi {row.year} aggiornato per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "year": row.year},
     )
     return {"year": row.year, "inherited": False, "vacation_days": row.vacation_days, "permit_hours": row.permit_hours}
@@ -662,6 +674,7 @@ def _log_contract(ctx, operator, contract, what: str, kind: str):
         f"hr.contract_{kind}",
         f"{what} per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "contract_id": contract.id},
     )
 
@@ -710,6 +723,7 @@ def delete_contract(request, operator_id: int, contract_id: int):
         "hr.contract_deleted",
         f"Contratto eliminato per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
+        location=operator.location_id,
         payload={"operator_id": operator.id, "contract_id": log_id},
     )
     return OkOut()

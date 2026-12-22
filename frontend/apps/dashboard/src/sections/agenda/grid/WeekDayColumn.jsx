@@ -7,6 +7,7 @@
 import { timeLabel } from '@youty/shared';
 import { WEEK_DAY_BORDER, WEEK_TODAY_BG, opColumnTint, weekLayout } from '../lib.js';
 import { offLabel, weekColOf, weekResizeItem } from '../lib/week.js';
+import AwayBlocks from './AwayBlocks.jsx';
 import ClosedHours from './ClosedHours.jsx';
 import GridLines from './GridLines.jsx';
 import NowLine from './NowLine.jsx';
@@ -78,6 +79,7 @@ export default function WeekDayColumn({
               <ClosedHours windows={o.shift.windows} g0={g0} g1={g1} pxm={pxm} t={t} vertical
                 labels={{ some: null, none: offLabel(o.shift, t) }} />
             )}
+            <AwayBlocks away={o.elsewhere} g0={g0} pxm={pxm} t={t} vertical />
             {/* Ombra dell'appuntamento aperto nel pannello, sul giorno
                 che si sta guardando: dove finirebbe, alla sua ora. Non
                 intercetta il puntatore — il clic passa sotto. */}

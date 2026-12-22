@@ -253,3 +253,101 @@ class LocationAccessTests(RealShiftsTestBase):
         Membership.objects.get(user__email="titolare@caccia22.it").locations.set([self.centro])
         rows = self._day(owner).json()
         self.assertEqual(self._visit_ids(rows), {self.in_centro.id, self.in_nord.id, self.nowhere.id})
+
+
+class BusyElsewhereTests(RealShiftsTestBase):
+    """L'agenda di una sede dice quando un'operatrice è impegnata in un'altra.
+
+    Lia gira fra Centro e Nord. Alle 10:00 ha Anna a Nord: nell'agenda del
+    Centro la sua colonna alle 10:00 era bianca e ci si trascinava sopra
+    un'altra cliente (09-02 della revisione del 22/12/2026).
+    """
+
+    def setUp(self):
+        from apps.accounts.models import Membership
+
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.nord = Location.objects.create(salon=self.salon, name="Nord")
+        self.giulia.location = self.centro
+        self.giulia.save(update_fields=["location"])
+        self.lia = self.operator("Lia", order=5)
+        # due servizi uno dopo l'altro, il primo con la posa: Lia è a Nord dalle 10:00 alle 11:20
+        self.at_nord = self.visit(self.nord, 10, [(self.color30s20, 30, 20), (self.cut30, 30, 0)])
+        self.everywhere = self.staff_auth(email="tutte@caccia22.it")
+        self.limited = self.staff_auth(email="centro@caccia22.it")
+        Membership.objects.get(user__email="centro@caccia22.it").locations.set([self.centro])
+
+    def visit(self, location, hour, items, *, minute=0, day=None, operator=None, client=None, **fields):
+        visit = self.book(client or self.anna, operator or self.lia, _aware(day or self.day, hour, minute), items)
+        visit.location = location
+        for name, value in fields.items():
+            setattr(visit, name, value)
+        visit.save()
+        return visit
+
+    def day_elsewhere(self, auth, location=None, *, day=None, operator=None):
+        params = {"date": (day or self.day).isoformat(), **({"location_id": location.id} if location else {})}
+        res = self.client.get("/api/agenda/day", params, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = {r["operator"]["id"]: r["elsewhere"] for r in res.json()}
+        return rows[(operator or self.lia).id]
+
+    def week_elsewhere(self, auth, location=None):
+        """{giorno: gli impegni altrove di Lia} nella settimana della visita."""
+        monday = self.day - dt.timedelta(days=self.day.weekday())
+        params = {"start": monday.isoformat(), **({"location_id": location.id} if location else {})}
+        res = self.client.get("/api/agenda/week", params, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        return {
+            day["date"]: shift["elsewhere"]
+            for day in res.json() for shift in day["shifts"] if shift["operator_id"] == self.lia.id and shift["elsewhere"]
+        }
+
+    def test_the_agenda_of_a_location_says_when_she_works_in_another(self):
+        busy = [{"start": "10:00", "end": "11:20", "location": "Nord"}]
+        self.assertEqual(self.day_elsewhere(self.everywhere, self.centro), busy)
+        self.assertEqual(self.week_elsewhere(self.everywhere, self.centro), {self.day.isoformat(): busy})
+        # dove la visita si vede, o senza filtro, non c'è niente da aggiungere
+        self.assertEqual(self.day_elsewhere(self.everywhere, self.nord), [])
+        self.assertEqual(self.day_elsewhere(self.everywhere), [])
+        self.assertEqual(self.week_elsewhere(self.everywhere), {})
+        self.assertEqual(self.day_elsewhere(self.everywhere, self.centro, operator=self.giulia), [])
+
+    def test_who_sees_only_one_location_reads_when_but_not_where_nor_who(self):
+        busy = [{"start": "10:00", "end": "11:20", "location": None}]
+        self.assertEqual(self.day_elsewhere(self.limited), busy)
+        self.assertEqual(self.week_elsewhere(self.limited), {self.day.isoformat(): busy})
+        res = self.client.get("/api/agenda/day", {"date": self.day.isoformat()}, **self.limited)
+        self.assertNotContains(res, self.anna.full_name)
+        self.assertNotContains(res, "Nord")
+
+    def test_only_visits_that_keep_her_busy_count(self):
+        # annullata, non presentata, tolta dall'agenda: Lia è libera
+        for hour, fields in ((13, {"status": "cancelled"}), (14, {"status": "no_show"}),
+                             (15, {"removed_from_agenda_at": _aware(self.day, 9)})):
+            self.visit(self.nord, hour, [(self.cut30, 30, 0)], **fields)
+        # senza sede si vede già in griglia, e quella di Giulia non occupa Lia
+        self.visit(None, 16, [(self.cut30, 30, 0)])
+        self.visit(self.nord, 17, [(self.cut30, 30, 0)], operator=self.giulia)
+        self.assertEqual([b["start"] for b in self.day_elsewhere(self.everywhere, self.centro)], ["10:00"])
+        # dentro la visita di una collega conta il suo servizio, all'ora sua
+        self.visit(self.nord, 18, [(self.cut30, 30, 0, self.giulia), (self.cut30, 30, 0, self.lia)])
+        self.assertEqual(
+            [(b["start"], b["end"]) for b in self.day_elsewhere(self.everywhere, self.centro)],
+            [("10:00", "11:20"), ("18:30", "19:00")],
+        )
+        self.assertEqual(
+            [(b["start"], b["end"]) for b in self.day_elsewhere(self.everywhere, self.centro, operator=self.giulia)],
+            [("17:00", "17:30"), ("18:00", "18:30")],
+        )
+
+    def test_a_visit_past_midnight_takes_a_piece_of_each_day(self):
+        self.visit(self.nord, 23, [(self.man60, 60, 0)], minute=30)
+        self.assertEqual(
+            [(b["start"], b["end"]) for b in self.day_elsewhere(self.everywhere, self.centro)],
+            [("10:00", "11:20"), ("23:30", "24:00")],
+        )
+        self.assertEqual(
+            [(b["start"], b["end"]) for b in self.day_elsewhere(self.everywhere, self.centro, day=self.day + dt.timedelta(days=1))],
+            [("00:00", "00:30")],
+        )

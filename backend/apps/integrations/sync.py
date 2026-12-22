@@ -35,7 +35,7 @@ from common.phone import find_client_by_phone, is_real_number, normalize_phone, 
 from .client import YourangClient
 from .connection import same_link
 from .constants import PLACEHOLDER_SERVICE_NAME
-from .models import YourangConnection, YourangEventSync
+from .models import YourangConnection, YourangContactSync, YourangEventSync
 
 # Stati evento Yourang (EventStatusEnum, uppercase) → stato Appointment beauty.
 _EVENT_STATUS = {
@@ -143,38 +143,79 @@ def _list_all_contacts(client: YourangClient, report: SyncReport) -> list[dict]:
     return remote
 
 
-def _reconcile_contact(salon, rc: dict, by_id: dict, by_key: dict, report: SyncReport) -> None:
+def _remember_contact(local: Client, rid: str, rc: dict, seen: YourangContactSync | None = None) -> None:
+    """Segna i valori remoti appena visti; `seen` è la traccia di prima, se c'è."""
+    values = {
+        "contact_id": rid,
+        "remote_last_name": (rc.get("last_name") or "")[:255],
+        "remote_email": (rc.get("email") or "")[:255],
+    }
+    if seen is not None and all(getattr(seen, name) == value for name, value in values.items()):
+        return  # il giro orario non riscrive una riga per contatto
+    YourangContactSync.objects.update_or_create(client=local, defaults=values)
+
+
+def _changed_remotely(local: Client, rc: dict, seen: YourangContactSync | None) -> dict:
+    """{campo: valore} da scrivere sulla scheda: solo ciò che su Yourang è cambiato DAVVERO.
+
+    Il confronto è con l'ultimo valore remoto visto, non con la scheda: una
+    scheda diversa da Yourang di solito è stata corretta in salone (05-03).
+    Senza un «prima» (primo collegamento, o contatto collegato prima di questa
+    traccia) si riempiono solo i campi vuoti. Un valore remoto vuoto non
+    cancella niente.
+    """
+    values = {}
+    for name in ("email", "last_name"):
+        remote = rc.get(name) or ""
+        if not remote or getattr(local, name) == remote:
+            continue
+        if seen is None:
+            if getattr(local, name):
+                continue
+        elif getattr(seen, f"remote_{name}") == remote[:255]:
+            continue
+        values[name] = remote
+    return values
+
+
+def _reconcile_contact(
+    salon, rc: dict, by_id: dict, by_key: dict, seen: dict[int, YourangContactSync], report: SyncReport
+) -> None:
     """Un solo contatto remoto → scheda locale. Gli indici si aggiornano qui
     dentro: due contatti remoti scritti in due modi ma con lo stesso numero
     devono ritrovare la stessa scheda, non crearne una seconda né riscrivere lo
-    stesso contact-id (che è unico per salone)."""
+    stesso contact-id (che è unico per salone). `seen` è l'ultimo valore remoto
+    visto, per id cliente (`YourangContactSync`)."""
     rid = str(rc.get("id") or "")
     raw_phone = rc.get("phone_number", "") or ""
     phone = normalize_phone(raw_phone)
     key = phone_key(raw_phone)
-    first = rc.get("first_name") or "Cliente"
-    last = rc.get("last_name") or ""
-    email = rc.get("email") or ""
 
     local = by_id.get(rid) if rid else None
     if local is None and key:
         local = by_key.get(key)
         # Si linka solo una scheda ancora libera: se ha già un altro contact-id
         # sovrascriverlo violerebbe il vincolo unico e romperebbe l'altro legame.
-        if local is not None and rid and not local.yourang_contact_id:
-            local.yourang_contact_id = rid
-            local.save(update_fields=["yourang_contact_id"])
-            report.linked += 1
+        if local is not None and rid:
+            if not local.yourang_contact_id:
+                local.yourang_contact_id = rid
+                local.save(update_fields=["yourang_contact_id"])
+                report.linked += 1
+            elif local.yourang_contact_id != rid:
+                # Un secondo contatto con lo stesso numero: la scheda segue il
+                # suo. Seguendoli tutti e due prendeva a turno i valori dell'uno
+                # e dell'altro, a ogni giro.
+                return
 
     if local is None:
         if not phone:
             return
         local = Client.objects.create(
             salon=salon,
-            first_name=first,
-            last_name=last,
+            first_name=rc.get("first_name") or "Cliente",
+            last_name=rc.get("last_name") or "",
             phone=phone,
-            email=email,
+            email=rc.get("email") or "",
             yourang_contact_id=rid,
             # Contatto che il salone aveva già: per le «prime volte» delle
             # automazioni conta come importata (agenda.services.messages).
@@ -186,17 +227,28 @@ def _reconcile_contact(salon, rc: dict, by_id: dict, by_key: dict, report: SyncR
             # salone non risultavano mai «di ritorno» (08-05). Come l'import CSV.
         )
         report.created += 1
+        _remember_contact(local, rid, rc)
     else:
-        changed = []
-        if local.email != email and email:
-            local.email = email
-            changed.append("email")
-        if local.last_name != last and last:
-            local.last_name = last
-            changed.append("last_name")
-        if changed:
-            local.save(update_fields=changed)
+        before = seen.get(local.pk)
+        if before is not None and before.contact_id != rid:
+            before = None
+        values = _changed_remotely(local, rc, before)
+        if values:
+            for name, value in values.items():
+                setattr(local, name, value)
+            local.save(update_fields=list(values))
             report.updated += 1
+            if before is not None:
+                # Non al primo collegamento: riempire i vuoti di tutta la
+                # rubrica sarebbe una riga per cliente.
+                labels = {"email": "email", "last_name": "cognome"}
+                log_activity(
+                    salon,
+                    "client.updated",
+                    f"Scheda di {local.full_name} aggiornata da Yourang ({', '.join(labels[n] for n in values)})",
+                    payload={"client_id": local.id, "fields": list(values), "source": "yourang"},
+                )
+        _remember_contact(local, rid, rc, before)
 
     if rid:
         by_id.setdefault(rid, local)
@@ -205,9 +257,10 @@ def _reconcile_contact(salon, rc: dict, by_id: dict, by_key: dict, report: SyncR
 
 
 def sync_clients(conn: YourangConnection, *, push: bool = True) -> SyncReport:
-    """Riconcilia per telefono E.164: linkati→aggiorna, stesso telefono→linka,
-    mancanti→crea; i clienti nativi non ancora su Yourang vengono spinti
-    (salvo push=False: il webhook riconcilia e basta, il push è del cron)."""
+    """Riconcilia per telefono E.164: linkati→aggiorna ciò che è cambiato su
+    Yourang, stesso telefono→linka, mancanti→crea; i clienti nativi non ancora
+    su Yourang vengono spinti (salvo push=False: il webhook riconcilia e basta,
+    il push è del cron)."""
     with YourangClient(conn) as client:
         return _sync_clients(conn, client, push=push)
 
@@ -233,6 +286,8 @@ def _sync_clients(conn: YourangConnection, client: YourangClient, *, push: bool)
         if key:
             locals_by_key.setdefault(key, c)
 
+    seen = {row.client_id: row for row in YourangContactSync.objects.filter(client__salon=salon)}
+
     # 2) Yourang → locale
     for rc in remote:
         _ensure_linked(conn)
@@ -243,7 +298,7 @@ def _sync_clients(conn: YourangConnection, client: YourangClient, *, push: bool)
             # restava bloccata per sempre: dal webhook 503 a ripetizione, dal cron
             # connessione in ERROR e nessun tentativo capace di riuscire.
             with transaction.atomic():
-                _reconcile_contact(salon, rc, locals_by_id, locals_by_key, report)
+                _reconcile_contact(salon, rc, locals_by_id, locals_by_key, seen, report)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Yourang: contatto %s non riconciliato: %s", rc.get("id"), exc)
             report.errors.append(f"contatto {rc.get('id') or '?'}: {exc}")
@@ -271,15 +326,13 @@ def _sync_clients(conn: YourangConnection, client: YourangClient, *, push: bool)
             invalid.append(f"{local.first_name} {local.last_name}".strip() or phone)
             continue
         _ensure_linked(conn)
+        sent = {
+            "first_name": local.first_name,
+            "last_name": local.last_name,
+            "email": local.email or None,
+        }
         try:
-            created = client.create_or_get_contact(
-                phone,
-                {
-                    "first_name": local.first_name,
-                    "last_name": local.last_name,
-                    "email": local.email or None,
-                },
-            )
+            created = client.create_or_get_contact(phone, sent)
         except Exception as exc:  # 403 senza scope contacts:write → degrada
             report.errors.append(f"push {phone}: {_describe(exc)}")
             continue
@@ -291,6 +344,7 @@ def _sync_clients(conn: YourangConnection, client: YourangClient, *, push: bool)
                 with transaction.atomic():
                     local.yourang_contact_id = str(created["id"])
                     local.save(update_fields=["yourang_contact_id"])
+                    _remember_contact(local, local.yourang_contact_id, {**sent, **created})
             except IntegrityError as exc:
                 report.errors.append(f"push {phone}: contatto già collegato ({exc})")
                 continue
@@ -360,10 +414,12 @@ def sync_contact(conn: YourangConnection, contact_id: str) -> SyncReport:
         match = find_client_by_phone(salon, raw_phone)
         if match is not None:
             by_key[key] = match
+    known = [c.pk for c in (*by_id.values(), *by_key.values())]
+    seen = {row.client_id: row for row in YourangContactSync.objects.filter(client__in=known)}
     _ensure_linked(conn)
     try:
         with transaction.atomic():
-            _reconcile_contact(salon, rc, by_id, by_key, report)
+            _reconcile_contact(salon, rc, by_id, by_key, seen, report)
     except Exception as exc:  # noqa: BLE001
         # Come nella sync completa: un errore di questo contatto è
         # deterministico, e un 503 farebbe ritentare Yourang all'infinito.
@@ -389,6 +445,7 @@ def _sync_services(conn: YourangConnection, client: YourangClient) -> SyncReport
         # e il cron possono partire insieme, e due «catalogo mancante» creavano
         # due cataloghi su Yourang, uno dei quali orfano con metà del listino.
         # Una sola chiamata dentro la transazione, e solo la prima volta.
+        client.ensure_token()
         with transaction.atomic():
             locked = YourangConnection.objects.select_for_update().get(pk=conn.pk)
             if not locked.catalogue_id:
@@ -646,6 +703,7 @@ def _log_event(appt: Appointment, event_type: str, summary: str, event_id: str, 
         appt.salon,
         event_type,
         summary,
+        location=appt.location_id,
         payload={
             "appointment_id": appt.id,
             "source": "yourang",

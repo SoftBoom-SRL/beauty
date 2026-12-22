@@ -41,6 +41,7 @@ class AppointmentImportTests(RealShiftsTestBase):
         self.assertEqual((result["created"], result["skipped"], result["errors"]), (1, 0, []))
         appointment = Appointment.objects.get(salon=self.salon)
         self.assertEqual((appointment.client, appointment.operator, appointment.forced), (self.anna, self.giulia, False))
+        self.assertEqual(appointment.created_via, Appointment.CreatedVia.IMPORT)
         rows = list(appointment.items.order_by("order").values_list("operator_id", "duration_min", "soak_min", "price"))
         # senza prezzo nel file vale il listino; la durata è sempre quella del file
         self.assertEqual(rows, [

@@ -213,7 +213,9 @@ class ShopCheckoutOut(Schema):
 
 class ShopOrderOut(ClientOrderOut):
     """Un ordine per la dashboard: con cliente, vendita collegata e stato del rimborso.
-    `refund_due`: pagato su un ordine annullato o esaurito e non ancora restituito."""
+    `refund_due`: pagato su un ordine annullato o esaurito e non ancora restituito.
+    `refunded_amount`: quanto è già tornato alla cliente, anche solo in parte (un
+    rimborso parziale si fa dalla dashboard di Stripe, e l'ordine resta in piedi)."""
 
     client_id: Optional[int] = None
     client_name: str = ""
@@ -222,6 +224,7 @@ class ShopOrderOut(ClientOrderOut):
     sale_id: Optional[int] = None
     refund_status: str = ""
     refund_due: bool = False
+    refunded_amount: Decimal = Decimal("0.00")
     shipping_phone: str = ""
     ready_at: Optional[datetime] = None
     shipped_at: Optional[datetime] = None

@@ -9,6 +9,7 @@ giro che invia una volta sola, e chi NON deve ricevere il messaggio.
 import datetime as dt
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -17,16 +18,18 @@ from django.utils import timezone
 
 from apps.accounts.models import Membership, Role, User
 from apps.agenda.models import Appointment, AppointmentService
+from apps.agenda.services.importer import import_visits
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, Salon
 from apps.integrations import client as yourang_client
+from apps.integrations.client import TokenError
 from apps.integrations.models import YourangConnection
 from apps.staff.models import Operator
-from common.testing import bearer
+from common.testing import aware, bearer
 
 from ..models import Automation, AutomationSend
-from ..whatsapp import run
+from ..whatsapp import _error_text, due_at, run
 
 SEND = "apps.integrations.client.YourangClient.send_whatsapp_template"
 LIST = "apps.integrations.client.YourangClient.list_whatsapp_templates"
@@ -120,6 +123,39 @@ class RunTests(WhatsAppAutomationTestBase):
             run(now + dt.timedelta(hours=1, minutes=10))
         self.assertEqual(send.call_count, 2)
 
+    def test_a_late_reminder_does_not_leave_once_the_visit_has_begun(self):
+        """05-13 della revisione del 22/12/2026: cron fermo, poi il giro recupera."""
+        self.automation(offset_value=1)
+        Automation.objects.update(created_at=timezone.now() - dt.timedelta(days=1))
+        start = timezone.now() + dt.timedelta(hours=1)
+        self.appointment(start)
+        with patch(SEND) as send:
+            run(start + dt.timedelta(minutes=30))
+            send.assert_not_called()
+            # In ritardo ma ancora in tempo: si recupera.
+            run(start - dt.timedelta(minutes=5))
+        send.assert_called_once()
+
+    def test_a_visit_cancelled_during_the_round_is_left_out(self):
+        """05-12 della revisione del 22/12/2026: il giro dura quanto le risposte di Yourang."""
+        self.automation()
+        start = timezone.now() + dt.timedelta(hours=24, minutes=5)
+        self.appointment(start)
+        second = self.appointment(start + dt.timedelta(minutes=1))
+        later = timezone.now() + dt.timedelta(minutes=10)
+
+        def cancel_the_second(*args, **kwargs):
+            Appointment.objects.filter(pk=second.pk).update(status=Appointment.Status.CANCELLED)
+
+        with patch(SEND, side_effect=cancel_the_second) as send:
+            self.assertEqual(run(later), {"sent": 1, "failed": 0, "skipped": 0})
+        send.assert_called_once()
+        # Nessuna traccia che la escluda: rimessa in agenda, il promemoria parte.
+        Appointment.objects.filter(pk=second.pk).update(status=Appointment.Status.CONFIRMED)
+        with patch(SEND) as send:
+            run(later + dt.timedelta(minutes=5))
+        send.assert_called_once()
+
     def test_no_message_for_appointments_from_before_the_automation(self):
         start = timezone.now() + dt.timedelta(hours=24, minutes=5)
         self.appointment(start)
@@ -160,6 +196,33 @@ class RunTests(WhatsAppAutomationTestBase):
         self.assertEqual(counts["skipped"], 1)
         self.assertEqual(AutomationSend.objects.get().error, "messaggi WhatsApp disattivati dalla cliente")
 
+    def test_a_client_without_a_number_is_reached_through_her_contact(self):
+        """05-10 della revisione del 22/12/2026: la visita della bambina la segue la mamma."""
+        mother, mia = self.client_obj, Client.objects.create(
+            salon=self.salon, first_name="Mia", last_name="Ricci", phone="", contact_client=self.client_obj,
+        )
+        automation = self.automation()
+        self.client_obj = mia
+
+        def sent(category="UTILITY", child=None, holder=None):
+            Appointment.objects.all().delete()
+            Automation.objects.filter(pk=automation.pk).update(template_category=category)
+            Client.objects.filter(pk=mia.pk).update(**{"wa": True, "whatsapp_reminders": True, **(child or {})})
+            Client.objects.filter(pk=mother.pk).update(**{"wa": True, "whatsapp_reminders": True, **(holder or {})})
+            self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+            with patch(SEND) as send:
+                run(timezone.now() + dt.timedelta(minutes=10))
+            return [(call.args[0], call.args[3][0]) for call in send.call_args_list]
+
+        self.assertEqual(sent(), [("+393331112222", "Mia")])
+        # Il numero è della mamma: vale anche ciò che ha scelto lei.
+        self.assertEqual(sent(holder={"whatsapp_reminders": False}), [])
+        self.assertEqual(sent(holder={"wa": False}), [])
+        self.assertEqual(sent(child={"whatsapp_reminders": False}), [])
+        yes = {"consents": {"marketing": True}}
+        self.assertEqual(sent("MARKETING", child=yes, holder={"consents": {"marketing": False}}), [])
+        self.assertEqual(len(sent("MARKETING", child=yes, holder=yes)), 1)
+
     def test_marketing_template_needs_marketing_consent(self):
         self.automation(template_category="MARKETING")
         self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
@@ -176,6 +239,85 @@ class RunTests(WhatsAppAutomationTestBase):
             self.assertEqual(run(later + dt.timedelta(minutes=5))["sent"], 1)
         first, second = send.call_args_list
         self.assertEqual(first.kwargs["idempotency_key"], second.kwargs["idempotency_key"])
+
+    def test_an_access_problem_does_not_burn_the_reminder(self):
+        """05-06 della revisione del 22/12/2026: 401 al primo giro, Yourang a posto al secondo."""
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=[_http_error(401, "token_expired"), {}]) as send:
+            self.assertEqual(run(later)["failed"], 1)
+            self.assertEqual(run(later + dt.timedelta(minutes=5))["sent"], 1)
+        self.assertEqual(send.call_count, 2)
+
+    def test_without_a_valid_token_the_messages_wait(self):
+        """Il servizio dei token è giù per mezz'ora: nessun tentativo consumato, una riga nel registro."""
+        self.automation()
+        start = timezone.now() + dt.timedelta(hours=24, minutes=5)
+        self.appointment(start)
+        self.appointment(start + dt.timedelta(minutes=1))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=TokenError("Accesso a Yourang non rinnovato (HTTP 503)")) as send:
+            for minutes in range(0, 30, 5):
+                run(later + dt.timedelta(minutes=minutes))
+        self.assertEqual(send.call_count, 6)  # il giro si ferma al primo messaggio
+        waiting = ActivityLog.objects.get(salon=self.salon, type="automation.send_failed")
+        self.assertIn("in attesa", waiting.summary)
+        with patch(SEND) as send:
+            self.assertEqual(run(later + dt.timedelta(minutes=35))["sent"], 2)
+
+    def test_a_failed_hourly_sync_does_not_stop_the_reminders(self):
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        for status, sent in ((YourangConnection.Status.DISCONNECTED, 0), (YourangConnection.Status.ERROR, 1)):
+            YourangConnection.objects.filter(salon=self.salon).update(status=status)
+            with self.subTest(status=status), patch(SEND) as send:
+                self.assertEqual(run(later)["sent"], sent)
+            self.assertEqual(send.call_count, sent)
+
+    def test_an_oauth_style_error_is_read_and_an_internal_one_is_written(self):
+        request = httpx.Request("POST", "https://api.test/x")
+        plain = httpx.HTTPStatusError(
+            "503", request=request,
+            response=httpx.Response(503, request=request, json={"error": "temporarily_unavailable"}),
+        )
+        self.assertEqual(_error_text(plain), ("temporarily_unavailable", True))
+        self.assertEqual(_error_text(_http_error(400, "template_not_found")), ("template_not_found", False))
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        with patch(SEND, side_effect=ValueError("imprevisto")) as send:
+            self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["failed"], 1)
+        send.assert_called_once()
+        self.assertTrue(ActivityLog.objects.filter(salon=self.salon, type="automation.send_failed").exists())
+
+    def test_a_send_cut_off_by_a_deploy_is_taken_up_again(self):
+        """05-11 della revisione del 22/12/2026: la riga restava «in invio» per sempre."""
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=SystemExit) as killed, self.assertRaises(SystemExit):
+            run(later)
+        with patch(SEND) as send:
+            # Presa in carico da poco: potrebbe essere di un altro giro ancora vivo.
+            run(later)
+            send.assert_not_called()
+            AutomationSend.objects.update(updated_at=timezone.now() - dt.timedelta(minutes=6))
+            self.assertEqual(run(later)["sent"], 1)
+        self.assertEqual(killed.call_args.kwargs["idempotency_key"], send.call_args.kwargs["idempotency_key"])
+        self.assertEqual(AutomationSend.objects.get().status, AutomationSend.Status.SENT)
+
+    def test_a_send_that_kills_the_process_is_not_retried_forever(self):
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=SystemExit) as send:
+            for _ in range(5):
+                try:
+                    run(later)
+                except SystemExit:
+                    AutomationSend.objects.update(updated_at=timezone.now() - dt.timedelta(minutes=6))
+        self.assertEqual(send.call_count, 3)
 
     def test_refused_template_is_not_retried_and_lands_in_the_activity_log(self):
         self.automation()
@@ -213,6 +355,224 @@ class RunTests(WhatsAppAutomationTestBase):
         with patch(SEND) as send:
             self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["sent"], 1)
         send.assert_called_once()
+
+
+class FixedTimeTests(WhatsAppAutomationTestBase):
+    """05-02 della revisione del 22/12/2026: «1 giorno prima alle 10:00» è la vigilia alle 10.
+
+    Si prendeva la prima volta che erano le 10 dopo «24 ore prima»: per ogni
+    visita dalle 10 in poi il promemoria partiva il giorno stesso, e quella
+    delle 11 lo riceveva un'ora prima, oltre il preavviso per disdire.
+    """
+
+    MONDAY = dt.date(2026, 11, 16)
+
+    def _due(self, event, direction, value, unit, at, hour, minute=0, day=MONDAY):
+        """L'invio di una visita di un'ora che comincia (o è finita, o è nata) a quell'ora."""
+        rule = Automation(
+            salon=self.salon, event=event, offset_direction=direction, offset_value=value,
+            offset_unit=unit, send_time=at,
+        )
+        moment = aware(day, hour, minute)
+        visit = SimpleNamespace(created_at=moment, start=moment, end=moment)
+        due = timezone.localtime(due_at(rule, visit))
+        return (due.date() - day).days, f"{due:%H:%M}"
+
+    def test_a_reminder_leaves_on_the_day_it_says(self):
+        ten, nine = dt.time(10), dt.time(9)
+        for value, unit, at, visit_hour, expected in (
+            (1, "days", ten, 9, (-1, "10:00")),
+            (1, "days", ten, 11, (-1, "10:00")),
+            (1, "days", ten, 18, (-1, "10:00")),
+            (2, "days", ten, 18, (-2, "10:00")),
+            (24, "hours", ten, 9, (-1, "10:00")),
+            (24, "hours", ten, 18, (-1, "10:00")),
+            (2, "hours", nine, 15, (0, "09:00")),
+            # lo stesso giorno le 10 sarebbero a visita cominciata
+            (1, "hours", ten, 9, (-1, "10:00")),
+            (0, "hours", ten, 9, (-1, "10:00")),
+            (0, "hours", ten, 10, (-1, "10:00")),
+            (0, "hours", ten, 15, (0, "10:00")),
+        ):
+            with self.subTest(value=value, unit=unit, at=at, visit_hour=visit_hour):
+                self.assertEqual(
+                    self._due("appointment_upcoming", "before", value, unit, at, visit_hour), expected
+                )
+
+    def test_after_the_visit_the_days_are_those_of_the_calendar(self):
+        ten = dt.time(10)
+        for value, unit, end_hour, expected in (
+            # visita finita la sera: il giorno dopo, non fra due giorni
+            (1, "days", 18, (1, "10:00")),
+            (1, "days", 9, (1, "10:00")),
+            (0, "days", 18, (1, "10:00")),
+            (0, "days", 9, (0, "10:00")),
+            # un ritardo in ore vale tutto
+            (2, "hours", 9, (1, "10:00")),
+            (2, "hours", 7, (0, "10:00")),
+        ):
+            with self.subTest(value=value, unit=unit, end_hour=end_hour):
+                self.assertEqual(self._due("visit_completed", "after", value, unit, ten, end_hour), expected)
+
+    def test_the_clock_change_does_not_move_the_hour(self):
+        for day in (dt.date(2026, 10, 25), dt.date(2027, 3, 28)):  # i due cambi dell'ora
+            with self.subTest(day=day):
+                self.assertEqual(
+                    self._due("appointment_upcoming", "before", 1, "days", dt.time(10), 18, day=day),
+                    (-1, "10:00"),
+                )
+                self.assertEqual(
+                    self._due("visit_completed", "after", 1, "days", dt.time(10), 18, day=day),
+                    (1, "10:00"),
+                )
+
+    def test_the_round_writes_the_day_before_and_only_then(self):
+        self.automation(offset_value=1, offset_unit="days", send_time=dt.time(10))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        self.appointment(aware(self.MONDAY, 18))
+        self.appointment(aware(self.MONDAY, 9))
+        eve = self.MONDAY - dt.timedelta(days=1)
+        with patch(SEND) as send:
+            run(aware(eve, 9, 55))
+            send.assert_not_called()
+            run(aware(eve, 10, 3))
+            self.assertEqual(send.call_count, 2)
+            for hour in (10, 18):
+                run(aware(self.MONDAY, hour, 3))
+        self.assertEqual(send.call_count, 2)
+
+    def test_a_reminder_missed_in_the_morning_leaves_in_the_afternoon(self):
+        """Server fermo (o versione nuova messa in linea) all'ora del promemoria:
+        dopo due ore quello della vigilia si perdeva, e domani non viene nessuno
+        ad avvisare la cliente."""
+        self.automation(offset_value=1, offset_unit="days", send_time=dt.time(10))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        eve = self.MONDAY - dt.timedelta(days=1)
+
+        def visit(hour, *, touched):
+            appointment = self.appointment(aware(self.MONDAY, hour))
+            Appointment.objects.filter(pk=appointment.pk).update(updated_at=touched)
+            return appointment.pk
+
+        old = visit(15, touched=aware(eve, 9))
+        # prenotata (o spostata) dopo le 10 per domani: lo sa già
+        visit(16, touched=aware(eve, 14))
+        with patch(SEND) as send:
+            for hour in (7, 21, 23):
+                with self.subTest(hour=hour):  # troppo presto o troppo tardi per un messaggio
+                    run(aware(eve, hour, 30))
+                    send.assert_not_called()
+            run(aware(eve, 15, 30))
+            self.assertEqual([s.appointment_id for s in AutomationSend.objects.all()], [old])
+            run(aware(eve, 16, 30))
+            run(aware(self.MONDAY, 9, 30))
+        self.assertEqual(send.call_count, 1)
+
+    def test_a_reminder_missed_in_the_evening_waits_for_the_morning(self):
+        self.automation(offset_value=1, offset_unit="days", send_time=dt.time(18))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        eve = self.MONDAY - dt.timedelta(days=1)
+        for hour in (7, 15):
+            self.appointment(aware(self.MONDAY, hour))
+        Appointment.objects.update(updated_at=aware(eve, 9))
+        with patch(SEND) as send:
+            run(aware(eve, 22))
+            run(aware(self.MONDAY, 6))
+            send.assert_not_called()
+            run(aware(self.MONDAY, 8, 5))
+        # quella delle 7 è già cominciata
+        self.assertEqual([f"{timezone.localtime(s.appointment.start):%H}" for s in AutomationSend.objects.all()], ["15"])
+
+    def test_a_reminder_for_the_same_day_is_not_recovered_hours_later(self):
+        self.automation(offset_value=2, offset_unit="hours", send_time=dt.time(9))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        self.appointment(aware(self.MONDAY, 15))
+        Appointment.objects.update(updated_at=aware(self.MONDAY, 8))
+        with patch(SEND) as send:
+            run(aware(self.MONDAY, 11, 30))
+            send.assert_not_called()
+
+    def test_the_round_finds_the_visits_at_both_ends_of_the_day(self):
+        """La finestra larga dei candidati deve contenere ogni visita del giorno scritto."""
+        reminder = self.automation(offset_value=1, offset_unit="days", send_time=dt.time(23, 55))
+        thanks = self.automation(
+            "visit_completed", offset_direction="after", offset_value=1, offset_unit="days",
+            send_time=dt.time(0, 5),
+        )
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        self.appointment(aware(self.MONDAY, 0, 30))
+        self.appointment(aware(self.MONDAY, 22, 30))
+        with patch(SEND):
+            run(aware(self.MONDAY - dt.timedelta(days=1), 23, 57))
+        self.assertEqual(reminder.sends.count(), 2)
+        Appointment.objects.update(status=Appointment.Status.CLOSED)
+        with patch(SEND):
+            run(aware(self.MONDAY + dt.timedelta(days=1), 0, 7))
+        self.assertEqual(thanks.sends.count(), 2)
+
+
+class ConfirmedElsewhereTests(WhatsAppAutomationTestBase):
+    """05-01 della revisione del 22/12/2026: «nuovo appuntamento» solo a chi ha prenotato qui.
+
+    Il giro guardava soltanto la data di creazione. Portando l'agenda dal
+    gestionale di prima, o collegando Treatwell, entro cinque minuti ogni
+    cliente riceveva la conferma di una visita che conosceva da settimane.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.automation("appointment_created", offset_direction="after", offset_value=0)
+        Automation.objects.update(created_at=timezone.now() - dt.timedelta(days=1))
+
+    def _sent(self, now) -> int:
+        with patch(SEND) as send:
+            run(now)
+        return send.call_count
+
+    def _import(self, start, count=3):
+        self.operator.services.add(self.service)
+        result = import_visits(self.salon, [
+            {
+                "first_name": f"Cliente{n}", "last_name": "Importata", "phone": f"+39333555000{n}", "email": "",
+                "start": start + dt.timedelta(hours=n), "note": "",
+                "items": [{
+                    "service_id": self.service.id, "operator_id": self.operator.id,
+                    "duration_min": 60, "price": None,
+                }],
+            }
+            for n in range(count)
+        ])
+        self.assertEqual((result["created"], result["errors"]), (count, []))
+
+    def test_importing_an_agenda_writes_to_nobody(self):
+        self._import(timezone.now() + dt.timedelta(days=3))
+        self.assertEqual(self._sent(timezone.now() + dt.timedelta(minutes=5)), 0)
+        self.assertFalse(AutomationSend.objects.exists())
+
+    def test_the_reminder_reaches_the_imported_clients_too(self):
+        Automation.objects.all().delete()
+        self.automation()  # 24 ore prima
+        start = timezone.now() + dt.timedelta(hours=24, minutes=2)
+        self._import(start, count=1)
+        self.assertEqual(self._sent(timezone.now() + dt.timedelta(minutes=5)), 1)
+
+    def test_only_visits_born_on_another_system_are_left_out(self):
+        via = Appointment.CreatedVia
+        for created_via, event_id, expected in (
+            (via.DASHBOARD, "", 1),
+            (via.APP, "", 1),
+            # presa al telefono dall'assistente vocale: nasce qui
+            (via.YOURANG, "", 1),
+            (via.YOURANG, "ev-1", 0),
+            (via.TREATWELL, "", 0),
+            (via.IMPORT, "", 0),
+        ):
+            with self.subTest(created_via=created_via, event_id=event_id):
+                appointment = self.appointment(timezone.now() + dt.timedelta(days=3))
+                Appointment.objects.filter(pk=appointment.pk).update(
+                    created_via=created_via, yourang_event_id=event_id
+                )
+                self.assertEqual(self._sent(timezone.now() + dt.timedelta(minutes=1)), expected)
 
 
 class TemplateApiTests(WhatsAppAutomationTestBase):

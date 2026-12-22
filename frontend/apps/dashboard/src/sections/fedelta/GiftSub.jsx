@@ -10,6 +10,7 @@ import { GC_STATUS_META, effectiveStatus, isMaskedCode } from './meta.js';
 import { shortDate } from './dates.js';
 import { creditIcon, creditKind, creditOrigin, sessionsLabel } from './credits.js';
 import { giftCardsApi } from '../../api/marketing.js';
+import { posLocationParams } from '../../app/locationAccess.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 
 // L'elenco è paginato lato server. Prima si chiedevano le prime 200 carte e
@@ -28,7 +29,8 @@ const PAY_METHOD_LABELS = {
 const dateLabel = shortDate;
 
 export default function GiftSub() {
-  const { t, lang, hasScope, fireToast, services } = useDash();
+  const { t, lang, hasScope, fireToast, services, salon, locationId } = useDash();
+  const cashLocation = posLocationParams(salon, locationId);   // la sede che incassa
   const canWrite = hasScope('marketing');
   // Incassare una carta è della cassa: «Segna pagata» e «Pagata ora» li usa
   // chi ha `sales`, come chiede il server. Prima servivano i permessi
@@ -94,7 +96,7 @@ export default function GiftSub() {
   const markPaid = async (card, method) => {
     setMarkingId(null);
     try {
-      await giftCardsApi.markPaid(card.id, { method });
+      await giftCardsApi.markPaid(card.id, { method, ...cashLocation });
       fireToast({ msg: t('Gift card segnata come pagata', 'Gift card marked as paid'), icon: 'check' });
       reload();
     } catch (err) {
@@ -343,7 +345,7 @@ export default function GiftSub() {
 
       {edit && (
         <GiftCardModal onClose={() => setEdit(null)} onSaved={handleSaved} t={t} lang={lang} fireToast={fireToast} services={services}
-          canCash={canCash} canPayLater={canWrite} />
+          canCash={canCash} canPayLater={canWrite} cashLocation={cashLocation} />
       )}
     </React.Fragment>
   );

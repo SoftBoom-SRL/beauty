@@ -7,7 +7,7 @@
 // disegnano attaccati (`joinTop`/`joinBottom`), come un blocco solo.
 // Senza hook: i test lo disegnano chiamandolo come una funzione.
 import { Icon, statusMeta, timeLabel } from '@youty/shared';
-import { DK_START, PXM, addonGroups, blockLook, hasNote, initialsOf, isBlacklisted, isNewClient, noteTitle } from '../lib.js';
+import { DK_START, GRAB_CSS, PXM, addonGroups, blockLook, hasNote, initialsOf, isBlacklisted, isNewClient, noteTitle } from '../lib.js';
 import { creditIcon, creditsTitle } from '../../fedelta/credits.js';
 
 /** Da quanti px di altezza un blocco stretto scrive il nome per lungo. */
@@ -113,7 +113,7 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
         // all'orario d'arrivo (come in vista giorno)
         transition: moving ? 'none' : 'box-shadow 150ms',
         opacity: a.status === 'no_show' ? 0.5 : moving ? 0.92 : 1,
-        cursor: canWrite ? 'grab' : 'pointer', touchAction: 'none',
+        cursor: canWrite ? 'grab' : 'pointer', ...GRAB_CSS,
         pointerEvents: moving ? 'none' : 'auto', zIndex: moving ? 20 : 2,
       }}
     >
@@ -124,7 +124,7 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
         <div data-bar=""
           onPointerDown={canWrite && !moving ? (e) => { e.stopPropagation(); onDown && onDown(e, { whole: true }); } : undefined}
           title={t(`Tutta la visita di ${first}: trascina qui per spostare i ${a.parts} servizi insieme`, `${first}'s whole visit: drag here to move all ${a.parts} services together`)}
-          style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: barW, background: 'rgba(17,24,39,0.55)', cursor: canWrite ? 'grab' : 'default', touchAction: 'none', zIndex: 4 }} />
+          style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: barW, background: 'rgba(17,24,39,0.55)', cursor: canWrite ? 'grab' : 'default', ...GRAB_CSS, zIndex: 4 }} />
       ) : (
         <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: barW, background: colorOf(main?.operator_id ?? a.operator_id), pointerEvents: 'none', zIndex: 2 }} />
       )}
@@ -191,7 +191,7 @@ export default function WeekBlock({ a, left, width, colorOf, itemColor, moving =
       {canWrite && !moving && onResizeDown && (
         <div className="dk-resize-handle" data-resize="" onPointerDown={onResizeDown}
           title={t('Trascina per cambiare la durata', 'Drag to change the duration')}
-          style={{ position: 'absolute', left: barW, right: 0, top: soak > 0 ? h - soak - 5 : undefined, bottom: soak > 0 ? undefined : 0, height: 7, cursor: 'ns-resize', display: 'grid', placeItems: 'center', touchAction: 'none', zIndex: 5 }}>
+          style={{ position: 'absolute', left: barW, right: 0, top: soak > 0 ? h - soak - 5 : undefined, bottom: soak > 0 ? undefined : 0, height: 7, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS, zIndex: 5 }}>
           <div style={{ width: 18, height: 2.5, borderRadius: 99, background: 'rgba(17,24,39,0.35)' }} />
         </div>
       )}

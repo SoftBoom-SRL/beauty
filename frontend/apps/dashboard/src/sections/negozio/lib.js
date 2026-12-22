@@ -36,8 +36,10 @@ export function orderBadge(order, t) {
 export function cancelReasonLabel(reason, t) {
   switch (reason) {
     case 'expired': return t('Pagamento non completato in tempo', 'Payment not completed in time');
-    case 'out_of_stock': return t('Prodotto esaurito al momento del pagamento: rimborsato', 'Out of stock when paid: refunded');
+    // senza «rimborsato»: il rimborso può non essere riuscito, e lo dice lo stato
+    case 'out_of_stock': return t('Prodotto esaurito al momento del pagamento', 'Out of stock when paid');
     case 'staff': return t('Annullato dal salone', 'Cancelled by the salon');
+    case 'stripe': return t('Rimborso fatto dalla dashboard di Stripe', 'Refund made from the Stripe dashboard');
     case 'payment_failed': return t('Pagamento non riuscito', 'Payment failed');
     case 'checkout_failed': return t('Pagamento non avviato', 'Payment not started');
     // la cliente ha rifatto il carrello prima di pagare: vale l'ordine nuovo
@@ -86,6 +88,13 @@ export function orderActions(order, t) {
   }
   return acts;
 }
+
+/** Quanto resta da restituire di un ordine: il totale meno quello che è già
+ *  tornato alla cliente (un rimborso parziale si fa dalla dashboard di Stripe). */
+export const refundLeft = (order) => centsToApi(Math.max(0, toCents(order?.total) - toCents(order?.refunded_amount || 0)));
+
+/** L'ordine è stato rimborsato solo in parte: una parte è tornata, il resto no. */
+export const partlyRefunded = (order) => toCents(order?.refunded_amount || 0) > 0 && toCents(refundLeft(order)) > 0;
 
 /** «Shampoo ×2, Maschera»: le righe dell'ordine in una riga. */
 export function linesSummary(lines) {

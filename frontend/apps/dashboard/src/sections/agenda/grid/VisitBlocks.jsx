@@ -6,7 +6,7 @@
 // (`itemPos`, onItemDown…); `onSlotMenuAt(startMin, x, y)` = il menu dello
 // slot di questa colonna. Senza hook: nei test fa parte di DayGrid.
 import React from 'react';
-import { laneCss, laneLayout, visitSpines } from '../lib.js';
+import { GRAB_CSS, laneCss, laneLayout, visitSpines } from '../lib.js';
 import { verdictTone } from '../lib/drag.js';
 import ItemBlock from './ItemBlock.jsx';
 
@@ -65,7 +65,7 @@ export default function VisitBlocks({
             style={{
               ...spineStyle(sp),
               pointerEvents: dragging || !canWrite ? 'none' : 'auto',
-              cursor: canWrite ? 'grab' : 'default', touchAction: 'none',
+              cursor: canWrite ? 'grab' : 'default', ...GRAB_CSS,
               zIndex: 4,
             }}>
             {dots(sp)}

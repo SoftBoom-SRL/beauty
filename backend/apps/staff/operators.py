@@ -149,6 +149,7 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
             f"Ciclo turni ridotto a {operator.cycle_weeks} settimane: "
             f"{orphans} righe di turno fuori ciclo rimosse",
             actor=ctx.user,
+            location=operator.location_id,
             payload={"operator_id": operator.id, "removed_shifts": orphans},
         )
     return operator

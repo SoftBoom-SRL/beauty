@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode
 import httpx
 import jwt
 from django.conf import settings
+from django.db import transaction
 
 from . import crypto
 from .models import YourangConnection
@@ -156,6 +157,41 @@ def store_tokens(conn: YourangConnection, token_resp: dict) -> None:
 # ---- Client autenticato ----------------------------------------------------
 
 
+class TokenError(RuntimeError):
+    """Manca un token valido e non si è potuto rinnovare: la richiesta non è mai partita.
+
+    `reconnect`: non basta riprovare, il titolare deve ricollegare Yourang.
+    """
+
+    def __init__(self, message: str, *, reconnect: bool = False):
+        super().__init__(message)
+        self.reconnect = reconnect
+
+
+_TOKEN_FIELDS = ["access_token_enc", "refresh_token_enc", "expires_at", "scope"]
+
+
+def _expired(conn: YourangConnection) -> bool:
+    return (
+        conn.expires_at is None
+        or dt.datetime.now(dt.timezone.utc) >= conn.expires_at - REFRESH_MARGIN
+    )
+
+
+def _renewed(refresh_token: str) -> dict:
+    """La risposta del servizio dei token, o un `TokenError` che dice se riprovare serve."""
+    try:
+        return _refresh(refresh_token)
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        # 400 e 401 sono la risposta OAuth a un refresh token che non vale più.
+        if status in (400, 401):
+            raise TokenError("Accesso a Yourang scaduto: ricollega Yourang", reconnect=True) from exc
+        raise TokenError(f"Accesso a Yourang non rinnovato (HTTP {status})") from exc
+    except httpx.HTTPError as exc:
+        raise TokenError(f"Accesso a Yourang non rinnovato: {exc or exc.__class__.__name__}") from exc
+
+
 class YourangClient:
     def __init__(self, conn: YourangConnection):
         self.conn = conn
@@ -177,20 +213,46 @@ class YourangClient:
             http.close()
 
     def _access_token(self) -> str:
+        if _expired(self.conn):
+            self._renew_token()
+        return crypto.decrypt(self.conn.access_token_enc)
+
+    def ensure_token(self) -> None:
+        """Rinnova il token adesso, se serve.
+
+        Da chiamare prima di aprire una transazione che contiene una chiamata a
+        Yourang: rinnovato lì dentro, un errore di quella chiamata annullava
+        anche il refresh token nuovo, e quello di prima non valeva più.
+        """
+        self._access_token()
+
+    def _renew_token(self) -> None:
+        """Rinnova il token, un processo alla volta e dal valore di adesso.
+
+        La sync oraria e il giro delle automazioni partono allo stesso minuto e
+        trovavano tutti e due il token scaduto. Yourang può cambiare il refresh
+        token a ogni rinnovo: chi arrivava secondo presentava quello appena
+        consumato e riceveva «invalid_grant», e i promemoria di quel giro erano
+        persi, o il salone risultava scollegato fino alla sync dopo (05-05
+        della revisione del 22/12/2026). Il lock sulla riga mette in fila i
+        rinnovi, e la riga riletta dice se l'ha già fatto un altro: la copia in
+        mano alla sync può essere di minuti prima.
+        """
         conn = self.conn
-        expired = (
-            conn.expires_at is None
-            or dt.datetime.now(dt.timezone.utc) >= conn.expires_at - REFRESH_MARGIN
-        )
-        if expired:
-            refresh_token = crypto.decrypt(conn.refresh_token_enc)
-            if not refresh_token:
-                raise RuntimeError("Nessun refresh token: riconnessione necessaria")
-            store_tokens(conn, _refresh(refresh_token))
-            conn.save(
-                update_fields=["access_token_enc", "refresh_token_enc", "expires_at", "scope"]
-            )
-        return crypto.decrypt(conn.access_token_enc)
+        with transaction.atomic():
+            row = YourangConnection.objects.select_for_update().filter(pk=conn.pk).first()
+            if row is None or row.yourang_org_id != conn.yourang_org_id:
+                # Scollegato, o ricollegato a un'altra org: i token nuovi non
+                # sono di chi sta chiamando, e i suoi non vanno scritti lì sopra.
+                raise TokenError("Yourang è stato scollegato nel frattempo", reconnect=True)
+            if _expired(row):
+                refresh_token = crypto.decrypt(row.refresh_token_enc)
+                if not refresh_token:
+                    raise TokenError("Nessun refresh token: riconnessione necessaria", reconnect=True)
+                store_tokens(row, _renewed(refresh_token))
+                row.save(update_fields=_TOKEN_FIELDS)
+        for name in _TOKEN_FIELDS:
+            setattr(conn, name, getattr(row, name))
 
     def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
         headers = {**kwargs.pop("headers", {}), "Authorization": f"Bearer {self._access_token()}"}

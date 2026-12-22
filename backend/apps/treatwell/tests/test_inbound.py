@@ -3,6 +3,7 @@
 import datetime as dt
 
 from apps.agenda.models import Appointment
+from apps.agenda.services.messages import confirmed_elsewhere
 from apps.clients.models import Client
 from apps.core.models import ActivityLog
 from apps.treatwell import inbound
@@ -21,6 +22,7 @@ class InboundTests(TreatwellTestBase):
         self.assertEqual(report["created"], 1)
         appt = Appointment.objects.get(treatwell_links__treatwell_id=9001)
         self.assertEqual(appt.created_via, Appointment.CreatedVia.TREATWELL)
+        self.assertTrue(Appointment.objects.filter(confirmed_elsewhere(), pk=appt.pk).exists())
         self.assertEqual(appt.start, aware(self.day, 10))
         self.assertEqual(appt.operator, self.giulia)
         item = appt.items.get()

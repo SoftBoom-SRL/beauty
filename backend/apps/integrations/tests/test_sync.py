@@ -14,9 +14,9 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
-from apps.core.models import Salon
+from apps.core.models import ActivityLog, Salon
 from apps.integrations import sync
-from apps.integrations.models import YourangConnection
+from apps.integrations.models import YourangConnection, YourangContactSync
 from apps.integrations.sync import SyncReport
 
 from .base import API_SETTINGS, FakeHttp, _all_calls, _connection
@@ -186,6 +186,111 @@ class ContactPushTests(TestCase):
 
         self.assertEqual(listed.call_count, 2)  # la seconda pagina è già vista → stop
         self.assertTrue(any("pagina già vista" in e for e in report.errors))
+
+
+@override_settings(**API_SETTINGS)
+class ContactEditsTests(TestCase):
+    """05-03 della revisione del 22/12/2026: il cognome o l'email corretti in
+    salone tornavano quelli di Yourang al giro dopo, senza traccia."""
+
+    def setUp(self):
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.conn = _connection(self.salon, "org-c")
+        FakeHttp.reset({"c-1": {
+            "id": "c-1", "phone_number": "+393331234567", "first_name": "Rita", "last_name": "Blu",
+            "email": "rita@vecchia.it",
+        }})
+        self.sync()
+        self.rita = Client.objects.get(salon=self.salon)
+
+    def sync(self):
+        with mock.patch("apps.integrations.client.httpx.Client", FakeHttp):
+            report = sync.sync_clients(self.conn)
+        self.assertEqual(report.errors, [])
+        return report
+
+    def webhook(self):
+        with mock.patch("apps.integrations.client.httpx.Client", FakeHttp):
+            return sync.sync_contact(self.conn, "c-1")
+
+    def edit(self, **fields):
+        Client.objects.filter(pk=self.rita.pk).update(**fields)
+
+    def card(self):
+        self.rita.refresh_from_db()
+        return self.rita.last_name, self.rita.email
+
+    def test_what_the_salon_corrects_stays(self):
+        self.edit(last_name="Verdi", email="rita@nuova.it")
+        self.assertEqual(self.sync().updated, 0)
+        self.assertEqual(self.webhook().updated, 0)
+        self.assertEqual(self.card(), ("Verdi", "rita@nuova.it"))
+
+    def test_only_what_changed_on_yourang_is_written(self):
+        self.edit(last_name="Verdi")
+        FakeHttp.contacts["c-1"]["email"] = "rita@yourang.it"
+        self.assertEqual(self.webhook().updated, 1)
+        self.assertEqual(self.card(), ("Verdi", "rita@yourang.it"))
+        # Lo si vede nel registro, e la scheda aperta si rilegge.
+        log = ActivityLog.objects.get(type="client.updated")
+        self.assertEqual(log.payload, {"client_id": self.rita.id, "fields": ["email"], "source": "yourang"})
+        self.assertIn("aggiornata da Yourang (email)", log.summary)
+        # Il giro dopo non ha più niente da fare, nemmeno sulla traccia.
+        seen = YourangContactSync.objects.get()
+        self.assertEqual(self.sync().updated, 0)
+        self.assertEqual(YourangContactSync.objects.get().updated_at, seen.updated_at)
+
+    def test_an_emptied_value_does_not_erase_the_card(self):
+        FakeHttp.contacts["c-1"]["email"] = None
+        self.assertEqual(self.sync().updated, 0)
+        self.assertEqual(self.card(), ("Blu", "rita@vecchia.it"))
+
+    def test_a_card_linked_before_this_version_keeps_its_values(self):
+        """Senza un «prima» non si sa chi ha cambiato: si riempiono solo i vuoti."""
+        YourangContactSync.objects.all().delete()
+        self.edit(last_name="Verdi", email="")
+        self.assertEqual(self.sync().updated, 1)
+        self.assertEqual(self.card(), ("Verdi", "rita@vecchia.it"))
+        self.assertFalse(ActivityLog.objects.filter(type="client.updated").exists())
+        self.assertEqual(self.sync().updated, 0)
+
+    def test_another_organization_starts_again(self):
+        """Con un'altra org la scheda prende un contatto nuovo: il valore di quello di prima non conta."""
+        from apps.integrations.connection import reset_remote_refs
+
+        self.edit(last_name="Verdi")
+        reset_remote_refs(self.salon)
+        FakeHttp.contacts = {"n-7": {**FakeHttp.contacts["c-1"], "id": "n-7", "last_name": "Rossi"}}
+        self.assertEqual(self.sync().linked, 1)
+        self.assertEqual(self.card(), ("Verdi", "rita@vecchia.it"))
+        FakeHttp.contacts["n-7"]["last_name"] = "Neri"
+        self.sync()
+        self.assertEqual(self.card(), ("Neri", "rita@vecchia.it"))
+
+    def test_two_contacts_with_the_same_number_do_not_take_turns(self):
+        FakeHttp.contacts["c-2"] = {
+            "id": "c-2", "phone_number": "333 1234567", "first_name": "Rita", "last_name": "Doppia", "email": "due@x.it",
+        }
+        for _ in range(2):
+            self.assertEqual(self.sync().updated, 0)
+        self.assertEqual(self.card(), ("Blu", "rita@vecchia.it"))
+        self.assertEqual(YourangContactSync.objects.get().contact_id, "c-1")
+
+    def test_a_change_on_yourang_right_after_the_push_counts(self):
+        """La scheda spinta da qui ha già il suo «prima»: è quello che si è mandato."""
+        local = Client.objects.create(
+            salon=self.salon, first_name="Ada", last_name="Neri", phone="+393339876543", email="ada@x.it")
+        with mock.patch("apps.integrations.client.httpx.Client", FakeHttp), mock.patch(
+            "apps.integrations.client.YourangClient.create_or_get_contact", return_value={"id": "c-9"},
+        ) as push:
+            sync.sync_clients(self.conn)
+        push.assert_called_once()
+        FakeHttp.contacts["c-9"] = {
+            "id": "c-9", "phone_number": "+393339876543", "first_name": "Ada", "last_name": "Bianchi", "email": "ada@x.it",
+        }
+        self.sync()
+        local.refresh_from_db()
+        self.assertEqual(local.last_name, "Bianchi")
 
 
 class ClientsWithoutPhoneTests(TestCase):

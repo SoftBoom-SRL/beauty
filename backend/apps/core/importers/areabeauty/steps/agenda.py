@@ -236,7 +236,7 @@ def _create(ctx, plans):
                 start=chain[0].s,
                 status=status,
                 note="\n".join(notes),
-                created_via=Appointment.CreatedVia.APP if any(r.online for r in rows) else Appointment.CreatedVia.DASHBOARD,
+                created_via=_created_via(any(r.online for r in rows), created),
                 forced=forced,
             )
         )
@@ -249,6 +249,15 @@ def _create(ctx, plans):
 
     _save(ctx, appointments, items_of)
     ctx.link_many("appuntamento", [(r.guid, a) for a, rows in zip(appointments, rows_of) for r in rows])
+
+
+def _created_via(online: bool, created) -> str:
+    """Senza la data di creazione dell'export la visita risulta creata adesso: va detto che è importata,
+    o le automazioni WhatsApp la prendono per nuova (`agenda.services.messages.confirmed_elsewhere`)."""
+    via = Appointment.CreatedVia
+    if created is None:
+        return via.IMPORT
+    return via.APP if online else via.DASHBOARD
 
 
 def _save(ctx, appointments, items_of):

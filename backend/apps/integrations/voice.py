@@ -48,7 +48,7 @@ from apps.core.models import Salon
 from apps.core.services import default_location, log_activity
 from common.phone import find_client_by_phone, normalize_phone
 
-from .client import YourangClient
+from .client import TokenError, YourangClient
 from .models import YourangConnection
 
 logger = logging.getLogger("youty.integrations")
@@ -382,7 +382,8 @@ def status(salon) -> dict:
 
 
 def _yourang_failure(exc: Exception) -> VoiceSetupError:
-    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
+    refused = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)
+    if refused or (isinstance(exc, TokenError) and exc.reconnect):
         return VoiceSetupError(RECONNECT)
     return VoiceSetupError("Yourang non ha completato l'installazione: riprova tra qualche minuto")
 

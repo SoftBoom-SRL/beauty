@@ -6,7 +6,7 @@ import { fmtDateIt, fmtEur, fmtTime, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkConfirm, DkModal } from '../../ui/index.js';
 import { shopApi } from '../../api/shop.js';
-import { cancelReasonLabel, orderActions, orderBadge, orderStatusMeta } from './lib.js';
+import { cancelReasonLabel, orderActions, orderBadge, orderStatusMeta, partlyRefunded, refundLeft } from './lib.js';
 
 export default function OrderModal({ order, isOwner, onClose, onChanged }) {
   const { t, lang, fireToast } = useDash();
@@ -103,7 +103,19 @@ export default function OrderModal({ order, isOwner, onClose, onChanged }) {
             <div style={{ flex: 1 }}>{t('Totale', 'Total')}</div>
             <div className="t-num">{fmtEur(order.total, lang)}</div>
           </div>
+          {partlyRefunded(order) && (
+            <div data-partly-refunded style={{ display: 'flex', gap: 12, padding: '8px 14px', borderTop: '1px solid var(--hair)', color: 'var(--danger)', fontWeight: 700 }}>
+              <div style={{ flex: 1 }}>{t('Già rimborsato in parte su Stripe', 'Already partly refunded on Stripe')}</div>
+              <div className="t-num">−{fmtEur(order.refunded_amount, lang)}</div>
+            </div>
+          )}
         </div>
+        {partlyRefunded(order) && (
+          <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 12 }}>
+            {t('La parte rimborsata è già uscita dalla cassa. I prodotti resi vanno caricati a mano dal Magazzino.',
+              'The refunded part has already left the register. Returned products must be loaded by hand from the Stock page.')}
+          </div>
+        )}
 
         {order.notes && (
           <div className="t-sm" style={{ marginBottom: 12 }}><b>{t('Note della cliente', 'Client notes')}:</b> {order.notes}</div>
@@ -132,7 +144,7 @@ export default function OrderModal({ order, isOwner, onClose, onChanged }) {
         onConfirm={() => confirm && run(confirm)}
         title={confirm?.label}
         message={confirm?.key === 'refund'
-          ? t(`Rimborsare ${fmtEur(order.total, lang)} sulla carta della cliente?`, `Refund ${fmtEur(order.total, lang)} to the client's card?`)
+          ? t(`Rimborsare ${fmtEur(refundLeft(order), lang)} sulla carta della cliente?`, `Refund ${fmtEur(refundLeft(order), lang)} to the client's card?`)
           : t('Annullare l\'ordine non pagato?', 'Cancel the unpaid order?')}
         detail={confirm?.key === 'refund'
           ? t('Il rimborso parte su Stripe, i prodotti tornano a magazzino e la vendita si annulla in cassa (con i punti fedeltà). Non si può tornare indietro.',

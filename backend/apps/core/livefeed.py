@@ -101,8 +101,23 @@ def allowed_prefixes(is_owner: bool, scopes) -> tuple[str, ...]:
     )
 
 
-def event_dict(e: ActivityLog) -> dict:
-    """Un evento del registro com'è consegnato alla dashboard, dal polling e dallo stream."""
+def event_dict(e: ActivityLog, location_ids=None) -> dict:
+    """Un evento del registro com'è consegnato alla dashboard, dal polling e dallo stream.
+
+    `location_ids`: le sedi di chi ascolta (None = tutte). Di un'altra sede
+    arriva solo il segnale, cioè che lì è cambiato qualcosa di quel tipo, senza
+    dire che cosa né chi. Prima arrivava per intero: chi era limitata al Centro
+    leggeva dal vivo importi e nomi delle clienti di Nord, che le liste le
+    negavano (04-03 della revisione del 22/12/2026). Il segnale resta perché
+    serve a ricaricare: un'operatrice che gira fra le sedi, o la merce in
+    arrivo da un'altra sede, cambiano anche quello che si vede qui. Ciò che non
+    ha sede è di tutti, come in agenda (`common.permissions.location_q`).
+    """
+    if location_ids is not None and e.location_id is not None and e.location_id not in location_ids:
+        return {
+            "id": e.id, "type": e.type, "summary": "", "actor_id": None, "actor_name": "",
+            "payload": {}, "created_at": e.created_at,
+        }
     return {
         "id": e.id,
         "type": e.type,
@@ -114,8 +129,9 @@ def event_dict(e: ActivityLog) -> dict:
     }
 
 
-def feed_page(salon, after: int | None, *, is_owner: bool, scopes) -> dict:
-    """Una risposta del polling: il cursore e gli eventi dopo `after` che chi chiede può vedere.
+def feed_page(salon, after: int | None, *, is_owner: bool, scopes, location_ids=None) -> dict:
+    """Una risposta del polling: il cursore e gli eventi dopo `after` che chi chiede può vedere
+    (`location_ids`: le sue sedi, vedi `event_dict`).
 
     È l'algoritmo di GET /api/core/activity/feed (vedi il suo docstring): senza
     `after` solo il cursore corrente; con `after` gli eventi successivi più
@@ -155,5 +171,5 @@ def feed_page(salon, after: int | None, *, is_owner: bool, scopes) -> dict:
         cursor = max(cursor, latest)
     return {
         "cursor": cursor,
-        "events": [event_dict(e) for e in events],
+        "events": [event_dict(e, location_ids) for e in events],
     }

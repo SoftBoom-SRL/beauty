@@ -68,7 +68,8 @@ def new_code(salon, actor, *, conn: TreatwellConnection | None = None) -> dict:
     conn.pairing_expires_at = timezone.now() + CODE_TTL
     conn.save(update_fields=["pairing_code_hash", "pairing_expires_at", "updated_at"])
     log_activity(
-        salon, "integration.treatwell", "Codice per collegare il plugin dell'agenda esterna" + location_suffix(conn), actor=actor
+        salon, "integration.treatwell", "Codice per collegare il plugin dell'agenda esterna" + location_suffix(conn),
+        actor=actor, location=conn.location_id,
     )
     return {"code": code, "expires_at": conn.pairing_expires_at}
 
@@ -107,7 +108,10 @@ def redeem(code: str) -> tuple[TreatwellConnection, str] | None:
                 "updated_at",
             ]
         )
-        log_activity(conn.salon, "integration.treatwell", "Plugin dell'agenda esterna collegato" + location_suffix(conn))
+        log_activity(
+            conn.salon, "integration.treatwell", "Plugin dell'agenda esterna collegato" + location_suffix(conn),
+            location=conn.location_id,
+        )
     return conn, key
 
 
@@ -166,4 +170,7 @@ def disconnect(salon, actor, *, conn: TreatwellConnection | None = None) -> None
     conn.writes_enabled = False
     conn.online = False
     conn.save()
-    log_activity(salon, "integration.treatwell", "Plugin dell'agenda esterna scollegato" + location_suffix(conn), actor=actor)
+    log_activity(
+        salon, "integration.treatwell", "Plugin dell'agenda esterna scollegato" + location_suffix(conn),
+        actor=actor, location=conn.location_id,
+    )

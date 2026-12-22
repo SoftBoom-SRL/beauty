@@ -222,6 +222,7 @@ def shrink_deposit_to_total(appointment: Appointment, *, actor=None, total_befor
                 f"Caparra superiore alla visita: al conto si detraggono {total} €, "
                 f"{excess} € tornano alla cliente — {appointment.client.full_name}",
                 actor=actor,
+                location=appointment.location_id,
                 payload={
                     "appointment_id": appointment.id,
                     "amount": str(excess),

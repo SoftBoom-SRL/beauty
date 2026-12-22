@@ -3,12 +3,15 @@
 // sopprimere dopo un rilascio. Dove arriva il blocco e che cosa fa il
 // rilascio restano alle viste (lib/drag.js, lib/week.js).
 import { useEffect, useRef, useState } from 'react';
+import { HOLD_MS, HOLD_SLOP } from '../constants.js';
 import { EDGE_DELAY_FRAMES, edgeSpeed } from '../lib/drag.js';
 import { useLatest } from './useLatest.js';
 
 /* Un fotogramma (requestAnimationFrame dove c'è, altrimenti un timer). */
 const nextFrame = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
 const dropFrame = (id) => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id));
+/* Un touchmove che non scorre la pagina finché c'è un blocco in mano. */
+const stillWhile = (drag) => (e) => { if (drag.current && e.cancelable) e.preventDefault(); };
 
 /** `onStop(false)`: chiamato quando il gesto finisce o si annulla con Esc (la
  *  vista giorno spegne la striscia dei giorni). `windowUpRef`: la ref
@@ -18,10 +21,11 @@ const dropFrame = (id) => (typeof cancelAnimationFrame === 'function' ? cancelAn
  *  fuori dall'area (la passano giorno e settimana). `scrollRef` e `headRef`
  *  = il contenitore che scorre e la sua intestazione fissa, `gutter` = la
  *  larghezza della colonna delle ore: servono allo scorrimento automatico
- *  ai bordi (followEdge).
- *  Ritorna { drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, startGesture,
+ *  ai bordi (followEdge). `ready` = la griglia è disegnata (la settimana passa
+ *  dallo scheletro, che il contenitore non ce l'ha).
+ *  Ritorna { drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, pickUp, tapped, startGesture,
  *  followEdge, hoverOk, pointerMoved }. */
-export function useGridDrag({ onStop, windowUpRef = null, scrollRef = null, headRef = null, gutter = 0 } = {}) {
+export function useGridDrag({ onStop, windowUpRef = null, scrollRef = null, headRef = null, gutter = 0, ready = true } = {}) {
   /* Il gesto in corso è un oggetto MUTABILE (drag.current), aggiornato a ogni
    * movimento del puntatore, e `force` ridisegna: tenerlo nello stato
    * vorrebbe dire un oggetto nuovo per ogni pointermove. */
@@ -34,6 +38,9 @@ export function useGridDrag({ onStop, windowUpRef = null, scrollRef = null, head
    * da scorrere. Ogni passo fa scattare lo scroll della griglia, e la vista
    * ricalcola dove arriva il blocco (il suo onDragScroll). */
   const edge = useRef({ frame: 0, x: 0, y: 0, wait: 0, dir: '0,0' });
+  /* Il dito appena appoggiato su un blocco, in attesa di sapere che cosa
+   * vuole: { pointerId, x, y, tap, timer } (vedi pickUp). */
+  const hold = useRef(null);
   /* Dove si è lasciato l'ultimo blocco: lì l'anteprima al passaggio del mouse
    * tace finché il puntatore non si muove davvero (vedi hoverOk). */
   const quiet = useRef(null);
@@ -51,9 +58,38 @@ export function useGridDrag({ onStop, windowUpRef = null, scrollRef = null, head
    * di un trascinamento che non c'era più. */
   useEffect(() => () => {
     stopEdge();
+    dropHold();
     document.body.classList.remove('dk-dragging', 'dk-gesture');
     if (drag.current) { drag.current = null; onStopRef.current?.(false); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /* Preso il blocco (pickUp), è il dito che lo sposta: senza fermare il
+   * touchmove il browser al primo movimento si metteva a scorrere la griglia e
+   * annullava il gesto (pointercancel). Lo si ferma in due punti. Sulla
+   * griglia, da subito: il browser guarda nell'istante in cui il dito tocca se
+   * lì qualcuno può opporsi, e un ascoltatore aggiunto dopo non lo consulta. E
+   * sull'elemento toccato (keepStillOn): alzandosi il blocco si ridisegna
+   * altrove e quello di prima esce dalla pagina, ma i tocchi vanno sempre a lui,
+   * e fino alla griglia non risalgono più. */
+  useEffect(() => {
+    const el = scrollRef?.current;
+    if (!ready || !el?.addEventListener) return undefined;
+    const onTouch = stillWhile(drag);
+    el.addEventListener('touchmove', onTouch, { passive: false });
+    return () => el.removeEventListener('touchmove', onTouch);
+  }, [scrollRef, ready]);
+  function keepStillOn(el) {
+    if (!el?.addEventListener) return;
+    const onTouch = stillWhile(drag);
+    const off = (e) => {
+      if (e.targetTouches?.length) return;   // un altro dito è ancora lì sopra
+      el.removeEventListener('touchmove', onTouch);
+      el.removeEventListener('touchend', off);
+      el.removeEventListener('touchcancel', off);
+    };
+    el.addEventListener('touchmove', onTouch, { passive: false });
+    el.addEventListener('touchend', off);
+    el.addEventListener('touchcancel', off);
+  }
   /* Esc annulla il drag in corso. `preventDefault` è il contratto di
    * ui/layers.js: quell'Esc è del trascinamento, e il pannello di dettaglio
    * aperto sotto non deve chiudersi insieme a lui. In cattura, così arriva
@@ -96,7 +132,41 @@ export function useGridDrag({ onStop, windowUpRef = null, scrollRef = null, head
     force((x) => x + 1);
     return d;
   }
-  function onCancel(e) { if (!otherPointer(e)) endDrag(); }
+  function onCancel(e) { dropHold(); if (!otherPointer(e)) endDrag(); }
+
+  function dropHold() {
+    if (hold.current) clearTimeout(hold.current.timer);
+    hold.current = null;
+  }
+  /** Si preme su un blocco (o sulla sua spina, o sulla maniglia della durata).
+   *  Col mouse il gesto comincia subito: `begin(false)`. Col dito, o con la
+   *  penna, solo dopo una pressione ferma di HOLD_MS: `begin(true)`, e il blocco
+   *  si alza prima ancora di muoversi, così si vede che è preso. Prima bastava
+   *  il movimento: scorrendo l'agenda dal corpo di un appuntamento lo si
+   *  portava via di due ore, forzato sopra un'altra cliente (09-01 della
+   *  revisione del 22/12/2026). `tap()` è il tocco breve, il clic del mouse. */
+  function pickUp(e, begin, tap) {
+    dropHold();
+    if (e.isPrimary === false) return;   // un secondo dito: si pizzica o si scorre, non si prende niente
+    if (!e.pointerType || e.pointerType === 'mouse') { begin(false); return; }
+    keepStillOn(e.target);
+    hold.current = {
+      pointerId: e.pointerId, x: e.clientX, y: e.clientY, tap,
+      timer: setTimeout(() => {
+        hold.current = null;
+        begin(true);
+        globalThis.navigator?.vibrate?.(12);   // Android; dove non c'è basta il blocco alzato
+      }, HOLD_MS),
+    };
+  }
+  /** Al rilascio: era un tocco breve su un blocco? Allora si apre, e basta. */
+  function tapped(e) {
+    const h = hold.current;
+    if (!h || (e && e.pointerId !== h.pointerId)) return false;
+    dropHold();
+    h.tap?.();
+    return true;
+  }
   /** Dopo un rilascio vero il click che segue non deve aprire niente. */
   function markDropped() {
     justDragged.current = true;
@@ -168,8 +238,11 @@ export function useGridDrag({ onStop, windowUpRef = null, scrollRef = null, head
    *  manda quando sotto il puntatore fermo cambia il disegno hanno le stesse
    *  coordinate, e non contano. */
   function pointerMoved(e) {
+    // il dito si è mosso prima della fine della pressione: sta scorrendo
+    const h = hold.current;
+    if (h && e && e.pointerId === h.pointerId && Math.hypot(e.clientX - h.x, e.clientY - h.y) > HOLD_SLOP) dropHold();
     const q = quiet.current;
     if (q && e && Math.hypot(e.clientX - q.x, e.clientY - q.y) > 4) quiet.current = null;
   }
-  return { drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, startGesture, followEdge, hoverOk, pointerMoved };
+  return { drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, pickUp, tapped, startGesture, followEdge, hoverOk, pointerMoved };
 }

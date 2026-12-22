@@ -144,6 +144,7 @@ def set_writes(conn, enabled: bool, actor) -> None:
         "integration.treatwell",
         "Scritture sul gestionale esterno " + ("accese" if enabled else "spente") + location_suffix(conn),
         actor=actor,
+        location=conn.location_id,
     )
 
 
@@ -182,6 +183,7 @@ def set_location(conn, location_id, actor) -> None:
         "Sede collegata al gestionale esterno: "
         + (location.name if location else "nessuna scelta (sede principale, come prima)"),
         actor=actor,
+        location=location,
         payload={"location_id": location.id if location else None, "connection_id": conn.id},
     )
 
@@ -223,6 +225,7 @@ def add_connection(salon, location_id, actor) -> TreatwellConnection:
         "integration.treatwell",
         f"Collegamento al gestionale esterno aggiunto per la sede {location.name}",
         actor=actor,
+        location=location,
         payload={"connection_id": conn.id, "location_id": location.id},
     )
     return conn
@@ -251,6 +254,7 @@ def remove_connection(conn, actor) -> None:
         "integration.treatwell",
         "Collegamento al gestionale esterno tolto" + (f" per la sede {name}" if name else ""),
         actor=actor,
+        location=conn.location_id,
     )
 
 
@@ -262,7 +266,8 @@ def request_from_plugin(conn, what: str, actor=None) -> None:
     conn.save(update_fields=["pending_requests", "updated_at"])
     if what == "import":
         log_activity(
-            conn.salon, "integration.treatwell", "Import dal gestionale esterno richiesto al plugin" + location_suffix(conn), actor=actor
+            conn.salon, "integration.treatwell", "Import dal gestionale esterno richiesto al plugin" + location_suffix(conn),
+            actor=actor, location=conn.location_id,
         )
     bridge.notify(conn.salon_id)
 
@@ -322,7 +327,8 @@ def save_mapping(conn, staff: list[dict], services: list[dict], actor) -> dict:
             raise HttpError(404, "Servizio non trovato")
         mapping.link(salon, mapping.SERVICE, tw_id, svc, source=source)
     log_activity(
-        salon, "integration.treatwell", "Abbinamento con il gestionale esterno aggiornato" + location_suffix(conn), actor=actor
+        salon, "integration.treatwell", "Abbinamento con il gestionale esterno aggiornato" + location_suffix(conn),
+        actor=actor, location=conn.location_id,
     )
     # Le visite ferme per un abbinamento mancante ripartono.
     from .outbound import retry  # lazy

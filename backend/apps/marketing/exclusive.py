@@ -91,13 +91,15 @@ def quote_for(salon, client) -> dict:
     }
 
 
-def subscribe(salon, client, *, method: str, actor=None, receipt_issued: bool = True) -> ExclusiveMembership:
+def subscribe(
+    salon, client, *, method: str, actor=None, receipt_issued: bool = True, location=None
+) -> ExclusiveMembership:
     """Iscrive la cliente alla Exclusive Card, o la rinnova, e incassa la quota.
 
     Iscrizione attiva (scade oggi o dopo): rinnovo anticipato a
     `renewal_price`, un anno in più dalla scadenza attuale. Nuova o scaduta:
     `price`, un anno da oggi. La quota è una vendita al banco (riga
-    `membership`) con il metodo di pagamento indicato.
+    `membership`) della sede `location`, con il metodo di pagamento indicato.
     """
     from apps.sales.models import Payment
     from apps.sales.services import record_membership_sale  # lazy: la cassa importa il marketing
@@ -127,7 +129,7 @@ def subscribe(salon, client, *, method: str, actor=None, receipt_issued: bool = 
             current.renewals += 1
         current.save()
         record_membership_sale(
-            salon, client, amount, method=method, actor=actor, receipt_issued=receipt_issued
+            salon, client, amount, method=method, actor=actor, receipt_issued=receipt_issued, location=location
         )
         what = "Rinnovo" if renewal else "Iscrizione"
         log_activity(
@@ -136,6 +138,7 @@ def subscribe(salon, client, *, method: str, actor=None, receipt_issued: bool = 
             f"{what} Exclusive Card di {client.full_name}: €{amount} ({method}), scade il "
             f"{current.expires_on.strftime('%d/%m/%Y')}",
             actor=actor,
+            location=location,
             payload={
                 "client_id": client.id, "amount": str(amount), "method": method,
                 "expires_on": current.expires_on.isoformat(), "renewal": renewal,

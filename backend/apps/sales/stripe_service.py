@@ -777,6 +777,7 @@ def _link_not_created(appointment, exc, *, suspend_hold: bool) -> None:
         "Link caparra non creato"
         + (": scadenza sospesa, lo slot non si libera da solo" if suspended else "")
         + f" — {appointment.client.full_name}",
+        location=appointment.location_id,
         payload={
             "appointment_id": appointment.id,
             "error": str(exc)[:300],
@@ -893,6 +894,7 @@ def ensure_deposit_link(appointment, *, resend: bool = False, actor=None, reason
         "deposit.link_sent",
         f"{label} — {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "amount": str(appointment.deposit_amount)},
     )
     return appointment.deposit_payment_link
@@ -1144,19 +1146,50 @@ def expire_shop_checkout(order) -> bool:
     return True
 
 
+def _refused(exc) -> bool:
+    """Stripe ha risposto di no: l'errore resta legato alla chiave di idempotenza per 24 ore.
+
+    Con la stessa chiave ridarebbe lo stesso errore anche dopo averne tolto la
+    causa (saldo ricaricato), mentre il messaggio dice «riprova» (02-15 della
+    revisione del 22/12/2026). Un errore di rete invece non dice se la richiesta
+    è arrivata, e con 409 e 429 Stripe non l'ha eseguita: la chiave si tiene.
+    """
+    status = getattr(exc, "http_status", None)
+    return status is not None and status not in (409, 429)
+
+
 def refund_shop_order(order):
     """Rimborsa per intero il pagamento di un ordine del negozio. Ritorna il Refund, o None.
 
     Sull'account dove il pagamento è arrivato (`order.stripe_account`), con una
-    chiave per ordine: due tocchi su «Rimborsa», o il rimborso automatico e
-    quello dal gestionale, non restituiscono due volte.
+    chiave per ordine e per tentativo: due tocchi su «Rimborsa», o il rimborso
+    automatico e quello dal gestionale, non restituiscono due volte, e dopo un
+    rifiuto il tentativo nuovo parte davvero (`_refused`).
+
+    Un pagamento già restituito (dalla dashboard di Stripe, o da un tentativo di
+    cui si è persa la risposta) vale come riuscito: i soldi alla cliente sono
+    tornati, e un errore qui lasciava l'ordine «pagato» per sempre. Un rifiuto
+    ritorna `status` «failed»; None quando la risposta non è arrivata.
     """
-    return refund_payment_intent(
-        order.salon,
-        order.stripe_payment_intent_id,
-        idempotency_key=f"shop-refund-{order.salon_id}-{order.id}",
-        account=order.stripe_account or "",
-    )
+    from apps.agenda.services.refund_ledger import _failed_refunds  # lazy
+
+    if not settings.STRIPE_SECRET_KEY or not order.stripe_payment_intent_id:
+        return None
+    attempt = _failed_refunds(order.stripe_refunds)
+    stripe = _client()
+    try:
+        return as_dict(
+            stripe.Refund.create(
+                payment_intent=order.stripe_payment_intent_id,
+                idempotency_key=f"shop-refund-{order.salon_id}-{order.id}" + (f"-{attempt}" if attempt else ""),
+                **_account_kwargs(order.stripe_account or ""),
+            )
+        )
+    except stripe.StripeError as exc:
+        if getattr(exc, "code", None) == "charge_already_refunded":
+            return {"id": "", "status": "succeeded"}
+        logger.warning("Rimborso dell'ordine online %s non riuscito: %s", order.id, exc)
+        return {"id": "", "status": "failed"} if _refused(exc) else None
 
 
 def webhook_secrets() -> list[str]:

@@ -20,6 +20,7 @@ def mark_contacted(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:
         "waitlist.contacted",
         f"{entry.client.full_name} contattata dalla lista d'attesa",
         actor=actor,
+        location=entry.location_id,
         payload={"entry_id": entry.id},
     )
     return entry
@@ -60,6 +61,7 @@ def join_waitlist(
         salon,
         "waitlist.created",
         f"{client.full_name} in lista d'attesa per {service.name_it}",
+        location=entry.location_id,
         payload={"entry_id": entry.id},
     )
     return entry
@@ -75,6 +77,7 @@ def leave_waitlist(salon, client, entry: WaitlistEntry) -> None:
         salon,
         "waitlist.deleted",
         f"{client.full_name} si è tolta dalla lista d'attesa per {service_name}",
+        location=entry.location_id,
         payload={"entry_id": entry_id, "client_id": client.id},
     )
     emit_event(

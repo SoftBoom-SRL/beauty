@@ -151,7 +151,8 @@ Le app, con i moduli di dominio principali:
   vetrina, pezzi tenuti dagli ordini in attesa), `orders.py` (carrello →
   ordine → link Stripe, stati, annullo e rimborso), `payments.py` (eventi Stripe
   degli ordini: pagato → vendita con `sales.services`, scaduto, esaurito →
-  rimborso), `notify.py` (eventi `shop.*` per Yourang, mail al salone),
+  rimborso, rimborsi fatti dalla dashboard di Stripe; i conti sono quelli della
+  caparra, `agenda.services.refund_ledger`), `notify.py` (eventi `shop.*` per Yourang, mail al salone),
   `presenters.py`. Le chiamate a Stripe stanno in `sales/stripe_service.py`.
 
 ### 1.2 `backend/common/`
@@ -207,9 +208,12 @@ non è mai dentro.
   `@youty/shared/format.js` (`salonDateParts`, `toDateStr`, `todayStr`,
   `isoAtMin`, …), mai dal fuso del dispositivo.
 - **Registro attività e feed live.** Ogni mutazione rilevante chiama
-  `log_activity(salon, type, summary, actor=…, payload=…)`. Chi vede quale
-  tipo di evento nel feed live della dashboard lo decide `LIVE_FEED_SCOPES` in
-  `core/livefeed.py`: un tipo che non vi compare non arriva a nessuno.
+  `log_activity(salon, type, summary, actor=…, location=…, payload=…)`. Chi vede
+  quale tipo di evento nel feed live della dashboard lo decide `LIVE_FEED_SCOPES`
+  in `core/livefeed.py`: un tipo che non vi compare non arriva a nessuno.
+  `location` è la sede di ciò che è successo: senza, la riga è di tutto il
+  salone. Un tipo nuovo che parla di una sede va aggiunto a `LOCATED_TYPES` in
+  `core/tests/test_activity.py`, che controlla che la sede sia scritta.
 - **Eventi per Yourang (outbox).** Il backend non manda messaggi: accoda
   eventi con `core.services.emit_event`; gli eventi di un appuntamento passano
   da `agenda.services.messages.emit_appointment_event`, che li trattiene per il

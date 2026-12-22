@@ -6,6 +6,7 @@ import { isoAtMin, minutesOfDay, parseISO, timeLabel } from '@youty/shared';
 import { timedItems } from './addons.js';
 import { DOW_EN, DOW_IT, hmToMin } from './calendar.js';
 import { weekLayout } from './grid.js';
+import { awayAt, awayLabel } from './slots.js';
 
 /** Sotto-colonne di un giorno in vista settimana.
  *
@@ -167,11 +168,13 @@ export function weekDays(days, pending, operators, locationId, orphanName, hidde
     // sede o non più in team finiva in una colonna che non c'era, contata
     // nella testata e invisibile.
     const shiftOf = new Map((d.shifts || []).map((sh) => [sh.operator_id, { windows: sh.windows || [], absence: sh.absence || null, out: sh.out_of_team || null }]));
+    const awayOf = new Map((d.shifts || []).map((sh) => [sh.operator_id, sh.elsewhere || []]));
     const dayOps = weekDayOps(operators, locationId, list.map((a) => ({ operator_id: weekColOf(a) })), orphanName, d.extra_operators || [])
       .filter((o) => !off.has(o.id))
       .map((o) => {
         const shift = usesShifts ? shiftOf.get(o.id) ?? null : null;
-        return { ...o, shift, weight: subcolWeight(list.filter((a) => weekColOf(a) === o.id), !!shift && !shift.windows.length) };
+        // gli impegni in altre sedi si dicono anche a chi i turni non li usa
+        return { ...o, shift, elsewhere: awayOf.get(o.id) || [], weight: subcolWeight(list.filter((a) => weekColOf(a) === o.id), !!shift && !shift.windows.length) };
       });
     if (!off.size) return { ...d, list, visits, dayOps, usesShifts };
     // con il filtro la testata del giorno conta quello che si vede
@@ -314,16 +317,24 @@ export function shiftText(shift, t) {
 }
 
 /** L'avviso del badge quando i blocchi trascinati (movingBlocks) finiscono
- *  fuori dal turno della loro colonna d'arrivo: «Fuori turno», o perché
- *  quel giorno lei non c'è («Riposo», «Ferie»…). null se va bene o se il
+ *  dove l'operatrice della colonna è impegnata in un'altra sede (awayLabel) o
+ *  fuori dal suo turno: «Fuori turno», o perché quel giorno lei non c'è
+ *  («Riposo», «Ferie»…). null se va bene o se il
  *  turno non si sa. Lo spostamento si fa lo stesso (il 409 si forza, come in
  *  vista giorno): l'avviso c'è perché non lo si faccia senza accorgersene. */
 export function weekShiftWarning(blocks, day, t) {
-  if (!day?.usesShifts) return null;
+  if (!day) return null;
   // anche chi a riposo non ha la colonna (trimWeek): il suo turno si sa
   const ops = day.offOps?.length ? day.dayOps.concat(day.offOps) : day.dayOps;
+  const opOf = (b) => ops.find((o) => o.id === weekColOf(b));
+  // impegnata in un'altra sede: più del fuori turno, è una cliente che l'aspetta
   for (const b of blocks || []) {
-    const shift = ops.find((o) => o.id === weekColOf(b))?.shift;
+    const away = awayAt(opOf(b)?.elsewhere, b.startMin, b.endMin);
+    if (away) return awayLabel(away, t);
+  }
+  if (!day.usesShifts) return null;
+  for (const b of blocks || []) {
+    const shift = opOf(b)?.shift;
     if (!shift) continue;
     if (!shift.windows.length) return offLabel(shift, t);
     const inside = shift.windows.some(([a, z]) => hmToMin(a) <= b.startMin && b.endMin <= hmToMin(z));

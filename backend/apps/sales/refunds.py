@@ -9,8 +9,10 @@ del giorno (`reports.cash_movements`, `reports.day_register`) e gli insight
 contano come denaro uscito. Il resto è come l'annullo: la merce torna a
 magazzino e i punti fedeltà accreditati dalla vendita si tolgono.
 
-Lo usa il negozio online (`shop.orders._record_refund`) per gli ordini
-rimborsati in un giorno diverso da quello del pagamento.
+Lo usa il negozio online (`shop.orders`) per gli ordini rimborsati in un giorno
+diverso da quello del pagamento. Un rimborso PARZIALE, che si può fare solo dalla
+dashboard di Stripe, esce dalla cassa allo stesso modo ma non tocca merce e
+punti (`sync_partial_refunds`).
 """
 
 from decimal import Decimal
@@ -20,7 +22,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.services import log_activity
-from common.money import CENT
+from common.money import CENT, from_cents
 
 from .models import Sale, SaleRefund
 
@@ -29,6 +31,35 @@ def same_cash_day(sale: Sale, now=None) -> bool:
     """La vendita è del giorno di cassa di adesso (nel fuso del salone): lì si annulla, non si rimborsa."""
     now = now or timezone.now()
     return timezone.localdate(sale.created_at) == timezone.localdate(now)
+
+
+def partial_refunds(salon, key: str):
+    """I `SaleRefund` dei rimborsi parziali di `key` (la chiave del rimborso intero)."""
+    return SaleRefund.objects.filter(salon=salon, key__startswith=f"{key}:")
+
+
+def sync_partial_refunds(sale: Sale, moves: dict[str, int], *, key: str, method: str, reason: str) -> None:
+    """Allinea i rimborsi parziali della vendita a quelli riusciti (`moves`: {id: centesimi}).
+
+    Una riga per rimborso, con la data in cui arriva. Uno che smette di
+    risultare riuscito (Stripe lo fallisce dopo) perde la sua, come per le
+    caparre (`deposits.sync_deposit_refunds`). La merce e i punti restano come
+    sono: che cosa sia rientrato Stripe non lo dice.
+    """
+    existing = {row.key: row for row in partial_refunds(sale.salon, key)}
+    for refund_id, cents in moves.items():
+        amount = from_cents(cents)
+        row = existing.pop(f"{key}:{refund_id}", None)
+        if row is None:
+            SaleRefund.objects.create(
+                salon=sale.salon, sale=sale, location_id=sale.location_id, key=f"{key}:{refund_id}",
+                amount=amount, method=method, reason=(reason or "")[:300],
+            )
+        elif row.amount != amount:
+            row.amount = amount
+            row.save(update_fields=["amount"])
+    for row in existing.values():
+        row.delete()
 
 
 def refund_sale(salon, sale_id: int, *, amount, method: str, key: str, reason: str, actor=None) -> SaleRefund:

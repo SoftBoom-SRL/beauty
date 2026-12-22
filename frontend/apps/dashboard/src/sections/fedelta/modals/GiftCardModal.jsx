@@ -14,8 +14,8 @@ const PAY_METHODS = [['card', 'Carta', 'Card'], ['cash', 'Contanti', 'Cash'], ['
  * generated code — dropped). Expiry presets map to a concrete expires_at datetime.
  * «Già pagato» (kind prepaid): la cliente paga oggi un trattamento che farà più avanti — una
  * sola scheda, acquirente e destinataria insieme, niente consegna. Regole e corpo della
- * richiesta in giftCardForm.js. */
-export default function GiftCardModal({ onClose, onSaved, t, lang, fireToast, services = [], canCash = true, canPayLater = true }) {
+ * richiesta in giftCardForm.js. `cashLocation`: la sede che incassa (posLocationParams). */
+export default function GiftCardModal({ onClose, onSaved, t, lang, fireToast, services = [], canCash = true, canPayLater = true, cashLocation }) {
   const [saving, setSaving] = useState(false);
   const [kind, setKind] = useState('gift'); // gift (regalo) | prepaid (già pagato dalla cliente)
   const [type, setType] = useState('amount'); // amount | service (trattamento)
@@ -48,7 +48,7 @@ export default function GiftCardModal({ onClose, onSaved, t, lang, fireToast, se
   const imported = canImport && importedChoice;
   const form = {
     kind, type, value, service, sessions, buyer, recipient, recipientName, byName: !prepaid && byName,
-    paid, paidMethod, imported, scheduled, deliveryDate, expiryMonths, canCash, canPayLater,
+    paid, paidMethod, imported, scheduled, deliveryDate, expiryMonths, canCash, canPayLater, cashLocation,
   };
   const missing = giftCardMissing(form, t);
   const canSave = !missing.length;

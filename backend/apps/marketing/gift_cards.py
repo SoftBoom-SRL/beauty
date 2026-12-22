@@ -78,6 +78,7 @@ def create_gift_card(
     paid_method="",
     sold_by=None,
     sale=None,
+    location=None,
     cash_in=True,
     kind=GiftCard.Kind.GIFT,
     sessions=1,
@@ -97,7 +98,12 @@ def create_gift_card(
 
     `cash_in=False` per le carte che nascono già pagate ma senza che nessuno
     abbia versato denaro (i premi fedeltà): la carta resta spendibile, ma nel
-    registro attività non compare un incasso che non c'è stato."""
+    registro attività non compare un incasso che non c'è stato.
+
+    `location`: la sede che la vende, quando la vendita non c'è ancora (con
+    `sale` è la sua). La carta è del salone e vale in tutte: serve al registro."""
+    if sale is not None:
+        location = sale.location_id
     value = Decimal(value)
     # Zero solo per un trattamento (pacchetto o seduta in omaggio): una carta a
     # importo da zero euro non serve a niente. Oltre MAX_MONEY il valore non
@@ -140,6 +146,7 @@ def create_gift_card(
         "giftcard.created",
         _created_summary(card),
         actor=sold_by,
+        location=location,
         payload={
             "gift_card_id": card.id,
             "code": card.code,
@@ -156,6 +163,7 @@ def create_gift_card(
             "giftcard.paid",
             f"Incasso gift card {card.code}: €{card.initial_value} ({paid_method or 'n/d'})",
             actor=sold_by,
+            location=location,
             payload={"gift_card_id": card.id, "amount": str(card.initial_value), "method": paid_method},
         )
     return card
@@ -198,7 +206,7 @@ def vip_bonus_for(salon, amount) -> Decimal:
     return best if best > 0 else Decimal("0.00")
 
 
-def add_vip_bonus(salon, card, paid, *, actor=None) -> Decimal:
+def add_vip_bonus(salon, card, paid, *, actor=None, location=None) -> Decimal:
     """Aggiunge alla carta a importo il bonus del carico `paid`, senza incasso.
 
     Da chiamare nella transazione della vendita o della ricarica, con la carta
@@ -223,6 +231,7 @@ def add_vip_bonus(salon, card, paid, *, actor=None) -> Decimal:
         "giftcard.adjusted",
         f"{note} sulla gift card {card.code}, saldo €{card.balance}",
         actor=actor,
+        location=location,
         payload={"gift_card_id": card.id, "delta": str(bonus), "balance": str(card.balance),
                  "note": note, "bonus": True},
     )
@@ -323,7 +332,7 @@ def _counts_sessions(card) -> bool:
     return bool(card.gift_service_id) and (card.sessions_total or 1) > 1
 
 
-def redeem_gift_card(salon, code, amount, sessions=1):
+def redeem_gift_card(salon, code, amount, sessions=1, *, location=None):
     """Scala `amount` dal saldo della gift card `code`. Ritorna la card aggiornata.
 
     Sulle carte a più sedute (`gift_service` e `sessions_total` > 1) toglie
@@ -397,6 +406,7 @@ def redeem_gift_card(salon, code, amount, sessions=1):
             salon,
             "giftcard.redeemed",
             f"Gift card {card.code}: scalati €{amount} (residuo €{card.balance})",
+            location=location,
             payload={
                 "gift_card_id": card.id,
                 "code": card.code,
@@ -489,8 +499,11 @@ def sell_gift_card(
     kind=GiftCard.Kind.GIFT,
     sessions=1,
     imported=False,
+    location=None,
 ) -> GiftCard:
     """Carta venduta dallo staff: pagata subito (con la sua vendita in cassa) o da pagare.
+
+    `location`: la sede che incassa, che è quella della vendita in cassa.
 
     `imported`: il credito residuo di una carta del gestionale di prima. Nasce
     pagata (`IMPORTED_PAID_METHOD`) ma senza vendita: quei soldi sono entrati
@@ -527,7 +540,7 @@ def sell_gift_card(
             salon, _own_card_owner(buyer, recipient, recipient_name))
         if own is not None:
             with transaction.atomic():
-                card = top_up_gift_card(salon, own, value, method=paid_method, actor=actor)
+                card = top_up_gift_card(salon, own, value, method=paid_method, actor=actor, location=location)
                 _extend_expiry(card, expires_at)
             return card
     # Carta e incasso nascono insieme o non nascono: una carta «pagata» senza la
@@ -546,6 +559,7 @@ def sell_gift_card(
             kind=kind,
             sessions=sessions,
             cash_in=not imported,
+            location=location,
         )
         extra = []
         if delivery_date:
@@ -567,14 +581,15 @@ def sell_gift_card(
             # record_gift_card_cashed si difende da sola dal doppio conteggio.
             from apps.sales.services import record_gift_card_cashed  # lazy
 
-            record_gift_card_cashed(salon, card, method=paid_method, actor=actor)
+            record_gift_card_cashed(salon, card, method=paid_method, actor=actor, location=location)
             # il bonus della carta VIP: credito in più, in cassa solo il pagato
-            add_vip_bonus(salon, card, card.initial_value, actor=actor)
+            add_vip_bonus(salon, card, card.initial_value, actor=actor, location=location)
     return card
 
 
-def cash_gift_card(salon, card, *, method: str, actor=None) -> GiftCard:
-    """Incasso al banco di una carta «da pagare» (comprata dall'app): pagata e in cassa."""
+def cash_gift_card(salon, card, *, method: str, actor=None, location=None) -> GiftCard:
+    """Incasso al banco di una carta «da pagare» (comprata dall'app): pagata e in cassa,
+    in quella della sede `location`."""
     _require_payment_method(method)
     # La marcatura «scaduta» si scrive FUORI dalla transazione dell'incasso: se
     # stesse dentro, il rollback provocato dall'errore se la porterebbe via.
@@ -599,20 +614,23 @@ def cash_gift_card(salon, card, *, method: str, actor=None) -> GiftCard:
         card.save(update_fields=["payment_status", "paid_at", "paid_method"])
         # L'incasso diventa una vendita, altrimenti il denaro non entra nei ricavi
         # e al riscatto viene addirittura sottratto.
-        record_gift_card_cashed(salon, card, method=method, actor=actor)
+        record_gift_card_cashed(salon, card, method=method, actor=actor, location=location)
     log_activity(
         salon,
         "giftcard.paid",
         f"Incasso gift card {card.code}: €{card.initial_value} ({method})",
         actor=actor,
+        location=location,
         payload={"gift_card_id": card.id, "amount": str(card.initial_value), "method": method},
     )
     return card
 
 
-def top_up_gift_card(salon, card, amount, *, method: str, actor=None, receipt_issued=True) -> GiftCard:
+def top_up_gift_card(
+    salon, card, amount, *, method: str, actor=None, receipt_issued=True, location=None
+) -> GiftCard:
     """Ricarica una carta a importo (la «carta VIP»): il saldo sale di `amount`
-    e l'importo entra in cassa come vendita al banco.
+    e l'importo entra in cassa come vendita al banco (della sede `location`).
 
     Solo carte a importo, pagate e non scadute; una carta esaurita torna attiva.
     Anche il valore iniziale sale, così «speso» (iniziale − saldo) resta giusto.
@@ -642,15 +660,18 @@ def top_up_gift_card(salon, card, amount, *, method: str, actor=None, receipt_is
         card.status = GiftCard.Status.ACTIVE
         card.sessions_left = 1
         card.save(update_fields=["balance", "initial_value", "status", "sessions_left"])
-        record_gift_card_top_up(salon, card, amount, method=method, actor=actor, receipt_issued=receipt_issued)
+        record_gift_card_top_up(
+            salon, card, amount, method=method, actor=actor, receipt_issued=receipt_issued, location=location
+        )
         # il bonus della carta VIP (paga 500, carica 600): dopo la vendita, che
         # resta dell'importo pagato
-        add_vip_bonus(salon, card, amount, actor=actor)
+        add_vip_bonus(salon, card, amount, actor=actor, location=location)
         log_activity(
             salon,
             "giftcard.paid",
             f"Ricarica gift card {card.code}: +€{amount} ({method}), saldo €{card.balance}",
             actor=actor,
+            location=location,
             payload={"gift_card_id": card.id, "amount": str(amount), "method": method, "top_up": True},
         )
     return card

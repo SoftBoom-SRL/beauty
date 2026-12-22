@@ -37,6 +37,10 @@ in cui vivono le funzioni principali.
   (le sedi indicate più ciò che non ha sede, la regola dell'agenda), `visible_or_404(ctx, obj)`
   (un oggetto di una sede non consentita è un 404, come uno di un altro salone). Le clienti
   restano condivise nel salone. Senza sedi assegnate nessun filtro: risposte identiche a prima.
+  Il registro attività (`GET /api/core/activity`) mostra le righe delle sedi consentite e quelle
+  senza sede. Il feed dal vivo (polling e stream SSE) consegna quelle delle altre sedi solo come
+  segnale per ricaricare: `id`, `type` e `created_at`, con `summary` e `actor_name` vuoti,
+  `actor_id` null e `payload` {}.
   DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
   membro (o di un invito in attesa), quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
   «tutte le sedi» in silenzio. La regola è `core.services.location_delete_blocker`, che
@@ -64,7 +68,9 @@ in cui vivono le funzioni principali.
   valida: usa il formato YYYY-MM-DD».
 - **Liste lunghe**: `@paginate(LimitOffsetPagination)` (vedi core/api.py).
 - **Registro attività**: ogni mutazione rilevante chiama
-  `core.services.log_activity(salon, type, summary, actor=ctx.user, payload={...})`.
+  `core.services.log_activity(salon, type, summary, actor=ctx.user, location=…, payload={...})`.
+  `location` (oggetto o id) è la sede di ciò che è successo: una riga senza sede la legge chi
+  vede anche solo un'altra sede. Lo controlla `core/tests/test_activity.py`.
 - **Outbox Yourang**: `core.services.emit_event(salon, event_type, payload)`.
   Eventi standard: `client.created`, `client.otp`, `client.marketing_consent`,
   `appointment.created`, `appointment.moved`, `appointment.updated`,
@@ -568,7 +574,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   deposit_status TextChoices: none / required / paid / refund_due / refunded / forfeited,
   deposit_payment_intent_id / no_show_payment_intent_id (PaymentIntent Stripe, per rimborso e idempotenza),
   deposit_amount Decimal default 0, note text blank, flexible bool default False,
-  created_via dashboard/app default dashboard, cancel_reason char blank,
+  created_via dashboard/app/yourang/treatwell/import default dashboard, cancel_reason char blank,
   cancelled_late bool default False, created_at/updated_at.
   property `total_duration_min` (somma items), property `end` (start + durata),
   property `total_price`.
@@ -685,7 +691,10 @@ risposte in `presenters.py`.
   escluse, orari della sede (vedi §5 «Sedi»). Disponibilità e conferma di una visita usano
   la sua sede allo stesso modo, anche la chiusura del centro per la posa finale.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
-  {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
+  {operator, windows di turno, appointments:[{...items, client{...}}], pauses, elsewhere}.
+  `elsewhere`: [{start, end, location}] (HH:MM), quando l'operatrice è impegnata in una sede
+  che la vista non mostra (posa compresa, mai con chi); `location` = nome della sede, null
+  per chi non la vede. Senza filtro è vuoto. In `/week` sta in `shifts[]`.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.
   Ogni appuntamento compatto ha anche `client_note`, `client_is_new`,
   `client_blacklisted` e, per servizio, `operator_requested`.
@@ -711,7 +720,7 @@ risposte in `presenters.py`.
   items:[{service_id,operator_id,duration_min,price?}]}], location_id?} (scope agenda) → visite di un
   altro gestionale, già abbinate a listino e staff (`services/importer.py`). Cliente per telefono (senza
   numero: email, poi nome), creata se manca. Durata e prezzo del file; nessuna caparra e nessun evento
-  verso Yourang; fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
+  verso Yourang (`created_via=import`); fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
   clients_created, errors, warnings}; log `appointment.imported`.
 - POST `/appointments/{id}/move` {start, operator_id?} (scope agenda) → rivalida slot,
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
@@ -1210,9 +1219,14 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   valore diventa prezzo × sedute). prepaid = acquirente e destinataria la stessa
   cliente (422 senza cliente o con due clienti diverse); package → 422 (nasce solo
   dalla vendita del pacchetto in cassa).
-  POST `/gift-cards/{id}/mark-paid` {method}. `paid_method`/`method` è uno dei metodi
+  POST `/gift-cards/{id}/mark-paid` {method, location_id?}. `paid_method`/`method` è uno dei metodi
   della cassa (`cash`, `card`, `other`, `gift_card`; "" = non indicato), al massimo
   20 caratteri; altrimenti 422 «Metodo di pagamento non valido».
+  Ogni incasso fuori dal Banco (POST `/gift-cards` pagata, `/top-up`, `/mark-paid`,
+  `/exclusive-cards/client/{id}/subscribe`) prende `location_id`, la sede che incassa, con le
+  regole di POST `/api/sales/pos`: 404 se non è del salone, 403 se chi chiama non la vede.
+  Senza, la vendita non ha sede e conta nella cassa di tutte: con più sedi la dashboard
+  manda quella attiva.
 - In agenda (`appt.gifts`, `agenda.presenters._gifts_out`) ogni trattamento già pagato
   che copre un servizio della visita: {gift_card_id, code, service_id, service_name,
   balance, from_name, kind, sessions_total, sessions_left, session_value, package_name,
@@ -1281,6 +1295,18 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   operator, salon, location_name, location_address (la sede della visita; la
   principale per una visita senza sede). Questi due si offrono solo ai saloni con
   più sedi: con una sola l'elenco è quello di prima.
+- Invio diretto (`automations.whatsapp.run`, comando `run_automations` ogni 5 minuti): una regola con
+  modello parte per `appointment_created`, `appointment_upcoming` e `visit_completed`. «Appuntamento
+  creato» vale solo per le visite prese qui (banco, app, assistente vocale): quelle importate da un file,
+  arrivate da Treatwell o prenotate su Yourang la conferma l'hanno già avuta
+  (`agenda.services.messages.confirmed_elsewhere`). Il promemoria e il «dopo la visita» valgono per tutte.
+  Con `send_time` il messaggio parte a quell'ora del giorno in cui cade l'anticipo o il ritardo, contato sul
+  calendario del salone: «1 giorno prima, 10:00» è la vigilia alle 10 per ogni visita del giorno dopo. Un
+  promemoria non cade mai a visita cominciata (piuttosto alla stessa ora del giorno prima), un messaggio
+  «dopo» mai prima dell'evento, e un ritardo in ore o minuti passa sempre per intero.
+  Un giro saltato (server fermo, rilascio) si recupera entro due ore, un «dopo la visita» entro 24. Anche
+  un promemoria per un altro giorno entro 24, ma dalle 8 alle 21 e solo se la visita non è cambiata da
+  quando doveva partire: chi ha prenotato un'ora fa per domani lo sa già.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
   visits, noshow_count) — serve al costruttore UI.
@@ -1385,6 +1411,11 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   errore.
 - GET `/yourang/status` → `{connected, status, connected_at, last_sync_at, scope,
   yourang_org_id, last_error}`; `last_error` "" se l'ultima sync è andata bene.
+- Contatti ↔ clienti (webhook `contact.*` e giro orario): sulla scheda già collegata si
+  scrivono cognome ed email solo se sono cambiati DAVVERO su Yourang rispetto all'ultimo
+  valore visto (`YourangContactSync`), con una riga `client.updated`; quello che il salone
+  o la cliente correggono qui resta. Al primo collegamento si riempiono solo i campi
+  vuoti. Le modifiche fatte qui non salgono su Yourang.
 - Webhook in ingresso: firma col segreto del salone dell'`organization_id`;
   `contact.*` con `resource_id` riconcilia solo quel contatto. Gli annullamenti
   arrivati DA Yourang non vengono rimandati a Yourang come
@@ -1672,8 +1703,9 @@ acceso ma per le clienti è chiuso.
   PaymentIntent e account Stripe, `checkout_url`/`checkout_expires_at`, `sale`
   OneToOne "sales.Sale" (related_name `shop_order`), istanti di ogni stato,
   `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed |
-  replaced),
-  `refund_id`/`refund_status`. `ShopOrderLine`: nome, qty, prezzo e importo copiati
+  replaced | stripe),
+  `refund_id`/`refund_status` (l'ultimo rimborso), `stripe_refunds` JSON (tutti, uno per
+  id Stripe, con le regole di `Appointment.deposit_refunds`). `ShopOrderLine`: nome, qty, prezzo e importo copiati
   al momento dell'ordine (listing e prodotto SET_NULL).
 
 **Regole** (`services.py`, `orders.py`, `payments.py`)
@@ -1707,12 +1739,26 @@ acceso ma per le clienti è chiuso.
   `refund_status=failed` e log `shop.order_refund_failed` (il titolare lo rimborsa).
   `checkout.session.expired` / `async_payment_failed` → `cancelled` (expired |
   payment_failed), niente vendita né scarico.
+- Rimborsi raccontati da Stripe (`refund.*`, `charge.refunded`): quelli il cui
+  PaymentIntent non è di una caparra passano a `payments.on_refund`, che riconosce
+  l'ordine dall'intent e dall'account e chiama `orders.record_refund`. Valgono anche per
+  i rimborsi fatti a mano dalla dashboard di Stripe; un evento ripetuto o vecchio non
+  cambia niente.
+  - Restituito tutto (anche in più parti, anche ancora «pending») → come il rimborso dal
+    gestionale: `refunded` (`cancel_reason=stripe`), vendita, merce, punti, evento.
+  - Restituita una parte → l'ordine resta com'è, la parte esce dalla cassa del giorno
+    (`SaleRefund` con chiave `shop_order:<id>:<refund>`), log
+    `shop.order_partially_refunded`; merce e punti non cambiano.
+  - Un rimborso già contato che Stripe fallisce (`refund.failed`) → `cancelled` con
+    `refund_status=failed` e `refund_due`, log `shop.order_refund_failed`; vendita, merce
+    e cassa restano come sono e il nuovo rimborso non le tocca due volte.
 - Stati dal salone (`orders.set_status`): paid → ready → shipped (solo spedizioni) →
   completed (anche direttamente); eventi `shop.order_ready`, `shop.order_shipped`.
 - Annullo (`orders.cancel_order`): non pagato → `cancelled` (staff) e link chiuso su
   Stripe. Pagato → solo il titolare: controllo `sales.voiding.content_blocker`,
-  rimborso intero su Stripe (chiave per ordine), poi `refunded` ed evento
-  `shop.order_refunded`. La vendita dell'ordine:
+  rimborso intero su Stripe (chiave per ordine; nuova dopo un rifiuto, la stessa se la
+  risposta non è arrivata), poi `refunded` ed evento `shop.order_refunded`. Stripe che
+  risponde «già rimborsato» vale come rimborso riuscito. La vendita dell'ordine:
   - rimborso nello stesso giorno di cassa del pagamento → vendita annullata con
     `void_sale(from_shop=True)` (merce a magazzino, punti tolti, log `sale.voided`),
     l'ordine non punta più nessuna vendita;

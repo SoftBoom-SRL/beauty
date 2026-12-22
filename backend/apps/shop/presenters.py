@@ -4,7 +4,7 @@ from django.utils import timezone
 
 from . import services
 from .models import ShopListing, ShopOrder, ShopSettings
-from .orders import checkout_open, refund_due
+from .orders import checkout_open, refund_due, refunded_amount
 
 
 def _image_url(listing: ShopListing):
@@ -112,6 +112,7 @@ def order_out(order: ShopOrder, *, now=None) -> dict:
         "sale_id": order.sale_id,
         "refund_status": order.refund_status,
         "refund_due": refund_due(order),
+        "refunded_amount": refunded_amount(order),
         "shipping_phone": order.shipping_phone,
         "ready_at": order.ready_at,
         "shipped_at": order.shipped_at,

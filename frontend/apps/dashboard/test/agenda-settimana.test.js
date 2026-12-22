@@ -3,14 +3,15 @@
 // 12-14 / 12-15 / 12-18 (secondo dito, rotella, Esc durante il trascinamento),
 // 12-21 (sotto-colonne di tutte le sedi), 13-08 (clic su un blocco con la
 // prenotazione aperta). Bug sospetti del 24/09/2026: n. 48 (pinch e
-// ⌘-rotella), n. 50 (clic per prenotare).
+// ⌘-rotella), n. 50 (clic per prenotare). Revisione del 22/12/2026: 09-01 (il
+// dito che scorre e quello che trascina).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isoAtMin } from '@youty/shared';
-import { WEEK_DAY_BORDER, WHEEL_ZOOM_FACTOR, weekDayOps } from '../src/sections/agenda/lib.js';
+import { HOLD_MS, WEEK_DAY_BORDER, WHEEL_ZOOM_FACTOR, weekDayOps } from '../src/sections/agenda/lib.js';
 import { EDGE_DELAY_FRAMES } from '../src/sections/agenda/lib/drag.js';
-import { find, findAll, installDom, loadComponent, mount, ptr, rect, spy, textOf, tick } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, ptr, rect, spy, textOf, tick, touchTarget } from './grid-harness.mjs';
 
 // i pezzi senza hook della griglia, che per i test fanno parte di WeekView
 const WEEK_PARTS = ['WeekDayHeader', 'HourGutter', 'WeekDayColumn', 'GridLines', 'NowLine', 'WeekDragBadge'];
@@ -64,7 +65,7 @@ function setup(extra = {}) {
     getBoundingClientRect: () => rect(0, 100, 1000, 800),
     querySelector: () => null,
     querySelectorAll: (sel) => (sel === '[data-daycol]' ? dayEls() : []),
-    setPointerCapture() {}, addEventListener() {}, removeEventListener() {},
+    setPointerCapture() {}, ...touchTarget(),
   };
   let m = null;
   const dayEls = () => {
@@ -711,4 +712,49 @@ test('in settimana accorciando la prima parte la seconda slitta', async () => {
   await tick();
   assert.equal(puts.length, 1);
   assert.deepEqual(puts[0].body.items.map((it) => [it.id, it.duration_min]), [[501, 20], [502, 60]]);
+});
+
+/* 09-01 della revisione del 22/12/2026: come in vista giorno, scorrere la
+ * settimana partendo da un appuntamento lo portava via. */
+test('in settimana col dito si scorre anche da un appuntamento, e lo si prende tenendolo premuto', async (t) => {
+  const g = setup();
+  await loadWeek(g, W1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const finger = (y) => ptr(430, y, { type: 'touch' });
+  // scorrere
+  g.block().props.onDown(finger(400));
+  g.root().props.onPointerMove(finger(370));
+  t.mock.timers.tick(HOLD_MS);
+  g.root().props.onPointerMove(finger(300));
+  assert.equal(g.scrollEl.touch('touchmove'), false, 'la griglia scorre');
+  g.root().props.onPointerUp(finger(300));
+  assert.equal(g.api.posts.length, 0);
+  assert.equal(g.cb.onOpenAppt.calls.length, 0);
+  // tenere premuto e portare un'ora più tardi
+  g.block().props.onDown(finger(400));
+  t.mock.timers.tick(HOLD_MS);
+  assert.equal(g.scrollEl.touch('touchmove'), true, 'adesso si muove il blocco, non la griglia');
+  g.m.render();
+  assert.ok(find(g.root(), (el) => String(el.props?.className || '').includes('dk-drag-badge')), 'si vede che è preso');
+  g.root().props.onPointerMove(finger(481));
+  g.m.render();
+  g.root().props.onPointerUp(finger(481));
+  assert.equal(g.api.posts.length, 1);
+  assert.equal(g.api.posts[0].body.start, isoAtMin(W1[3], 16 * 60));
+});
+
+test('in settimana col dito: un tocco apre il dettaglio, una pressione senza spostare non fa niente', async (t) => {
+  const g = setup();
+  await loadWeek(g, W1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const finger = (y) => ptr(430, y, { type: 'touch' });
+  const details = () => g.api.gets.filter((x) => x.url === '/api/agenda/appointments/42').length;
+  g.block().props.onDown(finger(400));
+  t.mock.timers.tick(HOLD_MS);
+  g.root().props.onPointerUp(finger(400));
+  assert.equal(details(), 0);
+  assert.equal(g.api.posts.length, 0);
+  g.block().props.onDown(finger(400));
+  g.root().props.onPointerUp(finger(402));
+  assert.equal(details(), 1);
 });

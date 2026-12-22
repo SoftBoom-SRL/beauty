@@ -151,6 +151,7 @@ def import_catalog(conn: TreatwellConnection, catalog: dict, actor=None) -> dict
         "integration.treatwell",
         f"Importati dal gestionale esterno: {counts['operators']} operatrici, {counts['services']} servizi",
         actor=actor,
+        location=conn.location_id,
     )
     return counts
 

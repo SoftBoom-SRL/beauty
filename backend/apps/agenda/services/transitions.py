@@ -59,6 +59,7 @@ def check_in(appointment: Appointment, *, actor=None, start: bool = False) -> Ap
             "appointment.checked_in",
             f"Check-in di {name}",
             actor=actor,
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id},
         )
         emit_appointment_event(appointment, "appointment.checked_in")
@@ -70,6 +71,7 @@ def check_in(appointment: Appointment, *, actor=None, start: bool = False) -> Ap
             "appointment.started",
             f"Trattamento iniziato per {name}",
             actor=actor,
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id},
         )
     label = (
@@ -94,6 +96,7 @@ def start_appointment(appointment: Appointment, *, actor=None) -> Appointment:
         "appointment.started",
         f"Trattamento iniziato per {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id},
     )
     undo_log.record_appointment_change(
@@ -135,6 +138,7 @@ def mark_no_show(appointment: Appointment, *, reason: str = "", actor=None) -> A
         "appointment.no_show",
         f"No-show di {appointment.client.full_name}",
         actor=actor,
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "reason": reason},
     )
     _refresh_reliability(appointment, actor)
@@ -233,6 +237,7 @@ def cancel_appointment(
             + (" su richiesta della cliente" if by_client else "")
             + (" (tardivo)" if late else ""),
             actor=actor,
+            location=appointment.location_id,
             payload={
                 "appointment_id": appointment.id,
                 "reason": reason,
@@ -302,6 +307,7 @@ def remove_from_agenda(appointment: Appointment, *, reason: str = "", actor=None
             "appointment.removed_from_agenda",
             f"Appuntamento incassato di {appointment.client.full_name} tolto dall'agenda",
             actor=actor,
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id, "reason": reason},
         )
     return appointment

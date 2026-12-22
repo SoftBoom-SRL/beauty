@@ -10,12 +10,13 @@ import { Icon, fmtEurNoFree, toastApiError } from '@youty/shared';
 import { useDash } from '../../../ctx.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { exclusiveApi } from '../../../api/marketing.js';
+import { posLocationParams } from '../../../app/locationAccess.js';
 import { payMethods } from '../../pos/lib.js';
 import ReceiptToggle from '../../pos/ReceiptToggle.jsx';
 import { dateLabel } from '../helpers.js';
 
 export default function ExclusiveCardBox({ clientId, onSubscribed, autoOpen = false }) {
-  const { t, lang, settings, hasScope, fireToast } = useDash();
+  const { t, lang, settings, hasScope, fireToast, salon, locationId } = useDash();
   const conf = settings?.exclusive_card;
   const [rev, setRev] = useState(0);
   const [form, setForm] = useState(autoOpen ? { method: 'card', receipt: true, busy: false } : null);   // { method, receipt, busy } mentre si incassa
@@ -27,7 +28,9 @@ export default function ExclusiveCardBox({ clientId, onSubscribed, autoOpen = fa
   const subscribe = async () => {
     setForm((f) => ({ ...f, busy: true }));
     try {
-      const res = await exclusiveApi.subscribe(clientId, { method: form.method, receipt_issued: form.receipt });
+      const res = await exclusiveApi.subscribe(clientId, {
+        method: form.method, receipt_issued: form.receipt, ...posLocationParams(salon, locationId),
+      });
       fireToast({ msg: t(`Exclusive Card attiva fino al ${dateLabel(res.expires_on, 'it')}`, `Exclusive Card active until ${dateLabel(res.expires_on, 'en')}`), icon: 'check' });
       setForm(null);
       setRev((n) => n + 1);

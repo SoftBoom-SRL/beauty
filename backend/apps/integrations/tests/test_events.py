@@ -22,6 +22,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.agenda.services import appointments as services
 from apps.agenda.models import Appointment, AppointmentService
+from apps.agenda.services.messages import confirmed_elsewhere
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, OutboxEvent, Salon
@@ -57,6 +58,8 @@ class ImportEventIdempotencyTests(TestCase):
             import_event(self.conn, "evt-1")
 
         self.assertEqual(Appointment.objects.filter(yourang_event_id="evt-1").count(), 1)
+        # La conferma l'ha già data Yourang: «Appuntamento creato» non riparte da qui.
+        self.assertTrue(Appointment.objects.filter(confirmed_elsewhere(), yourang_event_id="evt-1").exists())
 
     def test_redelivery_keeps_what_the_salon_decided(self):
         """Contare le righe non basta: la ri-consegna riscriveva operatrice,

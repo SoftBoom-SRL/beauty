@@ -2,6 +2,7 @@
 
 import json
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.utils import timezone
@@ -210,6 +211,44 @@ class VoidSaleTests(TestCase):
         res = self._void(sale)
         self.assertEqual(res.status_code, 200, res.content)
         self.assertFalse(ExclusiveMembership.objects.filter(salon=self.salon).exists())
+
+    def test_la_vendita_di_un_exclusive_card_si_apre_si_rettifica_e_si_annulla_su_postgresql(self):
+        """03-01 della revisione del 22/12/2026: il dettaglio bloccava la riga
+        dell'iscrizione fuori da una transazione, e rispondeva 500."""
+        from apps.marketing import exclusive
+
+        self._attiva_exclusive()
+        exclusive.subscribe(self.salon, self.sofia, method="cash", actor=self.owner)
+        sale = Sale.objects.filter(salon=self.salon, lines__line_type="membership").get()
+        with postgres_row_locks():
+            detail = self.client.get(f"/api/sales/{sale.id}", **self.auth)
+            self.assertEqual(detail.status_code, 200, detail.content)
+            self.assertEqual(detail.json()["void_blocker"], "")
+            res = post_json(self.client, f"/api/sales/{sale.id}/correct-payments", {
+                "payments": [{"method": "card", "amount": str(sale.total)}], "reason": "Pagata con la carta",
+            }, **self.auth)
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertEqual([p["method"] for p in res.json()["payments"]], ["card"])
+            self.assertEqual(self._void(sale).status_code, 200)
+        self.assertFalse(Sale.objects.filter(pk=sale.id).exists())
+
+    def test_iscrizione_rinnovata_mentre_si_annulla_non_cambia_niente(self):
+        from apps.marketing import exclusive
+        from apps.marketing.models import ExclusiveMembership
+
+        self._attiva_exclusive()
+        exclusive.subscribe(self.salon, self.sofia, method="cash", actor=self.owner)
+        sale = Sale.objects.filter(salon=self.salon, lines__line_type="membership").get()
+        member = ExclusiveMembership.objects.get(salon=self.salon)
+        # al controllo si può ancora annullare; col lock preso, il rinnovo è già passato
+        with patch(
+            "apps.sales.voiding._membership_undo", side_effect=[(("delete", member), ""), (None, "Già rinnovata")]
+        ) as plan:
+            res = self._void(sale)
+        self.assertEqual([call.kwargs for call in plan.call_args_list], [{}, {"lock": True}])
+        self.assertEqual((res.status_code, res.json()["detail"]), (422, "Già rinnovata"))
+        self.assertTrue(Sale.objects.filter(pk=sale.id).exists())
+        self.assertTrue(ExclusiveMembership.objects.filter(pk=member.pk).exists())
 
     def test_rinnovo_exclusive_card_riporta_la_scadenza_di_prima(self):
         from apps.marketing import exclusive

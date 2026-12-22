@@ -117,16 +117,23 @@ def _redeem_stream_ticket(ticket: str) -> dict | None:
 
 
 def stream_access(info: dict):
-    """(is_owner, scopes) ATTUALI di chi ha chiesto il biglietto, None se non può più ascoltare.
+    """(is_owner, scopes, sedi) ATTUALI di chi ha chiesto il biglietto, None se non può più ascoltare.
 
     Lo stesso controllo di StaffAuth (accounts.sessions): membership viva,
     utente attivo e stessa versione della password. Senza, chi veniva tolta
     dal salone (o cambiava password) continuava a ricevere incassi e nomi
     delle clienti con un biglietto chiesto poco prima, e un permesso tolto
-    restava valido fino a fine stream.
+    restava valido fino a fine stream. Le sedi (None = tutte) seguono la stessa
+    strada: chi viene limitata a una sede smette subito di leggere le altre.
     """
     # lazy: evita cicli in fase di load
-    from apps.accounts.sessions import acts_as_owner, find_membership, membership_scopes, tv_matches
+    from apps.accounts.sessions import (
+        acts_as_owner,
+        find_membership,
+        membership_location_ids,
+        membership_scopes,
+        tv_matches,
+    )
 
     membership = find_membership(info.get("user_id"), info.get("salon_id"), related=("user", "role"))
     if membership is None:
@@ -134,7 +141,7 @@ def stream_access(info: dict):
     if not tv_matches(membership, info.get("tv", 0)):
         return None
     scopes = sorted(membership_scopes(membership))
-    return acts_as_owner(membership), scopes
+    return acts_as_owner(membership), scopes, membership_location_ids(membership)
 
 
 def _window_rows(salon_id: int, cursor: int, horizon):
@@ -145,10 +152,10 @@ def _window_rows(salon_id: int, cursor: int, horizon):
     )
 
 
-def _event_out(e: ActivityLog) -> dict:
+def _event_out(e: ActivityLog, location_ids) -> dict:
     # L'evento del polling (livefeed.event_dict) con l'istante già in testo: il
     # frame SSE passa da json.dumps. Stesse chiavi, nello stesso ordine.
-    return {**event_dict(e), "created_at": e.created_at.isoformat()}
+    return {**event_dict(e, location_ids), "created_at": e.created_at.isoformat()}
 
 
 def event_generator(
@@ -157,6 +164,7 @@ def event_generator(
     *,
     is_owner: bool = False,
     scopes=(),
+    location_ids=None,
     max_seconds: float | None = None,
     poll: float = STREAM_POLL_SECONDS,
     access_check=None,
@@ -165,8 +173,10 @@ def event_generator(
 
     Consegna solo gli eventi delle aree su cui chi ascolta ha il permesso: senza
     questo filtro lo stream era una scorciatoia per leggere incassi, magazzino e
-    impostazioni senza gli scope corrispondenti. `access_check` (facoltativo)
-    ridà i permessi attuali, o None per chiudere: vedi STREAM_ACCESS_CHECK_SECONDS.
+    impostazioni senza gli scope corrispondenti. Di una sede fuori da
+    `location_ids` (None = tutte) passa solo il segnale (`livefeed.event_dict`).
+    `access_check` (facoltativo) ridà permessi e sedi attuali, o None per
+    chiudere: vedi STREAM_ACCESS_CHECK_SECONDS.
     """
     # Il filtro si applica in memoria, non nella query: il cursore deve avanzare
     # anche oltre gli eventi che questa persona non può vedere, altrimenti li
@@ -198,7 +208,8 @@ def event_generator(
                 access = access_check()
                 if access is None:
                     break  # fuori dal salone o password cambiata: si chiude col `bye`
-                prefixes = allowed_prefixes(*access)
+                is_owner, scopes, location_ids = access
+                prefixes = allowed_prefixes(is_owner, scopes)
             horizon = timezone.now() - timedelta(seconds=LIVE_FEED_SAFETY_SECONDS)
             late_ids = [i for i, _ in _window_rows(salon_id, cursor, horizon) if i not in seen]
             late = list(ActivityLog.objects.filter(id__in=late_ids).order_by("id")) if late_ids else []
@@ -210,7 +221,7 @@ def event_generator(
             batch = late + rows  # gli arrivati in ritardo hanno id sotto il cursore
             for e in batch:
                 seen[e.id] = e.created_at
-            events = [_event_out(e) for e in batch if e.type.startswith(prefixes)] if prefixes else []
+            events = [_event_out(e, location_ids) for e in batch if e.type.startswith(prefixes)] if prefixes else []
             if events:
                 yield f"id: {cursor}\nevent: events\ndata: {json.dumps({'cursor': cursor, 'events': events})}\n\n"
                 last_ping = time.monotonic()
@@ -254,13 +265,14 @@ def activity_stream(request):
         )
         response["Retry-After"] = "30"
         return response
-    is_owner, scopes = access
+    is_owner, scopes, location_ids = access
     response = StreamingHttpResponse(
         event_generator(
             info["salon_id"],
             after,
             is_owner=is_owner,
             scopes=scopes,
+            location_ids=location_ids,
             access_check=lambda: stream_access(info),
         ),
         content_type="text/event-stream",

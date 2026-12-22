@@ -61,7 +61,7 @@ def handle_event(event: dict) -> None:
     # serve a verificare che riguardi davvero il salone indicato nei metadata.
     account = event.get("account") or ""
 
-    if metadata.get("kind") == "shop_order":
+    if metadata.get("kind") == "shop_order" and event_type not in REFUND_EVENTS:
         # Gli ordini del negozio online (apps.shop) non sono caparre: pagamento,
         # scadenza del link e vendita li gestisce il negozio. Senza questo
         # smistamento il pagamento di un ordine cadeva fra gli eventi ignorati
@@ -76,7 +76,8 @@ def handle_event(event: dict) -> None:
     elif event_type == "checkout.session.completed":
         on_checkout_session_completed(obj, metadata, account)
     elif event_type in REFUND_EVENTS:
-        on_refund_event(obj, event_type)
+        # Di una caparra o di un ordine del negozio: lo dice il PaymentIntent.
+        on_refund_event(obj, event_type, account)
     elif event_type == "setup_intent.succeeded":
         on_setup_intent_succeeded(obj, metadata, account)
     elif event_type == "account.application.deauthorized":
@@ -169,6 +170,7 @@ def _account_recognised(appointment, account: str, metadata: dict) -> bool:
         appointment.salon,
         "deposit.payment_ignored",
         f"Evento Stripe da un account non riconosciuto — {appointment.client.full_name}",
+        location=appointment.location_id,
         payload={"appointment_id": appointment.id, "account": account or "", "expected": expected or ""},
     )
     return False
@@ -217,6 +219,7 @@ def on_payment_intent_succeeded(obj: dict, metadata: dict, account: str = "") ->
             appointment.salon,
             "sale.no_show_paid",
             f"Addebito no-show incassato — {client_name}",
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id, "payment_intent_id": intent_id},
         )
         return
@@ -352,6 +355,7 @@ def _orphan_deposit_payment(obj: dict, metadata: dict, account: str) -> None:
         if log is None:
             log = log_activity(
                 salon, "deposit.orphan_payment", summary.format("rimborso in corso"),
+                location=None,  # la visita non c'è più: di che sede fosse non si sa
                 payload={**payload, "claimed_at": now.isoformat()},
             )
         elif (log.payload or {}).get("refund_status") != "in_progress":
@@ -435,14 +439,15 @@ def _refund_facts(event_type: str, obj: dict) -> dict:
     }
 
 
-def on_refund_event(obj: dict, event_type: str = "charge.refunded") -> None:
-    """Rimborso su un PaymentIntent nostro: aggiorna caparra rimborsata e stato.
+def on_refund_event(obj: dict, event_type: str = "charge.refunded", account: str = "") -> None:
+    """Rimborso su un PaymentIntent nostro: aggiorna la caparra, o l'ordine del negozio online.
 
     Copre anche il rimborso fatto a mano dalla dashboard Stripe, che altrimenti
     resterebbe invisibile al gestionale. Un rimborso parziale riduce solo la
     quota detraibile; uno ancora «pending» non vale come restituito. Vale per
     tutti gli eventi di `REFUND_EVENTS`: la Charge di `charge.refunded` e il
-    Refund degli altri (vedi `_refund_facts`).
+    Refund degli altri (vedi `_refund_facts`). Il Refund non dice di che cosa è
+    il pagamento: se l'intent non è di una caparra lo cerca il negozio.
     """
     facts = _refund_facts(event_type, obj)
     if not facts["intent_id"]:
@@ -452,7 +457,12 @@ def on_refund_event(obj: dict, event_type: str = "charge.refunded") -> None:
         .filter(deposit_payment_intent_id=facts["intent_id"])
         .first()
     )
-    if appointment is None or appointment.deposit_status not in deposits.DEPOSIT_RECEIVED_STATUSES:
+    if appointment is None:
+        from apps.shop.payments import on_refund  # lazy: il negozio è un'app a parte
+
+        on_refund(facts, account)
+        return
+    if appointment.deposit_status not in deposits.DEPOSIT_RECEIVED_STATUSES:
         return
     from apps.agenda.services.refunds import record_deposit_refund  # lazy
 

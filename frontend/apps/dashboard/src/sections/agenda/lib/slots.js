@@ -47,6 +47,28 @@ export function moveHereTarget(appt, slot) {
   return { startMin: slot.startMin, opId: slot.opId, fromOp: appt.operator_id };
 }
 
+/* ---- Impegnata in un'altra sede ---------------------------------------------
+ * `elsewhere` = gli impegni dell'operatrice nelle sedi che la vista non mostra:
+ * [{ start, end, location }] in "HH:MM", `location` null per chi quella sede non
+ * la vede (vedi GET /api/agenda/day). La visita non c'è in pagina: senza questi
+ * intervalli la colonna di chi gira fra due sedi sembrava libera, e lo
+ * spostamento la prenotava due volte alla stessa ora senza dirlo (09-02 della
+ * revisione del 22/12/2026). */
+
+/** Il primo impegno in un'altra sede che tocca [startMin, endMin), o null. */
+export const awayAt = (elsewhere, startMin, endMin) =>
+  (elsewhere || []).find((b) => hmToMin(b.start) < endMin && hmToMin(b.end) > startMin) || null;
+
+/** «Altra sede: Nord»: che cos'è quella fascia, scritto nella colonna. */
+export const awayPlace = (away, t) => (away.location ? t(`Altra sede: ${away.location}`, `Other location: ${away.location}`) : t('Altra sede', 'Other location'));
+
+/** «Impegnata in un’altra sede (Nord) fino alle 11:20»: il perché di uno slot
+ *  e l'avviso del badge. */
+export function awayLabel(away, t) {
+  const until = timeLabel(hmToMin(away.end)), where = away.location ? ` (${away.location})` : '';
+  return t(`Impegnata in un’altra sede${where} fino alle ${until}`, `Busy at another location${where} until ${until}`);
+}
+
 /* ---- Spiegazione della disponibilità di uno slot (lato client) --------------
  * Replica le regole di apps/agenda/services/ (occupancy.py, availability.py)
  * sui dati già in pagina (righe di GET /api/agenda/day): finestre di turno,
@@ -54,7 +76,7 @@ export function moveHereTarget(appt, slot) {
  * di provare — e non dopo un 409 — perché in quel punto non si può inserire o
  * spostare un appuntamento.
  *
- * row      : { operator, windows, appointments, pauses }   (una riga del giorno)
+ * row      : { operator, windows, appointments, pauses, elsewhere }   (una riga del giorno)
  * startMin : inizio richiesto (minuti da mezzanotte), durMin: durata totale
  * opts     : { excludeApptId, nowMin (solo se la data è oggi), t, rows }
  *
@@ -65,7 +87,7 @@ export function moveHereTarget(appt, slot) {
  * «Disponibile», e il server rispondeva 409 dopo il clic.
  *
  * Ritorna { ok, code, label, detail } con code ∈
- *   ok | past | off | closed | pause | busy | soak
+ *   ok | past | away | off | closed | pause | busy | soak
  * `soak` è ok=true con avviso: sovrapposizione alla posa altrui (ammessa a mano).
  */
 export function explainSlot(row, startMin, durMin, opts = {}) {
@@ -84,6 +106,9 @@ export function explainSlot(row, startMin, durMin, opts = {}) {
   if (nowMin != null && startMin < nowMin) {
     return { ok: false, code: 'past', label: t('Orario passato', 'Time already passed'), detail: '' };
   }
+  // prima del turno: a Mare il lunedì è «fuori turno» proprio perché lavora al Centro
+  const away = awayAt(row?.elsewhere, startMin, endMin);
+  if (away) return { ok: false, code: 'away', label: awayLabel(away, t), detail: '' };
   if (!win.length) {
     return { ok: false, code: 'off', label: t('Non in turno oggi', 'Not on shift today'), detail: '' };
   }

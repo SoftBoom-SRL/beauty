@@ -621,6 +621,20 @@ def _reschedule_deposit_holds(appointments, after_snapshots) -> None:
             schedule_deposit_hold(appointment)
 
 
+def _location_id(entry: UndoEntry, touched, removed) -> int | None:
+    """La sede del gesto annullato, per il registro: della visita toccata o tolta,
+    o dell'operatrice della pausa; None se non ce l'hanno."""
+    for appointment in [*touched, *removed]:
+        if appointment.location_id is not None:
+            return appointment.location_id
+    snaps = [*entry.before.get("pauses", []), *entry.after.get("pauses", [])]
+    if not snaps:
+        return None
+    from apps.staff.models import Operator  # lazy: evita cicli in fase di load
+
+    return Operator.objects.filter(pk=snaps[0]["operator_id"]).values_list("location_id", flat=True).first()
+
+
 def perform(entry: UndoEntry, *, actor=None) -> dict:
     """Annulla il gesto. Ritorna {"label", "appointment_ids", "date"}.
 
@@ -634,6 +648,7 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
 
     salon = entry.salon
     touched: list[Appointment] = []
+    removed: list[Appointment] = []
     days: list[dt.datetime] = []
     with transaction.atomic():
         lock_salon(salon)
@@ -658,6 +673,7 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
             if appointment is None:
                 continue
             days.append(appointment.start)
+            removed.append(appointment)
             freed = _appointment_spans(appointment)
             # Il link della caparra partito con la prenotazione: se non è ancora
             # uscito non esce più, se è uscito la sessione si chiude su Stripe
@@ -731,6 +747,7 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
             "appointment.undone",
             f"Annullato: {entry.label}",
             actor=actor,
+            location=_location_id(entry, touched, removed),
             payload={
                 "undo_id": entry.id,
                 "kind": entry.kind,

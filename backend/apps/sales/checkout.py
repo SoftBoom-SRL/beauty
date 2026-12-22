@@ -129,6 +129,7 @@ def checkout_appointment(salon, appointment_id: int, payload: dict, *, actor=Non
             "appointment.closed",
             f"Visita di {appointment.client.full_name} chiusa in cassa",
             actor=actor,
+            location=appointment.location_id,
             payload={"appointment_id": appointment.id, "status": "closed"},
         )
         for extra in extras:
@@ -142,6 +143,7 @@ def checkout_appointment(salon, appointment_id: int, payload: dict, *, actor=Non
                 "appointment.closed",
                 f"Visita di {appointment.client.full_name} chiusa in cassa nel conto unico",
                 actor=actor,
+                location=extra.location_id,
                 payload={"appointment_id": extra.id, "status": "closed", "paid_in_sale_id": sale.id},
             )
 

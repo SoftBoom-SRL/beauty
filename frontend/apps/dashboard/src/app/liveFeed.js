@@ -42,9 +42,14 @@ export function useLiveFeed(session) {
     cursor.current = Math.max(cursor.current, Number(newCursor) || 0);
     const list = seen.current.fresh(incoming);
     if (!list.length) return;
-    setEvents((l) => [...list.slice().reverse(), ...l].slice(0, LIVE_KEEP));
+    // Di una sede che non vede, chi ascolta riceve solo il segnale (tipo senza
+    // descrizione): serve a ricaricare, nella campanella non ha niente da dire.
+    const told = list.filter((e) => e.summary);
+    if (told.length) setEvents((l) => [...told.slice().reverse(), ...l].slice(0, LIVE_KEEP));
     const foreign = list.filter((e) => e.actor_id !== myId);
-    if (foreign.length) { setUnread((n) => n + foreign.length); setVersion((v) => v + 1); }
+    const news = told.filter((e) => e.actor_id !== myId).length;
+    if (news) setUnread((n) => n + news);
+    if (foreign.length) setVersion((v) => v + 1);
     listeners.current.forEach((fn) => { try { fn({ events: list, foreign }); } catch { /* listener error */ } });
   }, [myId]);
 

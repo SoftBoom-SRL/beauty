@@ -37,6 +37,7 @@ def create_pause(salon, operator, *, start, duration_min: int, note: str, actor=
         "pause.created",
         f"Pausa per {operator.full_name}",
         actor=actor,
+        location=operator.location_id,
         payload={"pause_id": pause.id, "start": pause.start.isoformat()},
     )
     undo_log.record(
@@ -64,6 +65,7 @@ def update_pause(salon, pause: Pause, operator, *, start, duration_min: int, not
         "pause.updated",
         f"Pausa di {pause.operator.full_name} aggiornata",
         actor=actor,
+        location=operator.location_id,
         payload={"pause_id": pause.id, "start": pause.start.isoformat()},
     )
     undo_log.record(
@@ -89,6 +91,7 @@ def delete_pause(salon, pause: Pause, *, actor=None) -> None:
         "pause.deleted",
         f"Pausa di {operator_name} rimossa",
         actor=actor,
+        location=pause.operator.location_id,
         payload={"pause_id": pause_id, "start": start},
     )
     undo_log.record(

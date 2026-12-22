@@ -2,11 +2,13 @@
 // trascinamenti, ridimensionamenti, ombra e colore. Reperti della caccia ai
 // bug del 22/09/2026: 12-02, 12-03, 12-05, 12-06, 12-08, 12-14, 12-15, 12-16,
 // 12-18, 12-23. Bug sospetti del 24/09/2026: n. 51 (rilascio su window).
+// Revisione del 22/12/2026: 09-01 (il dito che scorre e quello che trascina).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { HOLD_MS, HOLD_SLOP } from '../src/sections/agenda/constants.js';
 import { EDGE_DELAY_FRAMES } from '../src/sections/agenda/lib/drag.js';
-import { find, findAll, installDom, loadComponent, mount, ptr, rect, spy, textOf } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, ptr, rect, spy, textOf, touchTarget } from './grid-harness.mjs';
 
 // i pezzi senza hook della griglia, che per i test fanno parte di DayGrid
 const DAY_PARTS = ['OperatorHeaderCell', 'OpColorPicker', 'HourGutter', 'GridLines', 'NowLine', 'ClosedHours', 'GhostBlocks', 'VisitBlocks', 'DayDragBadge'];
@@ -52,7 +54,7 @@ function setup(extraProps = {}, dash = {}) {
     getBoundingClientRect: () => rect(0, 100, 1000, 800),
     querySelector: (sel) => (sel === '.dk-tl-cols' ? colsEl : null),
     querySelectorAll: () => [],
-    setPointerCapture() {}, addEventListener() {}, removeEventListener() {},
+    setPointerCapture() {}, ...touchTarget(),
   };
   // le colonne coprono le 24 ore (GRID_DAY)
   const colsEl = { getBoundingClientRect: () => rect(64, 160 - scrollEl.scrollTop, 936, 24 * 60 * PXM), parentElement: { offsetTop: 60 } };
@@ -548,4 +550,150 @@ test('al passaggio del mouse: il servizio indicato e il riquadro della visita da
   const [a, , avoid] = g.cb.onHover.calls.at(-1);
   assert.deepEqual(a.focus_item_ids, [411]);
   assert.deepEqual(avoid, { left: 68, right: 996, top: 400, bottom: 521 }, 'manicure e piega, non Sara');
+});
+
+/* ---- col dito (09-01 della revisione del 22/12/2026) ----
+ * Sul tablet scorrere l'agenda partendo dal corpo di un appuntamento lo portava
+ * via di due ore, forzato sopra un'altra cliente. Adesso il blocco si prende
+ * tenendolo premuto fermo (HOLD_MS); prima di allora il dito scorre. */
+const finger = (x, y, id = 1) => ptr(x, y, { id, type: 'touch', primary: id === 1 });
+const badgeOf = (g) => find(g.root(), (el) => String(el.props?.className || '').includes('dk-drag-badge'));
+
+test('col dito: scorrere partendo da un appuntamento non lo sposta e non lo apre', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onDown(finger(300, 400));
+  g.root().props.onPointerMove(finger(300, 400 - HOLD_SLOP - 1));
+  t.mock.timers.tick(HOLD_MS * 2);                  // il dito resta giù a lungo: sta scorrendo lo stesso
+  g.root().props.onPointerMove(finger(300, 238));   // −120'
+  g.m.render();
+  assert.equal(badgeOf(g), null, 'il blocco resta al suo posto');
+  g.root().props.onPointerUp(finger(300, 238));
+  assert.equal(moves(g.cb), 0);
+  assert.deepEqual(g.cb.onOpenAppt.calls, []);
+});
+
+test('col dito: tenuto premuto l\'appuntamento si alza e si sposta', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onDown(finger(300, 400));
+  t.mock.timers.tick(HOLD_MS - 1);
+  g.m.render();
+  assert.equal(badgeOf(g), null, 'non è ancora in mano');
+  t.mock.timers.tick(1);
+  g.m.render();
+  assert.match(textOf(badgeOf(g)), /15:00/, 'si vede che è preso, ancora prima di muoverlo');
+  g.root().props.onPointerMove(finger(300, 481));   // +60'
+  g.m.render();
+  g.root().props.onPointerUp(finger(300, 481));
+  assert.deepEqual(g.cb.onMoveAppt.calls.map(([a, start, op]) => [a.id, start, op]), [[42, 16 * 60, 1]]);
+  assert.deepEqual(g.cb.onOpenAppt.calls, []);
+});
+
+test('col dito: preso e lasciato dov\'era non succede niente', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onDown(finger(300, 400));
+  t.mock.timers.tick(HOLD_MS);
+  g.m.render();
+  g.root().props.onPointerUp(finger(300, 400));
+  g.m.render();
+  assert.equal(moves(g.cb), 0);
+  assert.deepEqual(g.cb.onOpenAppt.calls, []);
+  assert.equal(badgeOf(g), null);
+  assert.equal(g.cb.onDragChange.calls.at(-1)?.[0], false, 'la striscia dei giorni torna normale');
+});
+
+test('col dito: un tocco apre l\'appuntamento, anche sulla maniglia della durata', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onDown(finger(300, 400));
+  g.root().props.onPointerMove(finger(303, 402));   // il tremolio del dito
+  g.root().props.onPointerUp(finger(303, 402));
+  assert.deepEqual(g.cb.onOpenAppt.calls.map(([a]) => a.id), [42]);
+  t.mock.timers.tick(HOLD_MS * 2);
+  g.m.render();
+  assert.equal(badgeOf(g), null, 'dopo il rilascio il blocco non si alza più');
+  g.block(431).props.onResizeDown(finger(300, 600));
+  g.root().props.onPointerUp(finger(300, 600));
+  assert.deepEqual(g.cb.onOpenAppt.calls.map(([a]) => a.id), [42, 43]);
+  assert.deepEqual(g.cb.onResizeItem.calls, []);
+});
+
+test('col dito: la durata cambia solo tenendo premuta la maniglia', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onResizeDown(finger(300, 440));
+  g.root().props.onPointerMove(finger(300, 520));
+  t.mock.timers.tick(HOLD_MS);
+  g.root().props.onPointerUp(finger(300, 520));
+  assert.deepEqual(g.cb.onResizeItem.calls, [], 'era uno scorrimento');
+  g.block(421).props.onResizeDown(finger(300, 440));
+  t.mock.timers.tick(HOLD_MS);
+  g.m.render();
+  g.root().props.onPointerMove(finger(300, 440 + 30 * PXM));
+  g.m.render();
+  g.root().props.onPointerUp(finger(300, 440 + 30 * PXM));
+  assert.deepEqual(g.cb.onResizeItem.calls.map(([a, it, dur]) => [a.id, it.id, dur]), [[42, 421, 60]]);
+});
+
+test('col dito: un secondo dito prima della fine della pressione la annulla', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onDown(finger(300, 400, 1));
+  g.block(441).props.onDown(finger(800, 500, 2));   // si pizzica, non si prende niente
+  t.mock.timers.tick(HOLD_MS);
+  g.m.render();
+  assert.equal(badgeOf(g), null);
+  // e il browser che si mette a scorrere (pointercancel) fa lo stesso
+  g.block(421).props.onDown(finger(300, 400));
+  g.root().props.onPointerCancel(finger(300, 400));
+  t.mock.timers.tick(HOLD_MS);
+  g.m.render();
+  assert.equal(badgeOf(g), null);
+  assert.equal(moves(g.cb), 0);
+});
+
+test('col dito: la griglia scorre finché il blocco non è in mano, poi sta ferma', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  const el = touchTarget();
+  const always = el.listening();
+  g.block(421).props.onDown(ptr(300, 400, { type: 'touch', target: el }));
+  assert.equal(g.scrollEl.touch('touchmove'), false);
+  assert.equal(el.touch('touchmove'), false);
+  t.mock.timers.tick(HOLD_MS);
+  // alzandosi il blocco esce dalla pagina e i tocchi arrivano solo a lui: basta che uno dei due fermi il browser
+  assert.equal(g.scrollEl.touch('touchmove'), true);
+  assert.equal(el.touch('touchmove'), true);
+  el.touch('touchend', { fingers: 1 });
+  assert.equal(el.touch('touchmove'), true, 'un altro dito è ancora lì');
+  g.root().props.onPointerUp(finger(300, 400));
+  el.touch('touchend', { fingers: 0 });
+  assert.equal(g.scrollEl.touch('touchmove'), false);
+  assert.equal(el.listening(), always, 'gli ascoltatori se ne vanno col dito');
+});
+
+test('col dito: il menu che Android apre con la pressione lunga non copre il blocco preso', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  const menu = () => find(g.root(), (el) => typeof el.type === 'function' && el.type.name === 'VisitBlocks').props.onSlotMenuAt(900, 300, 400);
+  g.block(421).props.onDown(finger(300, 400));
+  t.mock.timers.tick(HOLD_MS);
+  g.m.render();
+  menu();
+  assert.deepEqual(g.cb.onSlotMenu.calls, []);
+  g.root().props.onPointerUp(finger(300, 400));
+  g.m.render();
+  menu();
+  assert.equal(g.cb.onSlotMenu.calls.length, 1, 'col tasto destro il menu c\'è sempre');
+});
+
+test('smontata mentre il dito è giù, la griglia non prende più niente', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const g = setup();
+  g.block(421).props.onDown(finger(300, 400));
+  g.m.unmount();
+  t.mock.timers.tick(HOLD_MS);
+  assert.equal(globalThis.document.body.classList.contains('dk-gesture'), false);
 });

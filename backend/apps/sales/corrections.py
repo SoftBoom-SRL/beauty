@@ -202,6 +202,7 @@ def correct_payments(
             "sale.payments_corrected",
             f"Pagamenti della vendita #{sale.id} rettificati: {_describe(before)} → {_describe(after)}",
             actor=actor,
+            location=sale.location_id,
             payload={
                 "sale_id": sale.id,
                 "day": day,

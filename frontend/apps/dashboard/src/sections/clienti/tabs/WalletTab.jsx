@@ -17,6 +17,7 @@ import { couponsApi, giftCardsApi, loyaltyApi } from '../../../api/marketing.js'
 import { vipBonusCents } from '../../fedelta/vipBonus.js';
 import { creditIcon, creditKind, creditOrigin, giverName, ownsCredit, sessionsLabel, sessionsLeftText, splitClientCredits } from '../../fedelta/credits.js';
 import { effectiveStatus } from '../../fedelta/meta.js';
+import { posLocationParams } from '../../../app/locationAccess.js';
 import { payMethods } from '../../pos/lib.js';
 import ReceiptToggle from '../../pos/ReceiptToggle.jsx';
 import CardMovements from './CardMovements.jsx';
@@ -122,7 +123,7 @@ function LoadFailed({ msg, onRetry, t }) {
 }
 
 export default function WalletTab({ c }) {
-  const { t, lang, services, fireToast, hasScope, settings } = useDash();
+  const { t, lang, services, fireToast, hasScope, settings, salon, locationId } = useDash();
   // Ricarica della carta a importo («carta VIP»): importo, metodo, scontrino.
   const [topUp, setTopUp] = useState({ amt: '', method: 'card', receipt: true, busy: false });
   const [coupons, setCoupons] = useState(null);   // null = in caricamento · FAILED · []
@@ -193,7 +194,9 @@ export default function WalletTab({ c }) {
     if (!(amount > 0)) { fireToast({ msg: t('Indica quanto ricaricare', 'Enter the top-up amount'), icon: 'alert' }); return; }
     setTopUp((s) => ({ ...s, busy: true }));
     try {
-      const card = await giftCardsApi.topUp(g.id, { amount: amount.toFixed(2), method: topUp.method, receipt_issued: topUp.receipt });
+      const card = await giftCardsApi.topUp(g.id, {
+        amount: amount.toFixed(2), method: topUp.method, receipt_issued: topUp.receipt, ...posLocationParams(salon, locationId),
+      });
       fireToast({ msg: t(`Ricaricata: saldo ${fmtEurNoFree(card.balance, 'it')}`, `Topped up: balance ${fmtEurNoFree(card.balance, 'en')}`), icon: 'check' });
       setGiftView(card);
       setTopUp({ amt: '', method: topUp.method, receipt: true, busy: false });

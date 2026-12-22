@@ -21,6 +21,7 @@ ritiro dei messaggi della caparra non ancora partiti.
 
 import datetime as dt
 
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -324,6 +325,23 @@ def _client_aware(appointment: Appointment) -> bool:
         .exclude(status__in=_NEVER_DELIVERED)
         .exists()
     )
+
+
+def confirmed_elsewhere() -> Q:
+    """Le visite nate su un altro sistema, che la conferma alla cliente l'ha già data lui.
+
+    Importate da un file, arrivate da Treatwell o prenotate su Yourang: nascono
+    senza `appointment.created`, e non devono nemmeno far partire
+    l'automazione «Appuntamento creato». Il giro delle automazioni guardava
+    solo la data di creazione: importando l'agenda dal vecchio gestionale, o
+    collegando Treatwell, ogni cliente riceveva «nuovo appuntamento» per una
+    visita che conosceva da settimane (05-01 della revisione del 22/12/2026).
+
+    La prenotazione presa al telefono dall'assistente di Yourang nasce qui
+    (`integrations.voice`): non ha un evento remoto, e la conferma la mandiamo noi.
+    """
+    via = Appointment.CreatedVia
+    return Q(created_via__in=(via.IMPORT, via.TREATWELL)) | (Q(created_via=via.YOURANG) & ~Q(yourang_event_id=""))
 
 
 def _same_for_client(told: dict, current: dict) -> bool:

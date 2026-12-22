@@ -469,14 +469,15 @@ class WeekShiftsTests(RealShiftsTestBase):
         self.assertEqual(len(week), 7)
         self.assertEqual(
             week[tuesday.isoformat()][self.giulia.id],
-            {"operator_id": self.giulia.id, "windows": [["09:00", "19:00"]], "absence": None, "out_of_team": None},
+            {"operator_id": self.giulia.id, "windows": [["09:00", "19:00"]], "absence": None, "out_of_team": None, "elsewhere": []},
         )
         self.assertEqual(week[tuesday.isoformat()][self.marta.id]["windows"], [["14:00", "19:00"]])
         # riposo: niente turno, nessuna assenza
-        self.assertEqual(week[monday.isoformat()][self.marta.id], {"operator_id": self.marta.id, "windows": [], "absence": None, "out_of_team": None})
+        off = {"windows": [], "absence": None, "out_of_team": None, "elsewhere": []}
+        self.assertEqual(week[monday.isoformat()][self.marta.id], {"operator_id": self.marta.id, **off})
         # assenti: niente turno, col tipo d'assenza (anche chi quel giorno avrebbe lavorato)
         self.assertEqual(week[wednesday.isoformat()][self.marta.id]["absence"], "vacation")
-        self.assertEqual(week[wednesday.isoformat()][self.giulia.id], {"operator_id": self.giulia.id, "windows": [], "absence": "holiday", "out_of_team": None})
+        self.assertEqual(week[wednesday.isoformat()][self.giulia.id], {"operator_id": self.giulia.id, **off, "absence": "holiday"})
 
     def test_shifts_follow_the_location_and_include_whoever_has_a_service(self):
         centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)

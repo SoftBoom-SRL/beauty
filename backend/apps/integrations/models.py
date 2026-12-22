@@ -118,3 +118,25 @@ class YourangEventSync(models.Model):
 
     def __str__(self):
         return f"Evento Yourang · appuntamento {self.appointment_id}"
+
+
+class YourangContactSync(models.Model):
+    """Ultimi cognome ed email ricevuti da Yourang per una cliente collegata.
+
+    Lo stesso motivo di `YourangEventSync`: la sync oraria riscriveva sulla
+    scheda i valori di Yourang anche quando di là non era cambiato niente, e il
+    cognome o l'email corretti in salone (o dalla cliente nell'app) tornavano
+    quelli vecchi entro un'ora, senza traccia (05-03 della revisione del
+    22/12/2026).
+    """
+
+    client = models.OneToOneField("clients.Client", on_delete=models.CASCADE, related_name="+")
+    # Di quale contatto sono: collegando un'altra organizzazione la scheda ne
+    # prende uno nuovo, e il valore di quello di prima non dice più niente.
+    contact_id = models.CharField(max_length=64, blank=True)
+    remote_last_name = models.CharField(max_length=255, blank=True)
+    remote_email = models.CharField(max_length=255, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Contatto Yourang · cliente {self.client_id}"

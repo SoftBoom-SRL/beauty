@@ -88,6 +88,65 @@ def _busy_map(
     return busy
 
 
+def busy_elsewhere(salon, first_day: dt.date, last_day: dt.date, location_ids, operator_ids) -> dict:
+    """Gli impegni delle operatrici nelle sedi che una vista non mostra.
+
+    {(giorno, operatrice): [(inizio, fine, sede), ...]} in ordine d'inizio, in
+    minuti da mezzanotte. `location_ids`: le sedi della vista (None = tutte, e
+    allora altrove non c'è niente).
+
+    Giulia gira fra Centro e Mare e alle 10:00 ha una cliente al Centro.
+    Nell'agenda di Mare quella visita non si vede, e la colonna di Giulia alle
+    10:00 era bianca: trascinandoci un'altra cliente il server diceva di no, la
+    dashboard la rimandava forzata (come per ogni sovrapposizione che chi è al
+    banco vede da sé) e Giulia restava con due clienti alla stessa ora in due
+    sedi (09-02 della revisione del 22/12/2026).
+
+    Solo quando e dove, mai chi: la visita resta di quella sede. I servizi uno
+    dopo l'altro sono un impegno solo, posa compresa: durante la posa si prende
+    un'altra cliente lì, non si cambia sede. Come in `_busy_map` si legge anche
+    il giorno prima, per la coda dopo mezzanotte.
+    """
+    if location_ids is None or not operator_ids:
+        return {}
+    one_day = dt.timedelta(days=1)
+    appointments = (
+        Appointment.objects.filter(
+            salon=salon,
+            start__date__gte=first_day - one_day,
+            start__date__lte=last_day,
+            location__isnull=False,
+            removed_from_agenda_at__isnull=True,
+            items__operator_id__in=list(operator_ids),
+        )
+        .exclude(location_id__in=list(location_ids))
+        .exclude(status__in=Appointment.INACTIVE_STATUSES)
+        .select_related("location")
+        .prefetch_related("items")
+        .distinct()
+    )
+    places = {}
+    spans: dict[tuple, list[tuple[int, int]]] = defaultdict(list)
+    for appointment in appointments:
+        places[appointment.location_id] = appointment.location
+        day, offset = day_and_minute(appointment.start)
+        for item in appointment.items.all():
+            end = offset + item.duration_min + item.soak_min
+            for on, start_min, end_min in (
+                (day, offset, min(end, 1440)),
+                (day + one_day, max(offset - 1440, 0), end - 1440),
+            ):
+                if start_min < end_min and first_day <= on <= last_day and item.operator_id in operator_ids:
+                    spans[on, item.operator_id, appointment.location_id].append((start_min, end_min))
+            offset = end
+    busy = defaultdict(list)
+    for (on, operator_id, location_id), intervals in spans.items():
+        busy[on, operator_id] += [
+            (start_min, end_min, places[location_id]) for start_min, end_min in merge_intervals(intervals)
+        ]
+    return {key: sorted(found, key=lambda span: span[:2]) for key, found in busy.items()}
+
+
 class CabinLoad:
     """Quante visite occupano ogni cabina e quando: {cabina: intervalli} + capienza.
 

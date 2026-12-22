@@ -74,7 +74,8 @@ def create_note(salon, *, amount, sold_on, operator_id=None, label="", actor=Non
     )
     log_activity(
         salon, "sales_note.created", f"Nota di vendita di {amount} € ({name or 'senza operatrice'})",
-        actor=actor, payload={"note_id": note.id, "amount": str(amount)},
+        actor=actor, location=operator.location_id if operator else None,
+        payload={"note_id": note.id, "amount": str(amount)},
     )
     return note
 
@@ -83,12 +84,14 @@ def delete_note(salon, note_id: int, *, actor=None, location_ids=None) -> None:
     note = (
         SalesNote.objects.filter(salon=salon, pk=note_id)
         .filter(location_q(location_ids, "operator__location"))
+        .select_related("operator")
         .first()
     )
     if note is None:
         raise HttpError(404, "Nota non trovata")
     log_activity(
         salon, "sales_note.deleted", f"Nota di vendita di {note.amount} € eliminata ({note.operator_name or 'senza operatrice'})",
-        actor=actor, payload={"note_id": note.id, "amount": str(note.amount)},
+        actor=actor, location=note.operator.location_id if note.operator else None,
+        payload={"note_id": note.id, "amount": str(note.amount)},
     )
     note.delete()

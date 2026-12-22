@@ -19,6 +19,7 @@ import logging
 import httpx
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .models import Automation, AutomationSend
@@ -80,7 +81,15 @@ LOOKBACK = {
     Automation.Event.APPOINTMENT_UPCOMING: dt.timedelta(hours=2),
     Automation.Event.VISIT_COMPLETED: dt.timedelta(hours=24),
 }
+# Un promemoria per un giorno che deve ancora venire serve anche in ritardo:
+# quello delle 10 della vigilia, col server fermo fino all'ora di pranzo, parte
+# nel pomeriggio. Di sera no: si aspetta il mattino, se la visita è più tardi.
+LATE_REMINDER = dt.timedelta(hours=24)
+DAYTIME = (8, 21)  # ore del salone in cui parte un promemoria recuperato così
 MAX_ATTEMPTS = 3
+# Oltre questo tempo un invio ancora «in invio» è di un processo che non c'è
+# più: una chiamata a Yourang dura al massimo qualche decina di secondi.
+STALE_SENDING = dt.timedelta(minutes=5)
 
 
 class TemplatesUnavailable(Exception):
@@ -93,9 +102,11 @@ class TemplatesUnavailable(Exception):
 def _connection(salon):
     from apps.integrations.models import YourangConnection  # lazy: integrations importa automations
 
-    return YourangConnection.objects.filter(
-        salon=salon, status=YourangConnection.Status.CONNECTED
-    ).first()
+    # Anche in ERROR: è l'esito dell'ultima sync oraria, quasi sempre un guasto
+    # passeggero (`sync_yourang`), e fermava i promemoria fino a quella dopo.
+    # Chi ha scollegato (DISCONNECTED) resta fuori.
+    status = YourangConnection.Status
+    return YourangConnection.objects.filter(salon=salon, status__in=(status.CONNECTED, status.ERROR)).first()
 
 
 def can_send(conn) -> bool:
@@ -184,41 +195,108 @@ def due_at(automation: Automation, appointment) -> dt.datetime:
         Automation.Event.APPOINTMENT_UPCOMING: appointment.start,
         Automation.Event.VISIT_COMPLETED: appointment.end,
     }[automation.event]
-    due = anchor + _signed_offset(automation)
-    if automation.send_time:
-        # «alle 10»: la prima volta che sono le 10 da quell'istante in poi,
-        # nel fuso del salone.
-        local = timezone.localtime(due)
-        at = local.replace(
-            hour=automation.send_time.hour, minute=automation.send_time.minute,
-            second=0, microsecond=0,
-        )
-        due = at if at >= local else at + dt.timedelta(days=1)
-    return due
+    offset = _signed_offset(automation)
+    due = anchor + offset
+    if not automation.send_time:
+        return due
+    # «1 giorno prima alle 10»: le 10 del giorno in cui cade l'anticipo (o il
+    # ritardo). I giorni si contano sul calendario del salone, ore e minuti
+    # sull'orologio. Prima si prendeva la prima volta che erano le 10 dopo «24
+    # ore prima»: per ogni visita dalle 10 in poi il promemoria della vigilia
+    # partiva il giorno stesso, un'ora prima della visita delle 11, e «1 giorno
+    # dopo alle 10» ne saltava uno per ogni visita finita dopo le 10 (05-02
+    # della revisione del 22/12/2026).
+    by_days = automation.offset_unit == Automation.OffsetUnit.DAYS
+    local = timezone.localtime(anchor) + offset if by_days else timezone.localtime(due)
+    at = local.replace(
+        hour=automation.send_time.hour, minute=automation.send_time.minute, second=0, microsecond=0,
+    )
+    one_day = dt.timedelta(days=1)
+    if automation.event == Automation.Event.APPOINTMENT_UPCOMING and offset <= dt.timedelta(0):
+        # Mai a visita cominciata: «1 ora prima alle 10», per una visita alle
+        # 9, sono le 10 del giorno prima.
+        return at if at < anchor else at - one_day
+    # Dopo un evento, mai prima dell'evento stesso; con un ritardo in ore o
+    # minuti, mai prima che sia passato.
+    earliest = anchor if by_days and offset >= dt.timedelta(0) else due
+    return at if at >= earliest else at + one_day
+
+
+def _still_useful(appointment, due: dt.datetime, now: dt.datetime) -> bool:
+    """Un promemoria perso da ore serve ancora? Sì, di giorno, se la visita è di un altro giorno.
+
+    E se era già così quando doveva partire: chi ha prenotato o spostato
+    mezz'ora fa per domani lo sa già, e lo riceverebbe insieme alla conferma.
+    """
+    start_day, due_day = timezone.localdate(appointment.start), timezone.localdate(due)
+    first, last = DAYTIME
+    return start_day > due_day and appointment.updated_at <= due and first <= timezone.localtime(now).hour < last
 
 
 def _candidates(automation: Automation, now: dt.datetime):
-    """Appuntamenti per cui l'automazione può scattare ora (finestra larga, poi `due_at`)."""
-    from apps.agenda.models import Appointment  # lazy
+    """Appuntamenti per cui l'automazione scatta ora, riletti uno per uno prima di inviare.
 
-    lookback = LOOKBACK[automation.event]
+    Prima una finestra larga, poi l'ora precisa con `due_at`.
+    """
+    from apps.agenda.models import Appointment  # lazy
+    from apps.agenda.services.messages import confirmed_elsewhere  # lazy
+
+    upcoming = automation.event == Automation.Event.APPOINTMENT_UPCOMING
+    on_time = LOOKBACK[automation.event]
+    lookback = LATE_REMINDER if upcoming else on_time
     delta = _signed_offset(automation)
-    slack = dt.timedelta(days=1)  # orario fisso (`send_time`) e durata della visita
-    lo, hi = now - lookback - delta - slack, now - delta
+    # L'orario fisso (`send_time`) sposta l'invio fino a un giorno prima o dopo;
+    # le ore in più coprono la durata della visita e il cambio dell'ora.
+    slack = dt.timedelta(days=1, hours=2)
+    lo, hi = now - lookback - delta - slack, now - delta + slack
     qs = Appointment.objects.filter(
         salon_id=automation.salon_id, removed_from_agenda_at__isnull=True
-    ).select_related("client", "operator", "salon", "location")
+    ).select_related("client__contact_client", "operator", "salon", "location")
     if automation.event == Automation.Event.APPOINTMENT_CREATED:
-        qs = qs.filter(created_at__range=(lo, hi)).exclude(status__in=Appointment.INACTIVE_STATUSES)
-    elif automation.event == Automation.Event.APPOINTMENT_UPCOMING:
-        qs = qs.filter(start__range=(lo, hi + slack), status__in=Appointment.OPEN_STATUSES)
+        # Non chi la conferma l'ha già avuta da un altro sistema: importare
+        # un'agenda scriveva «nuovo appuntamento» a tutte le clienti.
+        qs = (
+            qs.filter(created_at__range=(lo, hi))
+            .exclude(status__in=Appointment.INACTIVE_STATUSES)
+            .exclude(confirmed_elsewhere())
+        )
+    elif upcoming:
+        qs = qs.filter(start__range=(lo, hi), status__in=Appointment.OPEN_STATUSES)
     else:
-        qs = qs.filter(start__range=(lo - slack, hi), status=Appointment.Status.CLOSED)
+        qs = qs.filter(
+            start__range=(lo - slack, hi), status=Appointment.Status.CLOSED
+        ).prefetch_related("items")  # la fine della visita è la somma delle sue voci
     # Mai prima che l'automazione esistesse: crearne una non deve scrivere
     # alle clienti delle ore passate.
     since = max(now - lookback, automation.created_at)
-    for appointment in qs:
-        if since <= due_at(automation, appointment) <= now:
+
+    def ready(appointment) -> bool:
+        due = due_at(automation, appointment)
+        if not since <= due <= now:
+            return False
+        # Il promemoria recuperato in ritardo (cron fermo, deploy) non parte più
+        # a visita cominciata: «ti aspettiamo alle 10:28» arrivava alle 11, a
+        # chi era già in cabina (05-13 della revisione del 22/12/2026).
+        if upcoming and due < appointment.start <= now:
+            return False
+        return now - due <= on_time or _still_useful(appointment, due, now)
+
+    waiting = {a.pk: send_key(automation, a) for a in qs if ready(a)}
+    # Chi è già stata servita nei giri di prima si salta in blocco.
+    handled = set(
+        AutomationSend.objects.filter(automation=automation, key__in=waiting.values())
+        .exclude(_to_retry())
+        .values_list("key", flat=True)
+    )
+    for pk, key in waiting.items():
+        if key in handled:
+            continue
+        # Riletta adesso, con gli stessi filtri: con quaranta promemoria e
+        # Yourang lento il giro dura minuti, e la visita annullata o spostata
+        # nel frattempo riceveva lo stesso «ti aspettiamo» (05-12 della
+        # revisione del 22/12/2026).
+        appointment = qs.filter(pk=pk).first()
+        if appointment is not None and ready(appointment):
             yield appointment
 
 
@@ -234,27 +312,36 @@ def send_key(automation: Automation, appointment) -> str:
 
 
 def skip_reason(automation: Automation, client) -> str:
-    """Perché questa cliente non deve ricevere il messaggio ("" = la riceve)."""
+    """Perché questa cliente non deve ricevere il messaggio ("" = la riceve).
+
+    Chi non ha un numero suo (la bambina) riceve a quello di chi la
+    rappresenta, come conferme e link della caparra: qui si guardava solo il
+    suo telefono e il promemoria era «nessun numero WhatsApp» (05-10 della
+    revisione del 22/12/2026). Il numero però è dell'altra persona: se lei non
+    usa WhatsApp, o ha spento quei messaggi, non li riceve nemmeno per conto di
+    un'altra.
+    """
     from apps.clients.services import client_facts  # lazy
     from common.conditions import evaluate
     from common.phone import is_real_number, normalize_phone
 
     if not client.is_active:
         return "cliente archiviata"
-    phone = normalize_phone(client.phone or "")
-    if not client.wa or not phone or not is_real_number(phone):
+    people = [client] if client.phone or client.contact_client is None else [client, client.contact_client]
+    phone = normalize_phone(client.contact_phone)
+    if not all(p.wa for p in people) or not phone or not is_real_number(phone):
         return "nessun numero WhatsApp"
-    if not client.whatsapp_reminders:
+    if not all(p.whatsapp_reminders for p in people):
         return "messaggi WhatsApp disattivati dalla cliente"
-    if automation.template_category == "MARKETING" and not (client.consents or {}).get("marketing"):
-        return "nessun consenso marketing"
     if automation.template_category == "MARKETING":
         from apps.consents.preferences import channel_allowed  # lazy
 
+        if not all((p.consents or {}).get("marketing") for p in people):
+            return "nessun consenso marketing"
         # Il consenso principale c'è, ma la cliente può aver spento WhatsApp
         # per il marketing (apps.consents): senza preferenze registrate il
         # canale segue il consenso principale, come sempre.
-        if not channel_allowed(client, "whatsapp"):
+        if not all(channel_allowed(p, "whatsapp") for p in people):
             return "marketing su WhatsApp revocato dalla cliente"
     if not evaluate(automation.conditions, client_facts(client)):
         return "condizioni non soddisfatte"
@@ -294,24 +381,47 @@ def parameter_values(automation: Automation, appointment) -> list[str]:
 # ---- Il giro -----------------------------------------------------------------
 
 
+def _to_retry() -> Q:
+    """Gli invii da riprendere, finché restano tentativi: falliti, o rimasti «in invio».
+
+    Un deploy che fermava il container fra la presa in carico e la risposta di
+    Yourang lasciava la riga «in invio» per sempre, e quel promemoria non
+    partiva più (05-11 della revisione del 22/12/2026). Riprenderla è innocuo:
+    la chiave di idempotenza è la stessa, e se il messaggio era già partito
+    Yourang non ne manda un secondo.
+    """
+    status = AutomationSend.Status
+    stale = Q(status=status.SENDING, updated_at__lt=timezone.now() - STALE_SENDING)
+    return Q(attempts__lt=MAX_ATTEMPTS) & (Q(status=status.FAILED) | stale)
+
+
 def _claim(automation: Automation, appointment, key: str) -> AutomationSend | None:
-    """La riga di questo invio, presa in carico; None se è già fatto o di un altro giro."""
+    """La riga di questo invio, presa in carico; None se è già fatto o di un altro giro.
+
+    Il tentativo si conta qui, non a invio finito: un processo che muore ogni
+    volta sullo stesso messaggio non lo ritenta all'infinito.
+    """
     try:
         # Il savepoint tiene in piedi la transazione intorno quando la riga c'è già.
         with transaction.atomic():
             return AutomationSend.objects.create(
                 automation=automation, client=appointment.client, appointment=appointment, key=key,
+                attempts=1,
             )
     except IntegrityError:
         pass
-    send = AutomationSend.objects.filter(automation=automation, key=key).first()
-    if send is None or send.status != AutomationSend.Status.FAILED or send.attempts >= MAX_ATTEMPTS:
-        return None
-    # Ritento: chi aggiorna la riga da «fallito» a «in invio» la prende.
-    claimed = AutomationSend.objects.filter(
-        pk=send.pk, status=AutomationSend.Status.FAILED
-    ).update(status=AutomationSend.Status.SENDING)
-    return send if claimed else None
+    # Ritento: la prende chi la riporta «in invio», gli altri giri non la trovano più.
+    rows = AutomationSend.objects.filter(automation=automation, key=key)
+    claimed = rows.filter(_to_retry()).update(
+        status=AutomationSend.Status.SENDING, attempts=F("attempts") + 1, updated_at=timezone.now()
+    )
+    return rows.get() if claimed else None
+
+
+# Un 4xx non cambia ritentando (modello rifiutato, numero non valido), tranne
+# il limite di frequenza e l'accesso: un token appena sostituito da un
+# ricollegamento risponde 401, e al giro dopo quello nuovo funziona.
+_RETRY_STATUSES = (401, 403, 429)
 
 
 def _error_text(exc: Exception) -> tuple[str, bool]:
@@ -319,34 +429,51 @@ def _error_text(exc: Exception) -> tuple[str, bool]:
     if isinstance(exc, httpx.HTTPStatusError):
         response = exc.response
         try:
-            details = (response.json().get("error") or {}).get("details") or {}
-        except ValueError:
-            details = {}
-        reason = details.get("reason") or f"HTTP {response.status_code}"
-        # Un 4xx (modello rifiutato, numero non valido…) non cambia ritentando,
-        # tranne il limite di frequenza.
-        return reason, response.status_code >= 500 or response.status_code == 429
+            error = response.json().get("error")
+        except (ValueError, AttributeError):
+            error = None
+        # Le API di Yourang danno un oggetto con il motivo, il servizio dei
+        # token (standard OAuth) solo una parola: leggerla come oggetto era un
+        # errore interno, e chiudeva il messaggio al primo tentativo.
+        details = error.get("details") if isinstance(error, dict) else None
+        reason = details.get("reason") if isinstance(details, dict) else error if isinstance(error, str) else None
+        status = response.status_code
+        return reason or f"HTTP {status}", status >= 500 or status in _RETRY_STATUSES
     return str(exc) or exc.__class__.__name__, True
 
 
-def _send(client_api, automation: Automation, appointment, send: AutomationSend) -> None:
+def _log_failure(automation: Automation, appointment, error: str) -> None:
+    """Un messaggio che non partirà più: il salone lo legge nel registro attività."""
     from apps.core.services import log_activity  # lazy
+
+    log_activity(
+        automation.salon,
+        "automation.send_failed",
+        f"WhatsApp non inviato ({automation.name}) a {appointment.client.first_name}: {error}"[:255],
+        location=appointment.location_id,
+        payload={"automation_id": automation.id, "appointment_id": appointment.id},
+    )
+
+
+def _send(client_api, automation: Automation, appointment, send: AutomationSend) -> None:
+    from apps.integrations.client import TokenError  # lazy: integrations importa automations
     from common.phone import normalize_phone
 
-    send.attempts += 1
     reason = skip_reason(automation, appointment.client)
     if reason:
         send.status, send.error = AutomationSend.Status.SKIPPED, reason
-        send.save(update_fields=["status", "error", "attempts", "updated_at"])
+        send.save(update_fields=["status", "error", "updated_at"])
         return
     try:
         client_api.send_whatsapp_template(
-            normalize_phone(appointment.client.phone),
+            normalize_phone(appointment.client.contact_phone),
             automation.template_name,
             automation.template_language,
             parameter_values(automation, appointment),
             idempotency_key=f"youty-automation-send-{send.pk}",
         )
+    except TokenError:
+        raise  # la richiesta non è mai partita: non è questo messaggio ad aver fallito
     except (httpx.HTTPError, RuntimeError) as exc:
         error, retry = _error_text(exc)
         send.status, send.error = AutomationSend.Status.FAILED, error[:300]
@@ -354,20 +481,37 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
             send.attempts = MAX_ATTEMPTS
         send.save(update_fields=["status", "error", "attempts", "updated_at"])
         if send.attempts >= MAX_ATTEMPTS:
-            log_activity(
-                automation.salon,
-                "automation.send_failed",
-                f"WhatsApp non inviato ({automation.name}) a {appointment.client.first_name}: {error}"[:255],
-                payload={"automation_id": automation.id, "appointment_id": appointment.id},
-            )
+            _log_failure(automation, appointment, error)
         return
     send.status, send.error = AutomationSend.Status.SENT, ""
+    send.save(update_fields=["status", "error", "updated_at"])
+
+
+def _put_off(automation: Automation, appointment, send: AutomationSend, reason: str) -> None:
+    """Yourang non dà un token valido: il messaggio torna in attesa, senza contare il tentativo.
+
+    Con tre tentativi in un quarto d'ora un guasto del servizio dei token
+    bruciava tutti i promemoria del mattino. Al giro dopo si riprova, finché il
+    messaggio ha senso (LOOKBACK). Il salone lo legge una volta sola.
+    """
+    from apps.core.services import log_activity  # lazy
+
+    if not send.error:
+        log_activity(
+            automation.salon,
+            "automation.send_failed",
+            f"WhatsApp in attesa ({automation.name}): {reason}"[:255],
+            location=appointment.location_id,
+            payload={"automation_id": automation.id, "appointment_id": appointment.id},
+        )
+    send.status, send.error = AutomationSend.Status.FAILED, reason[:300]
+    send.attempts -= 1
     send.save(update_fields=["status", "error", "attempts", "updated_at"])
 
 
 def run(now: dt.datetime | None = None) -> dict:
     """Invia i messaggi di cui è l'ora, per tutte le automazioni attive con un modello."""
-    from apps.integrations.client import YourangClient  # lazy
+    from apps.integrations.client import TokenError, YourangClient  # lazy
 
     now = now or timezone.now()
     counts = {"sent": 0, "failed": 0, "skipped": 0}
@@ -390,12 +534,18 @@ def run(now: dt.datetime | None = None) -> dict:
                     continue
                 try:
                     _send(client_api, automation, appointment, send)
+                except TokenError as exc:
+                    logger.warning("Automazione %s rimandata: %s", automation.id, exc)
+                    _put_off(automation, appointment, send, str(exc))
+                    counts["failed"] += 1
+                    break  # senza accesso non partirebbe nemmeno il resto del giro
                 except Exception:  # noqa: BLE001 - una cliente non deve fermare il giro
                     logger.exception("Invio automazione %s non riuscito", automation.id)
                     AutomationSend.objects.filter(pk=send.pk).update(
                         status=AutomationSend.Status.FAILED, attempts=MAX_ATTEMPTS,
                         error="errore interno",
                     )
+                    _log_failure(automation, appointment, "errore interno")
                     counts["failed"] += 1
                     continue
                 counts[send.status] += 1

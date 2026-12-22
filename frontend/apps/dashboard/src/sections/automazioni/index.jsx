@@ -7,7 +7,7 @@ import { Icon, Toggle, EmptyState, toastApiError } from '@youty/shared';
 import { DkModal } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import Builder from './Builder.jsx';
-import { eventIcon, offsetPhrase, catLabel } from './catalog.js';
+import { eventIcon, timingPhrase, catLabel } from './catalog.js';
 import { automationsApi } from '../../api/automations.js';
 import DelaySetting from './DelaySetting.jsx';
 
@@ -149,7 +149,7 @@ export default function AutomazioniSection() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 700, fontSize: 14.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</div>
                       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 1 }}>
-                        {catLabel(evItem, lang) || r.event} · {offsetPhrase(r.offset_direction, r.offset_value, r.offset_unit, lang).toLowerCase()}
+                        {catLabel(evItem, lang) || r.event} · {timingPhrase(r, lang).toLowerCase()}
                       </div>
                       {r.active && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 7, fontSize: 12, fontWeight: 600, color: 'var(--muted-2)' }}>
