@@ -9,6 +9,7 @@ giro che invia una volta sola, e chi NON deve ricevere il messaggio.
 import datetime as dt
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -24,10 +25,10 @@ from apps.core.models import ActivityLog, Salon
 from apps.integrations import client as yourang_client
 from apps.integrations.models import YourangConnection
 from apps.staff.models import Operator
-from common.testing import bearer
+from common.testing import aware, bearer
 
 from ..models import Automation, AutomationSend
-from ..whatsapp import run
+from ..whatsapp import due_at, run
 
 SEND = "apps.integrations.client.YourangClient.send_whatsapp_template"
 LIST = "apps.integrations.client.YourangClient.list_whatsapp_templates"
@@ -214,6 +215,109 @@ class RunTests(WhatsAppAutomationTestBase):
         with patch(SEND) as send:
             self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["sent"], 1)
         send.assert_called_once()
+
+
+class FixedTimeTests(WhatsAppAutomationTestBase):
+    """05-02 della revisione del 22/12/2026: «1 giorno prima alle 10:00» è la vigilia alle 10.
+
+    Si prendeva la prima volta che erano le 10 dopo «24 ore prima»: per ogni
+    visita dalle 10 in poi il promemoria partiva il giorno stesso, e quella
+    delle 11 lo riceveva un'ora prima, oltre il preavviso per disdire.
+    """
+
+    MONDAY = dt.date(2026, 11, 16)
+
+    def _due(self, event, direction, value, unit, at, hour, minute=0, day=MONDAY):
+        """L'invio di una visita di un'ora che comincia (o è finita, o è nata) a quell'ora."""
+        rule = Automation(
+            salon=self.salon, event=event, offset_direction=direction, offset_value=value,
+            offset_unit=unit, send_time=at,
+        )
+        moment = aware(day, hour, minute)
+        visit = SimpleNamespace(created_at=moment, start=moment, end=moment)
+        due = timezone.localtime(due_at(rule, visit))
+        return (due.date() - day).days, f"{due:%H:%M}"
+
+    def test_a_reminder_leaves_on_the_day_it_says(self):
+        ten, nine = dt.time(10), dt.time(9)
+        for value, unit, at, visit_hour, expected in (
+            (1, "days", ten, 9, (-1, "10:00")),
+            (1, "days", ten, 11, (-1, "10:00")),
+            (1, "days", ten, 18, (-1, "10:00")),
+            (2, "days", ten, 18, (-2, "10:00")),
+            (24, "hours", ten, 9, (-1, "10:00")),
+            (24, "hours", ten, 18, (-1, "10:00")),
+            (2, "hours", nine, 15, (0, "09:00")),
+            # lo stesso giorno le 10 sarebbero a visita cominciata
+            (1, "hours", ten, 9, (-1, "10:00")),
+            (0, "hours", ten, 9, (-1, "10:00")),
+            (0, "hours", ten, 10, (-1, "10:00")),
+            (0, "hours", ten, 15, (0, "10:00")),
+        ):
+            with self.subTest(value=value, unit=unit, at=at, visit_hour=visit_hour):
+                self.assertEqual(
+                    self._due("appointment_upcoming", "before", value, unit, at, visit_hour), expected
+                )
+
+    def test_after_the_visit_the_days_are_those_of_the_calendar(self):
+        ten = dt.time(10)
+        for value, unit, end_hour, expected in (
+            # visita finita la sera: il giorno dopo, non fra due giorni
+            (1, "days", 18, (1, "10:00")),
+            (1, "days", 9, (1, "10:00")),
+            (0, "days", 18, (1, "10:00")),
+            (0, "days", 9, (0, "10:00")),
+            # un ritardo in ore vale tutto
+            (2, "hours", 9, (1, "10:00")),
+            (2, "hours", 7, (0, "10:00")),
+        ):
+            with self.subTest(value=value, unit=unit, end_hour=end_hour):
+                self.assertEqual(self._due("visit_completed", "after", value, unit, ten, end_hour), expected)
+
+    def test_the_clock_change_does_not_move_the_hour(self):
+        for day in (dt.date(2026, 10, 25), dt.date(2027, 3, 28)):  # i due cambi dell'ora
+            with self.subTest(day=day):
+                self.assertEqual(
+                    self._due("appointment_upcoming", "before", 1, "days", dt.time(10), 18, day=day),
+                    (-1, "10:00"),
+                )
+                self.assertEqual(
+                    self._due("visit_completed", "after", 1, "days", dt.time(10), 18, day=day),
+                    (1, "10:00"),
+                )
+
+    def test_the_round_writes_the_day_before_and_only_then(self):
+        self.automation(offset_value=1, offset_unit="days", send_time=dt.time(10))
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        self.appointment(aware(self.MONDAY, 18))
+        self.appointment(aware(self.MONDAY, 9))
+        eve = self.MONDAY - dt.timedelta(days=1)
+        with patch(SEND) as send:
+            run(aware(eve, 9, 55))
+            send.assert_not_called()
+            run(aware(eve, 10, 3))
+            self.assertEqual(send.call_count, 2)
+            for hour in (10, 18):
+                run(aware(self.MONDAY, hour, 3))
+        self.assertEqual(send.call_count, 2)
+
+    def test_the_round_finds_the_visits_at_both_ends_of_the_day(self):
+        """La finestra larga dei candidati deve contenere ogni visita del giorno scritto."""
+        reminder = self.automation(offset_value=1, offset_unit="days", send_time=dt.time(23, 55))
+        thanks = self.automation(
+            "visit_completed", offset_direction="after", offset_value=1, offset_unit="days",
+            send_time=dt.time(0, 5),
+        )
+        Automation.objects.update(created_at=aware(self.MONDAY - dt.timedelta(days=30), 9))
+        self.appointment(aware(self.MONDAY, 0, 30))
+        self.appointment(aware(self.MONDAY, 22, 30))
+        with patch(SEND):
+            run(aware(self.MONDAY - dt.timedelta(days=1), 23, 57))
+        self.assertEqual(reminder.sends.count(), 2)
+        Appointment.objects.update(status=Appointment.Status.CLOSED)
+        with patch(SEND):
+            run(aware(self.MONDAY + dt.timedelta(days=1), 0, 7))
+        self.assertEqual(thanks.sends.count(), 2)
 
 
 class ConfirmedElsewhereTests(WhatsAppAutomationTestBase):

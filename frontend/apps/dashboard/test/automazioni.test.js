@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { timingPhrase } from '../src/sections/automazioni/catalog.js';
 import { mergeRuleDraft } from '../src/sections/automazioni/draft.js';
 import { findAll, installDom, loadComponent, mount, spy } from './grid-harness.mjs';
 
@@ -16,6 +17,15 @@ const base = {
   conds: [{ id: 'c1', field: 'reliability', cmp: 'gte', value: 60 }],
   trigger_origin: 'yourang', active: true,
 };
+
+test('la frase dice anche l’orario fisso (05-02 della revisione del 22/12/2026)', () => {
+  const before = { offset_direction: 'before', offset_value: 1, offset_unit: 'days', send_time: '10:00:00' };
+  assert.equal(timingPhrase(before, 'it'), '1 giorno prima, alle 10:00');
+  assert.equal(timingPhrase(before, 'en'), '1 day before, at 10:00');
+  assert.equal(timingPhrase({ ...before, send_time: null }, 'it'), '1 giorno prima');
+  assert.equal(timingPhrase({ ...before, offset_value: 0 }, 'it'), 'Alle 10:00');
+  assert.equal(timingPhrase({ ...before, offset_value: 0, send_time: null }, 'it'), 'Subito');
+});
 
 test('15-13: mettere in pausa dalla lista non cancella filtri e anticipo non salvati', () => {
   // nel costruttore: anticipo portato a 48 h e un filtro in più (non salvati)

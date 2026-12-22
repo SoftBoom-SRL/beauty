@@ -184,17 +184,31 @@ def due_at(automation: Automation, appointment) -> dt.datetime:
         Automation.Event.APPOINTMENT_UPCOMING: appointment.start,
         Automation.Event.VISIT_COMPLETED: appointment.end,
     }[automation.event]
-    due = anchor + _signed_offset(automation)
-    if automation.send_time:
-        # «alle 10»: la prima volta che sono le 10 da quell'istante in poi,
-        # nel fuso del salone.
-        local = timezone.localtime(due)
-        at = local.replace(
-            hour=automation.send_time.hour, minute=automation.send_time.minute,
-            second=0, microsecond=0,
-        )
-        due = at if at >= local else at + dt.timedelta(days=1)
-    return due
+    offset = _signed_offset(automation)
+    due = anchor + offset
+    if not automation.send_time:
+        return due
+    # «1 giorno prima alle 10»: le 10 del giorno in cui cade l'anticipo (o il
+    # ritardo). I giorni si contano sul calendario del salone, ore e minuti
+    # sull'orologio. Prima si prendeva la prima volta che erano le 10 dopo «24
+    # ore prima»: per ogni visita dalle 10 in poi il promemoria della vigilia
+    # partiva il giorno stesso, un'ora prima della visita delle 11, e «1 giorno
+    # dopo alle 10» ne saltava uno per ogni visita finita dopo le 10 (05-02
+    # della revisione del 22/12/2026).
+    by_days = automation.offset_unit == Automation.OffsetUnit.DAYS
+    local = timezone.localtime(anchor) + offset if by_days else timezone.localtime(due)
+    at = local.replace(
+        hour=automation.send_time.hour, minute=automation.send_time.minute, second=0, microsecond=0,
+    )
+    one_day = dt.timedelta(days=1)
+    if automation.event == Automation.Event.APPOINTMENT_UPCOMING and offset <= dt.timedelta(0):
+        # Mai a visita cominciata: «1 ora prima alle 10», per una visita alle
+        # 9, sono le 10 del giorno prima.
+        return at if at < anchor else at - one_day
+    # Dopo un evento, mai prima dell'evento stesso; con un ritardo in ore o
+    # minuti, mai prima che sia passato.
+    earliest = anchor if by_days and offset >= dt.timedelta(0) else due
+    return at if at >= earliest else at + one_day
 
 
 def _candidates(automation: Automation, now: dt.datetime):
@@ -204,8 +218,10 @@ def _candidates(automation: Automation, now: dt.datetime):
 
     lookback = LOOKBACK[automation.event]
     delta = _signed_offset(automation)
-    slack = dt.timedelta(days=1)  # orario fisso (`send_time`) e durata della visita
-    lo, hi = now - lookback - delta - slack, now - delta
+    # L'orario fisso (`send_time`) sposta l'invio fino a un giorno prima o dopo;
+    # le ore in più coprono la durata della visita e il cambio dell'ora.
+    slack = dt.timedelta(days=1, hours=2)
+    lo, hi = now - lookback - delta - slack, now - delta + slack
     qs = Appointment.objects.filter(
         salon_id=automation.salon_id, removed_from_agenda_at__isnull=True
     ).select_related("client", "operator", "salon", "location")
@@ -218,9 +234,11 @@ def _candidates(automation: Automation, now: dt.datetime):
             .exclude(confirmed_elsewhere())
         )
     elif automation.event == Automation.Event.APPOINTMENT_UPCOMING:
-        qs = qs.filter(start__range=(lo, hi + slack), status__in=Appointment.OPEN_STATUSES)
+        qs = qs.filter(start__range=(lo, hi), status__in=Appointment.OPEN_STATUSES)
     else:
-        qs = qs.filter(start__range=(lo - slack, hi), status=Appointment.Status.CLOSED)
+        qs = qs.filter(
+            start__range=(lo - slack, hi), status=Appointment.Status.CLOSED
+        ).prefetch_related("items")  # la fine della visita è la somma delle sue voci
     # Mai prima che l'automazione esistesse: crearne una non deve scrivere
     # alle clienti delle ore passate.
     since = max(now - lookback, automation.created_at)

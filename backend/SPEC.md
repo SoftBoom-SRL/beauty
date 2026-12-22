@@ -1297,6 +1297,10 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   creato» vale solo per le visite prese qui (banco, app, assistente vocale): quelle importate da un file,
   arrivate da Treatwell o prenotate su Yourang la conferma l'hanno già avuta
   (`agenda.services.messages.confirmed_elsewhere`). Il promemoria e il «dopo la visita» valgono per tutte.
+  Con `send_time` il messaggio parte a quell'ora del giorno in cui cade l'anticipo o il ritardo, contato sul
+  calendario del salone: «1 giorno prima, 10:00» è la vigilia alle 10 per ogni visita del giorno dopo. Un
+  promemoria non cade mai a visita cominciata (piuttosto alla stessa ora del giorno prima), un messaggio
+  «dopo» mai prima dell'evento, e un ritardo in ore o minuti passa sempre per intero.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
   visits, noshow_count) — serve al costruttore UI.

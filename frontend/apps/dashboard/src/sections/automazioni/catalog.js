@@ -37,12 +37,24 @@ export const OFFSET_UNITS = [
 ];
 export const offsetUnitMeta = (id) => OFFSET_UNITS.find((u) => u.id === id) || OFFSET_UNITS[1];
 
-export function offsetPhrase(dir, n, unitId, lang) {
+function offsetPhrase(dir, n, unitId, lang) {
   if (!n) return lang === 'en' ? 'Right away' : 'Subito';
   const u = offsetUnitMeta(unitId);
   const ul = (n === 1 ? u.one : u.label)[lang];
   const d = dir === 'before' ? (lang === 'en' ? 'before' : 'prima') : (lang === 'en' ? 'after' : 'dopo');
   return `${n} ${ul} ${d}`;
+}
+
+/** Quando parte la regola, orario fisso compreso: «1 giorno prima, alle 10:00».
+ *  L'orario è quello del giorno in cui cade l'anticipo o il ritardo (backend:
+ *  automations.whatsapp.due_at): senza scriverlo qui, «1 giorno prima» e le
+ *  10:00 stavano in due riquadri diversi e la lista l'orario non lo diceva. */
+export function timingPhrase(rule, lang) {
+  const offset = offsetPhrase(rule.offset_direction, rule.offset_value, rule.offset_unit, lang);
+  if (!rule.send_time) return offset;
+  const at = `${lang === 'en' ? 'at' : 'alle'} ${String(rule.send_time).slice(0, 5)}`;
+  if (!rule.offset_value) return at.charAt(0).toUpperCase() + at.slice(1);
+  return `${offset}, ${at}`;
 }
 
 /* ---- value-input kind per condition field (from events-catalog `fields`) ----
