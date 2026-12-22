@@ -66,10 +66,11 @@ test('verifica: 400 = codice non valido, 429 = troppi tentativi, altrimenti la s
     answer({ access: 'jwt' });
     assert.equal(await h.result.verify('123456'), true);
     assert.deepEqual(O.calls, [['verifyOtp', 'the-parlour', '333 884 1120', '123456']]);
-    answer(new ApiError(400, 'Codice non valido o scaduto'));
+    answer(new ApiError(400, 'Codice non valido o scaduto: controllalo o richiedine uno nuovo'));
     assert.equal(await h.result.verify('000000'), false);
     h.render();
-    assert.equal(h.result.error, 'Codice non valido o scaduto');
+    // bruciato dopo cinque errori il codice giusto non apre più: si dice come averne un altro (04-10)
+    assert.equal(h.result.error, 'Codice non valido o scaduto: controllalo o tocca «Reinvia codice».');
     answer(new ApiError(429, 'x'));
     await h.result.verify('000000');
     h.render();

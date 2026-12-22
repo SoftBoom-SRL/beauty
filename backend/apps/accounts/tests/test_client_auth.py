@@ -16,7 +16,7 @@ from unittest import mock
 from django.test import TestCase
 from django.utils import timezone
 
-from apps.core.models import ActivityLog, OutboxEvent, Salon
+from apps.core.models import ActivityLog, OutboxEvent, RateLimitCounter, Salon
 from common import ratelimit
 from common.auth import create_client_tokens
 from common.testing import post_json, put_json
@@ -232,11 +232,49 @@ class ClientOTPSecurityTests(TestCase):
         otp = ClientOTP.objects.get(client=self.client_obj)
         wrong = "000000" if otp.code != "000000" else "111111"
         statuses = [self._verify("3331234567", wrong).status_code for _ in range(5)]
-        self.assertEqual(statuses, [400, 400, 400, 400, 429])
-        # il codice giusto ormai non vale più: serve richiederne uno nuovo
-        self.assertEqual(self._verify("3331234567", otp.code).status_code, 400)
+        self.assertEqual(statuses, [400] * 5)
         otp.refresh_from_db()
         self.assertTrue(otp.used)
+        # il codice giusto ormai non vale più: serve richiederne uno nuovo
+        res = self._verify("3331234567", otp.code)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("richiedine uno nuovo", res.json()["detail"])
+
+    def test_after_the_burnt_code_a_new_one_opens(self):
+        self._request_otp("+393331234567")
+        first = ClientOTP.objects.get(client=self.client_obj)
+        for _ in range(5):
+            self._verify("3331234567", "000000" if first.code != "000000" else "111111")
+        self._request_otp("+393331234567")
+        second = ClientOTP.objects.get(client=self.client_obj, used=False)
+        self.assertEqual(self._verify("3331234567", second.code).status_code, 200)
+
+    def test_wrong_codes_answer_the_same_whoever_is_in_the_address_book(self):
+        """04-10 della revisione del 22/12/2026: dopo qualche errore il numero in
+        rubrica rispondeva 429 e quello inventato sempre 400."""
+        for asked in (False, True):
+            with self.subTest(codice_chiesto=asked):
+                RateLimitCounter.objects.all().delete()
+                ClientOTP.objects.all().delete()
+                answers = []
+                for phone in ("+393331234567", "+393339999999"):
+                    if asked:
+                        self._request_otp(phone)
+                        ClientOTP.objects.update(code="123456")
+                    answers.append([
+                        (res.status_code, res.json()["detail"])
+                        for res in (self._verify(phone, "654321") for _ in range(10))
+                    ])
+                self.assertEqual(answers[0], answers[1])
+                self.assertEqual([status for status, _ in answers[0]], [400] * 8 + [429] * 2)
+
+    def test_the_attempts_are_counted_on_the_number_however_it_is_written(self):
+        for phone in ("+393331234567", "3331234567", "0039 333 1234567", "333 123 4567") * 2:
+            self.assertEqual(self._verify(phone, "654321").status_code, 400, phone)
+        self.assertEqual(self._verify("+39 333 1234567", "654321").status_code, 429)
+        # un altro numero ha il suo conto, e un testo lunghissimo non va in errore
+        self.assertEqual(self._verify("+393338887777", "654321").status_code, 400)
+        self.assertEqual(self._verify("9" * 400, "654321").status_code, 400)
 
     def test_otp_requests_are_rate_limited_per_client(self):
         # I codici vengono consumati a ogni giro per isolare il limite per finestra

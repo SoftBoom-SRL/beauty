@@ -228,20 +228,17 @@ def client_request_otp(request, data: OTPRequestIn):
 @router.post("/client/verify-otp", response=ClientAuthOut)
 def client_verify_otp(request, data: OTPVerifyIn):
     salon = get_salon_by_slug(data.salon_slug)
-    # Anche qui un tetto per indirizzo: il numero sconosciuto non ha un cliente
-    # su cui contare i tentativi, quindi senza questo l'endpoint resterebbe
-    # l'unico punto senza limiti del flusso di accesso.
+    # Anche qui un tetto per indirizzo: quello per numero (`verify_otp`) non
+    # ferma chi prova lo stesso codice su tanti numeri.
     ip = ratelimit.client_ip(request)
     ratelimit.enforce(
         f"otp-verify-ip:{ip}", OTP_VERIFY_MAX_PER_IP, OTP_WINDOW_SECONDS,
         "Troppi tentativi: riprova tra qualche minuto",
     )
     client = _active_client_by_phone(salon, data.phone)
-    if client is None:
-        # Stessa risposta del codice sbagliato: il numero inesistente non si
-        # distingue da quello esistente con il codice errato.
-        raise HttpError(400, "Codice non valido o scaduto")
-    verify_otp(client, data.code.strip())
+    # Anche per un numero che non è in rubrica: stesse risposte, stesso conto
+    # dei tentativi. Con None non c'è codice che valga, quindi da qui non si passa.
+    verify_otp(salon, data.phone, client, data.code.strip())
     tokens = create_client_tokens(client)
     return {
         "access": tokens["access"],
