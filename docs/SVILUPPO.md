@@ -20,7 +20,8 @@ frontend/                npm workspaces
 docs/                    indice in docs/README.md: rapporti delle cacce, prototipo, manuale
 plugin/                  plugin per Chrome «YouRang Collegamento Agenda» (collegamento agenda
                          esterna, app treatwell): esegue e basta. Zip per la dashboard:
-                         python3 tools/plugin_zip.py (a ogni cambio, con la versione nel manifest)
+                         python3 tools/plugin_zip.py (a ogni cambio, con la versione nel manifest).
+                         Le sue prove, in un Chrome finto, girano con `npm test` del frontend
 tools/smoke/             test di fumo nel browser: confronta due versioni schermata per schermata
 tools/test_a_ora.py      la suite del backend con l'orologio spostato (sera, mezzanotte, capodanno…)
 ```
@@ -92,8 +93,9 @@ Le app, con i moduli di dominio principali:
   (arrivo, inizio, no-show, annullamento), `deposits` / `deposit_holds` /
   `refunds` / `refund_ledger` (caparra, scadenze, rimborsi), `messages` /
   `freed_slots` / `undo_messages` (messaggi a Yourang, annunci alla lista
-  d'attesa), `pauses`, `waitlist`, `margin`, `history` (lo storico di una
-  visita dalle righe del registro attività). `undo.py` è il registro del
+  d'attesa), `external` (una visita cambiata su un altro gestionale), `pauses`,
+  `waitlist`, `margin`, `history` (lo storico di una visita dalle righe del
+  registro attività). `undo.py` è il registro del
   «torna indietro», `presenters.py` la forma delle risposte, `api/` un modulo
   per risorsa.
 - **sales** — cassa. `services.py` (l'unico che scrive vendite, righe e
@@ -138,10 +140,15 @@ Le app, con i moduli di dominio principali:
 - **treatwell** — collegamento con Treatwell Pro tramite il plugin Chrome, che
   esegue soltanto: `driver.py` (tutto ciò che si sa delle API di Treatwell),
   `plugin_config.py` (configurazione mandata al plugin), `consumers.py` (il
-  WebSocket, processo ASGI), `listener.py` (LISTEN/NOTIFY), `inbound.py` (da
-  Treatwell all'agenda), `outbound.py` (dall'agenda a Treatwell: differenze →
-  operazioni), `schedule.py` (turni su Treatwell, per i conflitti), `signals.py`
-  (ogni visita salvata passa da lì), `catalog.py` (elenco e import), `mapping.py`
+  WebSocket, processo ASGI: solo il protocollo), `worker.py` (che cosa fare e in
+  che ordine finché il plugin è in linea), `store.py` (i suoi passi sul database,
+  ognuno con la chiave ricontrollata), `listener.py` e `bridge.py`
+  (LISTEN/NOTIFY), `inbound.py` (da Treatwell all'agenda), `follow.py` (che cosa
+  segue la visita di ciò che è cambiato là), `customers.py` (le clienti di là e le
+  schede di qui), `remote.py` (stati e campi `remote_*`), `outbound.py`
+  (dall'agenda a Treatwell: differenze → operazioni), `schedule.py` (turni su
+  Treatwell, per i conflitti), `signals.py` (ogni visita salvata passa da lì),
+  `catalog.py` (elenco e import), `mapping.py`
   (abbinamenti, e la sede del collegamento: `location_for`, `serves`),
   `pairing.py` (codice → chiave, venue fissata per collegamento), `services.py`
   (il pannello). Un collegamento per sede (`TreatwellConnection`, FK sul
