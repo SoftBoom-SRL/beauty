@@ -3,15 +3,15 @@
 # ogni push su main ricostruisce tutti e tre i servizi.
 # Sono le versioni installate nel venv di sviluppo (backend/.venv): per
 # aggiornare, aggiorna lì, provalo e riporta qui il numero nuovo.
-Django==5.2.17
+Django==5.2.20
 django-ninja==1.7.0
 django-unfold==0.106.1
-PyJWT==2.14.0
+PyJWT==2.15.1
 dj-database-url==3.1.2
 python-dotenv==1.2.3
 django-cors-headers==4.9.0
 stripe==15.6.1
-Pillow==12.3.0
+Pillow==13.0.0
 psycopg[binary]==3.3.5
 httpx==0.28.1
 phonenumbers==9.0.41
