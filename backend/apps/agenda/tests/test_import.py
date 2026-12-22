@@ -68,6 +68,25 @@ class AppointmentImportTests(RealShiftsTestBase):
         self.assertEqual((again["created"], again["duplicates"], again["skipped"]), (0, 2, 0))
         self.assertEqual(Appointment.objects.filter(salon=self.salon).count(), 2)
 
+    def test_a_visit_already_here_with_another_service_is_not_doubled(self):
+        """06-12 della revisione del 22/12/2026: arrivata dal gestionale collegato, il servizio è quello segnaposto."""
+        self.book(self.anna, self.giulia, aware(self.day, 10), [(self.man60, 60, 0)])
+        result = import_visits(self.salon, [self.visit(10)])
+        self.assertEqual((result["created"], result["duplicates"]), (0, 1))
+        # Un'altra operatrice o un'altra ora sono un'altra visita.
+        result = import_visits(self.salon, [self.visit(10, items=[self.item(operator=self.marta)]), self.visit(12)])
+        self.assertEqual((result["created"], result["duplicates"]), (2, 0))
+
+    def test_a_cancelled_visit_does_not_hide_the_one_that_replaced_it(self):
+        """Annullata la manicure, la cliente ha preso un taglio alla stessa ora: nel file c'è solo il taglio."""
+        old = self.book(self.anna, self.giulia, aware(self.day, 10), [(self.man60, 60, 0)])
+        Appointment.objects.filter(pk=old.pk).update(status=Appointment.Status.CANCELLED)
+        self.assertEqual(import_visits(self.salon, [self.visit(10)])["created"], 1)
+
+    def test_two_services_together_in_the_file_are_two_visits(self):
+        result = import_visits(self.salon, [self.visit(10), self.visit(10, items=[self.item(self.man60)])])
+        self.assertEqual((result["created"], result["duplicates"]), (2, 0))
+
     def test_the_client_is_found_by_phone_or_created(self):
         result = import_visits(self.salon, [
             self.visit(10, phone="333 000 0001"),  # Anna, scritta senza prefisso

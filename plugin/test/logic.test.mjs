@@ -21,8 +21,13 @@ test('only the agenda calls of the logged-in venue are allowed', () => {
   assert.ok(!allowed('GET', '/users/me.json', 27405, calls));
   assert.ok(!allowed('GET', '/venues/27405/../11111.json', 27405, calls));
   // Anche una configurazione «larga» dal portale resta dentro la venue del login.
-  assert.ok(!allowed('GET', '/admin/all.json', 27405, [['GET', '.*']]));
-  assert.ok(allowed('GET', '/venues/27405/x.json', 27405, [['GET', '.*']]));
+  const wide = [['GET', '.*']];
+  assert.ok(!allowed('GET', '/admin/all.json', 27405, wide));
+  assert.ok(allowed('GET', '/venues/27405/x.json', 27405, wide));
+  // Solo percorsi già nella forma finale: il browser ne riscrive di più di quelli che si riconoscono a occhio.
+  for (const path of ['%2e%2e/x.json', '.%2E/x.json', '..\\x.json', './x.json', '/x.json', 'x.json?y=1', 'x.json#y', 'x.json;y', 'x .json', '']) {
+    assert.ok(!allowed('GET', `/venues/27405/${path}`, 27405, wide), path);
+  }
 });
 
 test('config helpers', () => {

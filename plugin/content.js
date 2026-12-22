@@ -113,30 +113,36 @@
     for (const [k, v] of Object.entries(query || {})) if (v != null) url.searchParams.set(k, String(v));
     const res = await fetch(url, { method, headers: headers(cfg, page, a.token, body != null), body: body == null ? undefined : JSON.stringify(body) });
     const out = await parse(res);
-    if (isLogout(out.status, out.data, cfg.not_logout_text)) pageCfg = null;
+    if (isLogout(out.status, out.data, cfg.not_logout_text)) {
+      pageCfg = null;
+      out.logout = true;
+    }
     return out;
   }
 
   // ---- canale in tempo reale ------------------------------------------------
 
-  let mqtt = null;
+  let mqtt = null;             // il canale acceso adesso, anche mentre si collega; null se è spento
   let reconnectTimer = null;
   let watchdog = null;
   let backoff = 2000;
 
   function tell(msg) {
-    try { chrome.runtime.sendMessage(msg).catch(() => {}); } catch { /* plugin ricaricato */ }
+    try { chrome.runtime.sendMessage(msg).catch(() => {}); } catch { stopMqtt(); /* plugin aggiornato: ascolta la copia nuova */ }
   }
 
   function stopMqtt() {
     clearTimeout(reconnectTimer);
     clearInterval(watchdog);
-    if (mqtt?.client) { try { mqtt.client.disconnect(); } catch { /* già chiuso */ } }
-    mqtt = null;
+    const client = mqtt?.client;
+    mqtt = null;   // prima di chiudere: Paho chiama subito onConnectionLost, e il canale spento si riaccendeva da solo
+    if (client) { try { client.disconnect(); } catch { /* già chiuso */ } }
   }
 
   async function startMqtt({ cfg, auth }) {
     stopMqtt();
+    const current = { client: null, lastMessageAt: Date.now() };
+    mqtt = current;
     const a = await resolveAuth(cfg, auth);
     if (!a) return { ok: false, error: 'Sessione del gestionale non attiva', code: 'NOT_LOGGED_IN' };
     const page = await pageConfig(cfg);
@@ -144,8 +150,7 @@
     const topics = m.topics.map((t) => fill(t, { venue: a.venueId }));
     const clientId = fill(m.client_id, { email: a.email, ts: Date.now(), rand: Math.round(1e5 * Math.random()) });
     const client = new Paho.Client(page.mqttHost, page.mqttPort, m.path, clientId);
-    const current = { client, lastMessageAt: Date.now() };
-    mqtt = current;
+    current.client = client;
     client.onMessageArrived = (msg) => {
       current.lastMessageAt = Date.now();
       if (topics.includes(msg.destinationName)) tell({ type: 'tw:realtime', payload: msg.payloadString });
@@ -159,6 +164,11 @@
       client.connect({
         useSSL: page.mqttSsl, userName: a.email, password: a.token, timeout: 15, keepAliveInterval: 30,
         onSuccess: () => {
+          if (mqtt !== current) {   // nel frattempo l'hanno spento, o ne è partito un altro
+            client.disconnect();
+            resolve({ ok: true });
+            return;
+          }
           backoff = 2000;
           for (const t of topics) client.subscribe(t, { qos: 0 });
           if (m.ping_topic) client.subscribe(m.ping_topic, { qos: 0 });
@@ -173,6 +183,7 @@
           resolve({ ok: true });
         },
         onFailure: (e) => {
+          if (mqtt !== current) { resolve({ ok: true }); return; }
           const expired = /code:4|code:5|Bad Connack/i.test(e?.errorMessage || '');
           tell({ type: 'tw:mqtt:down', reason: e?.errorMessage || '', auth_expired: expired });
           if (!expired) scheduleReconnect({ cfg, auth });
@@ -184,7 +195,8 @@
 
   function scheduleReconnect(args, delay = backoff) {
     clearTimeout(reconnectTimer);
-    reconnectTimer = setTimeout(() => startMqtt(args), delay);
+    // Se non riesce nemmeno a partire ci pensa il plugin, al prossimo controllo.
+    reconnectTimer = setTimeout(() => startMqtt(args).catch(() => {}), delay);
     backoff = Math.min(backoff * 2, 60000);
   }
 
@@ -198,7 +210,11 @@
     else if (msg.type === 'tw:mqtt:stop') job = Promise.resolve(stopMqtt() || { ok: true });
     else if (msg.type === 'tw:mqtt:status') job = Promise.resolve({ connected: !!mqtt?.client?.isConnected?.() });
     if (!job) return false;
-    job.then(sendResponse, (e) => sendResponse({ error: String(e?.message || e), code: 'CONTENT_ERROR' }));
+    job.then(sendResponse, (e) => {
+      const text = String(e?.message || e);
+      // Così `fetch` dice che la rete o il server non rispondono: lo legge la reception.
+      sendResponse({ error: e instanceof TypeError ? `Il gestionale non risponde (${text})` : text, code: 'CONTENT_ERROR' });
+    });
     return true;
   });
 })();

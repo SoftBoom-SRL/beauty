@@ -16,8 +16,9 @@
     method = String(method || '').toUpperCase();
     if (!METHODS.includes(method) || !venue) return false;
     path = String(path || '');
-    // Recinto fisso: dentro la venue del login, senza risalire con «..».
-    if (!(path === `/venues/${venue}.json` || path.startsWith(`/venues/${venue}/`)) || path.includes('..')) return false;
+    // Recinto fisso: dentro la venue del login, e solo pezzi semplici (niente «..», nemmeno scritto in altri modi).
+    if (!/^(\/[\w-]+(\.[\w-]+)*)+$/.test(path)) return false;
+    if (!(path === `/venues/${venue}.json` || path.startsWith(`/venues/${venue}/`))) return false;
     return (calls || []).some(([m, pattern]) => {
       if (String(m).toUpperCase() !== method) return false;
       try {

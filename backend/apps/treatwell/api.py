@@ -269,7 +269,8 @@ def treatwell_ops(request, connection_id: int | None = None):
 def treatwell_op_retry(request, op_id: int):
     """Rimette in coda un'operazione non riuscita o ferma.
 
-    403 per chi vede solo alcune sedi, se è del collegamento per tutte le sedi."""
+    403 per chi vede solo alcune sedi, se è del collegamento per tutte le sedi.
+    409 se le scritture sul gestionale esterno sono spente: non partirebbe."""
     ctx = request.auth
     require_scope(ctx, "integrations")
     op = TreatwellOp.objects.filter(salon=ctx.salon, pk=op_id).select_related("connection").first()
@@ -281,5 +282,7 @@ def treatwell_op_retry(request, op_id: int):
         raise HttpError(404, "Operazione non trovata")
     if conn is not None:
         _require_connection_within(ctx, conn)
+    if conn is None or not (conn.paired and conn.writes_enabled):
+        raise HttpError(409, "Le scritture sul gestionale esterno sono spente: accendile, poi riprova")
     outbound.retry(op)
     return {"ok": True}

@@ -20,6 +20,7 @@ from django.utils import timezone
 from apps.core.services import log_activity
 from apps.integrations.voice import hash_key
 
+from . import bridge, signals
 from .models import SOURCE, TreatwellConnection
 
 KEY_PREFIX = "ytw_"
@@ -112,6 +113,8 @@ def redeem(code: str) -> tuple[TreatwellConnection, str] | None:
             conn.salon, "integration.treatwell", "Plugin dell'agenda esterna collegato" + location_suffix(conn),
             location=conn.location_id,
         )
+        # Il computer di prima, se è in linea, si accorge subito che la sua chiave non vale più.
+        bridge.notify(conn.salon_id)
     return conn, key
 
 
@@ -168,8 +171,15 @@ def disconnect(salon, actor, *, conn: TreatwellConnection | None = None) -> None
     conn.pairing_code_hash = ""
     conn.pairing_expires_at = None
     conn.writes_enabled = False
+    conn.writes_since = None
     conn.online = False
+    # Un import chiesto e mai servito partirebbe da solo al prossimo collegamento, mesi dopo.
+    conn.pending_requests = []
     conn.save()
+    signals.forget_cache(salon.id)
+    # «Il plugin smette subito di lavorare»: lo si dice a quello in linea adesso, che
+    # altrimenti continuava finché non cadeva la connessione (06-11 della revisione del 22/12/2026).
+    bridge.notify(salon.id)
     log_activity(
         salon, "integration.treatwell", "Plugin dell'agenda esterna scollegato" + location_suffix(conn),
         actor=actor, location=conn.location_id,

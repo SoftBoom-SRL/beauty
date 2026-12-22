@@ -208,6 +208,8 @@ openModal('newappt', { prefill: { start, operatorId } });
   provare va in un `.js` accanto al componente, senza DOM né `import.meta.env`.
 - `@youty/shared` nei test è sostituito da `test/shared-shim.mjs` (le funzioni
   pure vere, un `api` finto che registra le chiamate su `globalThis.__api`).
+- Ci sono anche le prove del plugin per Chrome (`../plugin/test/`): gli script veri
+  dentro un Chrome finto.
 - `apps/dashboard/test/grid-harness.mjs` compila con esbuild e un React finto i
   componenti della griglia dell'agenda e simula i gesti del puntatore
   (`expand` per i sotto-componenti senza hook). Il React finto ha solo

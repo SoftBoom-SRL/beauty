@@ -146,6 +146,17 @@ export function compareVersions(a, b) {
   return 0;
 }
 
+/** L'aggiornamento del plugin da proporre: { from, to, here } oppure null.
+ *  `here`: è il plugin di questo Chrome. Altrimenti è quello che lavora sul
+ *  computer della reception: chi apriva il pannello da un altro computer non
+ *  sapeva che era rimasto a una versione vecchia. */
+export function pluginUpdate(plugin, status, latest) {
+  const old = (version) => !!version && !!latest?.version && compareVersions(version, latest.version) < 0;
+  if (old(plugin?.version)) return { from: plugin.version, to: latest.version, here: true };
+  if (status?.paired && old(status.plugin_version)) return { from: status.plugin_version, to: latest.version, here: false };
+  return null;
+}
+
 /** Il plugin di questo Chrome: {version, paired, …} oppure null se non c'è. */
 export function pingPlugin(chromeObj = globalThis.chrome, timeoutMs = 1500) {
   const send = chromeObj?.runtime?.sendMessage;

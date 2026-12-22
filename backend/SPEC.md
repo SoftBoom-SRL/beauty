@@ -733,7 +733,8 @@ risposte in `presenters.py`.
   altro gestionale, già abbinate a listino e staff (`services/importer.py`). Cliente per telefono (senza
   numero: email, poi nome), creata se manca. Durata e prezzo del file; nessuna caparra e nessun evento
   verso Yourang (`created_via=import`); fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
-  clients_created, errors, warnings}; log `appointment.imported`.
+  clients_created, errors, warnings}; log `appointment.imported`. È un doppione la visita della stessa cliente, alla stessa
+  ora e con la stessa operatrice: con lo stesso servizio anche se poi annullata, con un altro servizio solo se ancora viva.
 - POST `/appointments/{id}/move` {start, operator_id?} (scope agenda) → rivalida slot,
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
   La scadenza di una caparra richiesta si ricalcola sull'orario nuovo (anche con
@@ -1484,7 +1485,7 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
 ## 13b. apps/treatwell — collegamento con Treatwell Pro (plugin Chrome)
 
 Treatwell non ha API pubbliche: le chiamate le esegue il plugin Chrome «YouRang
-per Treatwell» dal browser della reception, una alla volta, su richiesta del
+Collegamento Agenda» dal browser della reception, una alla volta, su richiesta del
 portale. Il plugin sta collegato al WebSocket `/ws/treatwell` (processo ASGI,
 `config/asgi.py`; protocollo nel docstring di `apps/treatwell/consumers.py`) e
 riceve al benvenuto la configurazione di `plugin_config.py`. Tutta la logica di
@@ -1496,6 +1497,31 @@ la visita e l'ultimo stato visto su Treatwell, una sola aperta per visita).
 Abbinamenti in `ExternalRef` (sorgente «treatwell», tipi operatrice/servizio/cliente).
 Multi-salone: il salone è quello della chiave del plugin; la venue di Treatwell si
 fissa al primo collegamento e non può servire due saloni, né due sedi dello stesso.
+Scollegare il plugin (o collegarne un altro) vale da subito, anche per il lavoro in corso.
+
+**Da Treatwell all'agenda.** Una prenotazione di là entra confermata, anche sopra
+altre visite. Se è già in agenda (stessa cliente, stessa operatrice, stesso inizio) si
+collega e non se ne crea un'altra. Da lì la visita segue orario, operatrice, servizio e
+durata; se la stessa visita è cambiata anche qui vale l'ultima modifica. Quello che qui
+non si può scrivere (un'operatrice non abbinata, un servizio della visita passato a un
+altro giorno) aspetta e si riprova a ogni notizia, e intanto là non si rimette com'era.
+Una disdetta di là annulla la visita quando non ne resta attivo nessun servizio; se poi
+là torna attiva torna attiva anche qui. Dal check-in in poi, e se l'ha annullata il
+salone, la visita non segue più. I posti liberati si annunciano alla lista d'attesa e i
+messaggi ancora trattenuti si ritirano; alla cliente non si scrive niente. A ogni
+ritorno del plugin (connessione, login, canale) e comunque ogni quarto d'ora si legge
+che cosa è cambiato dall'ultima lettura; dopo più di tre ore si rilegge l'agenda dei 91
+giorni seguenti, sei mesi la prima volta e con «resync».
+
+**Dall'agenda a Treatwell** (a scritture accese). Prenotazioni, spostamenti e
+disdette partono in pochi secondi. Una visita con più servizi si scrive tutta o
+niente. Un'operazione interrotta riparte da ciò che ha già scritto, e prima di
+prenotare guarda se là la prenotazione c'è. I tentativi sono 5, con attese crescenti; col
+plugin scollegato o senza login si aspetta senza consumarne. Poi l'operazione resta
+«non riuscita» e lo dice il registro. All'accensione passano anche le visite future
+già prese qui che là non ci sono; gli spostamenti e le disdette fatti qui a scritture
+spente no. Una visita annullata qui per sbaglio e ripresa si riprenota; una annullata
+di là resta a chi l'ha annullata.
 
 **Più sedi, un collegamento per sede.** `TreatwellConnection` è FK sul salone: un
 centro con due venue su Treatwell (Milano e Monza) ha due collegamenti, ognuno con
@@ -1516,7 +1542,7 @@ collegamento; il listino resta del salone (i servizi con lo stesso nome si
 abbinano, non si duplicano). Una visita spostata in un'altra sede resta allineata
 sulla venue di prima come sempre (nessuna disdetta automatica là: decide la
 reception) e si prenota sulla venue della sede nuova. Il protocollo del plugin non
-cambia (v3.1.0 va bene); con più sedi collegate il nome del salone nel benvenuto e
+cambia; con più sedi collegate il nome del salone nel benvenuto e
 in `/pair` è «salone · sede». **Il secondo collegamento va provato dal vivo con un
 salone vero (login, venue, una prenotazione in ogni verso) prima di accenderne le
 scritture.** Con un collegamento solo non cambia niente.
@@ -1546,7 +1572,7 @@ tutte (403). Le letture restano come sono; senza sedi assegnate non cambia nient
   prima (chiave, coda e abbinamenti suoi se ne vanno; visite e Treatwell restano come sono);
   il primo → 400 (si scollega). Una sede collegata (a qualunque collegamento) non si elimina:
   prima si toglie il collegamento o lo si porta su un'altra sede.
-- PUT `/settings` `{writes_enabled}`.
+- PUT `/settings` `{writes_enabled}`: accese, si chiede da sé un «resync».
 - PUT `/location` `{location_id}` → `StatusOut` (con `location_id`): la sede del
   salone che corrisponde al salone su Treatwell. Le prenotazioni prese là arrivano
   in quella sede; da qui là si prenotano solo le visite di quella sede (con la
@@ -1558,9 +1584,14 @@ tutte (403). Le letture restano come sono; senza sedi assegnate non cambia nient
   operatrici importate da Treatwell
   prendono la sede scelta. 404 per una sede di un altro salone. Con più sedi collegate
   `null` → 400 e una sede già collegata → 409.
-- POST `/request` `{what: "import" | "catalog" | "resync"}`: la consegna il WebSocket appena il plugin è collegato.
-- GET/PUT `/mapping`: operatrici e servizi di Treatwell e a cosa corrispondono (`null` = non abbinato).
-- GET `/ops`, POST `/ops/{id}/retry`.
+- POST `/request` `{what: "import" | "catalog" | "resync"}`: si serve appena il plugin è
+  collegato, e si toglie solo quando è riuscita (dopo 5 errori si lascia, e lo dice
+  `last_error`). «resync» rilegge l'agenda dei prossimi sei mesi e, a scritture accese, ritenta
+  le operazioni non riuscite e scrive le visite che là mancano.
+- GET/PUT `/mapping`: operatrici e servizi di Treatwell e a cosa corrispondono (`null` = non
+  abbinato; un abbinamento tolto a mano non torna da solo). Salvato, ripartono le
+  operazioni ferme ed entrano le prenotazioni rimaste fuori.
+- GET `/ops`, POST `/ops/{id}/retry` (409 a scritture spente o plugin scollegato).
 
 Pubblico (con tetto per IP): POST `/pair` `{code}` → `{key, salon_id, salon_name, ws_url}`
 (`salon_name` «salone · sede» con più sedi collegate).

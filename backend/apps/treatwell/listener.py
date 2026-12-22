@@ -15,22 +15,41 @@ from . import bridge
 
 logger = logging.getLogger("youty.treatwell")
 
-_consumers: dict[int, set] = {}
+# Le connessioni aperte di ogni salone, in ordine di arrivo.
+_consumers: dict[int, list] = {}
 _task: asyncio.Task | None = None
 _loop: asyncio.AbstractEventLoop | None = None
 
 
-def register(salon_id: int, consumer) -> None:
-    _consumers.setdefault(salon_id, set()).add(consumer)
+def _twins(consumer) -> list:
+    """Le altre connessioni dello stesso plugin."""
+    return [c for c in _consumers.get(consumer.salon_id, ()) if c is not consumer and c.conn_id == consumer.conn_id]
+
+
+def register(consumer) -> None:
+    """Una connessione nuova. Lavora lei: quelle di prima dello stesso plugin si mettono in disparte.
+
+    La rete salta e il plugin si ricollega prima che il server si accorga che la
+    connessione vecchia è morta: le due si dividevano la coda, e ciò che toccava a
+    quella vecchia non arrivava a nessuno.
+    """
+    for twin in _twins(consumer):
+        twin.hold(True)
+    _consumers.setdefault(consumer.salon_id, []).append(consumer)
     _ensure_listening()
 
 
-def unregister(salon_id: int, consumer) -> None:
-    group = _consumers.get(salon_id)
-    if group:
-        group.discard(consumer)
-        if not group:
-            _consumers.pop(salon_id, None)
+def unregister(consumer) -> bool:
+    """Una connessione chiusa. Vero se il suo plugin ne ha un'altra, e quindi è ancora in linea."""
+    group = _consumers.get(consumer.salon_id, [])
+    if consumer in group:
+        group.remove(consumer)
+    if not group:
+        _consumers.pop(consumer.salon_id, None)
+    twins = _twins(consumer)
+    if twins:
+        twins[-1].hold(False)
+    return bool(twins)
 
 
 def wake(salon_id: int) -> None:

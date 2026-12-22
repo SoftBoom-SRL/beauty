@@ -16,7 +16,8 @@
 
 Rilanciato su un export più recente, il passo crea le carte nuove e aggiorna
 quelle già importate: una gift box usata nel frattempo diventa esaurita, una
-seduta già pagata e poi fatta in AreaBeauty scala la sua carta.
+seduta già pagata e poi fatta in AreaBeauty scala la sua carta. Solo in
+quel verso: quello che è stato usato qui non torna disponibile.
 """
 
 import datetime as dt
@@ -62,12 +63,7 @@ def _gift_boxes(ctx, codes):
         value = money(c.get("TotaleListinoVendita"))
         pk = ctx.ref("coupon", ext)
         if pk:
-            n = GiftCard.objects.filter(pk=pk).exclude(status=status).update(
-                status=status,
-                balance=Decimal("0") if used else value,
-                sessions_left=0 if used else 1,
-            )
-            ctx.count("gift box aggiornate" if n else "gift box già importate")
+            ctx.count("gift box aggiornate" if _follow(pk, status) else "gift box già importate")
             continue
         code = _code(c.get("CodiceShort"), codes)
         service_id = services.get(str(c.get("IdArticoloGiftbox"))) if c.get("IdArticoloGiftbox") else None
@@ -93,6 +89,21 @@ def _gift_boxes(ctx, codes):
             ctx.backdate(card, created_at=created)
         ctx.link("coupon", ext, card)
         ctx.count(f"gift box {status}")
+
+
+def _follow(pk, status) -> bool:
+    """Una gift box già importata, usata o scaduta nel frattempo in AreaBeauty. Vero se è cambiata.
+
+    Mai il contrario: a salone partito la scatola si usa in cassa qui, e per
+    l'export è ancora da usare. Riportata ad attiva, si usava due volte (06-24
+    della revisione del 22/12/2026). Lo stesso per quella annullata qui.
+    """
+    if status == G.REDEEMED:
+        cards = GiftCard.objects.filter(pk=pk, status__in=(G.ACTIVE, G.EXPIRED))
+        return bool(cards.update(status=status, balance=Decimal("0"), sessions_left=0))
+    if status == G.EXPIRED:
+        return bool(GiftCard.objects.filter(pk=pk, status=G.ACTIVE).update(status=status))
+    return False
 
 
 def _code(wanted, codes) -> str:

@@ -137,8 +137,14 @@ def set_writes(conn, enabled: bool, actor) -> None:
     if conn.writes_enabled == enabled:
         return
     conn.writes_enabled = enabled
-    conn.save(update_fields=["writes_enabled", "updated_at"])
+    conn.writes_since = timezone.now() if enabled else None
+    conn.save(update_fields=["writes_enabled", "writes_since", "updated_at"])
     signals.forget_cache(conn.salon_id)
+    if enabled:
+        # Le visite future prese qui a scritture spente restavano libere là per sempre
+        # (06-22 della revisione del 22/12/2026). Prima si rilegge l'agenda di là, così
+        # quelle che ci sono già si riconoscono invece di prenotarle una seconda volta.
+        request_from_plugin(conn, "resync")
     log_activity(
         conn.salon,
         "integration.treatwell",
@@ -259,17 +265,33 @@ def remove_connection(conn, actor) -> None:
 
 
 def request_from_plugin(conn, what: str, actor=None) -> None:
-    """Chiede una cosa al plugin (import, elenco aggiornato, riallineamento): la riceve appena è collegato."""
+    """Chiede una cosa al plugin: la serve appena è collegato (`worker.Worker`).
+
+    «import», «catalog» (l'elenco aggiornato), «resync» (rileggere l'agenda di là e
+    scriverci ciò che manca) e «reread» (solo rileggerla). `at` distingue una
+    richiesta nuova da quella uguale che il plugin sta già servendo.
+    """
     conn = _paired(conn)
-    asks = [a for a in conn.pending_requests or [] if a.get("what") != what]
-    conn.pending_requests = asks + [{"what": what}]
-    conn.save(update_fields=["pending_requests", "updated_at"])
+    with transaction.atomic():
+        locked = TreatwellConnection.objects.select_for_update().only("id", "pending_requests").get(pk=conn.pk)
+        asks = [a for a in locked.pending_requests or [] if a.get("what") != what]
+        conn.pending_requests = asks + [{"what": what, "at": timezone.now().isoformat()}]
+        conn.save(update_fields=["pending_requests", "updated_at"])
     if what == "import":
         log_activity(
             conn.salon, "integration.treatwell", "Import dal gestionale esterno richiesto al plugin" + location_suffix(conn),
             actor=actor, location=conn.location_id,
         )
     bridge.notify(conn.salon_id)
+
+
+def mappings_changed(conn) -> None:
+    """Riparte quello che aspettava un abbinamento, e l'avviso resta solo per chi manca ancora."""
+    from . import inbound, outbound  # lazy
+
+    for op in TreatwellOp.objects.filter(salon=conn.salon, status=TreatwellOp.Status.BLOCKED, **conn.owned()):
+        outbound.retry(op)
+    inbound.note_unmapped_staff(conn)
 
 
 def mapping_view(conn) -> dict:
@@ -330,11 +352,12 @@ def save_mapping(conn, staff: list[dict], services: list[dict], actor) -> dict:
         salon, "integration.treatwell", "Abbinamento con il gestionale esterno aggiornato" + location_suffix(conn),
         actor=actor, location=conn.location_id,
     )
-    # Le visite ferme per un abbinamento mancante ripartono.
-    from .outbound import retry  # lazy
-
-    for op in TreatwellOp.objects.filter(salon=salon, status=TreatwellOp.Status.BLOCKED, **conn.owned()):
-        retry(op)
+    mappings_changed(conn)
+    if staff or services:
+        # Le prenotazioni di un'operatrice non abbinata erano state saltate: abbinata,
+        # non entravano lo stesso finché qualcuno non riallineava (06-14 della revisione
+        # del 22/12/2026).
+        request_from_plugin(conn, "reread")
     return mapping_view(conn)
 
 
