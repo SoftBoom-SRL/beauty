@@ -42,6 +42,7 @@ export function useEffect(fn, deps) {
   inst.slots[i] = rec;
   inst.effects.push(() => { if (rec.cleanup) rec.cleanup(); const c = fn(); rec.cleanup = typeof c === 'function' ? c : null; });
 }
+export const useLayoutEffect = useEffect;
 export function useCallback(fn, deps) {
   const [inst, i] = slot();
   const prev = inst.slots[i];
@@ -54,7 +55,7 @@ export function useCallback(fn, deps) {
 async function loadHooks() {
   const res = await build({
     stdin: {
-      contents: ['useClickAway', 'useDebounced', 'useLatestRequest', 'useOnModalClosed', 'useResource', 'useStoredState']
+      contents: ['useClickAway', 'useDebounced', 'useKeepOnScreen', 'useLatestRequest', 'useOnModalClosed', 'useResource', 'useStoredState']
         .map((n) => `export * from './${n}.js';`).join('\n') + "\nexport { usePopupMessage } from '../oauth/popup.js';",
       resolveDir: HOOKS, loader: 'js',
     },
@@ -321,6 +322,30 @@ test('useClickAway: con `escape` chiude con Esc e lo segna come preso; un Esc gi
     doc.fire('keydown', { key: 'Enter', defaultPrevented: false, preventDefault() {} });
     assert.equal(closed, 1);
   } finally { delete globalThis.document; }
+});
+
+/* ------------------------------------------------------------ useKeepOnScreen */
+
+test('useKeepOnScreen: chi sborda in basso risale, anche se cresce mentre è aperto', () => {
+  const el = { h: 300, style: {}, getBoundingClientRect() { return { bottom: parseFloat(this.style.top) + this.h }; } };
+  globalThis.window = { innerHeight: 768 };
+  try {
+    const h = mount(({ y }) => H.useKeepOnScreen({ current: el }, y), { y: 438 });
+    assert.equal(el.style.top, '438px', 'ci sta: resta dov’è');
+    // «Turni del team» sull'ultima riga: con l'avviso delle visite il riquadro si
+    // allungava, e «Salva comunque» finiva sotto il bordo della finestra
+    el.h = 557;
+    h.render();
+    assert.equal(el.style.top, '203px');
+    el.h = 300;
+    h.render();
+    assert.equal(el.style.top, '438px', 'tornato corto, torna al suo posto');
+    el.h = 900;
+    h.render();
+    assert.equal(el.style.top, '8px', 'più alto della finestra: scorre da solo, dall’alto');
+  } finally { delete globalThis.window; }
+  // chiuso: niente da spostare
+  mount(() => H.useKeepOnScreen({ current: null }, undefined), {});
 });
 
 /* ---------------------------------------------- usePopupMessage (oauth/popup.js) */

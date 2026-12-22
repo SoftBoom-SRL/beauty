@@ -10,6 +10,7 @@ import { Avatar, Icon, apiErrorText, parseISO, toDateStr, todayStr, toastApiErro
 import { useDash, useLive } from '../../ctx.jsx';
 import ConflictBox from '../../ui/ConflictBox.jsx';
 import { useClickAway } from '../../hooks/useClickAway.js';
+import { useKeepOnScreen } from '../../hooks/useKeepOnScreen.js';
 import { isConflict } from '../agenda/lib/retry.js';
 import { absencesApi, staffApi } from '../../api/staff.js';
 import { ABSENCE_TYPES, AVAIL_META, MONTHS_EN, MONTHS_IT, WEEKDAYS, absenceHours, dayCoverage, fmtWindows, hmCompact, inputCss, minCompact, opName, outLabel } from './lib.js';
@@ -81,6 +82,8 @@ export default function TeamRoster({ top = null, onOpen }) {
   const popRef = useRef(null);
   const closePop = useCallback(() => { setPop(null); setForm(null); }, []);
   useClickAway(popRef, !!pop, closePop, AWAY);
+  // sull'ultima riga «Aggiungi» e la conferma delle visite finivano sotto il bordo
+  useKeepOnScreen(popRef, pop?.y);
 
   const load = useCallback(() => staffApi.roster({ start, days: span, ...(locationId ? { location_id: locationId } : {}) })
     .then(setData)
@@ -290,7 +293,7 @@ export default function TeamRoster({ top = null, onOpen }) {
       {/* la casella aperta: il turno, e le eccezioni */}
       {pop && popCell && popOp && (
         <div ref={popRef} className="dk-card" role="dialog" aria-label={t('Turno del giorno', 'Day shift')}
-          style={{ position: 'fixed', top: Math.min(pop.y, window.innerHeight - 330), left: pop.x, width: POP_W, zIndex: 80, padding: 14, boxShadow: 'var(--sh-pop)', boxSizing: 'border-box' }}>
+          style={{ position: 'fixed', top: pop.y, left: pop.x, width: POP_W, zIndex: 80, padding: 14, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', boxShadow: 'var(--sh-pop)', boxSizing: 'border-box' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{popOp.first_name} · {dayHead(pop.date).dow} {dayHead(pop.date).num}</span>
             <button className="dk-iconbtn" style={{ width: 28, height: 28 }} onClick={closePop} aria-label={t('Chiudi', 'Close')}><Icon name="x" size={14} /></button>
