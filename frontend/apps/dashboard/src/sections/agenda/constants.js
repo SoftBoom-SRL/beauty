@@ -39,6 +39,18 @@ export const WIDTH_MAX = 3;
 
 export const COLW = 158;          // min operator column width
 
+/* ---- Trascinare col dito ----------------------------------------------------
+ * Sul tablet il dito che scorre e quello che trascina fanno lo stesso
+ * movimento: un blocco si prende tenendolo premuto fermo per HOLD_MS, e se
+ * prima il dito si sposta di HOLD_SLOP px la griglia scorre (useGridDrag). */
+export const HOLD_MS = 350;
+export const HOLD_SLOP = 8;
+/** Lo stile di ciò che si trascina (blocchi, spine, maniglie). Era
+ *  `touch-action: none`: col dito appoggiato su un appuntamento la griglia non
+ *  scorreva affatto. E la pressione lunga non deve selezionare il testo né
+ *  aprire il menu del telefono. */
+export const GRAB_CSS = { touchAction: 'manipulation', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' };
+
 /** Quanto colore dell'operatrice c'è nello sfondo della sua colonna (giorno) e
  *  delle sue sotto-colonne (settimana), in %. Era il 6% in giorno e niente in
  *  settimana: le colonne sembravano tutte uguali, e il colore si vedeva solo

@@ -141,8 +141,8 @@ export default function WeekView({ weekStart, operators, colorOf, itemColor, now
    * Vicino ai bordi la griglia scorre da sola, anche di lato verso gli altri
    * giorni (followEdge); dopo un rilascio l'anteprima tace (hoverOk). */
   const {
-    drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, startGesture, followEdge, hoverOk, pointerMoved,
-  } = useGridDrag({ windowUpRef: onUpRef, scrollRef, headRef, gutter: WEEK_HOURS_W });
+    drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, pickUp, tapped, startGesture, followEdge, hoverOk, pointerMoved,
+  } = useGridDrag({ windowUpRef: onUpRef, scrollRef, headRef, gutter: WEEK_HOURS_W, ready });
 
   /* Cambiando settimana la griglia passa dallo scheletro e tornava in cima:
    * l'ombra dell'appuntamento aperto finiva fuori schermo. Il minuto in cima si
@@ -242,24 +242,35 @@ export default function WeekView({ weekStart, operators, colorOf, itemColor, now
    * `whole`: premuto sulla barra della visita, che sposta tutte le parti. */
   function onBlockDown(e, appt, dayIdx, { whole = false } = {}) {
     if (e.button !== undefined && e.button !== 0) return;   // solo tasto sinistro
-    // un secondo dito sul tablet non ruba il trascinamento in corso
-    if (e.isPrimary === false) return;
     e.preventDefault();                                     // niente selezione testo (il pointerup arriva comunque)
-    startGesture();
-    setHover(null);                                         // la scheda di anteprima si chiude appena si preme
-    drag.current = {
-      id: appt.id, key: appt.key ?? appt.id, obj: appt, pointerId: e.pointerId,
+    beginDrag(e, appt, {
+      id: appt.id, key: appt.key ?? appt.id, obj: appt,
       isPart: (appt.parts || 1) > 1, whole, apptStart: minutesOfDay(appt.start),
-      startX: e.clientX, startY: e.clientY, cx: e.clientX, cy: e.clientY,
-      startScroll: scrollRef.current?.scrollTop || 0,
       // la colonna da cui parte, quella in cui è disegnato (weekColOf): con la
       // principale spenta nel filtro, trascinarlo nella stessa colonna non
       // deve passare i servizi della principale a un'altra
       orig: appt.startMin, origOp: weekColOf(appt), origDayIdx: dayIdx,
       ns: appt.startMin, nop: weekColOf(appt), dayIdx, hoverOp: null, moved: false,
-    };
-    // il contenitore riceve TUTTI gli eventi fino al rilascio, anche fuori dall'area o sopra altri blocchi
-    try { scrollRef.current?.setPointerCapture?.(e.pointerId); } catch { /* non supportato */ }
+    });
+  }
+  /* Il gesto comincia: subito col mouse, dopo una pressione lunga col dito
+   * (pickUp), e lì il blocco si alza dov'è. Un secondo dito sul tablet non
+   * ruba il trascinamento in corso. */
+  function beginDrag(e, appt, d) {
+    pickUp(e, (held) => {
+      startGesture();
+      setHover(null);                                       // la scheda di anteprima si chiude appena si preme
+      drag.current = {
+        ...d, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, cx: e.clientX, cy: e.clientY,
+        startScroll: scrollRef.current?.scrollTop || 0,
+      };
+      // il contenitore riceve TUTTI gli eventi fino al rilascio, anche fuori dall'area o sopra altri blocchi
+      try { scrollRef.current?.setPointerCapture?.(e.pointerId); } catch { /* non supportato */ }
+      if (!held || !canWrite) return;
+      drag.current.moved = true;
+      if (d.mode !== 'resize') document.body.classList.add('dk-dragging');
+      force((x) => x + 1);
+    }, () => openDetail(appt));
   }
 
   /* Bordo inferiore di un blocco: la durata del suo servizio, come in vista
@@ -268,21 +279,15 @@ export default function WeekView({ weekStart, operators, colorOf, itemColor, now
   function onResizeDown(e, a, dayIdx) {
     if (!canWrite) return;
     if (e.button !== undefined && e.button !== 0) return;
-    if (e.isPrimary === false) return;
     const item = weekResizeItem(a);
     if (!item) return;
     e.preventDefault();
     e.stopPropagation();   // il blocco sotto non deve cominciare uno spostamento
-    startGesture();
-    setHover(null);
-    drag.current = {
-      mode: 'resize', id: a.id, key: a.key ?? a.id, obj: a, itemId: item.id, pointerId: e.pointerId,
-      startX: e.clientX, startY: e.clientY, cx: e.clientX, cy: e.clientY,
-      startScroll: scrollRef.current?.scrollTop || 0,
+    beginDrag(e, a, {
+      mode: 'resize', id: a.id, key: a.key ?? a.id, obj: a, itemId: item.id,
       origDur: item.duration_min, ndur: item.duration_min, origEnd: a.endMin, soak: a.soakMin || 0,
       dayIdx, origDayIdx: dayIdx, moved: false,
-    };
-    try { scrollRef.current?.setPointerCapture?.(e.pointerId); } catch { /* non supportato */ }
+    });
   }
 
   // aggancio al vicino, come in vista giorno (weekBestSnap)
@@ -331,6 +336,7 @@ export default function WeekView({ weekStart, operators, colorOf, itemColor, now
   }
 
   function onUp(e) {
+    if (tapped(e)) return;
     if (otherPointer(e)) return;   // si solleva un altro dito: il trascinamento continua
     const d = endDrag();
     if (!d) return;

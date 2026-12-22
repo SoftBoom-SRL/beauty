@@ -128,7 +128,7 @@ export default function DayGrid({
    * Vicino ai bordi la griglia scorre da sola (followEdge), e dopo un rilascio
    * l'anteprima tace finché il puntatore non si muove (hoverOk). */
   const {
-    drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, startGesture, followEdge, hoverOk, pointerMoved,
+    drag, justDragged, force, otherPointer, endDrag, onCancel, markDropped, pickUp, tapped, startGesture, followEdge, hoverOk, pointerMoved,
   } = useGridDrag({ onStop: onDragChange, windowUpRef: onUpRef, scrollRef, headRef, gutter: DAY_HOURS_W });
   /* La permanenza (lib/stay.js): gli appuntamenti della stessa cliente uno
    * dopo l'altro (mani con Sole, piedi con Mara) si evidenziano insieme quando
@@ -213,16 +213,28 @@ export default function DayGrid({
 
   /* Un secondo dito sul tablet non prende il trascinamento in corso: si
    * tiene il puntatore che ha cominciato (pointerId, vedi otherPointer) e i
-   * suoi soli eventi; `startScroll` serve a seguire la rotella (vedi track). */
+   * suoi soli eventi; `startScroll` serve a seguire la rotella (vedi track).
+   * Col dito si comincia solo dopo la pressione lunga (pickUp). */
   function beginDrag(e, d) {
-    if (e.isPrimary === false) return false;
-    startGesture();
-    // la scheda di anteprima si chiude appena si preme: allungando un blocco
-    // restava aperta sopra la griglia, con la durata di prima
-    leave();
-    drag.current = { ...d, cx: e.clientX, cy: e.clientY, pointerId: e.pointerId, startScroll: scrollRef.current?.scrollTop || 0 };
-    try { scrollRef.current?.setPointerCapture?.(e.pointerId); } catch { /* non supportato */ }
-    return true;
+    // il tocco breve apre l'appuntamento anche dalla maniglia in fondo: in un
+    // blocco basso, col dito, è mezzo blocco
+    const tap = () => { if (d.kind === 'item') { leave(); onOpenAppt(d.block.appt); } };
+    pickUp(e, (held) => {
+      startGesture();
+      // la scheda di anteprima si chiude appena si preme: allungando un blocco
+      // restava aperta sopra la griglia, con la durata di prima
+      leave();
+      drag.current = { ...d, cx: e.clientX, cy: e.clientY, pointerId: e.pointerId, startScroll: scrollRef.current?.scrollTop || 0 };
+      try { scrollRef.current?.setPointerCapture?.(e.pointerId); } catch { /* non supportato */ }
+      if (held) lift(drag.current);
+    }, tap);
+  }
+  /* Preso col dito: il blocco si alza dov'è, col suo badge. Lasciato lì non
+   * succede niente (dropIntent). */
+  function lift(d) {
+    d.moved = true;
+    if (d.mode !== 'resize') { d.verdict = validateDrag(dragCtx, d); startedMoving(); }
+    force((x) => x + 1);
   }
 
   // Drag di un blocco-servizio → muove QUEL servizio e basta.
@@ -338,6 +350,7 @@ export default function DayGrid({
   }
 
   function onUp(e) {
+    if (tapped(e)) return;
     if (otherPointer(e)) return;   // si solleva un altro dito: il trascinamento continua
     const d = endDrag();
     if (!d) return;
@@ -498,7 +511,11 @@ export default function DayGrid({
                   dragging={dragging} openApptId={openApptId} itemColor={itemColor} colorOf={colorOf} soakLabel={soakLabel}
                   onItemDown={onItemDown} onItemResizeDown={onItemResizeDown} onHover={hoverIfOk} onLeave={leave}
                   stays={stays} linked={linked}
-                  onSlotMenuAt={(startMin, x, y) => onSlotMenu(o.id, startMin, x, y, explainSlot(row, startMin, step, { nowMin, t, rows: dataRows }))}
+                  onSlotMenuAt={(startMin, x, y) => {
+                    // su Android la pressione lunga chiede anche il menu (contextmenu): il blocco è già in mano
+                    if (drag.current) return;
+                    onSlotMenu(o.id, startMin, x, y, explainSlot(row, startMin, step, { nowMin, t, rows: dataRows }));
+                  }}
                 />
                 {/* pauses */}
                 {allPauses.filter((p) => pausePos(p).opId === o.id).map((p) => {

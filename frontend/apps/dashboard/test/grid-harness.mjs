@@ -289,13 +289,34 @@ export function installDom({ pills = [], storage = {} } = {}) {
   };
 }
 
-/** Un evento puntatore con i campi che leggono i gestori. */
-export function ptr(x, y, { id = 1, primary = true, button = 0 } = {}) {
+/** Un evento puntatore con i campi che leggono i gestori. `type: 'touch'` = il
+ *  dito, che prende un blocco solo tenendolo premuto (useGridDrag, pickUp);
+ *  `target` = l'elemento toccato (vedi touchTarget). */
+export function ptr(x, y, { id = 1, primary = true, button = 0, type = 'mouse', target = null } = {}) {
   return {
-    clientX: x, clientY: y, pointerId: id, isPrimary: primary, button,
+    clientX: x, clientY: y, pointerId: id, isPrimary: primary, button, pointerType: type, target,
     defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
     stopPropagation() {},
+  };
+}
+
+/** Un elemento che riceve i tocchi: `touch('touchmove')` li manda ai suoi
+ *  ascoltatori e dice se uno di loro ha fermato lo scorrimento del browser. */
+export function touchTarget() {
+  const on = {};
+  return {
+    addEventListener(type, fn, opts) { (on[type] ||= []).push({ fn, opts }); },
+    removeEventListener(type, fn) { on[type] = (on[type] || []).filter((l) => l.fn !== fn); },
+    touch(type, { fingers = 1 } = {}) {
+      let stopped = false;
+      for (const { fn, opts } of [...(on[type] || [])]) {
+        // un ascoltatore passivo non può fermare niente: il browser ignora il suo preventDefault
+        fn({ type, cancelable: true, targetTouches: { length: fingers }, preventDefault() { if (opts?.passive === false) stopped = true; } });
+      }
+      return stopped;
+    },
+    listening: () => Object.values(on).flat().length,
   };
 }
 

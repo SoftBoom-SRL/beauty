@@ -4,7 +4,7 @@
 // (anche durante il trascinamento) e i gestori del puntatore.
 // Senza hook: i test lo disegnano chiamandolo come una funzione.
 import { Icon, statusMeta, timeLabel } from '@youty/shared';
-import { DK_START, PXM, TONE_BORDER, blockLook, hasNote, isBlacklisted, isNewClient, laneCss, noteTitle, operatorMark, operatorMarkMeta } from '../lib.js';
+import { DK_START, GRAB_CSS, PXM, TONE_BORDER, blockLook, hasNote, isBlacklisted, isNewClient, laneCss, noteTitle, operatorMark, operatorMarkMeta } from '../lib.js';
 import { creditIcon, creditTitle } from '../../fedelta/credits.js';
 
 /* ---------- service block (one per AppointmentService) ---------- */
@@ -99,7 +99,7 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
         // Niente ingrandimento durante il trascinamento: `scale(1.03)` spostava
         // i bordi di qualche pixel (tre minuti su un blocco lungo) rispetto
         // all'orario d'arrivo, e staccava il blocco dalla spina che lo segue.
-        cursor: canWrite ? 'grab' : 'pointer', touchAction: 'none',
+        cursor: canWrite ? 'grab' : 'pointer', ...GRAB_CSS,
         opacity: appt.status === 'no_show' ? 0.5 : dragging ? 0.92 : 1, transition: dragging ? 'none' : 'box-shadow 150ms',
         display: 'flex', flexDirection: compact ? 'row' : 'column', alignItems: compact ? 'baseline' : 'stretch', gap: compact ? 6 : 0,
       }}
@@ -189,7 +189,7 @@ export default function ItemBlock({ block, startMin, activeMin, soakMin, g0 = DK
         )}
       </div>}
       {canWrite && !dragging && (
-        <div className="dk-resize-handle" onPointerDown={onResizeDown} title={t('Trascina per cambiare il tempo attivo', 'Drag to change the active time')} style={{ position: 'absolute', left: 0, right: 0, top: soak > 0 ? active * pxm - 5 : undefined, bottom: soak > 0 ? undefined : 0, height: 9, cursor: 'ns-resize', display: 'grid', placeItems: 'center', touchAction: 'none', zIndex: 3 }}>
+        <div className="dk-resize-handle" onPointerDown={onResizeDown} title={t('Trascina per cambiare il tempo attivo', 'Drag to change the active time')} style={{ position: 'absolute', left: 0, right: 0, top: soak > 0 ? active * pxm - 5 : undefined, bottom: soak > 0 ? undefined : 0, height: 9, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS, zIndex: 3 }}>
           <div style={{ width: 26, height: 3, borderRadius: 99, background: 'rgba(17,24,39,0.35)' }} />
         </div>
       )}
