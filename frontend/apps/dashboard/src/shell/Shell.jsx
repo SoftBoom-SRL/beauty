@@ -1,7 +1,13 @@
 // Shell.jsx — la cornice della dashboard: barra laterale, barra in alto, la
 // sezione attiva e i contenitori globali (toast, modali, drawer).
+//
+// Sopra le pagine non sta niente di fisso. Nell'angolo in basso a destra c'erano
+// «Torna a yourang» e il cerchio dell'assistente: su uno schermo alto 768 px
+// coprivano un quarto di «Completa vendita», e chi toccava lì usciva da Beauty nel
+// mezzo di un conto (APP-01 della revisione del 22/12/2026). Ora il primo è nella
+// barra laterale, l'altro nella barra in alto.
 import { Suspense, lazy, useState } from 'react';
-import { EmptyState, Icon } from '@youty/shared';
+import { EmptyState } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
 import { SECTIONS } from '../sections/registry.js';
 import DkModals from '../modals/DkModals.jsx';
@@ -9,7 +15,6 @@ import { DkToast, DkDrawer } from '../ui/index.js';
 import Sidebar from './Sidebar.jsx';
 import Topbar from './Topbar.jsx';
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx';
-import YourangReturn from './YourangReturn.jsx';
 
 const AnalystDrawer = lazy(() => import('../sections/insight/AnalystDrawer.jsx'));
 const SIDE_CHOICE_KEY = 'dk-side-choice';   // la barra laterale scelta col bottone: '1' compressa, '0' aperta
@@ -39,12 +44,22 @@ export default function Shell() {
 
   const Section = SECTIONS[tab];
 
+  // «Chiedi a Youty» risponde a chi vede l'Analisi dati: il titolare o chi ha il
+  // permesso «Analisi dati» (contratto C11)
+  const openAnalyst = () => setDrawer(
+    <ChunkErrorBoundary t={t} variant="inline">
+      <Suspense fallback={null}>
+        <AnalystDrawer t={t} lang={lang} fireToast={fireToast} onClose={() => setDrawer(null)} />
+      </Suspense>
+    </ChunkErrorBoundary>
+  );
+
   return (
     <div className={'dk-root' + (sideCollapsed ? ' dk-side-collapsed' : '')}>
       <Sidebar collapsed={sideCollapsed} onToggleCollapse={toggleSide} />
 
       <div className="dk-main">
-        <Topbar />
+        <Topbar onAsk={hasScope('insights') ? openAnalyst : undefined} />
         <div className="dk-content" key={tab}>
           {/* Un chunk che non si carica (deploy nel frattempo) o un errore di
               rendering restano confinati alla sezione: prima smontavano tutto. */}
@@ -57,37 +72,6 @@ export default function Shell() {
           </ChunkErrorBoundary>
         </div>
       </div>
-
-      {/* FAB dell'assistente, su ogni pagina — «Chiedi a Youty» risponde a chi vede l'Analisi dati:
-          il titolare o chi ha il permesso «Analisi dati» (contratto C11) */}
-      {hasScope('insights') && (
-        <button
-          type="button"
-          className="press"
-          aria-label={t('Chiedi a Youty', 'Ask Youty')}
-          title={t('Chiedi a Youty', 'Ask Youty')}
-          onClick={() => setDrawer(
-            <ChunkErrorBoundary t={t} variant="inline">
-              <Suspense fallback={null}>
-                <AnalystDrawer t={t} lang={lang} fireToast={fireToast} onClose={() => setDrawer(null)} />
-              </Suspense>
-            </ChunkErrorBoundary>
-          )}
-          style={{
-            position: 'fixed', right: 22, bottom: 74, zIndex: 40,
-            width: 52, height: 52, borderRadius: '50%', border: 'none', cursor: 'pointer',
-            background: 'linear-gradient(135deg, var(--clay), color-mix(in srgb, var(--clay) 60%, #7c6cf0))',
-            color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: 'var(--shadow-lg, 0 10px 28px rgba(0,0,0,.22))',
-          }}
-        >
-          <Icon name="sparkle" size={22} />
-        </button>
-      )}
-
-      {/* ritorno a yourang: pill in basso a destra + telo a bolla.
-          Sta all'ancora del cerchio, per questo il FAB qui sopra è a bottom 74. */}
-      <YourangReturn />
 
       {/* toast, modali e drawer di tutta l'app */}
       <DkToast {...toastProps} />

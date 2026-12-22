@@ -1,6 +1,6 @@
 // lib.js — staff section helpers: availability meta (prototype AVAIL_STATUS styling),
 // minutes↔"HH:MM" conversions, weekly-pattern (de)serialization, local GD palette.
-import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, todayStr } from '@youty/shared';
+import { WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, amountText, fmtNumber, todayStr } from '@youty/shared';
 
 /* ---- availability / absence meta — ported from prototype AVAIL_STATUS ----
  * Keys follow the API: absence type ∈ vacation | holiday | sick | training | other | permit, plus the
@@ -555,7 +555,7 @@ export function hrNum(value, lang) {
   if (value == null || value === '') return '—';
   const n = Number(value);
   if (!Number.isFinite(n)) return '—';
-  return n.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { maximumFractionDigits: 2 });
+  return fmtNumber(n, lang, { maximumFractionDigits: 2 });
 }
 
 /** Il residuo: null se il monte non è gestito (allora non si mostra), e
@@ -581,8 +581,8 @@ export const CONTRACT_KINDS = [
  *  compila se manca l'inizio o la fine viene prima. */
 export function contractBody(form, t) {
   const num = (v) => {
-    const s = String(v ?? '').trim().replace(',', '.');
-    if (!s) return null;
+    if (!String(v ?? '').trim()) return null;
+    const s = amountText(v);
     if (!/^\d+(\.\d{1,2})?$/.test(s)) throw new Error(t('Numero non valido: ' + v, 'Invalid number: ' + v));
     return s;
   };

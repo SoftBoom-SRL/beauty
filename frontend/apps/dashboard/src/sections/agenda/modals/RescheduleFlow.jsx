@@ -12,7 +12,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { toastApiError, Icon, timeLabel, minutesOfDay, fmtDate, todayStr, toDateStr } from '@youty/shared';
 import DkPanel from '../../../ui/DkPanel.jsx';
-import DateInput from '../parts/DateInput.jsx';
+import DateInput from '../../../ui/DateInput.jsx';
 import { aStartMin, isoAtMin, hmToMin } from '../lib.js';
 import { apptVersion, slotReassignment } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';

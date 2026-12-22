@@ -53,7 +53,8 @@
 /* Modal / drawer / toast */
 .dk-scrim { position: fixed; inset: 0; z-index: 200; background: rgba(33,28,24,0.40); backdrop-filter: blur(3px); display: flex; animation: dkScrimIn 200ms var(--ease); }
 @keyframes dkScrimIn { from { background: rgba(33,28,24,0); backdrop-filter: blur(0); } to { background: rgba(33,28,24,0.40); backdrop-filter: blur(3px); } }
-.dk-modal { margin: auto; background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--sh-pop); width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 64px); display: flex; flex-direction: column; overflow: hidden; animation: dkPop 240ms var(--ease-emph); }
+/* col suo colore: aperta dalla barra laterale (testo bianco) la frase non si leggeva */
+.dk-modal { margin: auto; background: var(--surface); color: var(--ink); border-radius: var(--r-xl); box-shadow: var(--sh-pop); width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 64px); display: flex; flex-direction: column; overflow: hidden; animation: dkPop 240ms var(--ease-emph); }
 @keyframes dkPop { from { transform: translateY(12px) scale(0.98); } to { transform: none; } }
 .dk-drawer { margin-left: auto; height: 100%; width: 460px; max-width: 92vw; background: var(--surface); box-shadow: -12px 0 50px rgba(33,28,24,0.18); display: flex; flex-direction: column; position: relative; animation: dkSlideR 280ms var(--ease-emph); }
 @keyframes dkSlideR { from { transform: translateX(24px); } to { transform: none; } }
@@ -91,7 +92,7 @@
    spariva e basta; col pannello chiuso di partenza la striscia prometteva un
    pannello che non si apriva, e il clic la faceva sparire per sempre. */
 /* z-index 35: sopra la griglia (i suoi livelli arrivano a 20), sotto la barra
-   in alto (40: i suoi menu restano sopra) e i bottoni fissi dell'assistente e
-   del ritorno a Yourang. Esc e un clic fuori lo chiudono (index.jsx). */
+   in alto (40: i suoi menu restano sopra). Esc e un clic fuori lo chiudono
+   (index.jsx). */
 @media (max-width: 1180px) { .dk-rail { position: fixed; right: 0; top: var(--top-h); bottom: 0; max-width: 90vw; z-index: 35; box-shadow: var(--sh-pop); } }
 @media (max-width: 920px) { :root { --side-w: 76px; } .dk-navitem span.lbl, .dk-logo b, .dk-navsection, .dk-salon .meta { display: none; } .dk-navitem { justify-content: center; } .dk-search { width: 200px; } }

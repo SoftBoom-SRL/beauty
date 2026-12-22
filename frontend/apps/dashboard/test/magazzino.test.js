@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { matchRestockKey, restockRowsBody } from '../src/sections/magazzino/lib.js';
-import { findAll, installDom, loadComponent, mount, spy, tick } from './grid-harness.mjs';
+import { findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 const { default: MagazzinoSection } = await loadComponent('apps/dashboard/src/sections/magazzino/index.jsx', {
   stubs: ['ProdottiSub.jsx', 'OrdiniSub.jsx', 'FornitoriSub.jsx', 'StoricoSub.jsx'],
@@ -48,6 +48,29 @@ test('una chiave sconosciuta è un prodotto nuovo', () => {
   const r = matchRestockKey('Balsamo', [davines, lacca]);
   assert.equal(r.product, null);
   assert.equal(r.candidates.length, 0);
+});
+
+test('10-14: «Elimina» di un fornitore chiede conferma, poi cancella', async () => {
+  const { default: FornitoriSub } = await loadComponent('apps/dashboard/src/sections/magazzino/FornitoriSub.jsx');
+  const calls = [];
+  globalThis.__dash = { t: (it) => it, lang: 'it', fireToast: () => {} };
+  globalThis.__api = { del: (url) => { calls.push(url); return Promise.resolve({ ok: true }); } };
+  const empty = { email: '', phone: '', order_method: 'email', address: '', vat_number: '', sdi_pec: '', notes: '' };
+  const m = mount(FornitoriSub, {
+    suppliers: [{ id: 4, name: 'Davines', ...empty }], allProds: [], canWrite: true, refreshShared: () => { calls.push('refresh'); },
+  });
+  const press = (label) => { findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b) === label).props.onClick(); m.render(); };
+  const dialog = () => findAll(m.tree, (el) => el.props.confirmLabel === 'Elimina')[0];
+  press('Modifica');
+  press('Elimina');
+  await tick();
+  assert.deepEqual(calls, []);
+  assert.deepEqual([dialog().props.open, /^Davines/.test(dialog().props.message)], [true, true]);
+  dialog().props.onConfirm();
+  await tick();
+  m.render();
+  assert.deepEqual(calls, ['/api/inventory/suppliers/4', 'refresh']);
+  assert.equal(dialog().props.open, false);
 });
 
 test('dati comuni che non arrivano all\'apertura: un avviso; dal feed live si riprova in silenzio (voce 39)', async () => {

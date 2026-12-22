@@ -5,6 +5,7 @@
 // colonna, e i corpi delle chiamate sono identici a prima (`withLocation`).
 // Accese dal titolare, ogni sede ha la sua giacenza (`product.stock_levels`,
 // solo le sedi che chi guarda vede) e `stock_qty` resta il totale del salone.
+import { amountText } from '@youty/shared';
 
 /** Sopra la soglia ma entro questo multiplo la sede è «vicino alla soglia»:
  *  come `inventory.models.STOCK_WARNING_FACTOR` sul server. */
@@ -37,6 +38,14 @@ export function levelAt(product, locationId) {
   const min = own != null ? Number(own) : Number(product?.min_threshold) || 0;
   const qty = row ? Number(row.qty) || 0 : 0;
   return { qty, min, ownMin: own != null ? Number(own) : null, state: row?.stock_state || levelState(qty, min) };
+}
+
+/** Il prodotto visto da una sede: giacenza, scorta minima e stato sono i suoi.
+ *  Senza sede (null) il prodotto com'è, coi totali del salone. */
+export function atLocation(product, locationId) {
+  if (locationId == null) return product;
+  const { qty, min, state } = levelAt(product, locationId);
+  return { ...product, stock_qty: qty, min_threshold: min, stock_state: state };
 }
 
 /** «Centro 3 · Mare 0»: la giacenza di ogni sede, nell'ordine delle sedi. */
@@ -76,8 +85,8 @@ export function locationMissing({ on, locationId, transfer, toLocationId }, t) {
 
 /** La scorta minima scritta in un campo → il valore per il server: vuoto = quella del prodotto (null). */
 export function thresholdValue(text) {
-  const s = String(text ?? '').trim().replace(',', '.');
+  const s = String(text ?? '').trim();
   if (!s) return null;
-  const n = Number(s);
-  return Number.isFinite(n) && n >= 0 ? n : undefined; // undefined = non valido
+  if (!/^[\d.,]+$/.test(s) || !amountText(s)) return undefined; // non valido
+  return Number(amountText(s));
 }

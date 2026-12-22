@@ -12,6 +12,7 @@ import { dateLabel, depositBadge, sheetVal, timelineDate, visitPaidState } from 
 import { clientsApi } from '../../../api/clients.js';
 import { useOnModalClosed } from '../../../hooks/useOnModalClosed.js';
 import { methodLabel } from '../../pos/lib.js';
+import { saleLineIcon, saleLineLabel } from '../../pos/history.js';
 import NoReceiptBadge from '../../pos/NoReceiptBadge.jsx';
 
 export default function StoricoTab({ c }) {
@@ -238,14 +239,14 @@ function VisitCard({ e, lang, t, upcoming, canWrite, salesHidden, composerOpen, 
 /* ---- un conto: le righe (per una visita solo quelle oltre i servizi, che la
  * visita mostra già), come è stato pagato e se ha lo scontrino ---- */
 function SaleMeta({ sale, t, lang, extrasOnly }) {
+  const { services } = useDash();
   const lines = (sale.lines || []).filter((l) => !extrasOnly || l.line_type !== 'service');
-  const name = (l) => l.product_name || l.service_name || l.package_name || (l.line_type === 'gift_card' ? t('Gift card', 'Gift card') + (l.gift_card_code ? ' ' + l.gift_card_code : '') : '');
   return (
     <div style={{ marginTop: 6 }}>
       {lines.map((l) => (
         <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
-          <Icon name={l.line_type === 'product' ? 'box' : l.line_type === 'gift_card' ? 'gift' : l.line_type === 'package' ? 'tag' : 'scissors'} size={13} color="var(--muted-2)" />
-          <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{name(l)}{l.qty > 1 ? ' × ' + l.qty : ''}</span>
+          <Icon name={saleLineIcon(l.line_type)} size={13} color="var(--muted-2)" />
+          <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{saleLineLabel(l, sale, { services, lang, t })}{l.qty > 1 ? ' × ' + l.qty : ''}</span>
           <span className="t-num" style={{ marginLeft: 'auto', fontSize: 13.5 }}>{fmtEur(Number(l.amount), lang)}</span>
         </div>
       ))}

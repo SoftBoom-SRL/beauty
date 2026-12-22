@@ -79,6 +79,7 @@ test('«Permesso» è un tipo a sé, in coda; «Festività» resta festività', 
 test('i numeri del riepilogo e il residuo', () => {
   assert.equal(hrNum('6.0', 'it'), '6');
   assert.equal(hrNum('61.25', 'it'), '61,25');
+  assert.equal(hrNum('1040', 'it'), '1.040');   // le ore di un anno
   assert.equal(hrNum(null, 'it'), '—');
   assert.equal(residualOf(null), null);
   assert.deepEqual(residualOf('-2.0'), { value: -2, over: true });
@@ -92,6 +93,7 @@ test('il modulo del contratto diventa il corpo della richiesta', () => {
     kind: 'part_time', start_date: '2026-01-15', end_date: null, weekly_hours: '24.5', level: '3°', ccnl: '',
     gross_monthly_salary: '1250.50', note: '',
   });
+  assert.equal(contractBody({ start_date: '2026-01-15', gross_monthly_salary: '1.500' }, t).gross_monthly_salary, '1500');
   assert.throws(() => contractBody({ start_date: '' }, t), /inizio/);
   assert.throws(() => contractBody({ start_date: '2026-02-01', end_date: '2026-01-01' }, t), /prima/);
   assert.throws(() => contractBody({ start_date: '2026-02-01', weekly_hours: 'tante' }, t), /Numero/);

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  fmtDate, fmtEur, fmtTime, isoAtMin, minutesOfDay, nowMinutes, setSalonTz,
+  fmtDate, fmtEur, fmtNumber, fmtTime, isoAtMin, minutesOfDay, nowMinutes, setSalonTz,
   parseISO, timeLabel, todayStr, toDateStr, toDateTimeLocal, dateTimeLocalToIso,
 } from '../src/format.js';
 
@@ -123,6 +123,17 @@ test('i decimali di troppo vengono arrotondati, non stampati', () => {
   // stesso ordine stampato diceva 8,42 €.
   assert.equal(fmtEur(9.9 * 0.85), '€8,42');
   assert.equal(fmtEur(9.999), '€10,00');
+});
+
+test('le migliaia hanno sempre il separatore, anche sotto i diecimila (APP-03 del 22/12/2026)', () => {
+  // di suo il browser in italiano comincia da 10.000: «€1152,50» in Magazzino e
+  // «€90.702,10» nello Storico
+  assert.equal(fmtEur('1152.50', 'it'), '€1.152,50');
+  assert.equal(fmtEur(90702.1, 'it'), '€90.702,10');
+  assert.equal(fmtEur(1152.5, 'en'), '€1,152.50');
+  assert.equal(fmtEur(-1152.5, 'it'), '€-1.152,50');
+  assert.equal(fmtNumber(1250, 'it'), '1.250');
+  assert.equal(fmtNumber('7.5', 'it'), '7,5');
 });
 
 test('le stringhe decimali dell\'API valgono come i numeri', () => {

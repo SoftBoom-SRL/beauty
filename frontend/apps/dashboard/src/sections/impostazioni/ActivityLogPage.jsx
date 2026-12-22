@@ -11,6 +11,8 @@ import { logDateLabel, salonDaysAgo } from './dates.js';
 import { activityApi } from '../../api/core.js';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
+import DateInput from '../../ui/DateInput.jsx';
+import { appendPage } from '../../ui/appendPage.js';
 
 const PAGE = 50;
 
@@ -88,7 +90,7 @@ export default function ActivityLogPage({ onBack, initialPeriod }) {
       const res = await activityApi.list(params);
       if (!req.isLatest(mySeq)) return;
       setCount(res.count);
-      setItems((prev) => (offset === 0 ? res.items : [...(prev || []), ...res.items]));
+      setItems((prev) => (offset === 0 ? res.items : appendPage(prev || [], res.items)));
     } catch (err) {
       if (req.isLatest(mySeq)) { toastApiError(err, fireToast, t); setItems((prev) => prev || []); }
     } finally {
@@ -149,9 +151,9 @@ export default function ActivityLogPage({ onBack, initialPeriod }) {
           </div>
           {period === 'custom' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} style={{ ...inputCss, fontSize: 13, padding: '8px 11px', cursor: 'pointer' }} />
+              <DateInput value={from} max={to} onPick={setFrom} style={{ ...inputCss, fontSize: 13, padding: '8px 11px', cursor: 'pointer' }} aria-label={t('Dal', 'From')} />
               <span className="t-sm" style={{ color: 'var(--muted-2)' }}>→</span>
-              <input type="date" value={to} min={from} max={todayStr()} onChange={(e) => setTo(e.target.value)} style={{ ...inputCss, fontSize: 13, padding: '8px 11px', cursor: 'pointer' }} />
+              <DateInput value={to} min={from} max={todayStr()} onPick={setTo} style={{ ...inputCss, fontSize: 13, padding: '8px 11px', cursor: 'pointer' }} aria-label={t('Al', 'To')} />
             </div>
           )}
 

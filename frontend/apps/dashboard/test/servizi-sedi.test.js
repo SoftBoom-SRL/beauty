@@ -85,7 +85,7 @@ test('con due sedi la tabella c\'è, e il prezzo scritto parte col salvataggio',
   assert.deepEqual(rows.map((r) => textOf(r).trim().split('€')[0]), ['Centro', 'Periferia']);
   const priceOf = (id) => find(find(m.tree, (el) => el.props?.['data-location-row'] === id), (el) => el.props?.['aria-label'] === `Prezzo a ${id === 1 ? 'Centro' : 'Periferia'}`);
   assert.equal(priceOf(2).props.value, 30);
-  assert.equal(priceOf(1).props.placeholder, '35.00', 'vuoto mostra il prezzo del listino');
+  assert.equal(priceOf(1).props.placeholder, '35,00', 'vuoto mostra il prezzo del listino');
   priceOf(1).props.onChange(40);
   m.render();
   const toggle = find(find(m.tree, (el) => el.props?.['data-location-row'] === 2), (el) => el.props?.label === 'Prenotabile');

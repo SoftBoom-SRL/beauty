@@ -3,17 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { cleanAmount, depositIssue, depositToApi, depositToField, halfDeposit, sameAmount } from '../src/sections/agenda/lib/deposit.js';
-
-test('l\'importo digitato: solo cifre e un separatore', () => {
-  assert.equal(cleanAmount('€ 30,5'), '30,5');
-  assert.equal(cleanAmount('1.234,50'), '1.23450');
-  assert.equal(cleanAmount('abc'), '');
-});
+import { depositIssue, depositToApi, depositToField, halfDeposit, sameAmount } from '../src/sections/agenda/lib/deposit.js';
 
 test('all\'API due decimali, nel campo la virgola in italiano', () => {
   assert.equal(depositToApi('30,5'), '30.50');
   assert.equal(depositToApi('20'), '20.00');
+  assert.equal(depositToApi('1.234,50'), '1234.50');
   assert.equal(depositToField('20.00', 'it'), '20,00');
   assert.equal(depositToField('20.00', 'en'), '20.00');
   assert.ok(sameAmount('20', '20.00'));

@@ -2,27 +2,27 @@
 // e mail degli ordini. Le scrive il titolare (gli altri le leggono). Il negozio
 // si accende solo con Stripe collegato: il server lo rifiuta con un messaggio.
 import { useEffect, useState } from 'react';
-import { Icon, Toggle, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, numberField, Toggle, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { shopApi } from '../../api/shop.js';
 import { settingsBody } from './lib.js';
 
-const toDraft = (s) => ({
+const toDraft = (s, lang) => ({
   pickup_enabled: !!s.pickup_enabled,
   shipping_enabled: !!s.shipping_enabled,
-  shipping_cost: String(s.shipping_cost ?? '0'),
-  free_shipping_over: s.free_shipping_over == null ? '' : String(s.free_shipping_over),
+  shipping_cost: numberField(s.shipping_cost ?? '0', lang),
+  free_shipping_over: numberField(s.free_shipping_over, lang),
   terms_it: s.terms_it || '',
   terms_en: s.terms_en || '',
   notify_email: s.notify_email || '',
 });
 
 export default function ImpostazioniSub({ settings, isOwner, onSaved }) {
-  const { t, fireToast, setTab } = useDash();
-  const [draft, setDraft] = useState(() => (settings ? toDraft(settings) : null));
+  const { t, lang, fireToast, setTab } = useDash();
+  const [draft, setDraft] = useState(() => (settings ? toDraft(settings, lang) : null));
   const [busy, setBusy] = useState(false);
   // Le impostazioni arrivano dopo il primo render: il modulo parte da lì.
-  useEffect(() => { if (settings && !draft) setDraft(toDraft(settings)); }, [settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (settings && !draft) setDraft(toDraft(settings, lang)); }, [settings]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!settings || !draft) return <div className="skel" style={{ height: 320, borderRadius: 16 }} />;
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const ro = !isOwner;
@@ -34,7 +34,7 @@ export default function ImpostazioniSub({ settings, isOwner, onSaved }) {
     setBusy(true);
     try {
       const saved = await shopApi.saveSettings(body);
-      if (resetDraft) setDraft(toDraft(saved));
+      if (resetDraft) setDraft(toDraft(saved, lang));
       onSaved(saved);
       fireToast({ msg: okMsg, icon: 'check' });
     } catch (err) {
@@ -90,11 +90,11 @@ export default function ImpostazioniSub({ settings, isOwner, onSaved }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, paddingTop: 8 }}>
             <div>
               <div className="t-meta" style={{ marginBottom: 5 }}>{t('Costo di spedizione (€)', 'Shipping cost (€)')}</div>
-              <input className="dk-input" inputMode="decimal" disabled={ro} value={draft.shipping_cost} onChange={(e) => set({ shipping_cost: e.target.value })} />
+              <input className="dk-input" inputMode="decimal" disabled={ro} value={draft.shipping_cost} onChange={(e) => set({ shipping_cost: cleanAmount(e.target.value, lang) })} />
             </div>
             <div>
               <div className="t-meta" style={{ marginBottom: 5 }}>{t('Gratuita da (€, vuoto = mai)', 'Free from (€, empty = never)')}</div>
-              <input className="dk-input" inputMode="decimal" disabled={ro} value={draft.free_shipping_over} onChange={(e) => set({ free_shipping_over: e.target.value })} />
+              <input className="dk-input" inputMode="decimal" disabled={ro} value={draft.free_shipping_over} onChange={(e) => set({ free_shipping_over: cleanAmount(e.target.value, lang) })} />
             </div>
           </div>
         )}

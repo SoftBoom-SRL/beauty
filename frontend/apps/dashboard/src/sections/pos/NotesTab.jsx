@@ -2,12 +2,13 @@
 // venduto («Michela: 20 €, poi 100 €») e la sezione somma da sola. Non è la
 // cassa: queste note non entrano in cassa, report o magazzino.
 import { useEffect, useState } from 'react';
-import { Icon, MONTHS_LONG_IT, MONTHS_LONG_EN, todayStr, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, MONTHS_LONG_IT, MONTHS_LONG_EN, todayStr, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, money } from './lib.js';
 import { parseAmount, shiftMonth } from './notes.js';
 import { salesApi } from '../../api/sales.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
+import DateInput from '../../ui/DateInput.jsx';
 
 export default function NotesTab() {
   const { t, lang, fireToast, hasScope, operators } = useDash();
@@ -78,9 +79,9 @@ export default function NotesTab() {
           <option value="">{t('Operatrice…', 'Operator…')}</option>
           {ops.map((o) => <option key={o.id} value={o.id}>{o.first_name} {o.last_name}</option>)}
         </select>
-        <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder={t('Importo €', 'Amount €')} style={{ ...inputCss, width: 110 }} aria-label={t('Importo', 'Amount')} />
+        <input value={amount} onChange={(e) => setAmount(cleanAmount(e.target.value, lang))} inputMode="decimal" placeholder={t('Importo €', 'Amount €')} style={{ ...inputCss, width: 110 }} aria-label={t('Importo', 'Amount')} />
         <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={200} placeholder={t('Nota (facoltativa)', 'Note (optional)')} style={{ ...inputCss, flex: 1, minWidth: 160 }} aria-label={t('Nota', 'Note')} />
-        <input type="date" value={day} max={todayStr()} onChange={(e) => setDay(e.target.value || todayStr())} style={inputCss} aria-label={t('Giorno', 'Day')} />
+        <DateInput value={day} max={todayStr()} onPick={setDay} style={inputCss} aria-label={t('Giorno', 'Day')} />
         <button type="submit" className="dk-btn dk-btn--clay" style={{ height: 36 }} disabled={saving || !parsed}><Icon name="plus" size={15} color="#fff" />{t('Aggiungi', 'Add')}</button>
       </form>
 

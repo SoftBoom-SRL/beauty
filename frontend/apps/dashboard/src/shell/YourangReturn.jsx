@@ -1,7 +1,8 @@
-// YourangReturn.jsx — la metà di ritorno del passaggio yourang ↔ portale.
+// YourangReturn.jsx — la metà di ritorno del passaggio yourang ↔ portale: il
+// pulsante in fondo alla barra laterale e il telo che copre lo schermo.
 //
 // Il movimento è una bolla: un cerchio ancorato appena dentro l'angolo in basso
-// a destra, dove sta il pill. È un gesto solo diviso su due documenti:
+// a destra. È un gesto solo diviso su due documenti:
 //
 //   andata    yourang apre il cerchio, copre, tiene il marchio e naviga ancora
 //             coperto; QUI il telo si richiude sull'ancora e scopre la pagina
@@ -12,13 +13,17 @@
 // due metà smettono di leggersi come un gesto solo. L'ancora è
 // `calc(100% - 2.5rem)` su entrambi gli assi: la stessa che usano
 // yourang (web/src/app/globals.css) e il portale food. Non cambiarla da un lato
-// solo — la geometria sta accanto ai keyframe in styles/yourang-return.css.
+// solo, nemmeno ora che il pulsante non sta più in quell'angolo (copriva i
+// pulsanti delle pagine, vedi Shell.jsx) — la geometria sta accanto ai keyframe
+// in styles/yourang-return.css.
 //
 // Il telo è dipinto col brand di YOURANG e porta il suo logo, non quelli del
 // salone: chi guarda il telo sta andando A yourang, quindi è yourang che deve
 // annunciarsi.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useT, Icon } from '@youty/shared';
+import { Icon } from '@youty/shared';
+import { useDash } from '../ctx.jsx';
+import { DkConfirm } from '../ui/index.js';
 
 // Dove torna il browser. Il fallback locale vale per `npm run dev`, la prod
 // passa VITE_YOURANG_URL.
@@ -61,8 +66,9 @@ const prefersReducedMotion = () =>
 // di reduced-motion accorcia le due fasi animate e non può toccare 'holding',
 // perciò il timer viene azzerato qui.
 export default function YourangReturn() {
-  const { t } = useT();
+  const { t, leaveModal, posDraft } = useDash();
   const [phase, setPhase] = useState('idle');
+  const [askLeave, setAskLeave] = useState(false);   // c'è un conto aperto: si esce davvero?
   const navigated = useRef(false);
 
   // Arrivo da yourang: il telo va ricreato già coperto e poi spazzato via.
@@ -117,10 +123,8 @@ export default function YourangReturn() {
     return () => window.clearTimeout(timer);
   }, [phase]);
 
-  const handleClick = useCallback((event) => {
-    if (!SAFE_URL.test(YOURANG_URL)) return;
-    event.preventDefault();
-
+  const go = useCallback(() => {
+    setAskLeave(false);
     // Stesso stato finale, nessun viaggio. Saltare del tutto il telo (invece di
     // renderlo senza animazione) è necessario: la sequenza avanza su
     // `animationend`, che senza animazione non scatta mai.
@@ -130,6 +134,14 @@ export default function YourangReturn() {
     }
     setPhase('entering');
   }, []);
+
+  // Uscendo la pagina si butta via: la nota non salvata e il conto aperto al banco
+  // sono solo qui, e si chiede prima.
+  const handleClick = (event) => {
+    if (!SAFE_URL.test(YOURANG_URL)) return;
+    event.preventDefault();
+    leaveModal(() => { if (posDraft.current?.cart.length) setAskLeave(true); else go(); });
+  };
 
   const handleSweepEnd = useCallback(() => {
     if (phase === 'entering') { setPhase('holding'); return; }
@@ -142,11 +154,17 @@ export default function YourangReturn() {
         href={RETURN_URL}
         onClick={handleClick}
         aria-label={t('Torna a yourang', 'Back to yourang')}
-        className="yr-return-pill press"
+        title={t('Torna a yourang', 'Back to yourang')}
+        className="yr-return press"
       >
-        <Icon name="scissors" size={16} />
+        <Icon name="ext" size={18} />
         <span>{t('Torna a yourang', 'Back to yourang')}</span>
       </a>
+
+      <DkConfirm open={askLeave} onClose={() => setAskLeave(false)} onConfirm={go}
+        title={t('Tornare a yourang?', 'Back to yourang?')}
+        message={t('Nel Punto Vendita c’è un conto aperto: uscendo si perde.', 'There is an open sale at the Point of Sale: leaving discards it.')}
+        confirmLabel={t('Esci', 'Leave')} cancelLabel={t('Resta', 'Stay')} />
 
       {phase !== 'idle' && (
         <div

@@ -84,12 +84,3 @@ export function isTodayInWeek(weekDays) {
   const today = todayStr();
   return weekDays.some((d) => toDateStr(d) === today);
 }
-
-/** Vero se `value` ("YYYY-MM-DD" di <input type="date">) è una data da cui
- *  saltare. Scrivendo l'anno a tastiera il campo passa per 0002, 0020, 0202:
- *  sono date valide per il browser, e al primo tasto l'agenda saltava al 1902
- *  (gli anni 0–99 di Date sono il Novecento). */
-export function plausibleDate(value) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
-  return !!m && Number(m[1]) >= 1900;
-}

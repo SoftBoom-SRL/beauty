@@ -5,16 +5,17 @@
 // stavano in un cassetto. Tutto facoltativo: senza monte non si mostrano
 // residui, senza contratti la sezione dice solo che non ce ne sono.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon, mediaUrl, toastApiError, todayStr } from '@youty/shared';
+import { amountText, cleanAmount, Icon, mediaUrl, numberField, toastApiError, todayStr } from '@youty/shared';
 import { hrApi } from '../../api/staff.js';
 import { AVAIL_META, CONTRACT_KINDS, absenceHours, contractBody, dayShort, eur, hrNum, inputCss, residualOf } from './lib.js';
 
 const card = { padding: 16, boxShadow: 'none', border: '1px solid var(--hair)' };
 const blankContract = () => ({ kind: 'permanent', start_date: todayStr(), end_date: '', weekly_hours: '', level: '', ccnl: '', gross_monthly_salary: '', note: '' });
-const formOf = (c) => ({
-  id: c.id, kind: c.kind, start_date: c.start_date, end_date: c.end_date || '', weekly_hours: c.weekly_hours ?? '',
-  level: c.level || '', ccnl: c.ccnl || '', gross_monthly_salary: c.gross_monthly_salary ?? '', note: c.note || '',
+const formOf = (c, lang) => ({
+  id: c.id, kind: c.kind, start_date: c.start_date, end_date: c.end_date || '', weekly_hours: numberField(c.weekly_hours, lang),
+  level: c.level || '', ccnl: c.ccnl || '', gross_monthly_salary: numberField(c.gross_monthly_salary, lang), note: c.note || '',
 });
+const NUMBERS = ['weekly_hours', 'gross_monthly_salary'];   // campi del contratto in cui si scrive un numero
 
 export default function HrTab({ operatorId, t, lang, fireToast }) {
   const [year, setYear] = useState(() => Number(todayStr().slice(0, 4)));
@@ -33,10 +34,9 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
   useEffect(() => { loadContracts().catch(toastErr); }, [loadContracts, toastErr]);
 
   const saveAllowance = async () => {
-    const num = (v) => { const s = String(v ?? '').trim().replace(',', '.'); return s ? s : null; };
     setBusy(true);
     try {
-      await hrApi.setAllowance(operatorId, year, { vacation_days: num(allowance.vacation_days), permit_hours: num(allowance.permit_hours) });
+      await hrApi.setAllowance(operatorId, year, { vacation_days: amountText(allowance.vacation_days) || null, permit_hours: amountText(allowance.permit_hours) || null });
       setAllowance(null);
       fireToast({ msg: t('Monte salvato', 'Allowance saved'), icon: 'check' });
       await loadSummary();
@@ -157,13 +157,13 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
             </div>
             {allowance ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <input value={allowance.vacation_days} onChange={(e) => setAllowance((a) => ({ ...a, vacation_days: e.target.value }))} placeholder={t('gg ferie', 'vac. days')} aria-label={t('Giorni di ferie', 'Vacation days')} style={{ ...inputCss, width: 90, fontSize: 13.5, padding: '7px 9px' }} />
-                <input value={allowance.permit_hours} onChange={(e) => setAllowance((a) => ({ ...a, permit_hours: e.target.value }))} placeholder={t('h permesso', 'leave h')} aria-label={t('Ore di permesso', 'Leave hours')} style={{ ...inputCss, width: 90, fontSize: 13.5, padding: '7px 9px' }} />
+                <input value={allowance.vacation_days} onChange={(e) => setAllowance((a) => ({ ...a, vacation_days: cleanAmount(e.target.value, lang) }))} placeholder={t('gg ferie', 'vac. days')} aria-label={t('Giorni di ferie', 'Vacation days')} style={{ ...inputCss, width: 90, fontSize: 13.5, padding: '7px 9px' }} />
+                <input value={allowance.permit_hours} onChange={(e) => setAllowance((a) => ({ ...a, permit_hours: cleanAmount(e.target.value, lang) }))} placeholder={t('h permesso', 'leave h')} aria-label={t('Ore di permesso', 'Leave hours')} style={{ ...inputCss, width: 90, fontSize: 13.5, padding: '7px 9px' }} />
                 <button type="button" className="dk-btn dk-btn--ghost" onClick={() => setAllowance(null)} disabled={busy}>{t('Annulla', 'Cancel')}</button>
                 <button type="button" className="dk-btn dk-btn--clay" onClick={saveAllowance} disabled={busy}>{t('Salva dal', 'Save from')} {year}</button>
               </div>
             ) : (
-              <button type="button" className="dk-btn dk-btn--ghost" onClick={() => setAllowance({ vacation_days: summary.allowance.vacation_days ?? '', permit_hours: summary.allowance.permit_hours ?? '' })}>
+              <button type="button" className="dk-btn dk-btn--ghost" onClick={() => setAllowance({ vacation_days: numberField(summary.allowance.vacation_days, lang), permit_hours: numberField(summary.allowance.permit_hours, lang) })}>
                 <Icon name="edit" size={14} />{summary.allowance.year == null ? t('Imposta', 'Set') : t('Modifica', 'Edit')}
               </button>
             )}
@@ -208,7 +208,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
                 ['weekly_hours', t('Ore settimanali', 'Weekly hours'), 'text'], ['level', t('Livello', 'Level'), 'text'],
                 ['ccnl', 'CCNL', 'text'], ['gross_monthly_salary', t('Lordo mensile (€)', 'Gross monthly (€)'), 'text']].map(([f, label, type]) => (
                 <label key={f}><div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 3 }}>{label}</div>
-                  <input type={type} value={edit[f]} onChange={(e) => setEdit((x) => ({ ...x, [f]: e.target.value }))} style={{ ...inputCss, fontSize: 13.5, padding: '7px 9px' }} /></label>
+                  <input type={type} value={edit[f]} onChange={(e) => { const v = NUMBERS.includes(f) ? cleanAmount(e.target.value, lang) : e.target.value; setEdit((x) => ({ ...x, [f]: v })); }} style={{ ...inputCss, fontSize: 13.5, padding: '7px 9px' }} /></label>
               ))}
             </div>
             <label style={{ display: 'block', marginTop: 8 }}><div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 3 }}>{t('Note', 'Notes')}</div>
@@ -245,7 +245,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
                     )}
                   </div>
                 </div>
-                <button type="button" className="dk-iconbtn" onClick={() => setEdit(formOf(c))} aria-label={t('Modifica', 'Edit')}><Icon name="edit" size={15} /></button>
+                <button type="button" className="dk-iconbtn" onClick={() => setEdit(formOf(c, lang))} aria-label={t('Modifica', 'Edit')}><Icon name="edit" size={15} /></button>
                 <button type="button" className="dk-iconbtn" onClick={() => removeContract(c)} disabled={busy} aria-label={t('Elimina', 'Delete')}><Icon name="x" size={15} /></button>
               </div>
             ))}

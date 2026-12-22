@@ -16,7 +16,7 @@ import AdjModal from './AdjModal.jsx';
 import LowStockBanner from './LowStockBanner.jsx';
 import StockAlertsModal from './StockAlertsModal.jsx';
 import LocationStockModal from './LocationStockModal.jsx';
-import { defaultMoveLocation, levelAt, levelsLine, showLocationSwitch } from './locations.js';
+import { atLocation, defaultMoveLocation, levelAt, levelsLine, showLocationSwitch } from './locations.js';
 import { lowStockList } from './alerts.js';
 import RestockModal from './RestockModal.jsx';
 import ScaricoManualeModal from './ScaricoManualeModal.jsx';
@@ -74,11 +74,14 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
    * di più: se non arriva (negozio mai usato, rete) la tabella resta com'era. */
   const { data: showcase } = useResource(() => shopApi.showcase(), [tick, liveTick], { fallback: null });
 
-  /* ---- header metrics from the shared full snapshot ---- */
-  const active = useMemo(() => (allProds || []).filter((p) => p.active), [allProds]);
+  /* ---- header metrics from the shared full snapshot ----
+   * Con una sede scelta sono i suoi, come la tabella: «Sottoscorta 3» del salone
+   * apriva l'elenco di Mare, che ne aveva sette. */
+  const here = useMemo(() => (allProds || []).map((p) => atLocation(p, sedeF)), [allProds, sedeF]);
+  const active = useMemo(() => here.filter((p) => p.active), [here]);
   const totalValue = active.reduce((s, p) => s + num(p.stock_qty) * unitCost(p), 0);
   const lowCount = active.filter((p) => p.stock_state === 'low').length;
-  const lowList = useMemo(() => lowStockList(allProds), [allProds]);
+  const lowList = useMemo(() => lowStockList(here), [here]);
   const brands = useMemo(() => [...new Set(active.map((p) => p.brand).filter(Boolean))].sort(), [active]);
 
   const clearFilters = () => { setCatF('all'); setSupF('all'); setBrandF('all'); setUsageF('all'); setStockF('all'); setActiveF('all'); setOffset(0); };
@@ -127,7 +130,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
     <React.Fragment>
       {/* metrics */}
       <div style={{ display: 'flex', gap: 14, marginBottom: 14 }}>
-        <MiniMetric label={t('Valore magazzino', 'Stock value')} value={eur0(totalValue, lang, fmtEur)} />
+        <MiniMetric label={t('Valore magazzino', 'Stock value') + (sedeF ? ' · ' + locations.find((l) => l.id === sedeF).name : '')} value={eur0(totalValue, lang, fmtEur)} />
         <MiniMetric label={t('Sottoscorta', 'Low stock')} value={lowCount} active={stockF === 'low'} onClick={() => { clearFilters(); setStockF('low'); }} />
         <MiniMetric label={t('Prodotti', 'Products')} value={active.length} onClick={clearFilters} />
       </div>
@@ -150,8 +153,9 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
           <GroupedFilterMenu t={t} groups={filterGroups} />
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setScaricoOpen(true)} style={{ flexShrink: 0 }}><Icon name="arrowDn" size={16} />{t('Scarico manuale', 'Manual issue')}</button>}
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setRestock(true)} style={{ flexShrink: 0 }}><Icon name="box" size={16} />{t('Carico merce', 'Receive stock')}</button>}
-          {isOwner && <button className="dk-btn dk-btn--ghost" onClick={() => setAlertsOpen(true)} style={{ flexShrink: 0 }} title={t('Avvisi di sotto scorta', 'Low-stock alerts')}><Icon name="bell" size={16} />{t('Avvisi', 'Alerts')}</button>}
-          {showSedi && <button className="dk-btn dk-btn--ghost" onClick={() => setSediOpen(true)} style={{ flexShrink: 0 }} title={t('Giacenze per sede', 'Stock by location')}><Icon name="mapPin" size={16} />{t('Sedi', 'Locations')}</button>}
+          {/* le due impostazioni del titolare con la sola icona: con le scritte la ricerca si riduceva a mezza parola */}
+          {isOwner && <button className="dk-iconbtn" onClick={() => setAlertsOpen(true)} style={{ flexShrink: 0 }} title={t('Avvisi di sotto scorta', 'Low-stock alerts')} aria-label={t('Avvisi di sotto scorta', 'Low-stock alerts')}><Icon name="bell" size={17} /></button>}
+          {showSedi && <button className="dk-iconbtn" onClick={() => setSediOpen(true)} style={{ flexShrink: 0 }} title={t('Giacenze per sede', 'Stock by location')} aria-label={t('Giacenze per sede', 'Stock by location')}><Icon name="mapPin" size={17} /></button>}
         </React.Fragment>} />
 
       {/* giacenze per sede: quale sede guarda la tabella (solo con l'interruttore acceso) */}

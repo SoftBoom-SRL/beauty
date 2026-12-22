@@ -3,14 +3,17 @@
 // e 11-11. In fondo la barra in alto (Topbar.jsx vera, montata con
 // test/grid-harness.mjs): il tasto N del pulsante «Prenota».
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { sectionTabs, sectionTitle } from '../src/app/sections.js';
 import { createBatcher, createSeen } from '../src/liveSeen.js';
 import { isChunkLoadError, reloadOnce, reloadPending, RELOAD_KEY, RELOAD_WINDOW_MS } from '../src/shell/chunkReload.js';
-import { find, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 const { Topbar, useEscLayer } = await loadComponent('apps/dashboard/test/fixtures/topbar-livelli.js');
 const { useLiveFeed } = await loadComponent('apps/dashboard/src/app/liveFeed.js');
+const { default: Sidebar } = await loadComponent('apps/dashboard/src/shell/Sidebar.jsx');
 
 const ev = (id, type = 'appointment.created') => ({ id, type, summary: `evento ${id}`, actor_id: 2 });
 
@@ -254,4 +257,76 @@ test('«Prenotazione di gruppo» nel menu di «Prenota» porta all\'agenda col d
     assert.equal(find(ro.m.tree, (el) => el.type === 'button' && textOf(el).includes('Prenotazione di gruppo')), null);
     assert.ok(find(ro.m.tree, (el) => el.type === 'button' && textOf(el).includes('Nuovo cliente')), 'il resto del menu resta');
   } finally { ro.m.unmount(); }
+});
+
+test('ogni sezione ha il suo nome in alto: nel Negozio online si leggeva «Agenda» (10-12)', () => {
+  const registry = readFileSync(new URL('../src/sections/registry.js', import.meta.url), 'utf8');
+  const ids = [...registry.matchAll(/^ {2}(\w+): lazy/gm)].map(([, id]) => id);
+  assert.ok(ids.includes('negozio') && ids.length > 10);
+  assert.deepEqual(ids.filter((id) => id !== 'agenda' && sectionTitle(id, (it) => it) === 'Agenda'), []);
+  const { m } = topbar('negozio');
+  try { assert.ok(find(m.tree, (el) => el.type === 'div' && textOf(el) === 'Negozio online')); } finally { m.unmount(); }
+});
+
+test('il menu ha le stesse linguette della pagina, «Exclusive Card» compresa (10-13)', () => {
+  installDom();
+  globalThis.__dash = { t: (it) => it, tab: 'fedelta', setTab: spy(), subTab: null, hasScope: () => true, session: { is_owner: true } };
+  const m = mount(Sidebar, { collapsed: false, onToggleCollapse: () => {} });
+  try {
+    const items = Object.fromEntries(findAll(m.tree, (el) => el.type?.name === 'NavItem').map((el) => [el.props.n.id, el.props]));
+    assert.equal(items.fedelta.n.label, 'Promozioni');
+    assert.deepEqual(items.fedelta.subtabs.at(-1), ['exclusive', 'Exclusive Card']);
+    items.fedelta.onSub('exclusive');
+    assert.deepEqual(globalThis.__dash.setTab.calls, [['fedelta', 'exclusive']]);
+    assert.deepEqual(items.staff.subtabs, []);
+  } finally { m.unmount(); }
+  assert.deepEqual(sectionTabs('pos', (it) => it).map(([k]) => k), ['products', 'register', 'history', 'notes']);
+});
+
+/* APP-01 della revisione del 22/12/2026: «Torna a yourang» stava fisso in basso a
+ * destra, sopra «Completa vendita», e un tocco lì buttava via il conto. */
+test('«Torna a yourang» sta nella barra laterale, l’assistente in quella in alto', () => {
+  installDom();
+  globalThis.__dash = { t: (it) => it, tab: 'pos', setTab: spy(), hasScope: () => true, session: { is_owner: true } };
+  const side = mount(Sidebar, { collapsed: false, onToggleCollapse: () => {} });
+  try { assert.equal(findAll(side.tree, (el) => el.type?.name === 'YourangReturn').length, 1); } finally { side.unmount(); }
+  const { m } = topbar();
+  try {
+    const assistant = () => find(m.tree, (el) => el.props?.['aria-label'] === 'Chiedi a Youty');
+    assert.equal(assistant(), null, 'chi non può usarlo non lo vede');
+    const onAsk = spy();
+    m.render({ onAsk });
+    assistant().props.onClick();
+    assert.equal(onAsk.calls.length, 1);
+  } finally { m.unmount(); }
+});
+
+test('«Torna a yourang» con un conto aperto al banco chiede prima di uscire', async () => {
+  const { default: YourangReturn } = await loadComponent('apps/dashboard/src/shell/YourangReturn.jsx');
+  installDom();
+  const assign = spy();
+  Object.assign(globalThis.window, { matchMedia: () => ({ matches: true }), location: { assign, origin: 'https://beauty.test' } });
+  const posDraft = { current: { cart: [{ key: 'p7' }] } };
+  let guard = (go) => go();
+  globalThis.__dash = { t: (it) => it, leaveModal: (go) => guard(go), posDraft };
+  const m = mount(YourangReturn);
+  const click = () => { find(m.tree, (el) => el.type === 'a').props.onClick({ preventDefault() {} }); m.render(); };
+  const ask = () => find(m.tree, (el) => el.props?.confirmLabel === 'Esci').props;
+  try {
+    click();
+    assert.deepEqual([ask().open, assign.calls.length], [true, 0]);
+    ask().onClose();
+    m.render();
+    assert.deepEqual([ask().open, assign.calls.length], [false, 0]);
+    click();
+    ask().onConfirm();
+    assert.equal(assign.calls.length, 1);
+    // carrello vuoto: si esce subito, ma non con una nota non salvata nel pannello
+    posDraft.current = { cart: [] };
+    click();
+    assert.equal(assign.calls.length, 2);
+    guard = () => {};
+    click();
+    assert.equal(assign.calls.length, 2);
+  } finally { m.unmount(); }
 });

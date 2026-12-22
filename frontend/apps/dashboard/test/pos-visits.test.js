@@ -56,6 +56,23 @@ test('tolta la seconda visita se ne vanno le sue righe; il resto torna com’era
   assert.equal(pay.split, false);
 });
 
+test('il metodo già scelto resta quando le altre visite entrano nel conto', () => {
+  // «Carta» toccata prima che arrivasse l'elenco delle visite: tornava «Contanti»
+  const first = checkoutState([], [mani]);
+  const card = { ...first.pay, method: 'card', leaveDue: true, payNow: '20' };
+  assert.deepEqual(checkoutState(first.lines, [mani, { ...piedi, gifts: [] }], card).pay, card);
+  // col pacchetto che copre la pedicure, la carta paga il resto; e così anche dopo
+  const cream = { key: 'pl1', operator_id: 7, line_type: 'product', product_id: 5, unit_price: 12, qty: 1, extra: true };
+  const both = checkoutState([...first.lines, cream], [mani, piedi], card);
+  assert.deepEqual(both.pay.rows.map((r) => r.method), ['gift_card', 'card']);
+  assert.deepEqual([both.pay.split, both.pay.leaveDue], [true, false]);
+  assert.equal(checkoutState(both.lines, [mani], both.pay).pay.method, 'card');
+  // un codice scritto o gli importi divisi a mano valevano per il conto di prima
+  for (const pay of [{ ...first.pay, method: 'gift_card', giftCode: 'GC-1' }, { ...first.pay, split: true, rows: [{ method: 'card', amt: 10 }, { method: 'transfer', amt: 10 }] }]) {
+    assert.deepEqual(checkoutState(first.lines, [mani], pay).pay, first.pay);
+  }
+});
+
 test('le carte delle visite del conto una volta sola, e la caparra detraibile', () => {
   assert.deepEqual(visitGifts([piedi, { ...mani, gifts: piedi.gifts }]).map((g) => g.gift_card_id), [90]);
   assert.equal(depositCentsOf({ deposit_credit: '12.50' }), 1250);

@@ -41,9 +41,10 @@
 .dk-content { flex: 1; overflow-y: auto; min-height: 0; position: relative; }
 .dk-content::-webkit-scrollbar { width: 10px; }
 .dk-content::-webkit-scrollbar-thumb { background: rgba(33,28,24,0.14); border-radius: 99px; border: 3px solid var(--paper); }
-.dk-search { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--hair); border-radius: 999px; padding: 0 16px; height: 42px; width: 320px; transition: border-color 150ms, box-shadow 150ms; }
+/* `min-width: 0`: fra tanti pulsanti si restringe, invece di finirci sotto */
+.dk-search { min-width: 0; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--hair); border-radius: 999px; padding: 0 16px; height: 42px; width: 320px; transition: border-color 150ms, box-shadow 150ms; }
 .dk-search:focus-within { border-color: var(--line-strong); box-shadow: 0 0 0 4px var(--hair-2); }
-.dk-search input { flex: 1; border: none; outline: none; background: transparent; font-size: 14.5px; }
+.dk-search input { flex: 1; min-width: 0; text-overflow: ellipsis; border: none; outline: none; background: transparent; font-size: 14.5px; }
 .dk-iconbtn { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--hair); cursor: pointer; transition: all 150ms var(--ease); }
 .dk-iconbtn:hover { background: var(--surface-2); border-color: var(--line-strong); }
 .dk-page { padding: 28px 30px 40px; }

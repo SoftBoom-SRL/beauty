@@ -8,10 +8,11 @@ import { useEffect, useState } from 'react';
 import { findCoupon } from './lib.js';
 
 /** → { couponCode, setCouponCode, coupon, setCoupon, couponErr, setCouponErr,
- *      couponBusy, applyCoupon({ baseCents, clientId }), clearCoupon() } */
-export function useCoupon(t) {
-  const [couponCode, setCouponCode] = useState('');
-  const [coupon, setCoupon] = useState(null);
+ *      couponBusy, applyCoupon({ baseCents, clientId }), clearCoupon() }
+ *  `initial`: { coupon, couponCode } del conto rimasto aperto al banco. */
+export function useCoupon(t, initial = {}) {
+  const [couponCode, setCouponCode] = useState(initial.couponCode || '');
+  const [coupon, setCoupon] = useState(initial.coupon || null);
   const [couponErr, setCouponErr] = useState(null);
   const [couponBusy, setCouponBusy] = useState(false);
 

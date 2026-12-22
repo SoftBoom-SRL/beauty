@@ -10,7 +10,7 @@ import { DkModal } from '../../ui/index.js';
 import { fmtQty, matchRestockKey, num, parseRestockCsv, restockRowsBody } from './lib.js';
 import { LocationChips, NumBox, inputCss } from './bits.jsx';
 import { productsApi } from '../../api/inventory.js';
-import { locationMissing, withLocation } from './locations.js';
+import { atLocation, locationMissing, withLocation } from './locations.js';
 
 let keySeq = 0;
 const nextKey = () => 'k' + (keySeq++) + '_' + Date.now();
@@ -19,6 +19,8 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
   const { t, lang, fireToast, locations } = useDash();
   const [locId, setLocId] = useState(defaultLocationId); // sede in cui entra la merce (giacenze per sede)
   const missing = locationMissing({ on: byLocation, locationId: locId }, t);
+  // «Attuale» e «dopo» sono della sede in cui entra la merce, come in AdjModal
+  const here = (p) => atLocation(p, byLocation ? locId : null);
   const [lines, setLines] = useState([]);       // {key, product?, name, sku, qty, isNew, candidates?}
   const [pickQ, setPickQ] = useState('');
   const [csvOpen, setCsvOpen] = useState(false);
@@ -178,12 +180,13 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
               <div className="dk-card" style={{ padding: 6, marginBottom: lines.length ? 14 : 0, maxHeight: 220, overflowY: 'auto', boxShadow: 'none', border: '1px solid var(--hair)' }}>
                 {available.length === 0 && <div className="t-sm" style={{ color: 'var(--muted-2)', padding: '10px 12px' }}>{pickQ ? t('Nessun prodotto trovato con questo nome.', 'No product found with this name.') : t('Tutti i prodotti sono già in lista.', 'All products are already on the list.')}</div>}
                 {available.map((p) => {
-                  const lowItem = p.stock_state === 'low';
+                  const stock = here(p);
+                  const lowItem = stock.stock_state === 'low';
                   return (
                     <button key={p.id} className="dk-row" onClick={() => addExisting(p)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 11px', borderRadius: 8, textAlign: 'left' }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 600, fontSize: 13.5 }}>{p.name}{prodLabel(p) && <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 500 }}> · {prodLabel(p)}</span>}</div>
-                        <div className="t-sm" style={{ color: lowItem ? 'var(--warn)' : 'var(--muted-2)', fontWeight: lowItem ? 700 : 400 }}>{t('Attuale', 'Current')}: {fmtQty(p.stock_qty, lang)} {p.package_unit || t('unità', 'units')}{lowItem ? ' · ' + t('sottoscorta', 'low stock') : ''}</div>
+                        <div className="t-sm" style={{ color: lowItem ? 'var(--warn)' : 'var(--muted-2)', fontWeight: lowItem ? 700 : 400 }}>{t('Attuale', 'Current')}: {fmtQty(stock.stock_qty, lang)} {p.package_unit || t('unità', 'units')}{lowItem ? ' · ' + t('sottoscorta', 'low stock') : ''}</div>
                       </div>
                       <Icon name="plus" size={15} color="var(--clay-ink)" />
                     </button>
@@ -199,7 +202,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
               <div className="t-meta" style={{ marginBottom: 8 }}>{t('In arrivo', 'Incoming')}</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {lines.map((l) => {
-                  const cur = l.product ? num(l.product.stock_qty) : 0;
+                  const cur = l.product ? num(here(l.product).stock_qty) : 0;
                   const result = cur + (parseInt(l.qty, 10) || 0);
                   const unit = (l.product && l.product.package_unit) || t('unità', 'units');
                   return (

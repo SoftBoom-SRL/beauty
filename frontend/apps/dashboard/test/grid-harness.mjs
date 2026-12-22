@@ -60,9 +60,10 @@ export const Fragment = 'Fragment';
 // memo senza memoria: qui ogni render ridisegna comunque tutto (MonthGrid)
 export const memo = (c) => c;
 // il contesto vero (loadComponent con realCtx): il valore si legge dal
-// Provider che il componente rende, m.tree.props.value
-export const createContext = () => ({ Provider: 'Provider' });
-export const useContext = () => null;
+// Provider che il componente rende, m.tree.props.value. Chi lo legge non ha un
+// Provider sopra: gli torna il valore di partenza, come nel React vero.
+export const createContext = (value = null) => ({ Provider: 'Provider', value });
+export const useContext = (ctx) => ctx.value;
 export function createElement(type, props, ...children) {
   const p = { ...(props || {}) };
   if (children.length) p.children = children.length === 1 ? children[0] : children;
@@ -85,11 +86,12 @@ export function jsx(type, props, key) {
 export const jsxs = jsx;
 `;
 
-/* @youty/shared: gli helper veri di format.js, labels.js, apiErrors.js e
- * clipboard.js, componenti muti, api finta. */
+/* @youty/shared: gli helper veri di format.js, amount.js, labels.js, apiErrors.js
+ * e clipboard.js, componenti muti, api finta. */
 const SHARED = `
 import * as apiErrors from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'apiErrors.js'))};
 export * from ${JSON.stringify(FORMAT)};
+export * from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'amount.js'))};
 export * from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'labels.js'))};
 // la copia negli appunti vera: usa navigator e document di globalThis, che il test imposta
 export { copyText } from ${JSON.stringify(join(FRONT, 'packages', 'shared', 'src', 'clipboard.js'))};
@@ -184,7 +186,7 @@ export async function loadComponent(entry, { stubs = [], expand = [], realCtx = 
 
 /** Monta un componente: `render()` lo ridisegna (dopo un cambio di stato o di
  *  props), `attach(tree)` collega i nodi finti alle ref prima degli effetti. */
-export function mount(Comp, props, { attach } = {}) {
+export function mount(Comp, props = {}, { attach } = {}) {
   const R = globalThis.__mockReact || (globalThis.__mockReact = { inst: null });
   const inst = { slots: [], cursor: 0, effects: [], dirty: false, props };
   const m = {

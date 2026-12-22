@@ -7,8 +7,8 @@
 // Il server (sales.corrections) ha l'ultima parola: qui si prepara il corpo e
 // si dice PRIMA del clic quello che rifiuterebbe (totale diverso, motivo
 // mancante, nessuna modifica).
-import { toDateStr } from '@youty/shared';
-import { centsToApi, toCents } from './money.js';
+import { fmtEurNoFree, toDateStr } from '@youty/shared';
+import { centsToApi, centsToEur, toCents } from './money.js';
 
 /** I metodi che una rettifica tocca: denaro contato dalla cassa. Le gift card
  *  restano come sono (hanno scalato il saldo di una carta). */
@@ -47,7 +47,7 @@ export function dayLabel(day) {
 export function initialRows(group) {
   const cents = new Map();
   for (const p of group?.payments || []) cents.set(p.method, (cents.get(p.method) || 0) + toCents(p.amount));
-  return [...cents.entries()].map(([method, c], i) => ({ key: 'r' + i, method, amount: centsToApi(c) }));
+  return [...cents.entries()].map(([method, c], i) => ({ key: 'r' + i, method, amount: centsToEur(c) }));
 }
 
 /** {metodo: centesimi} di righe {method, amount}, senza gli zeri. */
@@ -76,7 +76,8 @@ export function correctionError(rows, group, reason, t) {
   }
   const total = filled.reduce((s, r) => s + toCents(r.amount), 0);
   if (total !== group.cents) {
-    return t(`Il totale deve restare € ${centsToApi(group.cents).replace('.', ',')}`, `The total must stay € ${centsToApi(group.cents)}`);
+    const amount = centsToEur(group.cents);
+    return t(`Il totale deve restare ${fmtEurNoFree(amount, 'it')}`, `The total must stay ${fmtEurNoFree(amount, 'en')}`);
   }
   if (sameSplit(splitOf(filled), splitOf(group.payments))) {
     return t('I pagamenti sono già così', 'Payments are already like this');

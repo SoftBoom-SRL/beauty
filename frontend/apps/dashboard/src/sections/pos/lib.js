@@ -1,24 +1,20 @@
 // lib.js — POS helpers shared by CartTab, HistoryTab and SellModal.
-import { MONTHS_SHORT_EN, MONTHS_SHORT_IT, fmtTime, parseISO, salonDateParts, toDateStr, todayStr } from '@youty/shared';
-import { centsToEur, lineCents } from './money.js';
+import { MONTHS_SHORT_EN, MONTHS_SHORT_IT, fmtEurNoFree, fmtTime, numberField, parseISO, salonDateParts, toDateStr, todayStr } from '@youty/shared';
+import { centsToEur, lineCents, resolvePayments, toCents } from './money.js';
 import { couponsApi } from '../../api/marketing.js';
 
 // Il denaro si conta in centesimi interi con gli arrotondamenti del server:
 // le regole stanno in money.js (senza dipendenze, quindi provate da npm test).
 export {
   PAYMENT_TOLERANCE_CENTS, allocateSettlement, centsToApi, centsToEur, couponDiscountCents, dueFlags, dueLeftCents,
-  emptyPayments, giftLabel, giftPrefill, giftPrefillRows, isSessionCard, lineCents, paymentsError,
-  paymentsMatch, resolvePayments, saleTotals, toCents,
+  emptyPayments, giftLabel, giftPrefill, giftPrefillRows, isSessionCard, lineCents, paymentLeft, paymentsError,
+  paymentsMatch, paysWith, resolvePayments, saleTotals, settledAnyway, stepCents, toCents,
 } from './money.js';
 
-/** Ripulisce ciò che si digita nel campo importo a testo libero: solo cifre e
- *  un unico separatore decimale (virgola o punto). */
-export function sanitizeAmtInput(raw) {
-  let s = String(raw ?? '').replace(/[^0-9.,]/g, '');
-  const sep = s.search(/[.,]/);
-  if (sep !== -1) s = s.slice(0, sep + 1) + s.slice(sep + 1).replace(/[.,]/g, '');
-  return s;
-}
+/** L'importo di una riga di pagamento nel suo campo: `amt` è un numero finché lo
+ *  propone la cassa (40 → «40», 12.5 → «12,50»), poi il testo che si scrive. */
+export const amountField = (amt, lang) => (
+  typeof amt === 'number' ? numberField(Number.isInteger(amt) ? amt : amt.toFixed(2), lang) : String(amt ?? ''));
 
 /** importi a video — stringhe decimali o numeri; lo zero è «€0», non «Gratis»
  *  (la regola di fmtEurNoFree, con il nome che usa la cassa). */
@@ -37,6 +33,17 @@ export const payMethods = (t) => [
 export const methodLabel = (m, t) => {
   const f = payMethods(t).find(([k]) => k === m);
   return f ? f[1] : m;
+};
+
+/** Con che cosa si paga il conto, per la conferma: «Contanti», «Gift card
+ *  VIP-AAAA-1111», e con più metodi quanto con ognuno («Gift card VIP-AAAA-1111
+ *  €20,00 + Contanti €30,00»). '' se adesso non si paga niente. */
+export const paymentsLabel = (v, dueCents, t, lang) => {
+  const pays = resolvePayments(v, dueCents);
+  return pays
+    .map((p) => methodLabel(p.method, t) + (p.gift_card_code ? ' ' + p.gift_card_code : '')
+      + (pays.length > 1 ? ' ' + fmtEurNoFree(centsToEur(toCents(p.amount)), lang) : ''))
+    .join(' + ');
 };
 
 export const opName = (o) => (o ? [o.first_name, o.last_name].filter(Boolean).join(' ') : '');

@@ -4,27 +4,22 @@
 // finché è attiva. Le iscritte sono in Promozioni → Exclusive Card. Solo il
 // titolare la modifica.
 import { useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import { amountText, cleanAmount, Icon, numberField, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
 import DrawerHead from '../../ui/DrawerHead.jsx';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
 import { settingsApi } from '../../api/core.js';
-
-const num = (v) => String(v ?? '').replace(/[^0-9.,]/g, '');
-const euro = (v) => {
-  const n = Number(String(v ?? '').replace(',', '.'));
-  return n >= 0 ? n.toFixed(2) : null;
-};
+import { centsToApi, toCents } from '../pos/money.js';
 
 export default function ExclusiveDrawer({ onClose }) {
-  const { t, session, settings, reload, fireToast } = useDash();
+  const { t, lang, session, settings, reload, fireToast } = useDash();
   const isOwner = !!session?.is_owner;
   const conf = settings?.exclusive_card || {};
   const [draft, setDraft] = useState(() => ({
     enabled: !!conf.enabled,
-    price: conf.price != null && Number(conf.price) ? String(Number(conf.price)) : '30',
-    renewal_price: conf.renewal_price != null && Number(conf.renewal_price) ? String(Number(conf.renewal_price)) : '25',
+    price: conf.price != null && Number(conf.price) ? numberField(Number(conf.price), lang) : '30',
+    renewal_price: conf.renewal_price != null && Number(conf.renewal_price) ? numberField(Number(conf.renewal_price), lang) : '25',
     product_discount_pct: String(conf.product_discount_pct ?? 10),
   }));
   const [saving, setSaving] = useState(false);
@@ -32,10 +27,10 @@ export default function ExclusiveDrawer({ onClose }) {
 
   const save = async () => {
     if (saving) return;
-    const price = euro(draft.price), renewal = euro(draft.renewal_price);
-    const pct = Number(draft.product_discount_pct || 0);
-    if (!price || !renewal || !(pct >= 0 && pct <= 100)) {
-      fireToast({ msg: t('Controlla quote e sconto (da 0 a 100%)', 'Check fees and discount (0 to 100%)'), icon: 'alert' });
+    const price = centsToApi(toCents(draft.price)), renewal = centsToApi(toCents(draft.renewal_price));
+    const pct = Number(amountText(draft.product_discount_pct));
+    if (pct > 100) {
+      fireToast({ msg: t('Lo sconto va da 0 a 100%', 'The discount goes from 0 to 100%'), icon: 'alert' });
       return;
     }
     setSaving(true);
@@ -54,7 +49,7 @@ export default function ExclusiveDrawer({ onClose }) {
       <span className="t-sm" style={{ fontWeight: 600 }}>{label}</span>
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
         <input inputMode="decimal" value={draft[key]} disabled={!isOwner} aria-label={label}
-          onChange={(e) => set({ [key]: num(e.target.value) })} style={{ ...inputCss, width: 90 }} />
+          onChange={(e) => set({ [key]: cleanAmount(e.target.value, lang) })} style={{ ...inputCss, width: 90 }} />
         <span className="t-sm" style={{ fontWeight: 700, width: 14 }}>{suffix}</span>
       </span>
     </label>

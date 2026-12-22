@@ -3,7 +3,7 @@
 // prenotazione è partita da un clic in agenda, l'operatrice e l'ora
 // richieste, con la «x» per toglierle.
 import { Avatar, Icon, timeLabel, todayStr } from '@youty/shared';
-import DateInput from '../../parts/DateInput.jsx';
+import DateInput from '../../../../ui/DateInput.jsx';
 
 /** Cliccando la data si apre il calendario del campo invisibile che le sta
  *  sotto. L'etichetta gli dà solo il fuoco, che apre il calendario sui telefoni

@@ -46,7 +46,7 @@ import { posLocationParams, siteCount } from '../../../app/locationAccess.js';
 import { servicesForSale } from '../../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, giftLabel, lineCents,
-  money, opName, paymentsError, resolvePayments, saleTotals, svcLabel, toCents,
+  money, opName, paymentsError, paymentsLabel, resolvePayments, saleTotals, svcLabel, toCents,
 } from '../lib.js';
 
 const newKey = (prefix) => prefix + Date.now() + Math.round(Math.random() * 1e4);
@@ -83,12 +83,12 @@ export default function SellModal({ appointment, onDone, onClose }) {
   const [included, setIncluded] = useState([]);   // id delle altre visite messe nel conto
   const visitsInBill = appt ? [appt, ...(otherVisits || []).filter((v) => included.includes(v.id))] : [];
   /* Una visita spuntata o tolta cambia righe, caparre e carte: righe e
-   * pagamento ripartono da capo (checkoutState), le righe aggiunte al banco
-   * restano. */
+   * pagamento ripartono da capo (checkoutState); restano le righe aggiunte al
+   * banco e il metodo scelto. */
   const toggleVisit = (visit) => {
     picked.current = true;
     const nextIds = included.includes(visit.id) ? included.filter((id) => id !== visit.id) : [...included, visit.id];
-    const next = checkoutState(lines, [appt, ...(otherVisits || []).filter((v) => nextIds.includes(v.id))]);
+    const next = checkoutState(lines, [appt, ...(otherVisits || []).filter((v) => nextIds.includes(v.id))], pay);
     setIncluded(nextIds);
     setLines(next.lines);
     setPay(next.pay);
@@ -104,7 +104,7 @@ export default function SellModal({ appointment, onDone, onClose }) {
   useEffect(() => {
     if (picked.current || !appt || !stayIds.length) return;
     picked.current = true;
-    const next = checkoutState(lines, [appt, ...(otherVisits || []).filter((v) => stayIds.includes(v.id))]);
+    const next = checkoutState(lines, [appt, ...(otherVisits || []).filter((v) => stayIds.includes(v.id))], pay);
     setIncluded(stayIds);
     setLines(next.lines);
     setPay(next.pay);
@@ -411,6 +411,7 @@ export default function SellModal({ appointment, onDone, onClose }) {
     {/* conferma prima di finalizzare il check-out */}
     <ConfirmPaymentModal open={confirmOpen} saving={saving} onBack={() => setConfirmOpen(false)} onConfirm={submit}
       summary={<>{money(centsToEur(collectCents), lang)}{appt.client?.full_name ? ' · ' + appt.client.full_name : ''}{included.length ? ' · ' + t(`conto unico di ${included.length + 1} visite`, `single bill for ${included.length + 1} visits`) : ''}</>}
+      method={paymentsLabel(pay, dueCents, t, lang)}
       note={[excessCents > 0 ? excessNote : null, dueNote].filter(Boolean).join(' ') || null} t={t} />
     </>
   );

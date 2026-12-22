@@ -7,7 +7,7 @@
 import { Avatar, Icon, fmtDate, fmtDur, timeLabel } from '@youty/shared';
 import { groupOperatorMark, initialsOf, LAST_START_MIN, operatorMarkMeta } from '../../lib.js';
 import { pillVars } from '../../../../ui/colorTools.js';
-import DateInput from '../../parts/DateInput.jsx';
+import DateInput from '../../../../ui/DateInput.jsx';
 
 export default function WhoWhenCard({
   appt, o, col, t, lang, canMove, movingBusy, stepMin, startMin, endMin, dateStr, timeDraft, setTimeDraft, commitTime,

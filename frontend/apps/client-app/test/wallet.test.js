@@ -73,4 +73,5 @@ test('il credito a zero si legge €0,00, non «Gratis»', () => {
   assert.equal(fmtCredit(giftCardTotals([boughtInApp]).spendable, 'it'), '€0,00');
   assert.equal(fmtCredit(7000, 'it'), '€70,00');
   assert.equal(fmtCredit(123450, 'en'), '€1,234.50');
+  assert.equal(fmtCredit(123450, 'it'), '€1.234,50');
 });

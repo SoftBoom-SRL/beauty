@@ -12,7 +12,7 @@ import {
   centsToApi, centsToEur, emptyPayments, inputCss, methodLabel, money, opName, paymentsError, resolvePayments,
   saleDateLabel, toCents,
 } from './lib.js';
-import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from './history.js';
+import { lineGrossCents, paidLater, saleLineIcon, saleLineLabel, saleRefunds } from './history.js';
 import { salesApi } from '../../api/sales.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import SettlingTill from './SettlingTill.jsx';
@@ -20,6 +20,8 @@ import VoidSale from './VoidSale.jsx';
 import CorrectPayments from './CorrectPayments.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
+import DateInput from '../../ui/DateInput.jsx';
+import { appendPage } from '../../ui/appendPage.js';
 import LocationSelect from '../../ui/LocationSelect.jsx';
 import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 import { locationName, posLocationParams } from '../../app/locationAccess.js';
@@ -96,7 +98,7 @@ export default function HistoryTab() {
     try {
       const r = await salesApi.list(params(items.length));
       if (!req.isLatest(seq)) return;
-      setItems((l) => [...l, ...(r.items || [])]);
+      setItems((l) => appendPage(l, r.items));
     } catch (err) {
       if (!req.isLatest(seq)) return;
       toastApiError(err, fireToast, t);
@@ -157,7 +159,6 @@ export default function HistoryTab() {
   }
 
   const kpi = data?.kpi || { revenue: 0, count: 0, items_count: 0, due_total: 0 };
-  const lineIcon = (lt) => (lt === 'gift_card' ? 'gift' : lt === 'service' ? 'scissors' : lt === 'package' ? 'tag' : 'box');
 
   return (
     <div style={{ maxWidth: 900 }}>
@@ -204,8 +205,8 @@ export default function HistoryTab() {
           <option value="true">{t('Con scontrino', 'With receipt')}</option>
           <option value="false">{t('Senza scontrino', 'Without receipt')}</option>
         </select>
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={inputCss} title={t('Dal', 'From')} />
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={inputCss} title={t('Al', 'To')} />
+        <DateInput optional value={dateFrom} onPick={setDateFrom} style={inputCss} title={t('Dal', 'From')} />
+        <DateInput optional value={dateTo} onPick={setDateTo} style={inputCss} title={t('Al', 'To')} />
         <button onClick={() => setDueOnly((v) => !v)} aria-pressed={dueOnly}
           style={{ ...inputCss, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + (dueOnly ? 'var(--ink)' : 'var(--hair)'), fontWeight: dueOnly ? 800 : 600 }}>
           <Icon name={dueOnly ? 'check' : 'clock'} size={14} color={dueOnly ? 'var(--ink)' : 'var(--muted)'} />{t('Da saldare', 'Left to pay')}
@@ -279,7 +280,7 @@ export default function HistoryTab() {
                         {det.lines.map((l, j) => (
                           <div key={l.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '9px 0', borderTop: j ? '1px solid var(--hair)' : 'none' }}>
                             <span style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 13.5, fontWeight: 600, minWidth: 0 }}>
-                              <Icon name={lineIcon(l.line_type)} size={15} color="var(--muted)" />
+                              <Icon name={saleLineIcon(l.line_type)} size={15} color="var(--muted)" />
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {saleLineLabel(l, det, { services, lang, t })}
                                 {l.qty > 1 ? ' × ' + l.qty : ''}
@@ -377,7 +378,7 @@ export default function HistoryTab() {
                       </div>
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (
-                      <CorrectPayments key={'c' + det.id} sale={det} salon={salon} fireToast={fireToast} t={t}
+                      <CorrectPayments key={'c' + det.id} sale={det} salon={salon} fireToast={fireToast} t={t} lang={lang}
                         onCorrected={(res) => setDetails((d) => ({ ...d, [s.id]: res }))} />
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (

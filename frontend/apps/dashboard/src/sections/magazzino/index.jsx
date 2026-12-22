@@ -11,6 +11,7 @@ import OrdiniSub from './OrdiniSub.jsx';
 import FornitoriSub from './FornitoriSub.jsx';
 import StoricoSub from './StoricoSub.jsx';
 import { productCategoriesApi, productsApi, suppliersApi } from '../../api/inventory.js';
+import { sectionTabs } from '../../app/sections.js';
 import SubTabs from '../../ui/SubTabs.jsx';
 
 export default function MagazzinoSection() {
@@ -65,20 +66,13 @@ export default function MagazzinoSection() {
     [allProds],
   );
 
-  const tabs = [
-    ['prodotti', t('Prodotti', 'Products')],
-    ['ordini', t('Ordini', 'Orders')],
-    ['fornitori', t('Fornitori', 'Suppliers')],
-    ['storico', t('Storico', 'History')],
-  ];
-
   const byLocation = byLocationOn(stockSettings);
   const shared = { cats, suppliers, allProds, prodsPartial, canWrite, refreshShared, liveTick, byLocation, stockSettings, setStockSettings };
 
   return (
     <div className="dk-page" style={{ maxWidth: 1080 }}>
       {/* sub-tabs */}
-      <SubTabs tabs={tabs} value={sub} onChange={setSubTab} tabStyle={{ position: 'relative' }}
+      <SubTabs tabs={sectionTabs('magazzino', t)} value={sub} onChange={setSubTab} tabStyle={{ position: 'relative' }}
         extra={(k) => k === 'ordini' && lowCount > 0 && <span style={{ position: 'absolute', top: 6, right: -2, width: 7, height: 7, borderRadius: 99, background: STOCK_META.low.color }} />} />
 
       {allProds === null ? (

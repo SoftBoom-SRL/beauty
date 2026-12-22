@@ -1,4 +1,4 @@
-// Il campo «giorno» dei pannelli dell'agenda (parts/DateInput.jsx vero, montato
+// Il campo «giorno» che si ricarica a ogni data (ui/DateInput.jsx vero, montato
 // con test/grid-harness.mjs): «Vai a una data», il giorno da sfogliare nel
 // pannello della visita, «Riprogramma» e la data di «Nuova prenotazione».
 // Revisione del 22/12/2026, 09-15: scrivendo l'anno l'agenda dietro saltava a
@@ -11,7 +11,7 @@ import { isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
 import { find, installDom, loadComponent, mount, spy } from './grid-harness.mjs';
 
 const AG = 'apps/dashboard/src/sections/agenda/';
-const { default: DateInput } = await loadComponent(AG + 'parts/DateInput.jsx');
+const { default: DateInput } = await loadComponent('apps/dashboard/src/ui/DateInput.jsx');
 const { default: DateBar } = await loadComponent(AG + 'modals/newappt/DateBar.jsx');
 const { default: RescheduleFlow } = await loadComponent(AG + 'modals/RescheduleFlow.jsx');
 
@@ -60,6 +60,15 @@ test('dove si prenota non si va nel passato, nemmeno da tastiera', () => {
   assert.equal(f.input().props.min, '2026-12-22', 'il calendario del browser spegne i giorni prima');
   f.write('2026-12-22');
   assert.deepEqual(f.picked(), ['2026-12-22']);
+});
+
+test('un filtro si può svuotare, e non va oltre l\'ultimo giorno ammesso', () => {
+  const f = field({ value: '2026-12-01', max: '2026-12-22', optional: true });
+  for (const typed of ['2026-12-31', '0020-12-22']) f.write(typed);
+  assert.deepEqual(f.picked(), []);
+  f.write('');
+  f.write('2026-12-22');
+  assert.deepEqual(f.picked(), ['', '2026-12-22']);
 });
 
 const dateField = (tree) => find(tree, (el) => el.type?.name === 'DateInput');

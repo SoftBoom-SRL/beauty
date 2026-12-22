@@ -1,5 +1,6 @@
-// Sidebar.jsx — logo, main/manage nav with inline sub-tabs, location switcher
-// (e, per chi entra in più saloni, il passaggio da un salone all'altro).
+// Sidebar.jsx — logo, main/manage nav with inline sub-tabs, ritorno a yourang,
+// location switcher (e, per chi entra in più saloni, il passaggio da un salone
+// all'altro).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, staffAuth, toastApiError } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
@@ -7,7 +8,9 @@ import { useClickAway } from '../hooks/useClickAway.js';
 import { staffAccountApi } from '../api/team.js';
 import { hasManySalons, switchSalonBody } from '../app/locationAccess.js';
 import { needsShopState, shopNavVisible } from '../app/shopNav.js';
+import { sectionTabs, sectionTitle } from '../app/sections.js';
 import { shopApi } from '../api/shop.js';
+import YourangReturn from './YourangReturn.jsx';
 
 /** Il negozio è acceso? null finché non si sa, o quando non serve saperlo
  *  (vedi app/shopNav.js). Un errore vale «spento»: la voce non compare. */
@@ -29,31 +32,29 @@ export default function Sidebar({ collapsed, onToggleCollapse }) {
   const who = { isOwner: !!session?.is_owner, canSell: hasScope('sales') };
   const shopEnabled = useShopEnabled(needsShopState(who));
 
-  const SECTION_SUBTABS = {
-    magazzino: [['prodotti', t('Prodotti', 'Products')], ['ordini', t('Ordini', 'Orders')], ['fornitori', t('Fornitori', 'Suppliers')], ['storico', t('Storico', 'History')]],
-    servizi: [['servizi', t('Servizi', 'Services')], ['pacchetti', t('Pacchetti', 'Packages')]],
-    pos: [['products', t('Prodotti', 'Products')], ['register', t('Cassa', 'Register')], ['history', t('Storico', 'History')], ['notes', t('Note vendite', 'Sales notes')]],
-    fedelta: [['coupon', t('Coupon', 'Coupons')], ['fedelta', t('Fedeltà', 'Loyalty')], ['gift', t('Gift card', 'Gift cards')]],
-    negozio: [['ordini', t('Ordini', 'Orders')], ['vetrina', t('Vetrina', 'Showcase')], ['impostazioni', t('Impostazioni', 'Settings')]],
-  };
+  // i nomi e le linguette stanno in app/sections.js
   const NAV_MAIN = [
-    { id: 'agenda', icon: 'calendar', label: t('Agenda', 'Agenda') },
-    { id: 'pos', icon: 'wallet', label: t('Punto Vendita', 'Point of Sale') },
-    { id: 'clienti', icon: 'clients', label: t('Clienti', 'Clients') },
-    { id: 'insight', icon: 'insights', label: t('Analisi dati', 'Insights') },
-    { id: 'automazioni', icon: 'bolt', label: t('Automazioni', 'Automations') },
+    { id: 'agenda', icon: 'calendar' },
+    { id: 'pos', icon: 'wallet' },
+    { id: 'clienti', icon: 'clients' },
+    { id: 'insight', icon: 'insights' },
+    { id: 'automazioni', icon: 'bolt' },
   ];
   const NAV_MANAGE = [
-    { id: 'servizi', icon: 'scissors', label: t('Servizi', 'Services') },
-    { id: 'magazzino', icon: 'box', label: t('Magazzino', 'Inventory') },
-    { id: 'fedelta', icon: 'coupon', label: t('Promozioni', 'Promotions') },
-    { id: 'comunicazioni', icon: 'message', label: t('Comunicazioni', 'Communications') },
-    { id: 'staff', icon: 'user', label: t('Staff', 'Staff') },
-    { id: 'impostazioni', icon: 'settings', label: t('Impostazioni', 'Settings') },
+    { id: 'servizi', icon: 'scissors' },
+    { id: 'magazzino', icon: 'box' },
+    { id: 'fedelta', icon: 'coupon' },
+    { id: 'comunicazioni', icon: 'message' },
+    { id: 'staff', icon: 'user' },
+    { id: 'impostazioni', icon: 'settings' },
     // In fondo, così le voci di sempre restano dov'erano: al titolare sempre,
     // a chi ha la cassa solo a negozio acceso (app/shopNav.js).
-    shopNavVisible({ ...who, shopEnabled }) && { id: 'negozio', icon: 'tag', label: t('Negozio online', 'Online shop') },
+    shopNavVisible({ ...who, shopEnabled }) && { id: 'negozio', icon: 'tag' },
   ].filter(Boolean);
+  const navItem = (n) => (
+    <NavItem key={n.id} n={{ ...n, label: sectionTitle(n.id, t) }} active={tab === n.id} onClick={() => setTab(n.id)}
+      subtabs={sectionTabs(n.id, t)} subTab={subTab} onSub={(s) => setTab(n.id, s)} />
+  );
 
   return (
     <aside className="dk-side">
@@ -66,16 +67,11 @@ export default function Sidebar({ collapsed, onToggleCollapse }) {
         </button>
       </div>
       <nav className="dk-nav">
-        {NAV_MAIN.map((n) => (
-          <NavItem key={n.id} n={n} active={tab === n.id} onClick={() => setTab(n.id)}
-            subtabs={SECTION_SUBTABS[n.id]} subTab={subTab} onSub={(s) => setTab(n.id, s)} />
-        ))}
+        {NAV_MAIN.map(navItem)}
         <div className="dk-navsection">{t('Gestione', 'Manage')}</div>
-        {NAV_MANAGE.map((n) => (
-          <NavItem key={n.id} n={n} active={tab === n.id} onClick={() => setTab(n.id)}
-            subtabs={SECTION_SUBTABS[n.id]} subTab={subTab} onSub={(s) => setTab(n.id, s)} />
-        ))}
+        {NAV_MANAGE.map(navItem)}
       </nav>
+      <YourangReturn />
       <LocationSwitcher />
     </aside>
   );
@@ -93,7 +89,7 @@ function NavItem({ n, active, onClick, subtabs, subTab, onSub }) {
         <span className="lbl" style={{ whiteSpace: 'nowrap' }}>{n.label}</span>
         {n.badge ? <span className="badge">{n.badge}</span> : null}
       </button>
-      {active && subtabs && subtabs.length > 0 && (
+      {active && subtabs.length > 0 && (
         <div className="dk-subtabs" style={{ display: 'flex', flexDirection: 'column', gap: 1, margin: '1px 0 5px 0' }}>
           {subtabs.map(([k, l]) => {
             const on = (subTab || subtabs[0][0]) === k;

@@ -13,23 +13,9 @@ import { Avatar, EmptyState, Icon, fmtDate, salonTzOpts } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
 import { useClickAway } from '../hooks/useClickAway.js';
 import { hasOpenLayer } from '../ui/layers.js';
+import { sectionTitle } from '../app/sections.js';
 import ApptSearchResults from './ApptSearchResults.jsx';
 import { apptLink } from './apptSearch.js';
-
-const TITLES = {
-  agenda: ['Agenda', 'Agenda'],
-  pos: ['Punto Vendita', 'Point of Sale'],
-  clienti: ['Clienti', 'Clients'],
-  insight: ['Analisi dati', 'Insights'],
-  automazioni: ['Automazioni', 'Automations'],
-  servizi: ['Servizi', 'Services'],
-  magazzino: ['Magazzino', 'Inventory'],
-  fedelta: ['Promozioni', 'Promotions'],
-  comunicazioni: ['Comunicazioni', 'Communications'],
-  staff: ['Staff', 'Staff'],
-  impostazioni: ['Impostazioni', 'Settings'],
-  profile: ['Profilo titolare', 'Owner profile'],
-};
 
 /* I popover si chiudono al click fuori o con Esc. Niente fondo `position: fixed`:
  * dentro `.dk-top` il backdrop-filter lo confinerebbe alla sola barra e i click
@@ -38,7 +24,8 @@ const TITLES = {
  * livelli (ui/layers.js) di non chiudere anche la finestra sotto. */
 const POPOVER_AWAY = { event: 'pointerdown', capture: true, escape: true };
 
-export default function Topbar() {
+/* `onAsk`: apre l'assistente, per chi può usarlo (Shell). */
+export default function Topbar({ onAsk }) {
   const { t, lang, salon, tab, setTab, search, setSearch, openModal, modal, session, live, agendaDate, setDeepLink, hasScope } = useDash();
   /* In agenda si prenota sul giorno che si ha davanti; altrove il drawer decide
    * da sé (oggi). */
@@ -88,7 +75,7 @@ export default function Topbar() {
   useClickAway(notifRef, notifOpen, () => setNotifOpen(false), POPOVER_AWAY);
   useClickAway(newRef, newMenu, () => setNewMenu(false), POPOVER_AWAY);
 
-  const title = t(...(TITLES[tab] || TITLES.agenda));
+  const title = sectionTitle(tab, t);
   const initials = (session?.user?.name || '?')
     .split(/\s+/).map((w) => w.charAt(0)).slice(0, 2).join('').toUpperCase();
 
@@ -120,6 +107,12 @@ export default function Topbar() {
         </button>
         {notifOpen && <NotifPanel onClose={() => setNotifOpen(false)} t={t} lang={lang} events={live?.events || []} myId={session?.user?.id} streamOk={!!live?.streamOk} />}
       </div>
+
+      {onAsk && (
+        <button className="dk-iconbtn" style={{ flexShrink: 0 }} aria-label={t('Chiedi a Youty', 'Ask Youty')} title={t('Chiedi a Youty', 'Ask Youty')} onClick={onAsk}>
+          <Icon name="sparkle" size={19} color="var(--clay-ink)" />
+        </button>
+      )}
 
       {/* creazione: azione diretta + freccetta per il resto */}
       <div ref={newRef} style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>

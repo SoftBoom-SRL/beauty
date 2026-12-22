@@ -35,14 +35,14 @@ test('un saldo incassato in un\'altra sede si rettifica a parte, anche nello ste
 
 test('il modulo parte dai pagamenti del giorno, un metodo per riga', () => {
   const [group] = correctionGroups([cash, card, { ...cash, id: 5, amount: '10.00' }]);
-  assert.deepEqual(initialRows(group).map((r) => [r.method, r.amount]), [['cash', '70.00'], ['card', '40.00']]);
+  assert.deepEqual(initialRows(group).map((r) => [r.method, r.amount]), [['cash', 70], ['card', 40]]);
 });
 
 test('la rettifica tiene il totale, cambia qualcosa e ha il motivo', () => {
   const [group] = correctionGroups([cash, card]);
   const ok = [{ method: 'card', amount: '100' }];
   assert.equal(correctionError(ok, group, 'Pagato con la carta', t), '');
-  assert.match(correctionError([{ method: 'card', amount: '90' }], group, 'motivo', t), /Il totale deve restare € 100,00/);
+  assert.match(correctionError([{ method: 'card', amount: '90' }], group, 'motivo', t), /Il totale deve restare €100,00/);
   assert.equal(correctionGap([{ method: 'card', amount: '90' }], group), 1000);
   assert.equal(correctionGap([{ method: 'card', amount: '110' }], group), -1000);
   assert.equal(correctionError(initialRows(group), group, 'motivo', t), 'I pagamenti sono già così');

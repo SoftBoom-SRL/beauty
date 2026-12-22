@@ -10,8 +10,9 @@
 // 14-04, 17-02). Qui ogni importo è un intero di centesimi e ogni divisione
 // arrotonda come `quantize(Decimal("0.01"), ROUND_HALF_UP)`.
 //
-// Niente import da '@youty/shared': sono regole pure, provate con `npm test`
-// (apps/dashboard/test/pos-money.test.js). lib.js le riesporta.
+// Sono regole pure, provate con `npm test` (apps/dashboard/test/pos-money.test.js).
+// lib.js le riesporta.
+import { amountText } from '@youty/shared';
 import { isMaskedCode } from '../fedelta/meta.js';
 import { creditLabel } from '../fedelta/credits.js';
 
@@ -28,7 +29,7 @@ export function divHalfUp(num, den) {
   return num < 0 ? -out : out;
 }
 
-/** Importo in euro (numero, o testo con virgola o punto: "12,50", "12.5") →
+/** Importo in euro (numero, o testo scritto a mano: "12,50", "12.5", "1.250") →
  *  centesimi interi, HALF_UP sul terzo decimale come fa il server con i
  *  Decimal. Testo non valido → 0. Il testo si legge cifra per cifra, senza
  *  passare dai float: "0,285" è 29 centesimi, non 28. */
@@ -41,9 +42,8 @@ export function toCents(x) {
     // toFixed(10) scrive il valore decimale del float: 18.9 → "18.9000000000".
     s = Math.abs(x).toFixed(10);
   } else {
-    // prima virgola → punto, via tutto il resto (un importo digitato non è
-    // mai negativo: il campo accetta solo cifre e un separatore)
-    s = String(x ?? '').replace(',', '.').replace(/[^0-9.]/g, '');
+    // un importo digitato non è mai negativo: il campo accetta solo cifre e separatori
+    s = amountText(x);
   }
   const m = /^(\d*)(?:\.(\d*))?/.exec(s);
   const int = m[1] || '';
@@ -140,6 +140,13 @@ function rowToApi(r) {
   }
   return p;
 }
+
+/** Vero se il pagamento usa una di queste carte (`cards`: quelle proposte per la
+ *  cliente del conto, useClientCredit). */
+export const paysWith = (v, cards) => {
+  const codes = v.split ? v.rows.filter((r) => r.method === 'gift_card').map((r) => r.code) : v.method === 'gift_card' ? [v.giftCode] : [];
+  return (cards || []).some((g) => codes.some((c) => (c || '').trim() === g.code));
+};
 
 export function resolvePayments(v, dueCents) {
   // Niente da incassare — la caparra copre tutto il conto (anche di più) o il
@@ -329,4 +336,31 @@ export function allocateSettlement(dues, payments) {
     if (parts.length) plan.push({ sale_id: sale.id, payments: parts });
   });
   return plan;
+}
+
+/** Quanto manda al suo conto un passo del piano di allocateSettlement. */
+export const stepCents = (step) => step.payments.reduce((s, p) => s + toCents(p.amount), 0);
+
+/** Quanto è entrato di un passo rimasto senza risposta: di quanto è sceso il dovuto
+ *  del suo conto fra l'elenco di prima e quello riletto, mai più di quanto gli si
+ *  mandava. */
+export function settledAnyway(step, before, after) {
+  const due = (list) => toCents((list || []).find((s) => s.id === step.sale_id)?.amount_due || 0);
+  return Math.min(stepCents(step), Math.max(0, due(before) - due(after)));
+}
+
+/** Il pagamento che resta da registrare quando i primi `doneCents` sono già entrati:
+ *  il piano consuma i pagamenti in ordine, e quelli già presi se ne vanno. */
+export function paymentLeft(v, doneCents) {
+  if (!v.split) return v.leaveDue ? { ...v, payNow: centsToEur(toCents(v.payNow) - doneCents) } : v;
+  let gone = doneCents;
+  const rows = v.rows.map((r) => {
+    const cents = toCents(r.amt);
+    const taken = Math.min(cents, gone);
+    gone -= taken;
+    return { ...r, amt: centsToEur(cents - taken) };
+  }).filter((r) => toCents(r.amt) > 0);
+  if (rows.length !== 1) return { ...v, rows };
+  const [last] = rows;
+  return { ...v, split: false, rows: [], method: last.method, giftCode: last.code || '', payNow: v.leaveDue ? last.amt : '' };
 }

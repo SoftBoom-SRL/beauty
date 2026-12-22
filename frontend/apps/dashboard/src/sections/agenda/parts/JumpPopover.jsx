@@ -2,7 +2,7 @@
 // l'anno, i dodici mesi, il mese in piccolo e «Vai a una data». Senza hook: i test lo aprono
 // chiamandolo come una funzione.
 import React from 'react';
-import DateInput from './DateInput.jsx';
+import DateInput from '../../../ui/DateInput.jsx';
 import JumpMonths from './JumpMonths.jsx';
 
 /* ---- month/date jump popover ---- */

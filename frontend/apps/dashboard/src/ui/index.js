@@ -10,6 +10,7 @@ export { default as GroupedFilterMenu } from './GroupedFilterMenu.jsx';
 export { default as SearchToolbar } from './SearchToolbar.jsx';
 export { default as SubTabs } from './SubTabs.jsx';
 export { default as DrawerHead } from './DrawerHead.jsx';
+export { default as DateInput } from './DateInput.jsx';
 export { default as PaletteGrid } from './PaletteGrid.jsx';
 export { default as SwatchRows } from './SwatchRows.jsx';
 export { default as HexInput } from './HexInput.jsx';
@@ -17,4 +18,5 @@ export { default as GenderPicker, GENDERS, genderLabel, genderGlyph } from './Ge
 export { useEscLayer, hasOpenLayer } from './layers.js';
 export { rebaseDraft, sameValue } from './rebase.js';
 export { dropCurrent } from './dropCurrent.js';
+export { appendPage } from './appendPage.js';
 export { GD_PALETTE, CAT_SWATCHES, TREATMENT_SWATCHES, gdHexFromHSL } from './palette.js';

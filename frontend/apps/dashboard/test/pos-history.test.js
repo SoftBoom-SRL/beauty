@@ -4,11 +4,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { dueLocationNames, lineGrossCents, paidLater, saleLineLabel, saleRefunds } from '../src/sections/pos/history.js';
+import { dueLocationNames, lineGrossCents, paidLater, saleLineIcon, saleLineLabel, saleRefunds, voidedCards } from '../src/sections/pos/history.js';
+import { appendPage } from '../src/ui/appendPage.js';
+import { find, loadComponent, mount, textOf, tick } from './grid-harness.mjs';
 
 const t = (it) => it;
 const services = [{ id: 12, name_it: 'Piega', name_en: 'Blow-dry' }];
 const checkout = { kind: 'checkout', appointment_id: 7 };
+
+test('«Carica altre»: una vendita arrivata nel frattempo non ripete l\'ultima già in elenco', () => {
+  // la seconda pagina si chiede dalla posizione 3: con la vendita 9 in cima
+  // ricomincia dalla 6, già mostrata
+  assert.deepEqual(appendPage([{ id: 8 }, { id: 7 }, { id: 6 }], [{ id: 6 }, { id: 5 }]).map((s) => s.id), [8, 7, 6, 5]);
+  assert.deepEqual(appendPage([{ id: 8 }], undefined), [{ id: 8 }]);
+});
 
 test('riga servizio: il nome, non «Servizio #12»', () => {
   const line = { line_type: 'service', service_id: 12 };
@@ -30,6 +39,43 @@ test('riga senza servizio: caparra o addebito del no-show, non «Servizio #»', 
 test('prodotti e gift card come prima', () => {
   assert.equal(saleLineLabel({ line_type: 'product', product_id: 3, product_name: 'Shampoo' }, checkout, { t }), 'Shampoo');
   assert.equal(saleLineLabel({ line_type: 'gift_card', gift_card_code: 'GC-1' }, checkout, { t }), 'Gift card · GC-1');
+});
+
+test('quota Exclusive Card e spedizione di un ordine online: non sono caparre (10-05)', () => {
+  // così le dà l'API: vendita «pos» senza visita
+  const pos = { kind: 'pos', appointment_id: null, deposit_appointment_id: null };
+  const card = { line_type: 'membership', service_id: null, service_name: '' };
+  assert.equal(saleLineLabel(card, { ...pos, lines: [card] }, { t }), 'Exclusive Card');
+  assert.equal(saleLineIcon('membership'), 'star');
+  const shipping = { line_type: 'service', service_id: null, service_name: '' };
+  const order = { ...pos, lines: [{ line_type: 'product', product_id: 3, product_name: 'Shampoo' }, shipping] };
+  assert.equal(saleLineLabel(shipping, order, { t }), 'Spedizione');
+  // la caparra è una vendita di una riga sola
+  assert.equal(saleLineLabel(shipping, { ...pos, deposit_appointment_id: 7, lines: [shipping] }, { t }), 'Caparra');
+});
+
+test('annullo di un incasso: la conferma nomina le carte che smettono di valere (10-10)', async () => {
+  const gift = { line_type: 'gift_card', gift_card_code: 'GC-1' };
+  const pack = { line_type: 'package', package_name: 'Mani e piedi' };
+  assert.deepEqual(voidedCards({ lines: [{ line_type: 'product' }, { line_type: 'service' }] }, t), []);
+  assert.deepEqual(voidedCards({}, t), []);
+  assert.match(voidedCards({ lines: [gift] }, t)[0], /^La gift card GC-1 non varrà più/);
+  assert.match(voidedCards({ lines: [gift, { ...gift, gift_card_code: 'GC-2' }] }, t)[0], /^Le gift card GC-1, GC-2 non varranno più/);
+  assert.match(voidedCards({ lines: [pack, pack] }, t)[0], /^Le sedute prepagate \(Mani e piedi\) non varranno più/);
+  assert.match(voidedCards({ lines: [{ line_type: 'membership' }] }, t)[0], /^L’Exclusive Card torna com’era/);
+
+  const { default: VoidSale } = await loadComponent('apps/dashboard/src/sections/pos/VoidSale.jsx');
+  const calls = [];
+  globalThis.__api = { post: (url) => { calls.push(url); return Promise.resolve({ ok: true }); } };
+  const m = mount(VoidSale, { sale: { id: 9, total: '50.00', appointment_id: null, void_blocker: '', lines: [gift] }, onVoided: () => {}, fireToast: () => {}, t, lang: 'it' });
+  const press = (label) => find(m.tree, (el) => el.type === 'button' && textOf(el).includes(label)).props.onClick();
+  press('Annulla incasso');
+  m.render();
+  assert.match(textOf(m.tree), /sparisce da storico.*La gift card GC-1 non varrà più/);
+  assert.deepEqual(calls, []);
+  press('Sì, annulla');
+  await tick();
+  assert.deepEqual(calls, ['/api/sales/9/void']);
 });
 
 test('importo di riga prima del buono, con o senza coupon_share', () => {

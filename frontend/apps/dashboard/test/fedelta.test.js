@@ -135,9 +135,34 @@ test('bonus carta VIP: vale la soglia più alta raggiunta', async () => {
   assert.equal(vipBonusCents(rules, '499.99'), 3000);
   assert.equal(vipBonusCents(rules, '500'), 10000);
   assert.equal(vipBonusCents(rules, '1000'), 10000);
+  assert.equal(vipBonusCents(rules, '1.000'), 10000);   // mille, non uno (11-01)
   assert.equal(vipBonusCents([], '500'), 0);
   assert.equal(vipBonusCents(null, '500'), 0);
   assert.equal(vipBonusCents(rules, ''), 0);
+});
+
+test('10-14: «Elimina» di un coupon chiede conferma, poi cancella', async () => {
+  const { default: CouponEditModal } = await loadComponent('apps/dashboard/src/sections/fedelta/modals/CouponEditModal.jsx', {
+    stubs: ['ClientPicker.jsx'],
+  });
+  const calls = [];
+  let deleted = 0;
+  globalThis.__api = { del: (url) => { calls.push(url); return Promise.resolve({ ok: true }); } };
+  const m = mount(CouponEditModal, {
+    draft: { id: 8, code: 'NATALE10', kind: 'percent', value: '10.00', status: 'active', origin: 'manual', max_uses: 1, client: { id: 3, full_name: 'Marta Fiorentini' } },
+    setDraft: () => {}, onClose: () => {}, onSaved: () => {}, onDeleted: () => { deleted += 1; }, canWrite: true, t: (it) => it, lang: 'it', fireToast: () => {},
+  });
+  const dialog = () => find(m.tree, (el) => el.props.confirmLabel === 'Elimina');
+  const foot = () => find(m.tree, (el) => el.props.foot).props.foot;
+  find(foot(), (el) => el.type === 'button' && textOf(el) === 'Elimina').props.onClick();
+  await tick();
+  m.render();
+  assert.deepEqual(calls, []);
+  assert.equal(dialog().props.open, true);
+  assert.match(dialog().props.message + dialog().props.detail, /NATALE10.*Marta Fiorentini/);
+  dialog().props.onConfirm();
+  await tick();
+  assert.deepEqual([calls, deleted], [['/api/marketing/coupons/8'], 1]);
 });
 
 test('03-02: il saldo sotto zero di chi ha il premio di un conto annullato', () => {

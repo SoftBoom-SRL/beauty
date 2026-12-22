@@ -19,7 +19,7 @@ export {
 } from './lib/appt.js';
 
 export {
-  MONTHS_IT, MONTHS_EN, DOW_IT, DOW_EN, dowIndex, dayLabel, dayTimeLabel, hmToMin, mondayOf, addMonths, plausibleDate,
+  MONTHS_IT, MONTHS_EN, DOW_IT, DOW_EN, dowIndex, dayLabel, dayTimeLabel, hmToMin, mondayOf, addMonths,
   shiftAnchor, weekDaysOf, periodLabel, isTodayInWeek,
 } from './lib/calendar.js';
 

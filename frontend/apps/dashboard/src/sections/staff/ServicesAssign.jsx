@@ -1,7 +1,7 @@
 // ServicesAssign.jsx — i servizi che l'operatrice può erogare, nella linguetta
 // «Anagrafica» della scheda (StaffPage).
 import { useRef, useState } from 'react';
-import { Icon, NumInput, nameIn, apiErrorText } from '@youty/shared';
+import { Icon, NumInput, fmtEurNoFree, nameIn, apiErrorText } from '@youty/shared';
 import { inputCss, svcLabel } from './lib.js';
 import { servicesApi } from '../../api/catalog.js';
 
@@ -127,7 +127,7 @@ export default function ServicesAssign({ services, categories, selected, onToggl
                 {items.map((s) => {
                   const isOn = selected.includes(s.id);
                   return (
-                    <button key={s.id} type="button" onClick={() => onToggle(s.id)} aria-pressed={isOn} aria-disabled={!canTeam} className={'dk-pill' + (isOn ? ' dk-pill--on' : '')} style={{ padding: '5px 11px', fontSize: 12.5 }} title={`${s.duration_min} min · € ${Number(s.price).toFixed(2)}`}>
+                    <button key={s.id} type="button" onClick={() => onToggle(s.id)} aria-pressed={isOn} aria-disabled={!canTeam} className={'dk-pill' + (isOn ? ' dk-pill--on' : '')} style={{ padding: '5px 11px', fontSize: 12.5 }} title={`${s.duration_min} min · ${fmtEurNoFree(s.price, lang)}`}>
                       {svcLabel(s, lang)}<Icon name={isOn ? 'check' : 'plus'} size={12} stroke={2.6} color={isOn ? '#fff' : 'var(--muted-2)'} />
                     </button>
                   );

@@ -7,6 +7,7 @@ import { methodLabel, money, opName } from '../lib.js';
 export default function SaleDone({ done, seller, onNew, onGoHistory, t, lang }) {
   const hasGift = done.lines.some((l) => l.line_type === 'gift_card');
   const packages = done.lines.filter((l) => l.line_type === 'package');
+  const items = done.lines.reduce((s, l) => s + (l.qty || 1), 0);
   const methodsUsed = done.payments.map((p) => methodLabel(p.method, t)).join(' + ') || t('niente pagato adesso', 'nothing paid now');
   return (
     <div className="dk-card pop-in" style={{ padding: '44px 36px', textAlign: 'center', maxWidth: 540, margin: '0 auto' }}>
@@ -15,7 +16,7 @@ export default function SaleDone({ done, seller, onNew, onGoHistory, t, lang }) 
       </div>
       <div style={{ fontFamily: 'var(--serif)', fontSize: 26, fontWeight: 500 }}>{t('Vendita completata', 'Sale complete')}</div>
       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 6 }}>
-        {done.lines.reduce((s, l) => s + (l.qty || 1), 0)} {t('articoli', 'items')} · {money(done.total, lang)} · {methodsUsed}
+        {items} {items === 1 ? t('articolo', 'item') : t('articoli', 'items')} · {money(done.total, lang)} · {methodsUsed}
       </div>
       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>
         {seller ? t('Accreditata a', 'Credited to') + ' ' + opName(seller) : ''}

@@ -3,6 +3,7 @@
 // lib.jsx la riesporta. La voce mostrata dal menu di una condizione è
 // dropCurrent di ui/ (la usa anche il menu delle automazioni): la frase la usa
 // qui, e i test la importano da qui.
+import { fmtEurNoFree } from '@youty/shared';
 import { dropCurrent } from '../../ui/dropCurrent.js';
 
 export { dropCurrent };
@@ -37,7 +38,7 @@ export function ruleSentence(conditions, fields, t, lang) {
     const label = f.label[lang] || f.label.it;
     if (f.type === 'enum') return label + ' = ' + dropCurrent(f.options, r.value, { missingLabel: f.missingLabel, loose: f.loose }).label;
     if (f.type === 'bool') return label + (r.value ? '' : ' = No');
-    return label + ' ' + (CMP_TXT[r.cmp] || r.cmp) + ' ' + (f.type === 'money' ? '€' : '') + r.value;
+    return label + ' ' + (CMP_TXT[r.cmp] || r.cmp) + ' ' + (f.type === 'money' ? fmtEurNoFree(r.value, lang) : r.value);
   }).join(joinTxt);
 }
 

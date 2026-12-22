@@ -8,6 +8,7 @@ import ServiziSub from './ServiziSub.jsx';
 import PacchettiSub from './PacchettiSub.jsx';
 import SvcEditModal from './SvcEditModal.jsx';
 import PkgEditModal from './PkgEditModal.jsx';
+import { sectionTabs } from '../../app/sections.js';
 import SubTabs from '../../ui/SubTabs.jsx';
 import CabinsModal from './CabinsModal.jsx';
 import { cabinsApi, packagesApi, serviceCategoriesApi, servicesApi } from '../../api/catalog.js';
@@ -227,12 +228,10 @@ export default function ServiziSection() {
     } catch (err) { toastErr(err); }
   }, [serviceCategories, reload, fireToast, t, toastErr]);
 
-  const tabs = [['servizi', t('Servizi', 'Services')], ['pacchetti', t('Pacchetti', 'Packages')]];
-
   return (
     <div className="dk-page" style={{ maxWidth: 1120 }}>
       {/* sub-tabs: Servizi / Pacchetti */}
-      <SubTabs tabs={tabs} value={sub} onChange={setSubTab} />
+      <SubTabs tabs={sectionTabs('servizi', t)} value={sub} onChange={setSubTab} />
 
       {sub === 'servizi' ? (
         <ServiziSub

@@ -4,6 +4,7 @@
 import { useCallback, useState } from 'react';
 import { EmptyState, Icon, toastApiError } from '@youty/shared';
 import { useDash, useLive } from '../../ctx.jsx';
+import { sectionTabs } from '../../app/sections.js';
 import SubTabs from '../../ui/SubTabs.jsx';
 import { useResource } from '../../hooks/useResource.js';
 import { shopApi } from '../../api/shop.js';
@@ -38,15 +39,9 @@ export default function NegozioSection() {
     );
   }
 
-  const tabs = [
-    ['ordini', t('Ordini', 'Orders')],
-    ['vetrina', t('Vetrina', 'Showcase')],
-    ['impostazioni', t('Impostazioni', 'Settings')],
-  ];
-
   return (
     <div className="dk-page" style={{ maxWidth: 1080 }}>
-      <SubTabs tabs={tabs} value={sub} onChange={setSubTab} />
+      <SubTabs tabs={sectionTabs('negozio', t)} value={sub} onChange={setSubTab} />
       {settings && !settings.open && <ClosedBanner settings={settings} isOwner={isOwner} onSettings={() => setSubTab('impostazioni')} t={t} />}
       {sub === 'ordini' && <OrdiniSub isOwner={isOwner} liveTick={liveTick} />}
       {sub === 'vetrina' && <VetrinaSub settings={settings} liveTick={liveTick} />}

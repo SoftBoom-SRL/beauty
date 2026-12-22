@@ -4,23 +4,20 @@
 // vendita pagata di una carta a importo, in cassa o da Fedeltà, e per la
 // ricarica. Lista vuota = nessun bonus. Solo il titolare la modifica.
 import { useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import { cleanAmount, Icon, numberField, toastApiError } from '@youty/shared';
 import DkDrawer from '../../ui/DkDrawer.jsx';
 import DrawerHead from '../../ui/DrawerHead.jsx';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
 import { settingsApi } from '../../api/core.js';
+import { centsToApi, toCents } from '../pos/money.js';
 
-const num = (v) => String(v ?? '').replace(/[^0-9.,]/g, '');
-const euro = (v) => {
-  const n = Number(String(v ?? '').replace(',', '.'));
-  return n > 0 ? n.toFixed(2) : null;
-};
+const euro = (v) => (toCents(v) > 0 ? centsToApi(toCents(v)) : null);
 
 export default function BonusDrawer({ onClose }) {
-  const { t, session, settings, reload, fireToast } = useDash();
+  const { t, lang, session, settings, reload, fireToast } = useDash();
   const isOwner = !!session?.is_owner;
-  const [rules, setRules] = useState(() => (settings?.gift_card_bonus_rules || []).map((r) => ({ min_amount: String(Number(r.min_amount)), bonus: String(Number(r.bonus)) })));
+  const [rules, setRules] = useState(() => (settings?.gift_card_bonus_rules || []).map((r) => ({ min_amount: numberField(Number(r.min_amount), lang), bonus: numberField(Number(r.bonus), lang) })));
   const [saving, setSaving] = useState(false);
 
   const setRule = (i, patch) => setRules((list) => list.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -60,10 +57,10 @@ export default function BonusDrawer({ onClose }) {
               <div key={i} data-bonus-rule="" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className="t-sm" style={{ fontWeight: 600 }}>{t('Carica da €', 'Load from €')}</span>
                 <input inputMode="decimal" value={r.min_amount} disabled={!isOwner} placeholder="500" aria-label={t('Importo minimo', 'Minimum amount')}
-                  onChange={(e) => setRule(i, { min_amount: num(e.target.value) })} style={{ ...inputCss, width: 90 }} />
+                  onChange={(e) => setRule(i, { min_amount: cleanAmount(e.target.value, lang) })} style={{ ...inputCss, width: 90 }} />
                 <span className="t-sm" style={{ fontWeight: 600 }}>{t('→ bonus €', '→ bonus €')}</span>
                 <input inputMode="decimal" value={r.bonus} disabled={!isOwner} placeholder="100" aria-label={t('Bonus', 'Bonus')}
-                  onChange={(e) => setRule(i, { bonus: num(e.target.value) })} style={{ ...inputCss, width: 90 }} />
+                  onChange={(e) => setRule(i, { bonus: cleanAmount(e.target.value, lang) })} style={{ ...inputCss, width: 90 }} />
                 {isOwner && (
                   <button className="dk-iconbtn" onClick={() => setRules((list) => list.filter((_, j) => j !== i))} style={{ width: 28, height: 28, borderRadius: 7 }} aria-label={t('Rimuovi', 'Remove')}><Icon name="x" size={13} /></button>
                 )}

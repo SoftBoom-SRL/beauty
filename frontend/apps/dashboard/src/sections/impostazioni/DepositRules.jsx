@@ -2,7 +2,7 @@
 // Port of DkDepositRules / DkDepositRuleCard with the API conditions model:
 // { op: 'and'|'or', rules: [{ field, cmp, value }] } + amount_type pct|fixed.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon, Toggle, NumInput, toastApiError } from '@youty/shared';
+import { Icon, Toggle, NumInput, fmtEurNoFree, toastApiError } from '@youty/shared';
 import DkSeg from '../../ui/DkSeg.jsx';
 import { useDash, useLive } from '../../ctx.jsx';
 import { DkCondRow, amountForType, depositFields, ruleSentence, inputCss, LockNote } from './lib.jsx';
@@ -143,7 +143,7 @@ function RuleCard({ rule, fields, open, onToggleOpen, onSave, onDelete, drafts, 
 
   const draftConditions = { op: draft.op, rules: draft.conds.map(({ _id, ...rest }) => rest) };
   const sentence = ruleSentence(draftConditions, fields, t, lang);
-  const amtTxt = draft.amount_type === 'pct' ? draft.amount + '%' : '€' + draft.amount;
+  const amtTxt = draft.amount_type === 'pct' ? draft.amount + '%' : fmtEurNoFree(draft.amount, lang);
 
   /* La PUT è a corpo completo e la risposta rigenera il draft (effetto su
    * `rule`): mandando i valori del server, l'interruttore buttava via le

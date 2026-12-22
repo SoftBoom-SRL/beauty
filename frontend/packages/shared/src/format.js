@@ -2,6 +2,15 @@
 // Money from the API arrives as decimal STRINGS ("35.00"): fmtEur le legge come
 // numeri, quindi fmtEur(x) e fmtEur(Number(x)) danno lo stesso risultato.
 
+/** Un numero come si scrive nella lingua di chi legge, sempre col separatore
+ *  delle migliaia. Di suo il browser in italiano lo mette solo da diecimila in
+ *  su: «€1152,50» nello stesso elenco di «€90.702,10» (APP-03 della revisione del
+ *  22/12/2026). `opts`: quelle di Intl.NumberFormat (i decimali). */
+export function fmtNumber(n, lang, opts) {
+  // un browser che non conosce 'always' lo legge come `true`: scrive come prima
+  return Number(n).toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', { useGrouping: 'always', ...opts });
+}
+
 export function fmtEur(n, lang) {
   // Il denaro si scrive SEMPRE con due decimali. Senza i minimi, trentacinque
   // euro e cinquanta si leggeva «€35,5» sullo scontrino a video; senza i
@@ -12,10 +21,7 @@ export function fmtEur(n, lang) {
   // stessa cifra si leggeva «Gratis» oppure «€0,00» a seconda del chiamante.
   const v = Number(n);
   if (v === 0) return lang === 'en' ? 'Free' : 'Gratis';
-  return '€' + v.toLocaleString(lang === 'en' ? 'en-GB' : 'it-IT', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return '€' + fmtNumber(v, lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /* Il «Gratis» di fmtEur è la convenzione dei listini: un saldo, un incasso o

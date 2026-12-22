@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  byLocationOn, defaultMoveLocation, levelAt, levelState, levelsLine, locationMissing,
+  atLocation, byLocationOn, defaultMoveLocation, levelAt, levelState, levelsLine, locationMissing,
   showLocationSwitch, thresholdValue, transferTargets, withLocation,
 } from '../src/sections/magazzino/locations.js';
-import { findAll, installDom, loadComponent, mount, tick } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, textOf, tick } from './grid-harness.mjs';
 
 const { default: MagazzinoSection } = await loadComponent('apps/dashboard/src/sections/magazzino/index.jsx', {
   stubs: ['ProdottiSub.jsx', 'OrdiniSub.jsx', 'FornitoriSub.jsx', 'StoricoSub.jsx'],
@@ -81,6 +81,7 @@ test('la scorta minima della sede scritta nel campo', () => {
   assert.equal(thresholdValue('  '), null);
   assert.equal(thresholdValue('3'), 3);
   assert.equal(thresholdValue('1,5'), 1.5);
+  assert.equal(thresholdValue('1.000'), 1000);
   assert.equal(thresholdValue('-1'), undefined);
   assert.equal(thresholdValue('abc'), undefined);
 });
@@ -105,4 +106,29 @@ test('la sezione passa l’interruttore alle sottosezioni: acceso solo se il ser
       assert.deepEqual(sub.props.stockSettings, answer);
     } finally { m.unmount(); }
   }
+});
+
+test('«Carico merce»: «Attuale» e «dopo» sono della sede in cui entra la merce', async () => {
+  const { default: RestockModal } = await loadComponent('apps/dashboard/src/sections/magazzino/RestockModal.jsx');
+  installDom();
+  globalThis.__dash = { t, lang: 'it', fireToast() {}, locations: [CENTRO, MARE] };
+  // cinque al Centro, niente a Mare: si leggeva «Attuale: 5 → 6» scegliendo Mare
+  const cream = {
+    id: 7, name: 'Crema', active: true, stock_qty: '5.00', min_threshold: '2.00', stock_state: 'ok',
+    stock_levels: [{ location_id: 1, qty: '5.00', min_threshold: null, stock_state: 'ok' }],
+  };
+  assert.deepEqual([atLocation(cream, 2).stock_qty, atLocation(cream, 2).stock_state, atLocation(cream, null)], [0, 'low', cream]);
+  const at = (byLocation, defaultLocationId) => {
+    const m = mount(RestockModal, { allProds: [cream], suppliers: [], onClose() {}, onDone() {}, byLocation, defaultLocationId });
+    try {
+      const row = () => find(m.tree, (el) => el.type === 'button' && el.props.className === 'dk-row');
+      const picker = textOf(row());
+      row().props.onClick();
+      m.render();
+      return [picker.includes('sottoscorta'), textOf(m.tree).match(/Attuale: .*?→ \d+/)[0]];
+    } finally { m.unmount(); }
+  };
+  assert.deepEqual(at(true, 2), [true, 'Attuale: 0 unità → 1']);
+  assert.deepEqual(at(true, 1), [false, 'Attuale: 5 unità → 6']);
+  assert.deepEqual(at(false, null), [false, 'Attuale: 5 unità → 6']);
 });

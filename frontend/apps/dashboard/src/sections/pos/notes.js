@@ -1,4 +1,5 @@
 // notes.js — logica pura delle note di vendita (nessun React).
+import { centsToApi, toCents } from './money.js';
 
 /** «YYYY-MM» spostato di n mesi (anche oltre l'anno: 2026-12 + 1 = 2027-01). */
 export function shiftMonth(month, n) {
@@ -7,13 +8,9 @@ export function shiftMonth(month, n) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-/** L'importo scritto a mano («20», «20,50», «1.250,00») → stringa «20.50» per
- *  l'API, o null se non è un importo positivo. Niente float: si lavora sul testo,
- *  come per i soldi altrove (centesimi interi). */
+/** L'importo scritto a mano («20», «20,50», «1.250») → «20.50» per l'API, o null se
+ *  non è un importo positivo. */
 export function parseAmount(text) {
-  let s = String(text ?? '').trim().replace(/[€\s]/g, '');
-  if (!s) return null;
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
-  return Number(s) > 0 ? s : null;
+  const cents = toCents(text);
+  return cents > 0 ? centsToApi(cents) : null;
 }
