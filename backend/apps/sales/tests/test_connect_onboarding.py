@@ -140,14 +140,18 @@ class AccountLinksTests(StripeTestBase):
         self.assertTrue(status["payments_enabled"])
         self.assertTrue(ActivityLog.objects.filter(salon=self.salon, summary__contains="attivo").exists())
 
+    def _updated(self, **state):
+        return self.post_event(event_payload(
+            "account.updated", _account(**state), account="acct_new", event_id=f"evt_{len(state)}",
+        ))
+
     def test_account_updated_turns_payments_on_and_off(self):
         self.fake(self._routes())
         self._start()
 
         def updated(**state):
-            return self.post_event(event_payload(
-                "account.updated", _account(**state), account="acct_new", event_id=f"evt_{len(state)}",
-            ))
+            self.fake(self._routes(account=_account(**state)))
+            return self._updated(**state)
 
         self.assertEqual(updated(details_submitted=True, charges_enabled=True).status_code, 200)
         self.assertTrue(self._settings().stripe_charges_enabled)
@@ -161,6 +165,24 @@ class AccountLinksTests(StripeTestBase):
         from .. import stripe_service
 
         self.assertFalse(stripe_service.payments_enabled(self.salon))
+
+    def test_an_old_event_that_arrives_late_does_not_turn_payments_off(self):
+        """02-03: l'evento di quando mancavano i dati, ritentato dopo quello dell'attivazione."""
+        self.fake(self._routes())
+        self._start()
+        active = {"details_submitted": True, "charges_enabled": True}
+        self.fake(self._routes(account=_account(**active)))
+        self._updated(**active)
+        self._updated()
+        self.assertTrue(self._settings().stripe_charges_enabled)
+        self.assertEqual(ActivityLog.objects.filter(type="settings.stripe_account_updated").count(), 1)
+
+    def test_when_the_account_cannot_be_read_the_event_is_enough(self):
+        self.fake(self._routes())
+        self._start()
+        self.fake([("GET", "/v1/accounts/acct_new", ({"error": {"message": "giù", "type": "api_error"}}, 400))])
+        self._updated(details_submitted=True, charges_enabled=True)
+        self.assertTrue(self._settings().stripe_charges_enabled)
 
     def test_an_account_event_about_another_account_changes_nothing(self):
         self.fake(self._routes())

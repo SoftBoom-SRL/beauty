@@ -19,7 +19,7 @@ from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
 from apps.clients.models import Client
-from apps.core.models import ActivityLog, Salon
+from apps.core.models import ActivityLog, Salon, SalonSettings
 from apps.core.services import emit_event, log_activity
 
 from . import deposits, stripe_service
@@ -127,11 +127,18 @@ def on_account_updated(obj: dict, account: str) -> None:
     contrario: se Stripe sospende i pagamenti, il portale smette di mandare
     link che la cliente non potrebbe pagare. L'evento arriva sull'account
     stesso: l'oggetto deve essere quello dell'evento.
+
+    Com'è l'account si legge da Stripe, non dall'evento. Durante l'attivazione ne
+    partono diversi, e uno di prima ritentato in ritardo spegneva caparre e
+    negozio di un salone già attivo (02-03 della revisione del 22/12/2026).
     """
     account_id = obj.get("id") or ""
     if not account_id or (account and account != account_id):
         return
-    for salon, state in stripe_service.save_account_state(account_id, obj):
+    if not SalonSettings.objects.filter(stripe_account_id=account_id).exists():
+        return
+    now = stripe_service.read_account(account_id) or obj
+    for salon, state in stripe_service.save_account_state(account_id, now):
         log_activity(
             salon,
             "settings.stripe_account_updated",

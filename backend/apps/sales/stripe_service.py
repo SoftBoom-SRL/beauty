@@ -312,13 +312,18 @@ def refresh_account_state(salon) -> bool:
     account_id = getattr(salon_settings, "stripe_account_id", "")
     if not account_id or not settings.STRIPE_SECRET_KEY:
         return False
+    account = read_account(account_id)
+    return account is not None and bool(save_account_state(account_id, account))
+
+
+def read_account(account_id: str) -> dict | None:
+    """L'account com'è adesso su Stripe; None se Stripe non risponde."""
     stripe = _client()
     try:
-        account = as_dict(stripe.Account.retrieve(account_id))
+        return as_dict(stripe.Account.retrieve(account_id))
     except stripe.StripeError as exc:
         logger.info("Account Stripe %s non letto: %s", account_id, exc)
-        return False
-    return bool(save_account_state(account_id, account))
+        return None
 
 
 def save_account_state(account_id: str, account: dict) -> list:
