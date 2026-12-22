@@ -324,11 +324,16 @@ class DayVisitsOfOtherLocationsTests(TestCase):
         rimaste fuori col nome della cliente, anche quella di Nord. Il conflitto resta, il nome no."""
         url = f"/api/staff/{self.lia.id}/days/{self.day.isoformat()}"
         auth = bearer(self.centro_user, self.salon)
-        for res in (put_json(self.client, url, {"windows": []}, **auth),
-                    post_json(self.client, f"{url}/absence", {"type": "vacation"}, **auth)):
+        # lo stesso segnando le ferie dalla scheda Staff
+        period = {"date_from": self.day.isoformat(), "date_to": self.day.isoformat(), "type": "vacation"}
+        for res, said in (
+            (put_json(self.client, url, {"windows": []}, **auth), "3 visite restano fuori"),
+            (post_json(self.client, f"{url}/absence", {"type": "vacation"}, **auth), "3 visite cadono"),
+            (post_json(self.client, f"/api/staff/{self.lia.id}/absences", period, **auth), "3 visite cadono"),
+        ):
             self.assertEqual(res.status_code, 409, res.content)
             detail = res.json()["detail"]
-            self.assertIn("3 visite restano", detail)
+            self.assertIn(said, detail)
             self.assertIn("10:00 Carla Centro", detail)
             self.assertIn("15:00 Sara Senza", detail)
             self.assertIn("12:00 (altra sede)", detail)

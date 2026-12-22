@@ -17,6 +17,7 @@ import PerformancePanel from './PerformancePanel.jsx';
 import ServedClients from './ServedClients.jsx';
 import HrTab from './HrTab.jsx';
 import SubTabs from '../../ui/SubTabs.jsx';
+import DkConfirm from '../../ui/DkConfirm.jsx';
 
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
  *  `onSwitch(id)`: passa a un'altra operatrice restando sulla stessa linguetta. */
@@ -30,7 +31,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
   const {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
-    canEditProfile,
+    canEditProfile, conflict, confirmShifts, dropConflict,
   } = useOperatorEditor({ id, onBack, canTeam });
   const [staffTab, setStaffTab] = useState(initialTab || 'anagrafica');
   /* Le operatrici attive in fila, per passare dall'una all'altra senza tornare
@@ -187,6 +188,11 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
 
       {/* ── HR: ferie, permessi, malattia, contratti ── */}
       {staffTab === 'hr' && canTeam && <HrTab operatorId={id} t={t} lang={lang} fireToast={fireToast} />}
+
+      {/* i turni nuovi lasciano fuori visite già prenotate: si salva solo confermando */}
+      <DkConfirm open={!!conflict} onClose={dropConflict} onConfirm={confirmShifts} busy={!!saving} danger={false}
+        title={t('Visite fuori dai turni nuovi', 'Visits outside the new shifts')} message={conflict}
+        confirmLabel={t('Salva comunque', 'Save anyway')} cancelLabel={t('Annulla', 'Cancel')} />
     </div>
   );
 }

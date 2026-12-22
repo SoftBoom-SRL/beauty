@@ -1,5 +1,7 @@
 // api/staff.js — endpoint delle operatrici (/api/staff): elenco e scheda,
-// turni, colore in agenda, prestazioni, clienti servite, assenze.
+// turni, colore in agenda, prestazioni, clienti servite, assenze. Turni e
+// assenze che lasciano fuori visite già prenotate rispondono 409 dicendo quali:
+// si riprova con `force: true` dopo aver chiesto (ui/ConflictBox.jsx).
 // (Regole comuni ai moduli di api/: vedi l'intestazione di core.js.)
 import { api } from '@youty/shared';
 

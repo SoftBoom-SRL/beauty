@@ -2,6 +2,7 @@
 orario di un giorno (dall'agenda), area HR (monte ferie e permessi, riepilogo
 dell'anno, contratti)."""
 
+from copy import copy
 from datetime import date as date_cls
 from decimal import Decimal
 
@@ -291,9 +292,9 @@ def update_operator(request, operator_id: int, data: OperatorPatchIn):
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
     payload = data.dict(exclude_unset=True)
-    # La lunghezza del ciclo fa parte dei turni (la scheda la manda prima di
-    # PUT /{id}/shifts), e i turni di chi gira fra le sedi li gestisce anche chi
-    # ne vede una: segue la loro regola, non quella della scheda.
+    # La lunghezza del ciclo fa parte dei turni (la scheda ora la manda insieme a
+    # loro, in PUT /{id}/shifts), e i turni di chi gira fra le sedi li gestisce
+    # anche chi ne vede una: segue la loro regola, non quella della scheda.
     if set(payload) - {"cycle_weeks"}:
         _require_operator_within(ctx, operator)
     if "location_id" in payload:
@@ -366,14 +367,16 @@ def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
-    operator, shifts = replace_operator_shifts(operator, data.shifts, ctx)
+    operator, shifts, left = replace_operator_shifts(
+        operator, data.shifts, ctx, cycle_weeks=data.cycle_weeks, force=data.force
+    )
     log_activity(
         ctx.salon,
         "operator.shifts_updated",
         f"Turni aggiornati per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
         location=operator.location_id,
-        payload={"operator_id": operator.id, "shifts_count": len(shifts)},
+        payload={"operator_id": operator.id, "shifts_count": len(shifts), "visits_outside": len(left)},
     )
     return list(operator.shifts.all())
 
@@ -397,14 +400,16 @@ def create_absence(request, operator_id: int, data: AbsenceIn):
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
     validate_absence(data)
-    absence = Absence.objects.create(operator=operator, **data.dict())
+    absence = Absence(operator=operator, **data.dict(exclude={"force"}))
+    left = day_rules.confirm_absence(operator, absence, force=data.force, location_ids=allowed_location_ids(ctx))
+    absence.save()
     log_activity(
         ctx.salon,
         "operator.absence_created",
         f"Assenza registrata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
         location=operator.location_id,
-        payload={"operator_id": operator.id, "absence_id": absence.id},
+        payload={"operator_id": operator.id, "absence_id": absence.id, "visits_outside": len(left)},
     )
     return absence
 
@@ -416,8 +421,12 @@ def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
     operator = _operator(ctx, operator_id)
     absence = absence_or_404(operator, absence_id)
     validate_absence(data)
-    for name, value in data.dict().items():
+    before = copy(absence)
+    for name, value in data.dict(exclude={"force"}).items():
         setattr(absence, name, value)
+    left = day_rules.confirm_absence(
+        operator, absence, before=before, force=data.force, location_ids=allowed_location_ids(ctx)
+    )
     absence.save()
     log_activity(
         ctx.salon,
@@ -425,7 +434,7 @@ def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
         f"Assenza aggiornata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
         location=operator.location_id,
-        payload={"operator_id": operator.id, "absence_id": absence.id},
+        payload={"operator_id": operator.id, "absence_id": absence.id, "visits_outside": len(left)},
     )
     return absence
 

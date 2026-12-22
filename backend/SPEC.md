@@ -493,7 +493,14 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   le righe legate a una sede che non vede devono restare con lo stesso orario (pause
   tolte: 9–13 + 14–19 = 9–19 con pausa 13–14) e nella stessa sede: cambiate, spostate
   in un'altra sede o tolte → 403 (`operators.keep_shifts_elsewhere`).
-- CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
+  `cycle_weeks?`: la lunghezza del ciclo, quando cambia insieme ai turni (scritti
+  insieme o niente). Se coi turni nuovi restano fuori visite ancora da fare che
+  stavano in quelli di prima → 409 con le visite, niente salvato; `force: true`
+  salva lo stesso (`days.visits_off_shift`).
+- CRUD `/{id}/absences` (scope team). Se nell'assenza cadono visite ancora da fare,
+  da oggi in poi, POST e PUT rispondono 409 con le visite e non salvano; con
+  `force: true` salvano, e le visite restano dove sono (`days.confirm_absence`; in
+  modifica contano solo quelle che non copriva già). Chi non ha lo scope team vede una
   malattia come `other` e senza nota (anche in `/`, `/roster` e in
   `/api/agenda/week`): è un dato sanitario.
 - GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`),

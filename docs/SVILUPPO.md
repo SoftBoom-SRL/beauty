@@ -84,7 +84,8 @@ Le app, con i moduli di dominio principali:
   `opening_windows`, `planned_windows`, con la sede facoltativa per i turni
   e gli orari di apertura per sede), `operators.py` (scheda, turni,
   assenze), `days.py` (l'orario di un giorno cambiato dall'agenda, visite
-  fuori turno), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
+  già prenotate che un orario, un pattern o un'assenza lasciano fuori: 409 e
+  `force`), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
   contratti, malattia mascherata a chi non ha «team»; chi cambia turni o orari
   di apertura chiama prima `keep_past_shifts`), `stats.py` (KPI,
   occupazione per operatrice).

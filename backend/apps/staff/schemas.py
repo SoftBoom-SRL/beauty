@@ -170,13 +170,27 @@ class WeeklyShiftIn(Schema):
 
 
 class ShiftsReplaceIn(Schema):
+    """PUT /api/staff/{id}/shifts: tutto il pattern dei turni.
+
+    Se restano fuori dai turni nuovi visite ancora da fare che stavano in quelli
+    di prima, risponde 409 con le visite e non salva; `force: true` salva
+    comunque, e le visite restano dove sono (da spostare a mano)."""
+
     shifts: list[WeeklyShiftIn]
+    cycle_weeks: Optional[int] = Field(
+        None,
+        description=(
+            "La lunghezza del ciclo in settimane, quando cambia insieme ai turni: "
+            "si scrivono insieme, o niente. Se manca resta quella della scheda"
+        ),
+    )
+    force: bool = False
 
 
 # ---- Assenze -----------------------------------------------------------------
 
 
-class AbsenceIn(Schema):
+class AbsenceFields(Schema):
     date_from: date
     date_to: date
     type: str
@@ -187,7 +201,16 @@ class AbsenceIn(Schema):
     end_time: Optional[time] = None
 
 
-class AbsenceOut(AbsenceIn):
+class AbsenceIn(AbsenceFields):
+    """POST e PUT di /api/staff/{id}/absences. Se nell'assenza cadono visite ancora da
+    fare, da oggi in poi, risponde 409 con le visite e non salva; `force: true` salva
+    comunque, e le visite restano dove sono (da spostare a mano). In modifica contano
+    solo le visite che l'assenza non copriva già."""
+
+    force: bool = False
+
+
+class AbsenceOut(AbsenceFields):
     id: int
 
 

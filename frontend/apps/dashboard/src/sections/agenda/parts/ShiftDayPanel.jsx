@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react';
 import { Icon, apiErrorText, timeLabel } from '@youty/shared';
 import { useEscLayer } from '../../../ui/layers.js';
+import ConflictBox from '../../../ui/ConflictBox.jsx';
 import { staffDaysApi } from '../../../api/staff.js';
 import {
   AVAIL_META, dayLong, dayOverrideBody, dayStatus, dayTextFromWindows, dayViewParams, dayWindowsFromText, inputCss,
@@ -139,15 +140,7 @@ export default function ShiftDayPanel({ at, t, lang, fireToast, onClose, onChang
             )}
 
             {conflict ? (
-              <div style={{ padding: '10px 11px', borderRadius: 10, border: '1px solid var(--warn)', background: 'var(--warn-tint)', marginBottom: 10 }}>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', color: 'var(--warn)', fontSize: 12.5, fontWeight: 700 }}>
-                  <Icon name="alert" size={14} color="currentColor" /><span>{conflict.msg}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                  <button type="button" className="dk-btn dk-btn--ghost" style={btn} onClick={() => setConflict(null)} disabled={busy}>{t('Annulla', 'Cancel')}</button>
-                  <button type="button" className="dk-btn dk-btn--clay" style={btn} onClick={conflict.retry} disabled={busy}>{t('Salva comunque', 'Save anyway')}</button>
-                </div>
-              </div>
+              <ConflictBox msg={conflict.msg} onCancel={() => setConflict(null)} onConfirm={conflict.retry} busy={busy} t={t} style={{ marginBottom: 10 }} />
             ) : day.out_of_team ? null : (
               <>
                 {/* cambia l'orario solo per oggi: come nel pattern, «10–16» e la pausa */}
