@@ -170,21 +170,40 @@ def _resolve(salon, visit: dict, client, location):
     return priced, forced
 
 
-def _import_one(salon, clients: _Clients, visit: dict, location) -> tuple:
-    """Scrive una visita. Ritorna (esito, scheda creata o None, forzata); esito = created | duplicate."""
+def _already_here(salon, client, visit: dict, written: set) -> bool:
+    """La visita del file in agenda c'è già?
+
+    Lo stesso file caricato due volte, o ripreso dopo un blocco fallito, non
+    raddoppia l'agenda. Vale anche per una visita poi annullata: il salone
+    l'ha tolta apposta.
+
+    E vale anche con un altro servizio, se la visita è ancora viva: la stessa
+    cliente alla stessa ora con la stessa operatrice è arrivata per un'altra
+    strada (il gestionale esterno collegato, la reception) con un servizio
+    abbinato diversamente. Si raddoppiava, e la copia partiva come prenotazione
+    nuova verso il gestionale (06-12 della revisione del 22/12/2026). Tranne
+    quelle scritte da questo stesso import (`written`): due servizi insieme nel
+    file sono due visite.
+    """
+    first = visit["items"][0]
+    same = {"salon": salon, "client": client, "start": visit["start"], "items__operator_id": first["operator_id"]}
+    return (
+        Appointment.objects.filter(**same, items__service_id=first["service_id"]).exists()
+        or Appointment.objects.filter(**same).exclude(status=Appointment.Status.CANCELLED).exclude(pk__in=written).exists()
+    )
+
+
+def _import_one(salon, clients: _Clients, visit: dict, location, written: set) -> tuple:
+    """Scrive una visita. Ritorna (esito, scheda creata o None, forzata); esito = created | duplicate.
+
+    `written`: gli id delle visite scritte da questo import, a cui si aggiunge la sua.
+    """
     # Solo da oggi in poi: una visita passata nascerebbe «confermata» e
     # resterebbe aperta in agenda, in attesa di una cassa che non arriverà mai.
     if timezone.localtime(visit["start"]).date() < timezone.localdate():
         raise _Refused("Appuntamento già passato: si importano solo quelli da oggi in poi")
     client = clients.find(visit)
-    first = visit["items"][0]
-    # Lo stesso file caricato due volte, o ripreso dopo un blocco fallito, non
-    # raddoppia l'agenda. Vale anche per una visita poi annullata: il salone
-    # l'ha tolta apposta.
-    if client is not None and Appointment.objects.filter(
-        salon=salon, client=client, start=visit["start"],
-        items__service_id=first["service_id"], items__operator_id=first["operator_id"],
-    ).exists():
+    if client is not None and _already_here(salon, client, visit, written):
         return "duplicate", None, False
     resolved, forced = _resolve(salon, visit, client, location)
     new_client = None
@@ -207,6 +226,7 @@ def _import_one(salon, clients: _Clients, visit: dict, location) -> tuple:
         forced=forced,
     )
     _write_items(appointment, resolved)
+    written.add(appointment.pk)
     return "created", new_client, forced
 
 
@@ -223,6 +243,7 @@ def import_visits(salon, visits: list[dict], *, location=None) -> dict:
     errors: list[dict] = []
     warnings: list[dict] = []
     clients = _Clients(salon)
+    written: set[int] = set()
 
     for index, raw in enumerate(visits):
         visit = {
@@ -232,7 +253,7 @@ def import_visits(salon, visits: list[dict], *, location=None) -> dict:
         try:
             with transaction.atomic():
                 lock_salon(salon)
-                outcome, new_client, forced = _import_one(salon, clients, visit, location)
+                outcome, new_client, forced = _import_one(salon, clients, visit, location, written)
         except _Refused as exc:
             errors.append({"row": index, "reason": exc.reason, "client_id": exc.client_id})
             continue

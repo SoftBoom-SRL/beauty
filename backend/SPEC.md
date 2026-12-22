@@ -733,7 +733,8 @@ risposte in `presenters.py`.
   altro gestionale, già abbinate a listino e staff (`services/importer.py`). Cliente per telefono (senza
   numero: email, poi nome), creata se manca. Durata e prezzo del file; nessuna caparra e nessun evento
   verso Yourang (`created_via=import`); fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
-  clients_created, errors, warnings}; log `appointment.imported`.
+  clients_created, errors, warnings}; log `appointment.imported`. È un doppione la visita della stessa cliente, alla stessa
+  ora e con la stessa operatrice: con lo stesso servizio anche se poi annullata, con un altro servizio solo se ancora viva.
 - POST `/appointments/{id}/move` {start, operator_id?} (scope agenda) → rivalida slot,
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
   La scadenza di una caparra richiesta si ricalcola sull'orario nuovo (anche con
