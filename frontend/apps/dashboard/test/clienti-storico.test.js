@@ -89,6 +89,45 @@ test('le vendite della cliente: ogni riga ha il suo nome, anche la quota dell’
   m.unmount();
 });
 
+test('una rilettura che cade lascia lo storico a video; alla prima lettura si dice che non è caricato (11-13)', async () => {
+  const start = '2026-12-18T10:00:00+01:00';
+  const visit = {
+    kind: 'visit', date: start, upcoming: false, elsewhere: false, sale: null, deposit_sale: null, covered_by_sale: null, notes: [], sheets: [],
+    appointment: { id: 20, location_id: null, start, end: '2026-12-18T11:00:00+01:00', status: 'closed', total_duration_min: 60, total_price: '70.00', items: [{ id: 1, service_name: 'Gel', operator_name: 'Marta Neri', duration_min: 60, price: '70.00' }] },
+  };
+  installDom();
+  let down = false;
+  globalThis.__api = { get: () => (down ? Promise.reject(new globalThis.__ApiError(0, 'Errore di rete')) : Promise.resolve({ entries: [visit], counts: { visits: 1 }, sales_hidden: false })) };
+  const fireToast = spy();
+  globalThis.__dash = { t: (it) => it, lang: 'it', services: [], fireToast, hasScope: () => true, openModal: spy(), modal: null };
+  const settle = async (m) => { await new Promise((r) => setImmediate(r)); m.render(); };
+  const empty = (m) => find(m.tree, (x) => x.type?.name === 'EmptyState')?.props;
+  const m = mount(StoricoTab, { c: { id: 7 } });
+  await settle(m);
+  // si scrive una nota sotto la visita, e intanto una vendita del salone fa rileggere
+  find(m.tree, (x) => x.type === 'button' && textOf(x).includes('Nota / foto')).props.onClick();
+  m.render();
+  const composer = () => find(m.tree, (x) => x.type?.name === 'NoteComposer');
+  assert.ok(composer());
+  down = true;
+  globalThis.__useLive([]);
+  await settle(m);
+  assert.ok(composer(), 'la nota che si sta scrivendo resta');
+  assert.match(textOf(m.tree), /Gel/);
+  assert.deepEqual([empty(m), fireToast.calls.length], [undefined, 0], 'per le modifiche degli altri niente avvisi');
+  m.unmount();
+  // aperta senza rete: non è una cliente senza visite
+  const first = mount(StoricoTab, { c: { id: 7 } });
+  await settle(first);
+  assert.equal(empty(first).title, 'Storico non caricato');
+  assert.equal(fireToast.calls.length, 1);
+  down = false;
+  empty(first).onAction();
+  await settle(first);
+  assert.match(textOf(first.tree), /Gel/);
+  first.unmount();
+});
+
 test('visita di una sede che chi guarda non vede: quando, che cosa e dove, senza importi né gesti (04-04)', async () => {
   // dalla scheda della cliente uscivano importo, metodo e nota interna di una visita che aperta per id dà 404
   const items = [{ id: 1, service_name: 'Gel', operator_name: 'Marta Neri', duration_min: 60 }];
