@@ -72,7 +72,9 @@ Le app, con i moduli di dominio principali:
   consensi), `profiles.py` (creazione, modifica, archivio), `search.py`
   (ricerca senza accenti), `importer.py` (import CSV), `labels.py`
   (etichette), `records.py` (note, allegati, schede tecniche), `history.py`
-  (storico unificato), `hook.py` (form pubblico dei contatti).
+  (storico unificato), `hook.py` (form pubblico dei contatti), `archived.py`
+  (la cliente archiviata che si fa viva: segnalazione al salone, o scheda di
+  nuovo attiva se arriva una sua prenotazione da fuori).
   `blacklist.py` (lista nera: metterla, toglierla, il rifiuto neutro per app
   e assistente vocale); in `services.py` anche `first_visit_days` (il segno
   «Nuova», con la regola delle visite di `client_stats`).

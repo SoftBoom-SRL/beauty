@@ -1516,7 +1516,11 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   Prenotazione per una cliente in lista nera → `success: false, error:
   "not_allowed"` con un messaggio cortese (contattare il salone). Conta la
   cliente per cui si prenota: con il numero della mamma e il nome della figlia
-  che si contatta tramite lei, la scheda della figlia. `notes` resta
+  che si contatta tramite lei, la scheda della figlia. Una scheda archiviata
+  torna attiva con la prenotazione (`client.updated`); se il nome è di un'altra
+  persona resta archiviata e il salone riceve `client.reactivation_requested`
+  (`clients/archived.py`, lo stesso per gli eventi di Yourang e per le
+  prenotazioni di Treatwell). `notes` resta
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).

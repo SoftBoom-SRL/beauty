@@ -16,6 +16,7 @@ from apps.core.services import emit_event, log_activity
 from common import ratelimit
 from common.phone import find_client_by_phone
 
+from . import archived
 from .models import Client, ClientCategory
 from .profiles import notify_marketing, record_consent
 
@@ -102,7 +103,7 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
         # essere più contattata (10-15). Non si tocca: il salone riceve la
         # segnalazione e decide, come quando la stessa persona prova a entrare
         # dall'app (accounts). Il numero può essere passato a un'altra persona.
-        notify_archived_client(salon, client)
+        archived.knocked(client, "ha compilato il modulo contatti", source="hook")
         return
 
     # Cliente già in rubrica: si aggiornano i consensi (è il senso del form) e
@@ -141,25 +142,6 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
         "client.updated",
         f"Consensi aggiornati dal form: {client.full_name}",
         payload={"client_id": client.id, "fields": fields},
-    )
-
-
-# Una segnalazione al giorno per scheda archiviata. La chiave è la stessa
-# delle segnalazioni dell'accesso dall'app (accounts, «archived-notice:<id>»):
-# app e modulo nello stesso giorno sono un avviso solo.
-ARCHIVED_NOTICE_WINDOW_SECONDS = 24 * 3600
-
-
-def notify_archived_client(salon, client: Client) -> None:
-    """Segnala al salone (feed, scope clienti) la scheda archiviata che si è fatta viva."""
-    if not ratelimit.hit(f"archived-notice:{client.id}", 1, ARCHIVED_NOTICE_WINDOW_SECONDS):
-        return
-    log_activity(
-        salon,
-        "client.reactivation_requested",
-        f"{client.full_name}: scheda archiviata, ha compilato il modulo contatti. "
-        "Riattivala se vuoi che entri.",
-        payload={"client_id": client.id, "source": "hook"},
     )
 
 

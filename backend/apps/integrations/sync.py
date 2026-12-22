@@ -23,6 +23,7 @@ from apps.agenda.services.locking import lock_salon
 from apps.agenda.services.messages import appointment_event_key
 from apps.agenda.services.refunds import settle_deposit_refund
 from apps.catalog.models import Package, Service, ServiceCategory
+from apps.clients import archived
 from apps.clients.models import Client
 from apps.core.services import held_events, log_activity, supersede_events
 from apps.staff.models import Operator
@@ -691,6 +692,18 @@ def _remote_client_key(data: dict) -> str:
     return f"{phone}|{name}"[:255]
 
 
+def _follow_archived_client(appt: Appointment, data: dict) -> None:
+    """La visita appena arrivata è di una cliente archiviata: la scheda torna attiva, o lo si segnala.
+
+    Solo per una visita ancora da fare: un evento passato che Yourang rimanda
+    non dice che la cliente è tornata.
+    """
+    if appt.status == Appointment.Status.CONFIRMED and appt.start > timezone.now():
+        archived.booked(
+            appt.client, str(data.get("client_full_name") or ""), how="da Yourang", source="yourang"
+        )
+
+
 def _log_event(appt: Appointment, event_type: str, summary: str, event_id: str, **extra) -> None:
     """Riga nel registro attività, che è ciò che leggono SSE e polling.
 
@@ -787,6 +800,7 @@ def _create_from_event(salon, event_id: str, data: dict, remote: dict, remote_st
     _log_event(
         appt, "appointment.created", f"Prenotazione da Yourang per {client_obj.full_name}", event_id
     )
+    _follow_archived_client(appt, data)
     if appt.status == Appointment.Status.NO_SHOW:
         # Un evento che arriva già «no_show» non passa da mark_no_show: senza
         # questo la cliente lo avrebbe nello storico e non nell'affidabilità.
@@ -877,6 +891,8 @@ def _update_from_event(
             f"Prenotazione Yourang di {appt.client.full_name} aggiornata su Yourang",
             event_id,
         )
+    if "client" in fields:
+        _follow_archived_client(appt, data)
     return False
 
 

@@ -61,6 +61,20 @@ def name_key(first_name: str, last_name: str = "") -> tuple:
     return tuple(sorted(plain.casefold().split()))
 
 
+def name_fits(client, name: str) -> bool:
+    """Il nome di una prenotazione, per intero, può essere quello della scheda?
+
+    Al telefono si dice «Anna», «Rossi», «Anna Bianchi» col cognome da sposata:
+    basta il suo nome di battesimo, o che nella scheda ci siano tutte le parole
+    dette. «Giulia Rossi» sulla scheda di Anna Rossi è un'altra persona. Senza
+    nome non c'è niente che la contraddica.
+    """
+    said = set(name_key(name))
+    first = set(name_key(client.first_name))
+    whole = set(name_key(client.first_name, client.last_name))
+    return said <= whole or (bool(first) and first <= said)
+
+
 def _accent_insensitive(word: str) -> str:
     """Espressione regolare che trova `word` con o senza accenti e apostrofi tipografici."""
     plain = strip_accents(word).lower()

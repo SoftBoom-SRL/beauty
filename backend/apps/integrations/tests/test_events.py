@@ -613,6 +613,44 @@ class PhonelessTests(_EventCase):
         self.assertFalse(Client.objects.filter(salon=self.salon, phone="").exists())
 
 
+class ArchivedClientTests(_EventCase):
+    """05-16 della revisione del 22/12/2026: la prenotazione da Yourang di una cliente archiviata."""
+
+    def setUp(self):
+        super().setUp()
+        self.mario = Client.objects.create(
+            salon=self.salon, first_name="Mario", last_name="Rossi", phone="+393331234567", is_active=False
+        )
+
+    def _is_active(self):
+        self.mario.refresh_from_db()
+        return self.mario.is_active
+
+    def test_the_card_follows_the_booking(self):
+        appt = self._import("evt-arch")
+        self.assertEqual(appt.client, self.mario)
+        self.assertTrue(self._is_active())
+        self.assertEqual(self._logs("client."), ["client.updated"])
+
+    def test_a_booking_handed_to_an_archived_client(self):
+        self._import("evt-arch", client_full_name="Lucia Bianchi", client_phone_number="3470001112")
+        self.assertFalse(self._is_active())
+        self._import("evt-arch")
+        self.assertTrue(self._is_active())
+
+    def test_without_a_name_the_number_is_enough(self):
+        self._import("evt-arch", client_full_name="")
+        self.assertTrue(self._is_active())
+
+    def test_past_and_cancelled_events_say_nothing(self):
+        past = self.start - dt.timedelta(days=10)
+        self._import("evt-past", starting_date=past.isoformat(),
+                     ending_date=(past + dt.timedelta(hours=1)).isoformat())
+        self._import("evt-off", status="cancelled")
+        self.assertFalse(self._is_active())
+        self.assertEqual(self._logs("client."), [])
+
+
 class SyncedContactSinceTests(_EventCase):
     """08-05, lato sync: la rubrica Yourang non diventa «nuovi clienti» di oggi."""
 

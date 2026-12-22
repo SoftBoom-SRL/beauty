@@ -624,6 +624,7 @@ def book(
     from apps.agenda.services import deposits
     from apps.agenda.services.appointments import create_appointment
     from apps.agenda.services.locking import lock_salon
+    from apps.clients import archived
     from apps.clients.blacklist import is_blacklisted
 
     from .sync import _client_for_event
@@ -665,6 +666,7 @@ def book(
             allow_soak=False,
             client_note=client_note,
         )
+        archived.booked(client, name, how="al telefono", source="yourang")
     # Fuori dalla transazione: prepara il link Stripe (chiamata esterna).
     deposits.send_deposit_link(appointment)
     return appointment

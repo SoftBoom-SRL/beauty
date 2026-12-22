@@ -16,7 +16,7 @@ from apps.agenda.services.messages import confirmed_elsewhere
 from apps.agenda.tests.base import RealShiftsTestBase
 from apps.catalog.models import Service
 from apps.clients.models import Client
-from apps.core.models import OutboxEvent, Salon
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from apps.integrations import sync, voice
 from apps.integrations.models import YourangConnection
 from apps.integrations.sync import SyncReport
@@ -308,6 +308,36 @@ class VoiceBookingTests(VoiceTestBase):
         self.assertTrue(data["alternatives"])
         self.assertNotIn("10:00", data["alternatives"])
         self.assertFalse(Client.objects.filter(first_name="Carla").exists())
+
+    def test_an_archived_client_who_calls_is_a_client_again(self):
+        """05-16 della revisione del 22/12/2026: la visita entrava in agenda e la
+        cliente restava archiviata, fuori dalle liste e saltata dai promemoria."""
+        Client.objects.filter(pk=self.anna.pk).update(is_active=False)
+        data = self.book_call(customer_phone="333 000 0001", customer_name="anna")
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).client, self.anna)
+        self.anna.refresh_from_db()
+        self.assertTrue(self.anna.is_active)
+        row = ActivityLog.objects.get(type="client.updated")
+        self.assertEqual(row.summary, f"Cliente riattivato: {self.anna.full_name} ha prenotato al telefono")
+        self.assertEqual(row.payload, {"client_id": self.anna.id, "fields": ["is_active"], "source": "yourang"})
+
+    def test_a_number_that_changed_hands_is_left_to_the_salon(self):
+        Client.objects.filter(pk=self.anna.pk).update(is_active=False)
+        self.assertTrue(self.book_call(customer_phone="333 000 0001", customer_name="Carla Neri")["success"])
+        self.anna.refresh_from_db()
+        self.assertFalse(self.anna.is_active)
+        row = ActivityLog.objects.get(type="client.reactivation_requested")
+        self.assertIn("Carla Neri, arrivata al telefono", row.summary)
+        self.assertEqual(row.payload["client_id"], self.anna.id)
+
+    def test_a_booking_that_fails_leaves_the_archived_card_alone(self):
+        Client.objects.filter(pk=self.bea.pk).update(is_active=False)
+        self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        self.book(self.anna, self.marta, aware(self.day, 10), [(self.cut30, 30, 0)])
+        data = self.book_call(customer_phone=self.bea.phone, customer_name=self.bea.first_name)
+        self.assertEqual(data["error"], "unavailable")
+        self.bea.refresh_from_db()
+        self.assertFalse(self.bea.is_active)
 
     def test_bad_data_is_answered_200_with_the_reason(self):
         self.assertEqual(self.book_call(time="mattina")["error"], "invalid_request")

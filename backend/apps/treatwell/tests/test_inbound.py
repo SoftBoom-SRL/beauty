@@ -299,6 +299,16 @@ class CustomerTests(PluginTestBase):
         self.assertEqual(visit.client, sofia)
         self.assertEqual(mapping.local_for(self.salon, mapping.CUSTOMER, 5001), sofia)
 
+    def test_an_archived_client_who_books_there_is_a_client_again(self):
+        """05-16 della revisione del 22/12/2026: la visita restava su una scheda che i promemoria saltano."""
+        Client.objects.filter(pk=self.anna.pk).update(is_active=False)
+        self.tw.customers[5001].update(full_name=self.anna.full_name)
+        self.tw.add(day=self.day, time="10:00")
+        self.echo()
+        [visit] = self.visits()
+        self.assertEqual((visit.client, visit.client.is_active), (self.anna, True))
+        self.assertIn("dal gestionale esterno", ActivityLog.objects.get(type="client.updated").summary)
+
     def test_a_very_long_name_is_cut(self):
         self.tw.customers[5001].update(full_name=f"{'A' * 100} {'B' * 100}", phone="+393459998877")
         self.tw.add(day=self.day, time="10:00")

@@ -27,6 +27,7 @@ from django.utils import timezone
 from apps.agenda.models import Appointment, AppointmentService
 from apps.agenda.services.external import cancelled_elsewhere, no_show_elsewhere, restored_elsewhere
 from apps.agenda.services.locking import lock_salon
+from apps.clients import archived
 from apps.clients.search import name_key
 from apps.core.services import log_activity
 from apps.staff.models import Operator
@@ -633,6 +634,11 @@ class _Arrivals:
         )
         self._link(row, appt, 0, origin=Origin.TREATWELL)
         self._log(appt, "appointment.created", row.id, f"Prenotazione dal gestionale esterno per {client.full_name}")
+        if appt.start > timezone.now():
+            # Una visita di stamattina letta adesso non dice che la cliente è tornata.
+            archived.booked(
+                client, f"{card['first_name']} {card['last_name']}", how="dal gestionale esterno", source="treatwell"
+            )
         self.report.created += 1
 
 
