@@ -188,6 +188,31 @@ test('scelto un altro orario da «Altri orari», il pannello verde non dice «se
   assert.equal(esito(), 'Disponibile');
 });
 
+test('cliccata la colonna di chi il servizio non lo fa: si legge con chi si prenota (09-06)', async () => {
+  // Martina non fa il taglio: alle 10:00 è libera Anna
+  const g = setup({ prefill: { ...PREFILL, operatorId: 5 } });
+  g.dash.operators = [...OPS, { id: 5, first_name: 'Martina', last_name: 'Riva', initials: 'MR', service_ids: [4] }];
+  await settle(g);
+  const card = () => textOf(find(g.m.tree, (el) => el.type === 'div' && el.props?.style?.background === 'var(--warn-tint)'));
+  assert.ok(card().startsWith('10:00 · si prenota con Anna, non con MartinaMartina non esegue Taglio'), card());
+  assert.equal(find(g.m.tree, (el) => el.props?.style?.background === 'var(--ok-tint)' && textOf(el).includes('Disponibile')), null);
+  // scelto un altro orario, le 10:00 non sono più quelle che si prenotano
+  g.button('Tutti gli orari del giorno').props.onClick();
+  g.render();
+  const chip = findAll(g.m.tree, (el) => typeof el.type === 'function' && el.props?.s?.start === at(630))[0];
+  chip.type(chip.props).props.onClick();
+  g.render();
+  assert.ok(card().startsWith('10:00 · libero con Anna, non con Martina'), card());
+  // «Altre…», Martina: glielo si affida a mano, e il pannello torna verde col suo nome
+  g.state.slots = [{ start: at(600), assignment: [{ service_id: 3, operator_id: 5 }] }];
+  g.button('Altre…').props.onClick();
+  g.render();
+  g.button('Martina').props.onClick();
+  await settle(g);
+  const green = find(g.m.tree, (el) => el.type === 'div' && el.props?.style?.background === 'var(--ok-tint)');
+  assert.ok(textOf(green).startsWith('10:00–10:30 · Martina'), textOf(green));
+});
+
 test('pillole e righe dei servizi col colore del servizio: il suo, o quello della categoria', async () => {
   const g = setup();
   g.dash.serviceCategories = [{ id: 1, name_it: 'Capelli', color: '#FDE2E4' }];

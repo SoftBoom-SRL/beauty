@@ -7,6 +7,10 @@ import { Icon, minutesOfDay, timeLabel } from '@youty/shared';
 import { firstName, AFTERNOON_MIN } from '../../lib.js';
 import StepLabel from './StepLabel.jsx';
 
+/** Chi fa i servizi a quell'orario, per nome, ognuna una volta: «Anna, Giulia». */
+const whoDoes = (slot, operators) => [...new Set((slot?.assignment || [])
+  .map((a) => firstName(operators.find((o) => o.id === a.operator_id)?.first_name)).filter(Boolean))].join(', ');
+
 /* Il bottone di un orario. Sta fuori da TimeStep e riceve come props quello
  * che gli serve: definito lì dentro era un componente nuovo a ogni render, e
  * React rimontava tutti i bottoni degli orari a ogni disegno del pannello —
@@ -15,9 +19,9 @@ import StepLabel from './StepLabel.jsx';
  * e di attenuati (vedi TimeStep). */
 function SlotChip({ s, selStart, pickSlot, operators, anyRecommended, t }) {
   const sel = s.start === selStart;
-  const who = (s.assignment || []).map((a) => firstName(operators.find((o) => o.id === a.operator_id)?.first_name)).filter(Boolean);
+  const who = whoDoes(s, operators);
   const meh = s.recommended === false; // lascerebbe un buco invendibile: si può scegliere, ma è attenuato
-  const title = [who.length ? t('Con ', 'With ') + [...new Set(who)].join(', ') : '', meh ? t('Lascerebbe un buco troppo corto per un altro servizio', 'Would leave a gap too short for another service') : (anyRecommended ? t('Consigliato: non lascia buchi', 'Recommended: leaves no gaps') : '')].filter(Boolean).join(' · ');
+  const title = [who ? t('Con ', 'With ') + who : '', meh ? t('Lascerebbe un buco troppo corto per un altro servizio', 'Would leave a gap too short for another service') : (anyRecommended ? t('Consigliato: non lascia buchi', 'Recommended: leaves no gaps') : '')].filter(Boolean).join(' · ');
   return (
     <button key={s.start} type="button" onClick={() => pickSlot(s.start)} className={'dk-slot' + (sel ? ' dk-slot--on' : '')} title={title} style={meh && !sel ? { opacity: 0.55 } : undefined}>
       {timeLabel(minutesOfDay(s.start))}{!meh && anyRecommended && !sel && <span aria-hidden="true" style={{ display: 'inline-block', width: 5, height: 5, borderRadius: 99, background: 'var(--ok)', marginLeft: 5, verticalAlign: 'middle' }} />}
@@ -32,6 +36,11 @@ export default function TimeStep({
   const morning = (slots || []).filter((s) => minutesOfDay(s.start) < AFTERNOON_MIN);
   const afternoon = (slots || []).filter((s) => minutesOfDay(s.start) >= AFTERNOON_MIN);
   const anyRecommended = (slots || []).some((s) => s.recommended) && (slots || []).some((s) => s.recommended === false);
+  // l'orario scelto è proprio quello chiesto dall'agenda?
+  const reqChosen = !!selStart && !!req && minutesOfDay(selStart) === req.startMin;
+  // chi li fa davvero, nell'orario chiesto: può non essere chi si è cliccata
+  const reqWho = whoDoes(reqStatus?.slot, operators);
+  const other = reqWho || t('un’altra operatrice', 'another stylist');
   // quello che serve a ogni bottone degli orari (SlotChip)
   const chipProps = { selStart, pickSlot, operators, anyRecommended, t };
   return (
@@ -44,26 +53,31 @@ export default function TimeStep({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 12, background: 'var(--ok-tint)', border: '1px solid color-mix(in srgb, var(--ok) 35%, transparent)', marginBottom: 10 }}>
             <div style={{ width: 30, height: 30, borderRadius: 9, background: 'var(--ok)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="check" size={16} color="#fff" stroke={2.6} /></div>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 14 }} className="tabnum">{timeLabel(req.startMin)}–{timeLabel(req.startMin + totalDur)}{reqOp ? ' · ' + reqOp.first_name : ''}</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }} className="tabnum">{timeLabel(req.startMin)}–{timeLabel(req.startMin + totalDur)}{reqOp ? ' · ' + (reqWho || reqOp.first_name) : ''}</div>
               {/* «selezionato» solo se l'orario scelto è proprio quello chiesto,
                   come nel pannello ambra: scelto un altro orario da «Altri
                   orari», qui restava «10:00–10:30 · Disponibile · selezionato»
                   e la prenotazione partiva alle 10:30. */}
-              <div className="t-sm" style={{ color: 'var(--ok)', fontWeight: 600 }}>{t('Disponibile', 'Available')}{selStart && minutesOfDay(selStart) === req.startMin ? ' · ' + t('selezionato', 'selected') : ''}</div>
+              <div className="t-sm" style={{ color: 'var(--ok)', fontWeight: 600 }}>{t('Disponibile', 'Available')}{reqChosen ? ' · ' + t('selezionato', 'selected') : ''}</div>
             </div>
             <button type="button" onClick={() => setShowAll((v) => !v)} style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--clay-ink)', cursor: 'pointer' }}>{showAll ? t('Nascondi altri', 'Hide others') : t('Altri orari', 'Other times')}</button>
           </div>
         ) : (
           /* Ambra e non rosso: l'orario chiesto si può prendere lo stesso
              (il pulsante «Inserisci comunque» è qui sotto), quindi questo
-             pannello avvisa, non nega. */
+             pannello avvisa, non nega. Con `slot` l'orario è libero, ma con
+             un'altra: si dice con chi si sta prenotando. */
           <div style={{ padding: '10px 12px', borderRadius: 12, background: 'var(--warn-tint)', border: '1px solid color-mix(in srgb, var(--warn) 40%, transparent)', marginBottom: 10 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
               <div style={{ width: 30, height: 30, borderRadius: 9, background: 'var(--warn)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="alert" size={16} color="#fff" stroke={2.6} /></div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 14 }}><span className="tabnum">{timeLabel(req.startMin)}</span> · {selStart && minutesOfDay(selStart) === req.startMin
-                  ? t('non libero, si prenota lo stesso', 'not free, booking anyway')
-                  : t('non libero: scegli un altro orario', 'not free: pick another time')}</div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}><span className="tabnum">{timeLabel(req.startMin)}</span> · {reqStatus.slot
+                  ? reqChosen
+                    ? t(`si prenota con ${other}, non con ${reqOp.first_name}`, `booking with ${other}, not with ${reqOp.first_name}`)
+                    : t(`libero con ${other}, non con ${reqOp.first_name}`, `free with ${other}, not with ${reqOp.first_name}`)
+                  : reqChosen
+                    ? t('non libero, si prenota lo stesso', 'not free, booking anyway')
+                    : t('non libero: scegli un altro orario', 'not free: pick another time')}</div>
                 <div className="t-sm" style={{ color: 'var(--warn)', fontWeight: 600 }}>{reqStatus.label}</div>
                 {reqStatus.detail && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{reqStatus.detail}</div>}
               </div>

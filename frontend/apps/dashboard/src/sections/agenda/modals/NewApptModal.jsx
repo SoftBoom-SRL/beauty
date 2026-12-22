@@ -13,7 +13,7 @@ import { serviceColor } from '../../../ui/palette.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import {
   firstName, isoAtMin, hmToMin, slotStep, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, bookingRows,
-  addonMinutes, locationOperators, rowsForTeam,
+  addonMinutes, locationOperators, rowsForTeam, worksElsewhere,
 } from '../lib.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import { placeName } from '../../../app/locationAccess.js';
@@ -208,8 +208,8 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   // l'aggiuntivo va a un'altra abilitata
   const reqStatus = useMemo(() => requestStatus({
     req, reqOp, items: mainItems, slots, dayRows, totalDur, step, nowMin: isToday ? nowMin : null, clientId: client?.id ?? null,
-    t, lang, serviceName: (serviceId) => svcName(svcOf(serviceId), lang), isEligible,
-  }), [req, reqOp, items, slots, dayRows, totalDur, isToday, nowMin, lang, step, client]); // eslint-disable-line react-hooks/exhaustive-deps
+    t, lang, serviceName: (serviceId) => svcName(svcOf(serviceId), lang), isEligible, elsewhere: worksElsewhere(reqOp, locationId),
+  }), [req, reqOp, items, slots, dayRows, totalDur, isToday, nowMin, lang, step, client, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- nota / flessibile / invio ---- */
   const [note, setNote] = useState('');
