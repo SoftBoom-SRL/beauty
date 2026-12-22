@@ -222,6 +222,26 @@ def _sync_flags_after_signature(salon, client, document, *, actor, ip, source) -
             set_main_marketing(salon, client, True, source="signature", actor=actor, ip=ip)
 
 
+def _signed_in_use(client, kind: str) -> bool:
+    """Vero se alla cliente resta una firma valida su un modulo IN USO di quel tipo:
+    allora il consenso della scheda resta.
+
+    Revocare il doppione della v1 a chi ha firmato anche la v2 in uso le
+    toglieva il marketing mentre il modulo risultava ancora firmato (rilievo
+    14). Una firma rimasta solo su una versione vecchia, o su un modulo
+    archiviato perché sostituito da uno nuovo, invece non lo tiene acceso: nel
+    dubbio vale la revoca (07-01 della revisione del 22/12/2026). «In uso» è
+    quello che si propone da firmare (`checks.documents_for_client`).
+    """
+    return ConsentSignature.objects.filter(
+        client=client,
+        document__kind=kind,
+        document__is_current=True,
+        document__is_active=True,
+        revoked_at__isnull=True,
+    ).exists()
+
+
 def revoke_signature(salon, signature: ConsentSignature, *, reason: str = "", actor=None, ip=None, source: str = "dashboard") -> ConsentSignature:
     """Revoca la firma: resta con data e motivo, e i flag della scheda si riallineano."""
     with transaction.atomic():
@@ -245,28 +265,14 @@ def revoke_signature(salon, signature: ConsentSignature, *, reason: str = "", ac
             note=signature.revoked_reason,
         )
         if document.kind == ConsentDocument.Kind.MARKETING:
-            # Una firma valida su un modulo marketing IN USO: il consenso resta.
-            # Revocare il doppione della v1 a chi ha firmato anche la v2 in uso
-            # le toglieva il marketing mentre il modulo risultava ancora
-            # firmato (rilievo 14). Una firma rimasta solo su una versione
-            # vecchia invece non lo tiene acceso: nel dubbio vale la revoca.
-            still_signed = ConsentSignature.objects.filter(
-                client=client,
-                document__kind=ConsentDocument.Kind.MARKETING,
-                document__is_current=True,
-                revoked_at__isnull=True,
-            ).exists()
             # Revocare il modulo marketing è revocare il consenso: passa dal
             # marketing, che toglie la cliente dagli invii in coda (07-03).
-            if not still_signed and (client.consents or {}).get("marketing"):
+            if not _signed_in_use(client, document.kind) and (client.consents or {}).get("marketing"):
                 from .preferences import set_main_marketing
 
                 set_main_marketing(salon, client, False, source=source, actor=actor, ip=ip)
         elif document.kind == ConsentDocument.Kind.PRIVACY:
-            still_valid = ConsentSignature.objects.filter(
-                client=client, document__kind=document.kind, revoked_at__isnull=True
-            ).exists()
-            if not still_valid:
+            if not _signed_in_use(client, document.kind):
                 from apps.clients.fields import stamped_consents  # lazy
 
                 locked = Client.objects.select_for_update().get(pk=client.pk)

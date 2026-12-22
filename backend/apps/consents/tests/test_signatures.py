@@ -189,6 +189,24 @@ class SignatureFlagsTests(ConsentsTestCase):
         self.client_obj.refresh_from_db()
         self.assertFalse(self.client_obj.consents["marketing"])
 
+    def test_a_signature_on_an_archived_form_does_not_hold_the_consent(self):
+        """07-01 della revisione del 22/12/2026: il modulo vecchio firmato e poi archiviato,
+        sostituito da uno nuovo e non da una sua versione: revocata la firma su quello nuovo,
+        il consenso restava acceso per quella su un modulo che non è più in uso."""
+        for kind in ("marketing", "privacy"):
+            with self.subTest(kind):
+                old = self.make_doc(kind=kind, service_ids=[], title_it=f"{kind} vecchio")
+                self.sign(old)
+                new = self.make_doc(kind=kind, service_ids=[], title_it=f"{kind} nuovo")
+                sig = self.sign(new).json()
+                self.assertTrue(self.client.delete(f"/api/consents/documents/{old.id}", **self.auth).json()["archived"])
+                self.client_obj.refresh_from_db()
+                self.assertTrue(self.client_obj.consents[kind])
+                url = f"/api/consents/clients/{self.client_obj.id}/signatures/{sig['id']}/revoke"
+                self.assertEqual(self.post(url, {"reason": "Non voglio più"}).status_code, 200)
+                self.client_obj.refresh_from_db()
+                self.assertFalse(self.client_obj.consents[kind])
+
     def test_revoking_the_last_privacy_signature_turns_the_flag_off(self):
         doc = self.make_doc(kind="privacy", service_ids=[])
         first = self.sign(doc).json()

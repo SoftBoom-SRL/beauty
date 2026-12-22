@@ -184,7 +184,7 @@ export function revokeConsequence(signature, t) {
     return t('Toglie anche il consenso marketing della cliente: esce dagli invii programmati (a meno che abbia firmato un altro modulo marketing in uso).', 'It also removes the client’s marketing consent: she leaves scheduled sends (unless she signed another marketing form in use).') + ' ' + always;
   }
   if (signature?.document_kind === 'privacy') {
-    return t('Se è l’ultima informativa privacy firmata, si spegne anche il consenso privacy della scheda.', 'If it is the last signed privacy notice, the card privacy consent is turned off too.') + ' ' + always;
+    return t('Spegne anche il consenso privacy della scheda (a meno che abbia firmato un’altra informativa in uso).', 'It also turns off the privacy consent on the card (unless she signed another privacy notice in use).') + ' ' + always;
   }
   return always;
 }
