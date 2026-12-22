@@ -8,7 +8,7 @@ export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 /* ---- pluggable auth ---- */
 let tokenProvider = null;      // () => string | null
-let onUnauthorized = null;     // async () => boolean  (true = token renewed, retry the request)
+let onUnauthorized = null;     // async () => boolean  (true = token renewed, retry the request; throws = couldn't tell)
 
 export function setTokenProvider(fn) { tokenProvider = fn; }
 export function setOnUnauthorized(fn) { onUnauthorized = fn; }
@@ -66,11 +66,11 @@ async function request(method, path, opts = {}) {
 
   if (res.ok) return parseBody(res);
 
-  // 401 → let the auth layer try to recover (staff: refresh once, then retry)
-  if (res.status === 401 && auth && !_retried && onUnauthorized) {
-    let recovered;
-    try { recovered = await onUnauthorized(); } catch { recovered = false; }
-    if (recovered) return request(method, path, { ...opts, _retried: true });
+  // 401 → let the auth layer try to recover (staff: refresh once, then retry).
+  // Se il rinnovo si ferma per la rete o per il server, l'errore di questa
+  // chiamata è quello: chi è ancora dentro leggeva «Unauthorized».
+  if (res.status === 401 && auth && !_retried && onUnauthorized && await onUnauthorized()) {
+    return request(method, path, { ...opts, _retried: true });
   }
 
   const data = await parseBody(res);
