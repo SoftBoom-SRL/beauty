@@ -44,6 +44,10 @@ class StaffOrderTests(ShopTestBase):
         self.assertEqual((data["count"], data["open_count"]), (1, 1))
         self.assertEqual(self.client.get("/api/shop/orders?q=00001", **self.cashier_auth).json()["count"], 1)
         self.assertEqual(self.client.get("/api/shop/orders?q=Anna", **self.cashier_auth).json()["count"], 0)
+        # «²» è una cifra per isdigit() ma non per int(): la ricerca rispondeva 500
+        # (02-13 della revisione del 22/12/2026).
+        res = self.client.get("/api/shop/orders", {"q": "²"}, **self.cashier_auth)
+        self.assertEqual((res.status_code, res.json()["count"]), (200, 0))
         self.assertEqual(self.client.get("/api/shop/orders?status=boh", **self.cashier_auth).status_code, 400)
         self.assertEqual(self.client.get("/api/shop/orders", **self.stylist_auth).status_code, 403)
 

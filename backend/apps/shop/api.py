@@ -192,7 +192,7 @@ def list_orders(
     q = q.strip()
     if q:
         match = Q(client__first_name__icontains=q) | Q(client__last_name__icontains=q)
-        if q.lstrip("#").isdigit():
+        if q.lstrip("#").isdecimal():  # non isdigit(): «²» passava, e int() rispondeva 500
             match |= Q(number=int(q.lstrip("#")))
         qs = qs.filter(match)
     count = qs.count()
