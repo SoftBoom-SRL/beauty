@@ -114,7 +114,8 @@ export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireTo
       const others = withMates ? out.res.moved_ids.length : 0;
       fireToast({
         msg: t('Appuntamento riprogrammato alle ' + when, 'Rescheduled to ' + when)
-          + (others ? t(` · spostati con lui altri ${others}`, ` · ${others} more moved with it`) : '')
+          + (others === 1 ? t(' · con l’altra visita della seduta', ' · with the other appointment of the visit') : '')
+          + (others > 1 ? t(` · con le altre ${others} visite della seduta`, ` · with the other ${others} appointments of the visit`) : '')
           + (forced ? t(' · forzato', ' · forced') : '')
           + (re.extra ? t(' · controlla chi fa i servizi: una sola operatrice non più disponibile si riassegna per volta', ' · check who performs the services: only one unavailable stylist is reassigned at a time') : ''),
         icon: forced || re.extra ? 'alert' : 'calendar',

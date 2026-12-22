@@ -95,6 +95,20 @@ test('con la spunta si chiedono gli orari di tutta la seduta, senza quelli di qu
   assert.equal(find(foot, (el) => el.type === 'button' && textOf(el) === 'Sposta qui').props.disabled, true, 'nessun orario scelto');
 });
 
+test('spostata tutta la seduta: l\'avviso dice quante altre visite sono andate con lei', async () => {
+  // con una sola diceva «spostati con lui altri 1»
+  for (const [moved, tail] of [[[], ''], [[42], ' · con l’altra visita della seduta'], [[42, 43], ' · con le altre 2 visite della seduta']]) {
+    const g = open(() => [630]);
+    globalThis.__api.post = () => Promise.resolve({ appointment: {}, moved_ids: moved });
+    await g.settle();
+    g.time('10:30').props.onClick();
+    g.m.render();
+    find(find(g.m.tree, (el) => el.type?.name === 'DkPanel').props.foot, (el) => el.type === 'button' && textOf(el).startsWith('Sposta qui')).props.onClick();
+    await g.settle();
+    assert.equal(g.fireToast.calls.at(-1)[0].msg, 'Appuntamento riprogrammato alle 10:30' + tail);
+  }
+});
+
 test('nessun orario per tutta la seduta: si dice come spostare solo questa visita', async () => {
   const g = open((together) => (together ? [] : [600]));
   await g.settle();
