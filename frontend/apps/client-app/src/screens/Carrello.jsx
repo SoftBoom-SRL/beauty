@@ -38,6 +38,18 @@ export default function Carrello() {
   }));
   const [notes, setNotes] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  // Con «Indietro» dalla pagina di Stripe il browser può ridare questa com'era
+  // quando si è usciti: «Paga» spento, nessuna chiamata in corso che lo riaccenda, e
+  // la disponibilità di allora.
+  React.useEffect(() => {
+    const onShow = (e) => {
+      if (!e.persisted) return;
+      setBusy(false);
+      setReloadKey((n) => n + 1);
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
 
   const how = fulfilment || defaultFulfilment(shop);
   const lines = cartLines(cart, products || []);

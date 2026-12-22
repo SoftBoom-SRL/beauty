@@ -114,13 +114,14 @@ test('Home: negozio aperto = la voce «Negozio» porta alla vetrina', async () =
 });
 
 /** Il carrello con una maschera, aperto da una cliente con la sessione; `load`
- *  risponde alle due letture dello schermo. */
+ *  risponde all'ultima lettura della vetrina. */
 async function openCart(max_qty) {
   globalThis.localStorage = { getItem: () => JSON.stringify({ lines: [{ listing_id: MASK.id, qty: 1 }] }), setItem() {} };
   const { default: Carrello } = await loadScreen('src/screens/Carrello.jsx');
   const ctx = fakeCtx({ session: { access: 'x' }, client: { first_name: 'Sofia', last_name: 'Ricci' } });
   const s = mount(Carrello);
-  await reply(pending('get', '/api/shop/public/shop')[0], SHOP);
+  const [shop] = pending('get', '/api/shop/public/shop');
+  if (shop) await reply(shop, SHOP);   // useShop lo chiede una volta sola per visita
   const load = async () => {
     await reply(pending('get', '/api/shop/client/products').at(-1), [{ ...MASK, max_qty, in_stock: max_qty > 0 }]);
     s.render();
@@ -140,6 +141,35 @@ test('Carrello: con la sessione la disponibilità è quella della cliente, non q
     assert.deepEqual(toasts, []);
     assert.deepEqual(pending('post', '/api/shop/client/checkout')[0].args[0].lines, [{ listing_id: MASK.id, qty: 1 }]);
   } finally { s.unmount(); }
+});
+
+test('Carrello: «Paga» si riaccende quando il browser ridà la pagina com\'era', async () => {
+  // «Indietro» dalla pagina di Stripe: il pulsante restava spento fino a un ricaricamento.
+  const before = globalThis.window;
+  let onShow = null;
+  globalThis.window = {
+    location: { href: '' },
+    addEventListener: (type, fn) => { if (type === 'pageshow') onShow = fn; },
+    removeEventListener() {},
+  };
+  const { s, load } = await openCart(1);
+  const off = () => button(s.tree, /^Paga/).props['aria-disabled'];
+  try {
+    await tap(s, /^Paga/);
+    await reply(pending('post', '/api/shop/client/checkout')[0], { checkout_url: 'https://checkout.stripe.test/c/pay/cs_1' });
+    s.render();
+    assert.equal(window.location.href, 'https://checkout.stripe.test/c/pay/cs_1');
+    assert.equal(off(), true);           // si sta uscendo: un secondo tocco farebbe un altro ordine
+    onShow({ persisted: false });        // l'apertura normale della pagina
+    s.render();
+    assert.equal(off(), true);
+    onShow({ persisted: true });
+    s.render();
+    assert.equal(off(), false);
+    await load();                        // e la disponibilità si rilegge
+    await tap(s, /^Paga/);
+    assert.equal(pending('post', '/api/shop/client/checkout').length, 2);
+  } finally { s.unmount(); globalThis.window = before; }
 });
 
 test('Negozio: con la sessione scaduta la vetrina si rilegge da sola, senza errori a video', async () => {
