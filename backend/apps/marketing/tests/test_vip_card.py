@@ -6,7 +6,7 @@ import json
 from decimal import Decimal
 
 from apps.catalog.models import Service, ServiceCategory
-from apps.core.models import SalonSettings
+from apps.core.models import ActivityLog, SalonSettings
 from apps.sales.models import Payment, Sale
 
 from ..gift_cards import redeem_gift_card
@@ -134,6 +134,17 @@ class VipBonusTests(GiftCardTestBase):
         card = self._sell(value="500.00")
         self.assertEqual(card.balance, Decimal("600.00"))
         self.assertEqual(self._cash_in(), Decimal("500.00"))
+
+    def test_a_card_paid_later_gets_the_same_bonus(self):
+        """03-09: «Da pagare» e poi «Segna come pagata», o comprata dall'app."""
+        card = self._sell(value="500.00", paid=False, paid_method="")
+        self.assertEqual(card.balance, Decimal("500.00"))
+        res = self._post(f"/api/marketing/gift-cards/{card.id}/mark-paid", {"method": "cash"})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(Decimal(res.json()["balance"]), Decimal("600.00"))
+        self.assertEqual(self._cash_in(), Decimal("500.00"))
+        # nel registro l'incasso è quello pagato, non il credito col bonus
+        self.assertIn("€500.00 (cash)", ActivityLog.objects.get(type="giftcard.paid").summary)
 
     def test_no_bonus_on_imported_credit(self):
         card = self._sell(value="800.00", imported=True, paid=False, paid_method="")

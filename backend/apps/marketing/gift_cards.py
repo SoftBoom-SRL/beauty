@@ -639,17 +639,23 @@ def cash_gift_card(salon, card, *, method: str, actor=None, location=None) -> Gi
         card.paid_at = timezone.now()
         card.paid_method = method
         card.save(update_fields=["payment_status", "paid_at", "paid_method"])
+        amount = card.initial_value
         # L'incasso diventa una vendita, altrimenti il denaro non entra nei ricavi
         # e al riscatto viene addirittura sottratto.
-        record_gift_card_cashed(salon, card, method=method, actor=actor, location=location)
-    log_activity(
-        salon,
-        "giftcard.paid",
-        f"Incasso gift card {card.code}: €{card.initial_value} ({method})",
-        actor=actor,
-        location=location,
-        payload={"gift_card_id": card.id, "amount": str(card.initial_value), "method": method},
-    )
+        sale = record_gift_card_cashed(salon, card, method=method, actor=actor, location=location)
+        log_activity(
+            salon,
+            "giftcard.paid",
+            f"Incasso gift card {card.code}: €{amount} ({method})",
+            actor=actor,
+            location=location,
+            payload={"gift_card_id": card.id, "amount": str(amount), "method": method},
+        )
+        if sale is not None:
+            # Il bonus della carta VIP si perdeva pagandola dopo: la stessa carta
+            # da 500 €, comprata dall'app o messa «Da pagare», valeva 500 invece
+            # di 600 (03-09 della revisione del 22/12/2026).
+            add_vip_bonus(salon, card, amount, actor=actor, location=location)
     return card
 
 
