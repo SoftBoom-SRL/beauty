@@ -1396,6 +1396,11 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   errore.
 - GET `/yourang/status` → `{connected, status, connected_at, last_sync_at, scope,
   yourang_org_id, last_error}`; `last_error` "" se l'ultima sync è andata bene.
+- Contatti ↔ clienti (webhook `contact.*` e giro orario): sulla scheda già collegata si
+  scrivono cognome ed email solo se sono cambiati DAVVERO su Yourang rispetto all'ultimo
+  valore visto (`YourangContactSync`), con una riga `client.updated`; quello che il salone
+  o la cliente correggono qui resta. Al primo collegamento si riempiono solo i campi
+  vuoti. Le modifiche fatte qui non salgono su Yourang.
 - Webhook in ingresso: firma col segreto del salone dell'`organization_id`;
   `contact.*` con `resource_id` riconcilia solo quel contatto. Gli annullamenti
   arrivati DA Yourang non vengono rimandati a Yourang come
