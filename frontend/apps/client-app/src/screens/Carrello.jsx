@@ -14,6 +14,7 @@ import { StickyCta } from '../components/StickyCta.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { useCart } from '../hooks/useCart.js';
 import { useShop } from '../hooks/useShop.js';
+import { sessionName } from '../lib/client.js';
 import {
   cartLines, cartTotals, checkoutBody, defaultFulfilment, fitCart, productText, setLineQty, shippingMissing, shopClosedText,
 } from '../lib/shop.js';
@@ -34,7 +35,7 @@ export default function Carrello() {
   const [cart, setCart] = useCart();
   const [fulfilment, setFulfilment] = React.useState(null);
   const [shipping, setShipping] = React.useState(() => ({
-    name: [client?.first_name, client?.last_name].filter(Boolean).join(' '), address: '', zip: '', city: '', province: '', phone: '',
+    name: sessionName(client), address: '', zip: '', city: '', province: '', phone: '',
   }));
   const [notes, setNotes] = React.useState('');
   const [busy, setBusy] = React.useState(false);

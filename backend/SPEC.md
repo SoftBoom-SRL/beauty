@@ -250,7 +250,7 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - POST `/client/verify-otp` {salon_slug, phone, code} → verifica non usato/non scaduto. Codice
   sbagliato → 400, dal nono in 15 minuti 429, con lo stesso conto per i numeri in rubrica e per
   gli altri; dopo 5 errori i codici validi si bruciano e serve chiederne uno nuovo. Altrimenti →
-  `create_client_tokens(client)` → {access, client:{id, first_name, lang}}. La sessione vale per
+  `create_client_tokens(client)` → {access, client:{id, first_name, last_name, lang}}. La sessione vale per
   quel numero: tolto o cambiato sulla scheda, il token non vale più (401) e si rientra col codice.
 - GET `/client/me` (client_auth) → profilo. PUT `/client/me` {lang?, email?, whatsapp_reminders?}.
 

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { loadModule } from './load.mjs';
+import { sessionName } from '../src/lib/client.js';
 import {
   appSignBody, asksHealthAtSigning, channelRows, consentsEntryVisible, docText, signProblem, signedList, toSign,
 } from '../src/lib/consents.js';
@@ -250,6 +251,7 @@ test('firma con la dichiarazione che ha davanti; se è cambiata la ricontrolla s
     s.render();
     await tap(s, 'Firma');
     const [post] = pending('post', '/api/consents/client/signatures');
+    assert.equal(post.args[0].signer_name, 'Giada Neri');
     assert.deepEqual(post.args[0].health, { expected_updated_at: null });
     await fail(post, 412, 'La dichiarazione è cambiata nel frattempo: ricarica la scheda');
     s.render(); s.render();
@@ -260,6 +262,21 @@ test('firma con la dichiarazione che ha davanti; se è cambiata la ricontrolla s
     assert.deepEqual([again.args[0].health, again.args[0].signature_png], [{ expected_updated_at: LATEX.updated_at }, 'data:image/png;base64,AA']);
     await reply(again, { id: 1 });
     assert.equal(signed, 1);
+  } finally { s.unmount(); }
+});
+
+test('il nome proposto: nome e cognome; con una sessione senza cognome nessuno, e ci pensa il server', async () => {
+  // Solo «Giada» restava sulla prova della firma e sulla spedizione (12-06).
+  assert.deepEqual([{ first_name: 'Giada', last_name: 'Neri' }, { first_name: 'Giada', last_name: '' }, { first_name: 'Giada' }, null].map(sessionName), ['Giada Neri', 'Giada', '', '']);
+  fakeCtx({ client: { first_name: 'Giada' } });        // aperta prima che il server mandasse il cognome
+  const s = mount(DocSign, { id: 3, health: null, refresh: async () => {}, onBack() {}, onOutdated() {}, onSigned() {} });
+  try {
+    await reply(pending('get', '/api/consents/client/documents/3')[0], { id: 3, title_it: 'Privacy', body_it: 'Testo', warnings_it: '', requires_signature: false });
+    s.render();
+    findAll(s.tree, (el) => el.type === 'input' && el.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } });
+    s.render();
+    await tap(s, 'Firma');
+    assert.equal(pending('post', '/api/consents/client/signatures')[0].args[0].signer_name, '');
   } finally { s.unmount(); }
 });
 

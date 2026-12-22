@@ -1,5 +1,5 @@
 // clientAuth.js — client (mobile web app) session store.
-// Persists on localStorage key `yt.client.session:<slug>`: { access, client: {id, first_name, lang} }.
+// Persists on localStorage key `yt.client.session:<slug>`: { access, client: {id, first_name, last_name, lang} }.
 // There is NO client refresh endpoint: token lives ~30 days, on 401 → logout (re-do OTP).
 //
 // La chiave è namespacizzata per salone: tutti i saloni vivono sullo stesso origin

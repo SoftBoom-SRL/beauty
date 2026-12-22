@@ -14,6 +14,7 @@ import { useApp } from '../ctx.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { NotLoaded } from '../components/NotLoaded.jsx';
+import { sessionName } from '../lib/client.js';
 import { fmtDayMed } from '../lib/dates.js';
 import {
   getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
@@ -240,7 +241,7 @@ export function DocSign({ id, health, refresh, onBack, onOutdated, onSigned }) {
   });
   const [pad, setPad] = React.useState({ valid: false, png: null });
   const [accepted, setAccepted] = React.useState(false);
-  const [name, setName] = React.useState([client?.first_name, client?.last_name].filter(Boolean).join(' '));
+  const [name, setName] = React.useState(() => sessionName(client));   // vuoto: il server mette quello della scheda
   const [draft, onWrite] = useHealthDraft(health);
   const [busy, setBusy] = React.useState(false);
 
