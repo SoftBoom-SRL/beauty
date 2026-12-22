@@ -16,6 +16,7 @@ import json
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from common.phone import phone_key
 
@@ -34,6 +35,8 @@ CUSTOMER_FIELDS = "id,full_name,first_name,last_name,phone,email,blacklisted_at"
 CUSTOMERS_MAX_AGE = dt.timedelta(hours=6)
 CUSTOMERS_ONE_BY_ONE = 5
 RESYNC_WINDOW_DAYS = 14
+# Di quanto possono differire l'orologio di Treatwell e il nostro.
+CLOCKS = dt.timedelta(minutes=2)
 
 # Raccolte dei dati di riferimento e come le chiama Treatwell (synch.json e canale in tempo reale).
 REFERENCE_KEYS = {
@@ -79,8 +82,9 @@ class Progress:
         self.adopted: set[int] = set()       # c'erano già là: non li abbiamo scritti adesso
         self.replaced: dict[int, int] = {}   # id di prima → id nuovo
         self.cancelled: list[int] = []
-        # Bozze di cui non si sa se la conferma è passata, anche dei tentativi di prima.
-        self.drafts: list[int] = list(drafts)
+        # Bozze rimaste in giro, anche dei tentativi di prima: l'id se non si sa se la
+        # conferma è passata, `lost_draft` se non si sa nemmeno se sono nate.
+        self.drafts: list = list(drafts)
         self.conflicts: list[str] = []
         self.customer_id = None
         # C'è in giro qualcosa di scritto da noi di cui non si conosce l'id.
@@ -110,6 +114,11 @@ class Progress:
             "unsure": self.unsure,
             "customer_id": self.customer_id,
         }
+
+
+def lost_draft(item: dict, since: dt.datetime, until: dt.datetime) -> dict:
+    """Una bozza che può essere nata fra `since` e `until` senza che se ne sappia l'id (`Driver._drop_lost`)."""
+    return {**{k: item[k] for k in ("staff_id", "date", "time")}, "since": since.isoformat(), "until": until.isoformat()}
 
 
 def _by_id(items) -> dict:
@@ -191,6 +200,11 @@ def _notes(op: dict) -> str:
 
 def _hhmm(a: dict) -> str:
     return str(a.get("time_timepart") or "")[:5]
+
+
+def _changed_at(a: dict) -> dt.datetime | None:
+    at = parse_datetime(str(a.get("updated_at") or ""))
+    return at.replace(tzinfo=ROME) if at and timezone.is_naive(at) else at
 
 
 def with_offset(date: str, time: str) -> str:
@@ -527,7 +541,14 @@ class Driver:
     async def _book_item(self, item: dict, customer: dict, notes: str, done: Progress) -> dict:
         smt = self._treatment(item)
         time = with_offset(item["date"], item["time"])
-        draft = await self.api("POST", self.vp("/appointments.json"), body={"appointment": {"staff_member_id": item["staff_id"], "time": time}})
+        asked_at = timezone.now()
+        try:
+            draft = await self.api("POST", self.vp("/appointments.json"), body={"appointment": {"staff_member_id": item["staff_id"], "time": time}})
+        except TreatwellError as exc:
+            if exc.status is None and exc.code not in LOGIN_CODES:
+                # Nessuna risposta (la scheda si è ricaricata in quel momento): può essere nata lo stesso.
+                done.drafts.append(lost_draft(item, asked_at, timezone.now()))
+            raise
         tw_id = ((draft or {}).get("appointment") or {}).get("id")
         if not tw_id:
             raise TreatwellError("Il gestionale esterno non ha creato la bozza", retry=True)
@@ -572,15 +593,36 @@ class Driver:
         """Le bozze lasciate dai tentativi interrotti: via. Quelle che alla fine sono
         state confermate sono prenotazioni nostre: ne ritorna gli id."""
         confirmed = []
-        for tw_id in list(done.drafts):
-            appt = await self.lookup(tw_id)
+        for left in list(done.drafts):
+            if isinstance(left, dict):
+                await self._drop_lost(left)
+                continue
+            appt = await self.lookup(left)
             if appt and appt.get("state") in BOOKED:
-                confirmed.append(tw_id)
+                confirmed.append(left)
             elif appt and appt.get("state") in ACTIVE:
-                await self.api("DELETE", self.vp(f"/appointments/{tw_id}.json"))
+                await self.api("DELETE", self.vp(f"/appointments/{left}.json"))
         # Tutte insieme, alla fine: un errore a metà le lascia tutte al tentativo dopo.
         done.drafts.clear()
         return confirmed
+
+    async def _drop_lost(self, left: dict) -> None:
+        """Toglie la bozza di cui non è arrivato l'id (`lost_draft`), se era nata.
+
+        Restava nell'agenda di Treatwell, e il tentativo dopo trovava l'orario
+        occupato da lei: alla reception arrivava l'avviso di un conflitto che non
+        c'era. Si riconosce da operatrice, ora e momento in cui è nata: sullo
+        stesso orario può averne appena aperta una la reception, e quella resta.
+        """
+        day = await self._day(left["date"])
+        since, until = (dt.datetime.fromisoformat(left[k]) for k in ("since", "until"))
+        for a in list(day):
+            if a.get("state") != "requested" or (a.get("staff_member_id"), _hhmm(a)) != (left["staff_id"], left["time"]):
+                continue
+            born = _changed_at(a)
+            if born and since - CLOCKS <= born <= until + CLOCKS:
+                await self.api("DELETE", self.vp(f"/appointments/{a['id']}.json"))
+                day.remove(a)
 
     async def _cancel_ids(self, ids, done: Progress) -> None:
         for tw_id in ids:

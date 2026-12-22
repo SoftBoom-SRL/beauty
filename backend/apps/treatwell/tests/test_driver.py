@@ -2,12 +2,13 @@
 
 import asyncio
 import datetime as dt
+import json
 
 from django.test import SimpleTestCase
 from django.utils import timezone
 
 from apps.treatwell import schedule
-from apps.treatwell.driver import Driver, normalize_appointment, with_offset
+from apps.treatwell.driver import Driver, lost_draft, normalize_appointment, with_offset
 
 from .fake_treatwell import GIULIA, MANICURE, MARTA, TAGLIO, FakeTreatwell
 
@@ -239,6 +240,33 @@ class InterruptedWritesTests(DriverTestBase):
         # Oppure si è annullata: si disdice.
         self.assertEqual(self.cancel(drafts=[draft])["cancelled"], [draft])
         self.assertEqual(self.tw.booked(), [])
+
+    def test_a_draft_whose_answer_is_lost_is_not_a_conflict(self):
+        # F5 sulla scheda di Treatwell mentre nasceva la bozza: esiste, ma l'id non è arrivato.
+        self.tw.clock = timezone.now()
+        self.tw.fail("POST", r"/appointments\.json$", response={"error": "La scheda si è ricaricata", "code": "NO_RESPONSE"}, done=True)
+        first = self.book(customer=self.ANNA)
+        [left] = self.tw.appointments
+        self.assertEqual((first["ok"], len(first["drafts"])), (False, 1))
+        op = {"id": 1, "kind": "book", "items": [self.item()], "customer": self.ANNA, "notes": "", "drafts": first["drafts"]}
+        res = run(self.driver.execute(json.loads(json.dumps(op))))
+        self.assertEqual((res["ok"], res["conflict"], res["drafts"]), (True, "", []))
+        self.assertEqual(self.tw.appointments[left]["state"], "deleted")
+        self.assertEqual(self.tw.booked(), [(self.date, "10:00", GIULIA, 5001)])
+
+    def test_what_the_reception_does_on_that_time_stays(self):
+        now = timezone.now()
+        self.tw.clock = now
+        hers = [self.tw.click(day=self.day, time="12:00"), self.tw.click(day=self.day, staff=MARTA)]
+        # Una prenotazione sullo stesso orario, e una bozza che la reception sta compilando adesso.
+        taken = self.tw.add(day=self.day, customer=self.tw.add_customer("Elsa V", "+393331112233"))
+        self.tw.clock = now + dt.timedelta(minutes=10)
+        hers.append(self.tw.click(day=self.day))
+        op = {"id": 1, "kind": "book", "items": [self.item()], "customer": self.ANNA, "notes": "",
+              "drafts": [lost_draft(self.item(), now, now)]}
+        res = run(self.driver.execute(op))
+        self.assertEqual([self.tw.appointments[i]["state"] for i in [*hers, taken]], ["requested"] * 3 + ["booked"])
+        self.assertIn("non era libera", res["conflict"])
 
     def test_the_second_service_does_not_find_the_first_in_its_way(self):
         # Marta su Treatwell ci mette 75 minuti: la visita qui ne conta 60.

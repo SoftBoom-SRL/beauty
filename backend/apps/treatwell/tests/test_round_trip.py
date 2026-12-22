@@ -4,6 +4,7 @@ La coda (`outbound`), il driver e il Treatwell finto girano per davvero; nella
 revisione del 22/12/2026 i difetti stavano nei passaggi dall'uno all'altro.
 """
 
+import asyncio
 import datetime as dt
 from unittest import mock
 
@@ -226,10 +227,21 @@ class InterruptedQueueTests(PluginTestBase):
         self.assertEqual(self.tw.booked(), [(self.date, "10:00", GIULIA_TW, 5001)])
         self.assertEqual(self.ops(), [("book", "done")])
 
-    def driver_runs_but_the_answer_is_lost(self, claimed):
-        import asyncio
+    def driver_runs_but_the_answer_is_lost(self, claimed, *, ok=True):
+        self.assertEqual(asyncio.run(self.driver.execute(claimed))["ok"], ok)
 
-        self.assertTrue(asyncio.run(self.driver.execute(claimed))["ok"])
+    def test_a_draft_left_by_a_restart_of_the_portal_is_not_a_conflict(self):
+        self.book_here()
+        self.tw.clock = timezone.now() - dt.timedelta(minutes=10)
+        [claimed] = outbound.claim(self.salon.id)
+        # Un deploy fra la bozza e la conferma: di quella bozza non resta traccia.
+        self.tw.fail("PUT", r"/book\.json$", response=TIMEOUT)
+        self.tw.fail("GET", r"/appointments/\d+\.json$", response=TIMEOUT)
+        self.driver_runs_but_the_answer_is_lost(claimed, ok=False)
+        self.silence()
+        self.work()
+        self.assertEqual([a["state"] for a in self.tw.appointments.values()], ["deleted", "booked"])
+        self.assertEqual(TreatwellOp.objects.get().conflict, "")
 
     def test_a_visit_cancelled_in_the_meantime_is_cancelled_there(self):
         appt = self.book_here()

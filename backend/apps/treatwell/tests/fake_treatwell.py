@@ -36,7 +36,8 @@ class FakeTreatwell:
         self._changed: dict[tuple, dt.datetime] = {}   # quando è cambiato davvero, per synch.json
         # Quello che il canale in tempo reale annuncerebbe, in ordine.
         self.announced: list[dict] = []
-        self._stamp = dt.datetime(2026, 12, 10, 10, tzinfo=dt.timezone(dt.timedelta(hours=1)))
+        # L'orologio di Treatwell (`updated_at`): avanza di un secondo a ogni modifica.
+        self.clock = dt.datetime(2026, 12, 10, 10, tzinfo=dt.timezone(dt.timedelta(hours=1)))
         self._next = 900000
         self.appointments: dict[int, dict] = {}
         self.customers: dict[int, dict] = {
@@ -69,8 +70,8 @@ class FakeTreatwell:
     def touch(self, a: dict, **changes) -> dict:
         """Una modifica su Treatwell: nuova data di aggiornamento e annuncio sul canale."""
         a.update(changes)
-        self._stamp += dt.timedelta(seconds=1)
-        a["updated_at"] = self._stamp.isoformat()
+        self.clock += dt.timedelta(seconds=1)
+        a["updated_at"] = self.clock.isoformat()
         self._changed["appointments", a["id"]] = timezone.now()
         self.announced.append(copy.deepcopy(a))
         return a
@@ -108,6 +109,15 @@ class FakeTreatwell:
         """Un appuntamento già in agenda su Treatwell."""
         tw_id = self._id()
         self.appointments[tw_id] = self.touch(self._appt(tw_id, staff, smt, day.isoformat(), time, customer, state, minutes))
+        return tw_id
+
+    def click(self, *, staff=GIULIA, day, time="10:00") -> int:
+        """Una bozza: nasce appena si clicca uno slot vuoto, senza cliente né servizio."""
+        tw_id = self._id()
+        self.appointments[tw_id] = self.touch({
+            "id": tw_id, "state": "requested", "staff_member_id": staff, "customer_id": None,
+            "time_datepart": day.isoformat(), "time_timepart": f"{time}:00",
+        })
         return tw_id
 
     def edit(self, tw_id, *, day=None, time=None, staff=None, service=None, minutes=None, state=None):
@@ -193,9 +203,8 @@ class FakeTreatwell:
             self.touch(a, **{**self._appt(a["id"], new["staff_member_id"], smt["id"], date, time, a["customer_id"], a["state"]), "notes": a.get("notes", "")})
             return self.ok({"appointment": copy.deepcopy(a)})
         if method == "POST" and path == f"{v}/appointments.json":
-            tw_id = self._id()
-            t = body["appointment"]["time"]
-            self.appointments[tw_id] = self.touch({"id": tw_id, "state": "requested", "staff_member_id": body["appointment"]["staff_member_id"], "customer_id": None, "time_datepart": t[:10], "time_timepart": t[11:19]})
+            new = body["appointment"]
+            tw_id = self.click(staff=new["staff_member_id"], day=dt.date.fromisoformat(new["time"][:10]), time=new["time"][11:16])
             return self.ok({"appointment": copy.deepcopy(self.appointments[tw_id])})
         m = re.fullmatch(rf"{v}/appointments/(\d+)/(book|cancel)\.json", path)
         if m and method == "PUT":

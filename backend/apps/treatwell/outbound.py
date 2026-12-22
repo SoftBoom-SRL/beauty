@@ -32,7 +32,7 @@ from apps.agenda.services.locking import lock_salon
 from apps.core.services import log_activity
 
 from . import bridge, mapping
-from .driver import LOGIN_CODES
+from .driver import LOGIN_CODES, lost_draft
 from .models import TreatwellAppointment, TreatwellConnection, TreatwellOp
 from .remote import ACTIVE_STATES, remote_state, written
 
@@ -237,8 +237,9 @@ def _leftovers(ops) -> dict:
 
     `tried`: i servizi chiesti da un tentativo finito nel nulla (il driver li
     cerca là, vedi `Driver._tried`). `drafts`: le bozze di cui non si sa se la
-    conferma è passata. Seguono la visita: passano all'operazione che sostituisce
-    quella non riuscita, e alla disdetta se la visita si annulla.
+    conferma è passata, o se sono nate (`driver.lost_draft`). Seguono la visita:
+    passano all'operazione che sostituisce quella non riuscita, e alla disdetta
+    se la visita si annulla.
     """
     out: dict[str, list] = {}
     for op in ops:
@@ -250,15 +251,21 @@ def _leftovers(ops) -> dict:
 
 
 def _add_tried(op: TreatwellOp) -> None:
-    """L'operazione può aver scritto là senza che si sappia: i suoi servizi vanno cercati."""
+    """L'operazione può aver scritto là senza che si sappia: i suoi servizi, e le bozze, vanno cercati."""
     if op.kind == Kind.CANCEL:
         return  # gli id li ha già tutti
     mark = {"customer": op.payload.get("customer") or {}}
     if op.kind == Kind.MOVE:
         mark["moved"] = True
-    tried = (op.result or {}).get("tried") or []
-    new = [{**item, **mark} for item in op.payload.get("items") or []]
-    op.result = {**(op.result or {}), "tried": tried + [item for item in new if item not in tried]}
+    before, items = op.result or {}, op.payload.get("items") or []
+    tried = before.get("tried") or []
+    new = [{**item, **mark} for item in items]
+    lost = [lost_draft(item, op.sent_at, timezone.now()) for item in items]
+    op.result = {
+        **before,
+        "tried": tried + [item for item in new if item not in tried],
+        "drafts": (before.get("drafts") or []) + lost,
+    }
 
 
 def reconcile(appointment_id: int, salon_id: int, *, retry_failed: bool = True) -> TreatwellOp | None:
@@ -548,8 +555,8 @@ def apply_result(conn: TreatwellConnection, msg: dict) -> int | None:
     `msg`: {"op_id", "claimed_at", "ok", "appointments": [appuntamento di
     Treatwell, con "order"], "cancelled": [id], "replaced": {id: id nuovo},
     "customer_id", "conflict": "..."} e, se non è riuscita, {"error", "code",
-    "retry": bool, "drafts": [id], "unsure": bool}. Anche un'operazione non
-    riuscita dice che cosa è già successo là (`driver.Progress`).
+    "retry": bool, "drafts": [vedi `_leftovers`], "unsure": bool}. Anche
+    un'operazione non riuscita dice che cosa è già successo là (`driver.Progress`).
     """
     # Solo le operazioni di questo collegamento: il plugin di una sede non chiude
     # quelle della venue di un'altra.

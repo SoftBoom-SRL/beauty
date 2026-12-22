@@ -154,7 +154,7 @@ class OneServiceTests(FollowTestBase):
         """06-28: arrivato in ritardo, l'annuncio delle 10 riportava alle 10 una visita spostata alle 15."""
         appt, [tw_id] = self.written()
         old = dict(self.tw.appointments[tw_id])
-        self.tw._stamp += dt.timedelta(minutes=5)
+        self.tw.clock += dt.timedelta(minutes=5)
         self.change(appt, start=aware(self.day, 15))
         self.work()
         self.arrive(old)
@@ -327,7 +327,7 @@ class MovedByUsTests(FollowTestBase):
 
     def interrupted(self):
         """Il plugin prende in carico l'operazione, la esegue e si scollega: l'esito non arriva mai."""
-        self.tw._stamp = timezone.now()   # quello che scriviamo noi è di adesso
+        self.tw.clock = timezone.now()   # quello che scriviamo noi è di adesso
         [claimed] = outbound.claim(self.salon.id)
         return asyncio.run(self.driver.execute(claimed))
 
@@ -340,7 +340,7 @@ class MovedByUsTests(FollowTestBase):
     def test_our_own_move_is_not_a_dropped_service(self):
         """06-26: dopo uno spostamento fatto da qui il registro diceva «è stato tolto un servizio»."""
         appt, _ = self.two_services()
-        self.tw._stamp = timezone.now() + dt.timedelta(seconds=5)   # gli annunci arrivano dopo l'esito
+        self.tw.clock = timezone.now() + dt.timedelta(seconds=5)   # gli annunci arrivano dopo l'esito
         self.change(appt, start=aware(self.other, 10))
         self.work()
         self.echo()
@@ -383,7 +383,7 @@ class MovedByUsTests(FollowTestBase):
         appt, [tw_id] = self.written()
         self.change(appt, start=aware(self.day, 15))
         self.assertTrue(self.interrupted()["ok"])
-        self.tw._stamp = timezone.now() + dt.timedelta(minutes=30)
+        self.tw.clock = timezone.now() + dt.timedelta(minutes=30)
         self.tw.edit(tw_id, time="17:00")
         self.echo()
         self.back_online()
@@ -416,7 +416,7 @@ class ClosedThereTests(FollowTestBase):
             cancel_appointment(appt, reason="chiusura")
         self.work()
         self.echo()
-        self.tw._stamp = timezone.now() + dt.timedelta(minutes=5)
+        self.tw.clock = timezone.now() + dt.timedelta(minutes=5)
         self.tw.edit(tw_id, state="booked")
         self.echo()
         self.assertEqual(sorted(v.status for v in self.visits()), ["cancelled", "confirmed"])
@@ -447,7 +447,7 @@ class BothSidesTests(FollowTestBase):
     """La stessa visita cambiata di qua e di là a plugin spento: vale l'ultima modifica."""
 
     def later_there(self):
-        self.tw._stamp = timezone.now() + dt.timedelta(minutes=30)
+        self.tw.clock = timezone.now() + dt.timedelta(minutes=30)
 
     def test_ours_was_later(self):
         appt, [tw_id] = self.written()
