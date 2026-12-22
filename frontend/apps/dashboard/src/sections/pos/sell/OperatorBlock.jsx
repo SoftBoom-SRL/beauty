@@ -5,7 +5,7 @@
 // il modo per aggiungerne altre.
 import { Avatar, Icon, NumInput } from '@youty/shared';
 import { lineAmount, money } from '../lib.js';
-import { canDiscountLine, canEditPrice, pricePatch } from '../lines.js';
+import { canDiscountLine, canEditPrice, discountPatch, pricePatch } from '../lines.js';
 
 const lineIcon = (l) => (
   l.kind === 'prepaid' ? 'wallet'
@@ -54,7 +54,7 @@ export default function OperatorBlock({ lines, subtotal, color, initials, label,
             {canDiscountLine(l) && (
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 1, border: '1px solid var(--hair)', borderRadius: 8, padding: '3px 6px', height: 26, boxSizing: 'border-box', background: 'var(--surface)', flexShrink: 0 }} title={discountTitle(l, t)}>
                 <NumInput integer min={0} max={100} value={l.discount_pct}
-                  onChange={(discount_pct) => onPatch(l.key, { discount_pct })}
+                  onChange={(pct) => onPatch(l.key, discountPatch(l, 'discount_pct', pct))}
                   style={{ width: 24, textAlign: 'right', border: 'none', outline: 'none', background: 'transparent', fontSize: 12.5, fontWeight: 700, fontFamily: 'ui-monospace, monospace' }} />
                 <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>%</span>
               </div>

@@ -70,12 +70,24 @@ export const pricePatch = (l, price) => ({
   unit_price: price,
   ...(l.visit_id != null ? { list_price: price } : {}),
 });
+/* Fra lo sconto della riga (`own`) e quello su tutto il conto vince quello
+ * della riga, se c'è. Tranne quando l'ha messo l'Exclusive Card (`exclusive`):
+ * lì vale il più alto dei due. Con «Sconto sulla vendita 20%» lo shampoo da
+ * 100 € costava 80 € a chi non ha la carta e 90 € a chi l'ha pagata (03-15
+ * della revisione del 22/12/2026). */
+const winningDiscount = (l, own, saleDisc) => (
+  l.exclusive ? Math.max(own || 0, saleDisc || 0) : own > 0 ? own : saleDisc || 0);
+/** La modifica di una riga con lo sconto scritto a mano, nel campo `field`
+ *  (`discount_pct` al check-out, `disc` al banco): da lì in poi è della riga,
+ *  non più quello della Exclusive Card. Il campo numerico rimanda il suo valore
+ *  anche quando se ne esce senza cambiarlo: allora non cambia niente. */
+export const discountPatch = (l, field, pct) => (pct === l[field] ? {} : { [field]: pct, exclusive: false });
 /** Sconto che parte per una riga del check-out: quello della riga, altrimenti
  *  quello su tutto il conto (`saleDisc`); niente su omaggi e gift card. Lo
  *  sconto sul totale c'era solo al banco, e al check-out di una visita con più
  *  servizi bisognava scontarli uno per uno (Beauty Boutique, 11/2026). */
 export const checkoutDiscountPct = (l, saleDisc = 0) => (
-  !canDiscountLine(l) ? 0 : (l.discount_pct > 0 ? l.discount_pct : saleDisc || 0));
+  !canDiscountLine(l) ? 0 : winningDiscount(l, l.discount_pct, saleDisc));
 
 /* ---- conto unico (SellModal) ----
  * Le righe di una visita: come apptItemLine, con la visita da cui vengono
@@ -123,7 +135,7 @@ export const counterPrepaidLine = (key, service, sessions, value, lang) => ({
  *  quello sulla vendita; niente su gift card e omaggi. Pacchetti e
  *  trattamenti si scontano come i prodotti (il server lo ammette; le gift
  *  card no). */
-export const counterDiscountPct = (l, saleDisc) => (l.line_type === 'gift_card' || l.is_gift ? 0 : (l.disc > 0 ? l.disc : saleDisc || 0));
+export const counterDiscountPct = (l, saleDisc) => (l.line_type === 'gift_card' || l.is_gift ? 0 : winningDiscount(l, l.disc, saleDisc));
 
 /** Exclusive Card attiva: i prodotti del conto partono con il suo sconto.
  *  `field` è il campo dello sconto della riga (`discount_pct` al check-out,

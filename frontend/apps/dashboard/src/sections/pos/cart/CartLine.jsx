@@ -5,7 +5,7 @@
 // prodotto, senza giacenza.
 import { Icon, NumInput } from '@youty/shared';
 import { money } from '../lib.js';
-import { canEditPrice } from '../lines.js';
+import { canEditPrice, discountPatch } from '../lines.js';
 
 const lineIcon = (l) => (
   l.kind === 'prepaid' ? 'wallet' : l.line_type === 'gift_card' ? 'gift' : l.line_type === 'package' ? 'tag'
@@ -43,7 +43,7 @@ export default function CartLine({ l, val, d, onPatch, onStep, onRemove, t, lang
       {countable && !l.is_gift && (
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 1, border: '1px solid ' + (l.disc > 0 ? 'var(--clay)' : 'var(--hair)'), borderRadius: 7, padding: '2px 5px', background: 'var(--surface)', flexShrink: 0 }} title={t('Sconto riga', 'Line discount')}>
           <NumInput integer min={0} max={100} value={l.disc}
-            onChange={(disc) => onPatch(l.key, { disc })}
+            onChange={(disc) => onPatch(l.key, discountPatch(l, 'disc', disc))}
             style={{ width: 24, textAlign: 'right', border: 'none', outline: 'none', background: 'transparent', fontSize: 12, fontWeight: 700, fontFamily: 'ui-monospace, monospace' }} />
           <span style={{ color: 'var(--muted-2)', fontWeight: 700, fontSize: 11 }}>%</span>
         </div>
