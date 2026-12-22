@@ -160,6 +160,17 @@ class SignatureFlagsTests(ConsentsTestCase):
         again = self.post(f"/api/consents/clients/{self.client_obj.id}/signatures/{sig['id']}/revoke", {})
         self.assertEqual(again.status_code, 400)
 
+    def test_the_reason_of_the_staff_does_not_reach_the_app(self):
+        """Note dell'area 07, revisione del 22/12/2026."""
+        self.enable_app()
+        sig = self.sign(self.make_doc(), channel="staff").json()
+        url = f"/api/consents/clients/{self.client_obj.id}/signatures/{sig['id']}/revoke"
+        self.assertEqual(self.post(url, {"reason": "Firma messa sulla scheda sbagliata"}).status_code, 200)
+        res = self.client.get("/api/consents/client/overview", **self.client_auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        mine = [s for s in res.json()["signatures"] if s["id"] == sig["id"]]
+        self.assertEqual([(s["valid"], s["revoked_reason"]) for s in mine], [(False, "")])
+
     def test_revoking_an_old_marketing_signature_keeps_the_consent_of_the_one_in_use(self):
         """Rilievo 14: firmata la v1 e la v2 in uso, la revoca della v1 non toglie il marketing."""
         doc = self.make_doc(kind="marketing", service_ids=[], requires_signature=False)

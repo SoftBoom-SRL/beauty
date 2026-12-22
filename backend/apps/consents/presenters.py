@@ -60,7 +60,8 @@ def signature_out(sig, *, detail: bool = False, for_client: bool = False) -> dic
         "has_image": bool(sig.signature_image),
         "valid": sig.revoked_at is None,
         "revoked_at": sig.revoked_at,
-        "revoked_reason": sig.revoked_reason,
+        # il motivo lo scrive lo staff per lo staff: nell'app non si mostra, ma si leggeva nella risposta
+        "revoked_reason": "" if for_client else sig.revoked_reason,
         "appointment_id": sig.appointment_id,
         # La firma porta l'impronta del testo che la cliente aveva davanti: se
         # coincide con quella del modulo, il testo mostrato è quello firmato.

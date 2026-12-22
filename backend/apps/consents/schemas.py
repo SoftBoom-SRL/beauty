@@ -203,7 +203,8 @@ class ConsentRevokeIn(Schema):
 
 
 class ConsentSignatureOut(Schema):
-    """Una firma. `valid` falso = revocata (`revoked_at`, `revoked_reason`).
+    """Una firma. `valid` falso = revocata (`revoked_at`, `revoked_reason`: vuoto
+    nelle risposte all'app della cliente).
     `hash_matches`: l'impronta del testo firmato coincide con quella del modulo."""
 
     id: int
