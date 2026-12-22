@@ -18,6 +18,7 @@ from apps.staff.models import Operator
 from common.testing import bearer, post_json, postgres_row_locks
 
 from ..models import Payment, Sale
+from ..services import finalize_sale
 
 
 class VoidSaleTests(TestCase):
@@ -254,6 +255,50 @@ class VoidSaleTests(TestCase):
         card.refresh_from_db()
         self.assertEqual(card.status, GiftCard.Status.CANCELLED)
         self.assertEqual(card.balance, Decimal("0.00"))
+
+    def test_la_carta_annullata_a_mano_non_blocca_l_annullo_del_conto(self):
+        """03-13 della revisione del 22/12/2026: la carta alla cliente sbagliata si annulla da
+        Promozioni, che manda in cassa per il rimborso, e la cassa la diceva «già usata»."""
+        from apps.marketing.gift_cards import cancel_gift_card
+        from apps.marketing.models import GiftCard
+
+        sale = self._gift_card_sale()
+        card = cancel_gift_card(self.salon, GiftCard.objects.get(salon=self.salon), reason="Cliente sbagliata")
+        res = self._void(sale)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(Sale.objects.filter(pk=sale.id).exists())
+        card.refresh_from_db()
+        self.assertEqual((card.status, card.cancel_reason), (GiftCard.Status.CANCELLED, "Cliente sbagliata"))
+
+    def test_il_motivo_dice_che_cosa_e_successo_alla_carta(self):
+        from apps.marketing.gift_cards import adjust_gift_card, cancel_gift_card, redeem_gift_card
+        from apps.marketing.models import GiftCard
+
+        def pos(line, method, **extra):
+            """Un conto al banco senza cliente: ogni carta venduta così è una carta nuova."""
+            return finalize_sale(
+                self.salon, kind=Sale.Kind.POS, client=None, blocks=[{"lines": [line]}],
+                payments=[{"method": method, "amount": Decimal("50"), **extra}],
+            )
+
+        def blocker(change):
+            sale = pos({"line_type": "gift_card", "value": Decimal("50"), "qty": 1}, "cash")
+            change(GiftCard.objects.latest("id"))
+            detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
+            res = self._void(sale)
+            self.assertEqual((res.status_code, res.json()["detail"]), (422, detail["void_blocker"]))
+            return detail["void_blocker"]
+
+        def spend_and_cancel(card):
+            nails = {"line_type": "service", "service_id": self.manicure.id, "unit_price": Decimal("50"), "qty": 1}
+            pos(nails, "gift_card", gift_card_code=card.code)
+            cancel_gift_card(self.salon, card)
+
+        self.assertIn("è già stata usata", blocker(spend_and_cancel))
+        self.assertIn("bonus della carta VIP o una modifica", blocker(
+            lambda card: adjust_gift_card(self.salon, card, delta="10.00", note="Omaggio")))
+        self.assertIn("non è più com'era", blocker(
+            lambda card: redeem_gift_card(self.salon, card.code, Decimal("20"))))
 
     def test_conto_con_gift_card_gia_usata_non_si_annulla_e_il_dettaglio_dice_perche(self):
         from apps.marketing.models import GiftCard

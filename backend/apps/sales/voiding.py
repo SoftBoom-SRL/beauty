@@ -37,17 +37,35 @@ _VOIDABLE_PAYMENTS = {
 }
 
 
-def _card_untouched(card, expected_value: Decimal | None = None) -> bool:
-    """La carta è come l'ha emessa la vendita: nessun uso, ricarica o rettifica."""
+def _card_changed(card, expected_value: Decimal | None = None) -> str:
+    """Che cosa è successo alla carta dopo che la vendita l'ha emessa; "" se è intatta.
+
+    È intatta anche quella che qualcuno ha già annullato senza che fosse mai
+    stata usata. La carta intestata alla cliente sbagliata si annulla da
+    Promozioni, che per il rimborso manda in cassa; e la cassa rispondeva «è già
+    stata usata o ricaricata», per una carta che non aveva mai pagato niente. La
+    stessa frase usciva per il bonus della carta VIP (03-13 della revisione del
+    22/12/2026): ora il motivo è quello vero.
+    """
     from apps.marketing.models import GiftCard  # lazy
 
-    if card.status != GiftCard.Status.ACTIVE or card.balance != card.initial_value:
-        return False
-    if card.sessions_left != card.sessions_total:
-        return False
+    if card.redeemed_in_payments.exists():
+        return "è già stata usata"
+    if card.sold_in_lines.count() > 1:
+        return "è stata anche ricaricata"
+    if card.adjustments.exists():
+        return "ha ricevuto il bonus della carta VIP o una modifica del saldo"
     if expected_value is not None and card.initial_value != expected_value:
-        return False
-    return not card.redeemed_in_payments.exists() and not card.adjustments.exists()
+        return "c'era già, e il conto l'ha ricaricata"
+    if card.status == GiftCard.Status.CANCELLED:
+        return ""
+    if (
+        card.status != GiftCard.Status.ACTIVE
+        or card.balance != card.initial_value
+        or card.sessions_left != card.sessions_total
+    ):
+        return "non è più com'era quando è stata venduta"
+    return ""
 
 
 def _membership_undo(sale: Sale, *, lock: bool = False):
@@ -107,11 +125,12 @@ def _issued_blocker(sale: Sale) -> str:
         if line.line_type == SaleLine.LineType.GIFT_CARD:
             card = line.gift_card
             # Una ricarica della carta VIP (o con bonus) non è una carta nata da qui.
-            if card is None or card.sold_in_lines.count() != 1 or not _card_untouched(card, line.amount):
-                return "Una gift card di questo conto è già stata usata o ricaricata: non si può annullare da qui"
+            changed = "non c'è più" if card is None else _card_changed(card, line.amount)
+            if changed:
+                return f"Una gift card di questo conto {changed}: non si può annullare da qui"
         elif line.line_type == SaleLine.LineType.PACKAGE:
             cards = list(line.package_credits.all())
-            if not cards or not all(_card_untouched(card) for card in cards):
+            if not cards or any(_card_changed(card) for card in cards):
                 return "Una seduta del pacchetto di questo conto è già stata usata: non si può annullare da qui"
         elif line.line_type == SaleLine.LineType.MEMBERSHIP:
             plan, reason = _membership_undo(sale)
@@ -185,16 +204,22 @@ def content_blocker(sale: Sale) -> str:
 
 def _undo_issued(sale: Sale, actor) -> None:
     """Annulla le carte (e l'iscrizione) emesse dal conto: `void_blocker` ha già
-    verificato che siano intatte."""
+    verificato che siano intatte. Quelle annullate a mano prima restano com'erano."""
     from apps.marketing.gift_cards import cancel_gift_card  # lazy
+    from apps.marketing.models import GiftCard  # lazy
 
     reason = f"Annullamento vendita #{sale.id}"
+
+    def cancel(card):
+        if card.status != GiftCard.Status.CANCELLED:
+            cancel_gift_card(sale.salon, card, reason=reason, actor=actor)
+
     for line in sale.lines.all():
         if line.line_type == SaleLine.LineType.GIFT_CARD and line.gift_card is not None:
-            cancel_gift_card(sale.salon, line.gift_card, reason=reason, actor=actor)
+            cancel(line.gift_card)
         elif line.line_type == SaleLine.LineType.PACKAGE:
             for card in line.package_credits.all():
-                cancel_gift_card(sale.salon, card, reason=reason, actor=actor)
+                cancel(card)
         elif line.line_type == SaleLine.LineType.MEMBERSHIP:
             plan, reason_against = _membership_undo(sale, lock=True)
             if plan is None:  # rinnovata mentre si annullava: non si tocca niente

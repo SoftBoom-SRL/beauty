@@ -896,7 +896,8 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   del salone, poi della vendita; 422 con il motivo di `void_blocker(sale)` se il
   conto ha caparra, buono, gift card/pacchetti/Exclusive Card già usati o
   modificati, o pagamento con gift card (o è caparra / addebito no-show). Le carte
-  emesse intatte si annullano con `cancel_gift_card`, l'iscrizione Exclusive
+  emesse intatte si annullano con `cancel_gift_card` (una annullata a mano prima, e
+  mai usata, non blocca: resta com'è), l'iscrizione Exclusive
   torna com'era (solo se è l'ultima operazione). Rimette a magazzino gli scarichi
   della vendita (movimento «adjustment»), `marketing.loyalty.reverse_loyalty`,
   le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress` e
