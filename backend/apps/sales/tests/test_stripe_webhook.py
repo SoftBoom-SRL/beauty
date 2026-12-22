@@ -459,6 +459,127 @@ class OrphanRefundOutsideTheTransactionTests(GhostDepositEvents, TransactionTest
         self.assertEqual((log.payload["refund_id"], log.payload["refund_status"]), ("", ""))
 
 
+@override_settings(STRIPE_SECRET_KEY="sk_test_x", STRIPE_WEBHOOK_SECRET="whsec_platform")
+class UnowedDepositPaymentTests(StripeTestBase):
+    """02-05 (revisione del 22/12/2026): una caparra che non copre più niente torna alla cliente.
+
+    La visita è da 100 € con 30 € di caparra richiesta, sull'account del salone.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.connect_stripe()
+
+    def _set_deposit(self, deposit_status, amount, **fields):
+        type(self.appointment).objects.filter(pk=self.appointment.pk).update(
+            deposit_status=deposit_status, deposit_amount=Decimal(amount), **fields,
+        )
+
+    def _pay(self, cents, *, intent="pi_1"):
+        """La cliente paga il link: Stripe manda il pagamento, poi la sessione."""
+        payment = event_payload("payment_intent.succeeded", {
+            "id": intent, "object": "payment_intent", "amount": cents, "amount_received": cents,
+            "metadata": self.metadata(),
+        }, account="acct_salon")
+        session = event_payload("checkout.session.completed", {
+            "id": f"cs_{intent}", "object": "checkout.session", "payment_status": "paid",
+            "payment_intent": intent, "amount_total": cents, "metadata": self.metadata(),
+        }, account="acct_salon", event_id="evt_2")
+        for event in (payment, session):
+            res = self.post_event(event)
+            self.assertEqual(res.status_code, 200, res.content)
+        self.appointment.refresh_from_db()
+
+    def test_a_deposit_nobody_asks_for_anymore_goes_back(self):
+        self._set_deposit("none", "0.00")
+        http = self.fake([("POST", "/v1/refunds", _refund("re_1", 3000, "pi_1"))])
+        self._pay(3000)
+        [call] = http.calls_to("/v1/refunds")
+        self.assertEqual(call["data"], {"payment_intent": "pi_1"})  # per intero
+        self.assertEqual(call["headers"].get("Stripe-Account"), "acct_salon")
+        self.assertEqual(self.appointment.deposit_status, "none")
+        self.assertEqual(Sale.objects.count(), 0)
+        log = ActivityLog.objects.get(type="deposit.payment_ignored")
+        self.assertEqual(log.summary, "Caparra pagata quando non era più richiesta: rimborsata — Sofia Ricci")
+        self.assertEqual(log.payload, {
+            "appointment_id": self.appointment.id, "payment_intent_id": "pi_1", "amount_cents": 3000,
+            "refund_id": "re_1", "refund_status": "succeeded", "account": "acct_salon",
+        })
+
+    def test_a_deposit_paid_in_part_goes_back_and_is_still_asked_for(self):
+        due_at = timezone.now() + dt.timedelta(minutes=30)
+        self._set_deposit("required", "70.00", deposit_due_at=due_at)
+        http = self.fake([("POST", "/v1/refunds", _refund("re_1", 3000, "pi_1"))])
+        self._pay(3000)
+        self.assertEqual(len(http.calls_to("/v1/refunds")), 1)
+        self.assertEqual((self.appointment.deposit_status, self.appointment.deposit_due_at), ("required", due_at))
+        self.assertEqual(
+            ActivityLog.objects.get(type="deposit.payment_mismatch").summary,
+            "Caparra pagata solo in parte (€ 30.00 su € 70.00), non accettata: rimborsata — Sofia Ricci",
+        )
+
+    def test_a_payment_already_given_back_does_not_pay_the_deposit(self):
+        """Fra le due consegne la caparra torna dovuta, e quei soldi non ci sono più."""
+        from .. import stripe_service
+
+        self._set_deposit("none", "0.00")
+        real_refund = stripe_service.refund_payment_intent
+
+        def refund_then_ask_again(*args, **kwargs):
+            refund = real_refund(*args, **kwargs)
+            self._set_deposit("required", "30.00")
+            return refund
+
+        self.fake([("POST", "/v1/refunds", _refund("re_1", 3000, "pi_1"))])
+        with patch("apps.sales.stripe_service.refund_payment_intent", side_effect=refund_then_ask_again) as refund:
+            self._pay(3000)
+        refund.assert_called_once()
+        self.assertEqual(self.appointment.deposit_status, "required")
+        # Quella pagata dopo, invece, vale.
+        self._pay(3000, intent="pi_2")
+        self.assertEqual(
+            (self.appointment.deposit_status, self.appointment.deposit_payment_intent_id), ("paid", "pi_2"),
+        )
+
+    def test_a_second_payment_is_given_back_once(self):
+        self._pay(3000)
+        http = self.fake([("POST", "/v1/refunds", _refund("re_2", 3000, "pi_2"))])
+        self._pay(3000, intent="pi_2")
+        self.assertEqual(len(http.calls_to("/v1/refunds")), 1)
+        self.assertEqual(self.appointment.deposit_payment_intent_id, "pi_1")
+        log = ActivityLog.objects.get(type="deposit.duplicate_payment")
+        self.assertEqual(log.payload["already_paid_intent_id"], "pi_1")
+
+    def test_an_old_row_does_not_pass_for_a_refund(self):
+        """Quelle di prima dicevano solo che il pagamento era arrivato: rimandato da Stripe, ora torna indietro."""
+        self._set_deposit("none", "0.00")
+        ActivityLog.objects.create(
+            salon=self.salon, type="deposit.payment_ignored", summary="Pagamento caparra ricevuto ma non atteso",
+            payload={"appointment_id": self.appointment.id, "payment_intent_id": "pi_1"},
+        )
+        http = self.fake([("POST", "/v1/refunds", _refund("re_1", 3000, "pi_1"))])
+        self._pay(3000)
+        self.assertEqual(len(http.calls_to("/v1/refunds")), 1)
+
+    def test_a_refund_stripe_refuses_is_left_to_the_salon(self):
+        self._set_deposit("none", "0.00")
+        self.fake([("POST", "/v1/refunds", ({"error": {"message": "Saldo insufficiente"}}, 400))])
+        self._pay(3000)
+        self.assertEqual(
+            ActivityLog.objects.get(type="deposit.payment_ignored").summary,
+            "Caparra pagata quando non era più richiesta: da rimborsare a mano su Stripe — Sofia Ricci",
+        )
+
+    def test_the_payment_of_a_cancelled_visit_is_worth_what_arrived(self):
+        """Con la caparra scesa a zero il rimborso riusciva, e la visita restava «da rimborsare»."""
+        self._set_deposit("none", "0.00", status="cancelled")
+        self.fake([("POST", "/v1/refunds", _refund("re_1", 3000, "pi_1"))])
+        self._pay(3000)
+        self.assertEqual(
+            (self.appointment.deposit_status, self.appointment.deposit_amount), ("refunded", Decimal("30.00")),
+        )
+
+
 @override_settings(STRIPE_SECRET_KEY="sk_test_x")
 class WebhookSecretsTests(StripeTestBase):
     """05-02: l'endpoint della piattaforma e quello Connect firmano con segreti diversi."""
