@@ -13,23 +13,9 @@ import { Avatar, EmptyState, Icon, fmtDate, salonTzOpts } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
 import { useClickAway } from '../hooks/useClickAway.js';
 import { hasOpenLayer } from '../ui/layers.js';
+import { sectionTitle } from '../app/sections.js';
 import ApptSearchResults from './ApptSearchResults.jsx';
 import { apptLink } from './apptSearch.js';
-
-const TITLES = {
-  agenda: ['Agenda', 'Agenda'],
-  pos: ['Punto Vendita', 'Point of Sale'],
-  clienti: ['Clienti', 'Clients'],
-  insight: ['Analisi dati', 'Insights'],
-  automazioni: ['Automazioni', 'Automations'],
-  servizi: ['Servizi', 'Services'],
-  magazzino: ['Magazzino', 'Inventory'],
-  fedelta: ['Promozioni', 'Promotions'],
-  comunicazioni: ['Comunicazioni', 'Communications'],
-  staff: ['Staff', 'Staff'],
-  impostazioni: ['Impostazioni', 'Settings'],
-  profile: ['Profilo titolare', 'Owner profile'],
-};
 
 /* I popover si chiudono al click fuori o con Esc. Niente fondo `position: fixed`:
  * dentro `.dk-top` il backdrop-filter lo confinerebbe alla sola barra e i click
@@ -88,7 +74,7 @@ export default function Topbar() {
   useClickAway(notifRef, notifOpen, () => setNotifOpen(false), POPOVER_AWAY);
   useClickAway(newRef, newMenu, () => setNewMenu(false), POPOVER_AWAY);
 
-  const title = t(...(TITLES[tab] || TITLES.agenda));
+  const title = sectionTitle(tab, t);
   const initials = (session?.user?.name || '?')
     .split(/\s+/).map((w) => w.charAt(0)).slice(0, 2).join('').toUpperCase();
 

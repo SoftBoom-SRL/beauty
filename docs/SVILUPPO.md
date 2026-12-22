@@ -306,8 +306,9 @@ nella dashboard dove si mostra o nasconde qualcosa.
 ### 3.5 Una schermata della dashboard
 
 - Una sezione nuova: il modulo in `sections/<sezione>/index.jsx`, la voce in
-  `sections/registry.js` (caricamento pigro) e nel menu in
-  `shell/Sidebar.jsx`.
+  `sections/registry.js` (caricamento pigro), il nome e le linguette in
+  `app/sections.js` (li leggono menu, titolo in alto e pagina) e l'icona nel
+  menu in `shell/Sidebar.jsx`.
 - Dati dal server: funzioni del modulo API del dominio, lette con gli hook di
   `src/hooks/` (`useResource` per un caricamento con la guardia contro le
   risposte arrivate tardi, `useLatestRequest` per le ricerche, `useDebounced`).
