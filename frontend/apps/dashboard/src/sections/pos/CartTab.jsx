@@ -36,7 +36,7 @@ import { posLocationParams, siteCount } from '../../app/locationAccess.js';
 import { servicesForSale } from '../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, emptyPayments, lineCents, money, opName,
-  paymentsError, resolvePayments, saleTotals, toCents,
+  paymentsError, paymentsLabel, paysWith, resolvePayments, saleTotals, toCents,
 } from './lib.js';
 
 export default function CartTab({ onGoHistory }) {
@@ -160,8 +160,16 @@ export default function CartTab({ onGoHistory }) {
   useCouponRoom(cp, couponBaseCents, t);
   const changeClient = (c) => {
     setClientSel(c);
-    // Senza cliente non si lascia niente da saldare: il conto torna da pagare per intero.
-    if (!c) setPay((p) => ({ ...p, leaveDue: false, payNow: '', writeOff: false }));
+    if (paysWith(pay, credit)) {
+      // Toccato «Usa il credito» di Anna e poi corretta la cliente in Bea, il
+      // conto di Bea si pagava con la carta VIP di Anna, senza che si vedesse
+      // (10-02 della revisione del 22/12/2026).
+      setPay(emptyPayments());
+      fireToast({ msg: t(`Pagamento tolto dalla carta di ${clientSel.full_name}: scegli di nuovo come si paga`, `Payment removed from ${clientSel.full_name}’s card: pick again how it is paid`), icon: 'alert' });
+    } else if (!c) {
+      // Senza cliente non si lascia niente da saldare: il conto torna da pagare per intero.
+      setPay((p) => ({ ...p, leaveDue: false, payNow: '', writeOff: false }));
+    }
     // Un buono intestato vale solo per la sua cliente (come in findCoupon).
     if (coupon?.client_id && coupon.client_id !== (c?.id ?? null)) {
       setCoupon(null);
@@ -335,7 +343,8 @@ export default function CartTab({ onGoHistory }) {
 
       {/* conferma prima di finalizzare la vendita */}
       <ConfirmPaymentModal open={confirmOpen} saving={saving} onBack={() => setConfirmOpen(false)} onConfirm={complete}
-        summary={<>{itemCount} {t('articoli', 'items')} · {money(centsToEur(collectCents), lang)}{seller ? ' · ' + opName(seller) : ''}</>}
+        summary={<>{itemCount} {t('articoli', 'items')} · {money(centsToEur(collectCents), lang)}{clientSel ? ' · ' + clientSel.full_name : ''}{seller ? ' · ' + opName(seller) : ''}</>}
+        method={paymentsLabel(pay, totalCents, t, lang)}
         note={!(leftCents > 0) ? null
           : pay.writeOff ? t(`Abbuono (non incassato): ${money(centsToEur(leftCents), 'it')}`, `Written off (not cashed): ${money(centsToEur(leftCents), 'en')}`)
             : t(`Resta da saldare: ${money(centsToEur(leftCents), 'it')}`, `Left to pay: ${money(centsToEur(leftCents), 'en')}`)}

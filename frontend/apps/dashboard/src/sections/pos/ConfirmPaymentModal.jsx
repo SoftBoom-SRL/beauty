@@ -4,9 +4,11 @@
 import { Icon } from '@youty/shared';
 import DkModal from '../../ui/DkModal.jsx';
 
-/* `summary`: la riga sotto la domanda (importo, cliente o operatrice);
- * `note`: un avviso in più (la caparra eccedente del check-out). */
-export default function ConfirmPaymentModal({ open, saving, onBack, onConfirm, summary, note, t }) {
+/* `summary`: la riga sotto la domanda (importo, cliente o operatrice); `method`:
+ * con che cosa si paga (paymentsLabel, lib.js), il punto in cui una carta scelta
+ * per sbaglio si vede ancora in tempo; `note`: un avviso in più (la caparra
+ * eccedente del check-out). */
+export default function ConfirmPaymentModal({ open, saving, onBack, onConfirm, summary, method, note, t }) {
   return (
     <DkModal open={open} onClose={() => { if (!saving) onBack(); }}
       title={t('Conferma pagamento', 'Confirm payment')} width={440}
@@ -24,6 +26,9 @@ export default function ConfirmPaymentModal({ open, saving, onBack, onConfirm, s
       <div className="t-sm" style={{ color: 'var(--muted)' }}>
         {summary}
       </div>
+      {method && (
+        <div className="t-sm" style={{ color: 'var(--ink-2)', fontWeight: 600, marginTop: 4 }}>{method}</div>
+      )}
       {note && (
         <div className="t-sm" style={{ color: 'var(--warn)', fontWeight: 600, marginTop: 8 }}>{note}</div>
       )}

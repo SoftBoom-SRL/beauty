@@ -141,6 +141,13 @@ function rowToApi(r) {
   return p;
 }
 
+/** Vero se il pagamento usa una di queste carte (`cards`: quelle proposte per la
+ *  cliente del conto, useClientCredit). */
+export const paysWith = (v, cards) => {
+  const codes = v.split ? v.rows.filter((r) => r.method === 'gift_card').map((r) => r.code) : v.method === 'gift_card' ? [v.giftCode] : [];
+  return (cards || []).some((g) => codes.some((c) => (c || '').trim() === g.code));
+};
+
 export function resolvePayments(v, dueCents) {
   // Niente da incassare — la caparra copre tutto il conto (anche di più) o il
   // conto è a zero: nessun pagamento. Prima partiva un pagamento da 0,00 e,

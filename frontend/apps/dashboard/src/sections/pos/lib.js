@@ -1,6 +1,6 @@
 // lib.js — POS helpers shared by CartTab, HistoryTab and SellModal.
-import { MONTHS_SHORT_EN, MONTHS_SHORT_IT, fmtTime, parseISO, salonDateParts, toDateStr, todayStr } from '@youty/shared';
-import { centsToEur, lineCents } from './money.js';
+import { MONTHS_SHORT_EN, MONTHS_SHORT_IT, fmtEurNoFree, fmtTime, parseISO, salonDateParts, toDateStr, todayStr } from '@youty/shared';
+import { centsToEur, lineCents, resolvePayments, toCents } from './money.js';
 import { couponsApi } from '../../api/marketing.js';
 
 // Il denaro si conta in centesimi interi con gli arrotondamenti del server:
@@ -8,7 +8,7 @@ import { couponsApi } from '../../api/marketing.js';
 export {
   PAYMENT_TOLERANCE_CENTS, allocateSettlement, centsToApi, centsToEur, couponDiscountCents, dueFlags, dueLeftCents,
   emptyPayments, giftLabel, giftPrefill, giftPrefillRows, isSessionCard, lineCents, paymentsError,
-  paymentsMatch, resolvePayments, saleTotals, toCents,
+  paymentsMatch, paysWith, resolvePayments, saleTotals, toCents,
 } from './money.js';
 
 /** Ripulisce ciò che si digita nel campo importo a testo libero: solo cifre e
@@ -37,6 +37,17 @@ export const payMethods = (t) => [
 export const methodLabel = (m, t) => {
   const f = payMethods(t).find(([k]) => k === m);
   return f ? f[1] : m;
+};
+
+/** Con che cosa si paga il conto, per la conferma: «Contanti», «Gift card
+ *  VIP-AAAA-1111», e con più metodi quanto con ognuno («Gift card VIP-AAAA-1111
+ *  €20,00 + Contanti €30,00»). '' se adesso non si paga niente. */
+export const paymentsLabel = (v, dueCents, t, lang) => {
+  const pays = resolvePayments(v, dueCents);
+  return pays
+    .map((p) => methodLabel(p.method, t) + (p.gift_card_code ? ' ' + p.gift_card_code : '')
+      + (pays.length > 1 ? ' ' + fmtEurNoFree(centsToEur(toCents(p.amount)), lang) : ''))
+    .join(' + ');
 };
 
 export const opName = (o) => (o ? [o.first_name, o.last_name].filter(Boolean).join(' ') : '');

@@ -46,7 +46,7 @@ import { posLocationParams, siteCount } from '../../../app/locationAccess.js';
 import { servicesForSale } from '../../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, giftLabel, lineCents,
-  money, opName, paymentsError, resolvePayments, saleTotals, svcLabel, toCents,
+  money, opName, paymentsError, paymentsLabel, resolvePayments, saleTotals, svcLabel, toCents,
 } from '../lib.js';
 
 const newKey = (prefix) => prefix + Date.now() + Math.round(Math.random() * 1e4);
@@ -411,6 +411,7 @@ export default function SellModal({ appointment, onDone, onClose }) {
     {/* conferma prima di finalizzare il check-out */}
     <ConfirmPaymentModal open={confirmOpen} saving={saving} onBack={() => setConfirmOpen(false)} onConfirm={submit}
       summary={<>{money(centsToEur(collectCents), lang)}{appt.client?.full_name ? ' · ' + appt.client.full_name : ''}{included.length ? ' · ' + t(`conto unico di ${included.length + 1} visite`, `single bill for ${included.length + 1} visits`) : ''}</>}
+      method={paymentsLabel(pay, dueCents, t, lang)}
       note={[excessCents > 0 ? excessNote : null, dueNote].filter(Boolean).join(' ') || null} t={t} />
     </>
   );
