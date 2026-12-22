@@ -8,19 +8,22 @@ import json
 from decimal import Decimal
 from unittest.mock import patch
 
+import stripe
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.agenda.models import Appointment, AppointmentService
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
-from apps.core.models import Salon
-from apps.staff.models import Operator
+from apps.core.models import ActivityLog, Salon
+from apps.staff.models import Operator, WeeklyShift
 from common.auth import create_staff_tokens
+from common.testing import aware
 
 from ..models import DepositRefund, Sale
 from ..reports import today_summary
 from ..services import record_deposit_cashed
+from .base import StripeTestBase, _refund, event_payload
 
 
 class DepositRefundStateTests(TestCase):
@@ -116,6 +119,82 @@ class DepositRefundStateTests(TestCase):
         self._refunded(payload, "refund.updated")
         self.assertEqual(self.appointment.deposit_refunded_amount, Decimal("10.00"))
         self.assertEqual(self.appointment.deposit_status, "paid")
+
+
+@override_settings(STRIPE_SECRET_KEY="sk_test", STRIPE_WEBHOOK_SECRET="whsec_platform")
+class DepositRefundAttemptTests(StripeTestBase):
+    """Il rimborso che parte annullando la visita: che cosa si chiede a Stripe e che cosa si scrive."""
+
+    NO_FUNDS = ({"error": {"type": "invalid_request_error", "code": "balance_insufficient", "message": "x"}}, 400)
+    ALREADY = ({"error": {"type": "invalid_request_error", "code": "charge_already_refunded", "message": "x"}}, 400)
+
+    def setUp(self):
+        super().setUp()
+        self.key = f"deposit-refund-{self.salon.id}-{self.appointment.id}"
+        day = timezone.localdate() + dt.timedelta(days=2)
+        # In turno, se no «Indietro» trova l'orario occupato.
+        WeeklyShift.objects.create(
+            operator=self.operator, week_index=0, weekday=day.weekday(), start_min=9 * 60, end_min=19 * 60,
+        )
+        Appointment.objects.filter(pk=self.appointment.pk).update(
+            start=aware(day, 10), deposit_status="paid", deposit_payment_intent_id="pi_dep",
+        )
+        self.appointment.refresh_from_db()
+        record_deposit_cashed(self.salon, self.appointment, method="card")
+
+    def cancel(self):
+        from apps.agenda.services.transitions import cancel_appointment
+
+        cancel_appointment(self.appointment, reason="", actor=self.user)
+        self.appointment.refresh_from_db()
+        return self.appointment.deposit_status
+
+    def undo(self):
+        res = self.client.post("/api/agenda/undo", data="{}", content_type="application/json", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.appointment.refresh_from_db()
+        return self.appointment.deposit_status
+
+    def to_do_by_hand(self):
+        return ActivityLog.objects.filter(salon=self.salon, type="deposit.refund_due").count()
+
+    def test_a_new_attempt_after_a_refusal_uses_a_new_key(self):
+        """02-15 della revisione del 22/12/2026: con la stessa chiave Stripe ripete
+        l'errore di prima per 24 ore, anche dopo che il salone ha ricaricato il conto."""
+        answers = [self.NO_FUNDS, self.NO_FUNDS, _refund("re_2", 3000, "pi_dep")]
+        http = self.fake([("POST", "/v1/refunds", lambda url, data: answers.pop(0))])
+        for attempt in (1, 2):
+            self.assertEqual(self.cancel(), "refund_due")
+            self.assertEqual(self.to_do_by_hand(), attempt)
+            self.assertEqual(self.appointment.deposit_refunded_amount, Decimal("0.00"))
+            self.assertEqual(self.undo(), "paid")  # annullata per sbaglio, torna in agenda
+        self.assertEqual(self.cancel(), "refunded")
+        self.assertEqual(self.to_do_by_hand(), 2)
+        self.assertEqual(self.appointment.deposit_refunded_amount, Decimal("30.00"))
+        keys = [call["headers"]["Idempotency-Key"] for call in http.calls_to("/v1/refunds")]
+        self.assertEqual(keys, [self.key, f"{self.key}-1", f"{self.key}-2"])
+
+    def test_no_answer_keeps_the_key(self):
+        """Un errore di rete non dice se il rimborso è partito: la stessa chiave ridà quello di prima."""
+        http = self.fake([])
+        for _ in range(2):
+            with patch.object(http, "request", side_effect=stripe.APIConnectionError("timeout")) as request:
+                self.assertEqual(self.cancel(), "refund_due")
+            request.assert_called()
+            self.assertEqual(request.call_args.args[2]["Idempotency-Key"], self.key)
+            self.assertEqual(self.undo(), "paid")
+
+    def test_a_deposit_already_given_back_on_stripe_is_refunded(self):
+        """Restituita dalla dashboard di Stripe, con l'evento ancora in viaggio: restava «da rimborsare»."""
+        self.fake([("POST", "/v1/refunds", self.ALREADY)])
+        self.assertEqual(self.cancel(), "refunded")
+        self.assertEqual(self.to_do_by_hand(), 0)
+        self.assertEqual(today_summary(self.salon)["deposit_refunded"], Decimal("30.00"))
+        # Quando l'evento arriva i soldi non escono una seconda volta.
+        self.assertEqual(self.post_event(event_payload("refund.created", _refund("re_9", 3000, "pi_dep"))).status_code, 200)
+        self.appointment.refresh_from_db()
+        self.assertEqual(self.appointment.deposit_refunded_amount, Decimal("30.00"))
+        self.assertEqual(today_summary(self.salon)["deposit_refunded"], Decimal("30.00"))
 
 
 class RefundLeavesTheTillTests(TestCase):

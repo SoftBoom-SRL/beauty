@@ -1012,34 +1012,73 @@ def charge_full_amount(appointment):
     return intent, amount
 
 
-def refund_deposit(appointment):
-    """Rimborsa su Stripe la caparra pagata online. Ritorna il Refund, o None.
+def _refused(exc) -> bool:
+    """Stripe ha risposto di no: l'errore resta legato alla chiave di idempotenza per 24 ore.
 
-    None quando non è possibile farlo da qui — Stripe non configurato, caparra
-    incassata fuori piattaforma (nessun PaymentIntent), errore Stripe: in quel
-    caso il rimborso è manuale e l'appuntamento resta «da rimborsare».
-
-    Il Refund torna intero perché il suo `status` conta: Stripe può rispondere
-    «pending» e quel denaro non è ancora arrivato alla cliente. Chi chiama non
-    deve dedurre «rimborsato» dal solo fatto che la chiamata non è esplosa.
+    Con la stessa chiave ridarebbe lo stesso errore anche dopo averne tolto la
+    causa (saldo ricaricato), mentre il messaggio dice «riprova» (02-15 della
+    revisione del 22/12/2026). Un errore di rete invece non dice se la richiesta
+    è arrivata, e con 409 e 429 Stripe non l'ha eseguita: la chiave si tiene.
     """
-    intent_id = appointment.deposit_payment_intent_id
+    status = getattr(exc, "http_status", None)
+    return status is not None and status not in (409, 429)
+
+
+def _refund_whole(intent_id: str, *, key: str, refunds: dict, account: str, what: str):
+    """Restituisce tutto quello che resta di un pagamento. Ritorna il Refund, o None.
+
+    `key` è la chiave del pagamento: due richieste insieme non restituiscono due
+    volte. Ai tentativi dopo un rifiuto si aggiunge quanti ne sono già falliti,
+    contati nei rimborsi registrati (`refunds`): partono davvero, invece di
+    riprendersi l'errore di prima (`_refused`).
+
+    Un pagamento già restituito (dalla dashboard di Stripe, o da un tentativo di
+    cui si è persa la risposta) vale come riuscito: i soldi alla cliente sono
+    tornati, e un errore qui lo lasciava da rimborsare per sempre. Un rifiuto
+    ritorna `status` «failed»; None quando la risposta non è arrivata, o quando da
+    qui non si può (Stripe non configurato, pagamento non suo).
+    """
+    from apps.agenda.services.refund_ledger import _failed_refunds  # lazy
+
     if not settings.STRIPE_SECRET_KEY or not intent_id:
         return None
+    attempt = _failed_refunds(refunds)
     stripe = _client()
     try:
         return as_dict(
             stripe.Refund.create(
                 payment_intent=intent_id,
-                idempotency_key=f"deposit-refund-{appointment.salon_id}-{appointment.id}",
-                # Sull'account dove la caparra è stata pagata, non su quello
-                # collegato oggi (vedi `deposit_account`).
-                **_account_kwargs(deposit_account(appointment)),
+                idempotency_key=key + (f"-{attempt}" if attempt else ""),
+                **_account_kwargs(account),
             )
         )
     except stripe.StripeError as exc:
-        logger.warning("Rimborso caparra non riuscito (appuntamento %s): %s", appointment.id, exc)
-        return None
+        if getattr(exc, "code", None) == "charge_already_refunded":
+            return {"id": "", "status": "succeeded"}
+        logger.warning("Rimborso %s non riuscito: %s", what, exc)
+        return {"id": "", "status": "failed"} if _refused(exc) else None
+
+
+def refund_deposit(appointment):
+    """Rimborsa su Stripe la caparra pagata online. Ritorna il Refund, o None (`_refund_whole`).
+
+    Se non si può farlo da qui (Stripe non configurato, caparra incassata fuori
+    piattaforma) o non riesce, il rimborso è manuale e l'appuntamento resta «da
+    rimborsare».
+
+    Il Refund torna intero perché il suo `status` conta: Stripe può rispondere
+    «pending» e quel denaro non è ancora arrivato alla cliente. Chi chiama non
+    deve dedurre «rimborsato» dal solo fatto che la chiamata non è esplosa.
+    """
+    return _refund_whole(
+        appointment.deposit_payment_intent_id,
+        key=f"deposit-refund-{appointment.salon_id}-{appointment.id}",
+        refunds=appointment.deposit_refunds,
+        # Sull'account dove la caparra è stata pagata, non su quello collegato
+        # oggi (vedi `deposit_account`).
+        account=deposit_account(appointment),
+        what=f"della caparra (appuntamento {appointment.id})",
+    )
 
 
 def refund_payment_intent(
@@ -1192,50 +1231,20 @@ def expire_shop_checkout(order) -> bool:
     return True
 
 
-def _refused(exc) -> bool:
-    """Stripe ha risposto di no: l'errore resta legato alla chiave di idempotenza per 24 ore.
-
-    Con la stessa chiave ridarebbe lo stesso errore anche dopo averne tolto la
-    causa (saldo ricaricato), mentre il messaggio dice «riprova» (02-15 della
-    revisione del 22/12/2026). Un errore di rete invece non dice se la richiesta
-    è arrivata, e con 409 e 429 Stripe non l'ha eseguita: la chiave si tiene.
-    """
-    status = getattr(exc, "http_status", None)
-    return status is not None and status not in (409, 429)
-
-
 def refund_shop_order(order):
-    """Rimborsa per intero il pagamento di un ordine del negozio. Ritorna il Refund, o None.
+    """Rimborsa per intero il pagamento di un ordine del negozio. Ritorna il Refund, o None (`_refund_whole`).
 
     Sull'account dove il pagamento è arrivato (`order.stripe_account`), con una
-    chiave per ordine e per tentativo: due tocchi su «Rimborsa», o il rimborso
-    automatico e quello dal gestionale, non restituiscono due volte, e dopo un
-    rifiuto il tentativo nuovo parte davvero (`_refused`).
-
-    Un pagamento già restituito (dalla dashboard di Stripe, o da un tentativo di
-    cui si è persa la risposta) vale come riuscito: i soldi alla cliente sono
-    tornati, e un errore qui lasciava l'ordine «pagato» per sempre. Un rifiuto
-    ritorna `status` «failed»; None quando la risposta non è arrivata.
+    chiave per ordine: due tocchi su «Rimborsa», o il rimborso automatico e quello
+    dal gestionale, non restituiscono due volte.
     """
-    from apps.agenda.services.refund_ledger import _failed_refunds  # lazy
-
-    if not settings.STRIPE_SECRET_KEY or not order.stripe_payment_intent_id:
-        return None
-    attempt = _failed_refunds(order.stripe_refunds)
-    stripe = _client()
-    try:
-        return as_dict(
-            stripe.Refund.create(
-                payment_intent=order.stripe_payment_intent_id,
-                idempotency_key=f"shop-refund-{order.salon_id}-{order.id}" + (f"-{attempt}" if attempt else ""),
-                **_account_kwargs(order.stripe_account or ""),
-            )
-        )
-    except stripe.StripeError as exc:
-        if getattr(exc, "code", None) == "charge_already_refunded":
-            return {"id": "", "status": "succeeded"}
-        logger.warning("Rimborso dell'ordine online %s non riuscito: %s", order.id, exc)
-        return {"id": "", "status": "failed"} if _refused(exc) else None
+    return _refund_whole(
+        order.stripe_payment_intent_id,
+        key=f"shop-refund-{order.salon_id}-{order.id}",
+        refunds=order.stripe_refunds,
+        account=order.stripe_account or "",
+        what=f"dell'ordine online {order.id}",
+    )
 
 
 def webhook_secrets() -> list[str]:
