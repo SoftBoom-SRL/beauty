@@ -11,6 +11,8 @@ con Stripe per conto degli account collegati (header Stripe-Account).
 """
 
 import datetime as dt
+import hashlib
+import json
 import logging
 import time
 from decimal import Decimal
@@ -228,30 +230,35 @@ def _new_account_params(salon, email: str) -> dict:
 def _ensure_connect_account(salon, email: str) -> str:
     """Account Stripe del salone: quello già salvato, o uno nuovo creato adesso.
 
-    Sotto lock della riga: due «Collega Stripe» insieme creavano due account e
-    il titolare ne completava uno mentre il portale ne teneva l'altro.
+    Due «Collega Stripe» insieme creavano due account, e il titolare ne completava
+    uno mentre il portale ne teneva l'altro: con la stessa chiave Stripe ne crea
+    uno solo, e vale quello scritto per primo. Stripe si chiama a riga libera: col
+    lock tenuto, salvare le impostazioni del salone aspettava la sua risposta
+    (02-12 della revisione del 22/12/2026).
     """
     from apps.core.models import SalonSettings  # lazy
 
     stripe = _client()
-    SalonSettings.objects.get_or_create(salon=salon)
+    salon_settings, _ = SalonSettings.objects.get_or_create(salon=salon)
+    if salon_settings.stripe_account_id:
+        return salon_settings.stripe_account_id
+    window = int(time.time() // _ACCOUNT_CREATE_WINDOW)
+    try:
+        account = as_dict(
+            stripe.Account.create(
+                **_new_account_params(salon, email),
+                idempotency_key=f"connect-account-{salon.id}-{window}",
+            )
+        )
+    except stripe.StripeError as exc:
+        raise HttpError(400, f"Account Stripe non creato: {getattr(exc, 'user_message', None) or exc}")
+    account_id = account.get("id") or ""
+    if not account_id:
+        raise HttpError(400, "Stripe non ha restituito l'account creato")
     with transaction.atomic():
         salon_settings = SalonSettings.objects.select_for_update().get(salon=salon)
         if salon_settings.stripe_account_id:
-            return salon_settings.stripe_account_id
-        window = int(time.time() // _ACCOUNT_CREATE_WINDOW)
-        try:
-            account = as_dict(
-                stripe.Account.create(
-                    **_new_account_params(salon, email),
-                    idempotency_key=f"connect-account-{salon.id}-{window}",
-                )
-            )
-        except stripe.StripeError as exc:
-            raise HttpError(400, f"Account Stripe non creato: {getattr(exc, 'user_message', None) or exc}")
-        account_id = account.get("id") or ""
-        if not account_id:
-            raise HttpError(400, "Stripe non ha restituito l'account creato")
+            return salon_settings.stripe_account_id  # scritto da un'altra richiesta mentre Stripe rispondeva
         salon_settings.stripe_account_id = account_id
         salon_settings.stripe_connected_at = timezone.now()
         _copy_account_state(salon_settings, account)
@@ -312,13 +319,18 @@ def refresh_account_state(salon) -> bool:
     account_id = getattr(salon_settings, "stripe_account_id", "")
     if not account_id or not settings.STRIPE_SECRET_KEY:
         return False
+    account = read_account(account_id)
+    return account is not None and bool(save_account_state(account_id, account))
+
+
+def read_account(account_id: str) -> dict | None:
+    """L'account com'è adesso su Stripe; None se Stripe non risponde."""
     stripe = _client()
     try:
-        account = as_dict(stripe.Account.retrieve(account_id))
+        return as_dict(stripe.Account.retrieve(account_id))
     except stripe.StripeError as exc:
         logger.info("Account Stripe %s non letto: %s", account_id, exc)
-        return False
-    return bool(save_account_state(account_id, account))
+        return None
 
 
 def save_account_state(account_id: str, account: dict) -> list:
@@ -412,6 +424,7 @@ def connect_disconnect(salon) -> int:
     `suspend_pending_deposits`).
     """
     from apps.core.models import SalonSettings  # lazy
+    from apps.shop.orders import close_unpaid_orders  # lazy: il negozio è un'app a parte
 
     salon_settings, _ = SalonSettings.objects.get_or_create(salon=salon)
     account_id = salon_settings.stripe_account_id
@@ -420,6 +433,7 @@ def connect_disconnect(salon) -> int:
         # revoca un pagamento su quell'account non ci arriverebbe più, e la
         # caparra resterebbe «richiesta» con i soldi già sul conto del salone.
         close_pending_deposit_links(salon)
+        close_unpaid_orders(salon)
     if account_id and oauth_available():
         # Solo gli account collegati con OAuth si revocano: quelli creati dal
         # portale restano del titolare su Stripe, il portale smette di usarli.
@@ -439,16 +453,18 @@ def account_revoked(account: str) -> list[tuple]:
     restava salvato: il pannello diceva «Collegato» e ogni link caparra
     falliva con un errore Stripe. Qui i link non si possono più chiudere (non
     abbiamo più accesso), quindi si toglie solo la scadenza alle caparre in
-    attesa. Ritorna [(salone, caparre sospese)], vuota se nessun salone usa
-    l'account.
+    attesa e si annullano gli ordini online da pagare. Ritorna [(salone, caparre
+    sospese)], vuota se nessun salone usa l'account.
     """
     from apps.core.models import SalonSettings  # lazy
+    from apps.shop.orders import close_unpaid_orders  # lazy: il negozio è un'app a parte
 
     if not account:
         return []
     revoked = []
     for salon_settings in SalonSettings.objects.select_related("salon").filter(stripe_account_id=account):
         _forget_salon_account(salon_settings)
+        close_unpaid_orders(salon_settings.salon, reachable=False)
         revoked.append((salon_settings.salon, suspend_pending_deposits(salon_settings.salon)))
     return revoked
 
@@ -508,6 +524,18 @@ def _currency(salon) -> str:
     return (getattr(salon, "currency", "") or "EUR").lower()
 
 
+def _customer_on(client, account: str, *, lock: bool = False) -> bool:
+    """Un'altra richiesta ha già creato il codice cliente su questo account? Se sì lo copia su `client`."""
+    rows = type(client).objects.select_for_update() if lock else type(client).objects
+    current = rows.filter(pk=client.pk).first()
+    if current is None or not current.stripe_customer_id or current.stripe_account_id != account:
+        return False
+    client.stripe_customer_id = current.stripe_customer_id
+    client.stripe_account_id = current.stripe_account_id
+    client.stripe_payment_method_id = current.stripe_payment_method_id
+    return True
+
+
 def ensure_customer(client) -> str:
     """Ritorna lo stripe_customer_id del cliente sull'account in uso.
 
@@ -517,33 +545,37 @@ def ensure_customer(client) -> str:
     buttare via la carta salvata, che apparteneva al vecchio codice. Senza
     questo controllo, il giorno del collegamento tutti i pagamenti dei clienti
     già in rubrica smettono di funzionare.
+
+    Con un doppio tocco su «salva carta» (o carta salvata e addebito no-show
+    insieme) le due richieste creavano due codici: la carta si agganciava a uno e
+    sulla scheda restava l'altro, e l'addebito no-show veniva rifiutato (18-11).
+    Con la stessa chiave Stripe ne crea uno solo, e vale comunque quello scritto
+    per primo. La riga della cliente si blocca solo per scrivere: tenuta durante
+    la risposta di Stripe faceva aspettare una prenotazione nuova della stessa
+    cliente (02-12 della revisione del 22/12/2026).
     """
     stripe = _client()
     account = require_salon_account(client.salon)
     if client.stripe_customer_id and client.stripe_account_id == account:
         return client.stripe_customer_id
-
-    # Lock della riga cliente e rilettura prima di creare: con un doppio tocco
-    # su «salva carta» (o carta salvata e addebito no-show insieme) le due
-    # richieste creavano due Customer, la carta si agganciava a uno e sulla
-    # scheda restava l'altro — e l'addebito no-show veniva rifiutato (18-11).
-    # La seconda richiesta aspetta qui e trova il codice già scritto.
-    with transaction.atomic():
-        current = type(client).objects.select_for_update().filter(pk=client.pk).first()
-        if current is not None and current.stripe_customer_id and current.stripe_account_id == account:
-            client.stripe_customer_id = current.stripe_customer_id
-            client.stripe_account_id = current.stripe_account_id
-            client.stripe_payment_method_id = current.stripe_payment_method_id
-            return client.stripe_customer_id
-        customer = as_dict(
-            stripe.Customer.create(
-                name=client.full_name,
-                phone=client.phone or None,
-                email=client.email or None,
-                metadata={"client_id": client.id, "salon_id": client.salon_id},
-                **_account_opts(client.salon),
-            )
+    if _customer_on(client, account):
+        return client.stripe_customer_id
+    params = {
+        "name": client.full_name,
+        "phone": client.phone or None,
+        "email": client.email or None,
+        "metadata": {"client_id": client.id, "salon_id": client.salon_id},
+    }
+    # I dati stanno nella chiave: con quelli cambiati Stripe rifiuterebbe la stessa.
+    digest = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+    customer = as_dict(
+        stripe.Customer.create(
+            **params, idempotency_key=f"customer-{client.salon_id}-{client.id}-{digest}", **_account_opts(client.salon),
         )
+    )
+    with transaction.atomic():
+        if _customer_on(client, account, lock=True):
+            return client.stripe_customer_id
         if client.stripe_customer_id:
             logger.info(
                 "Cliente %s ricreato su un altro account Stripe (%s → %s): carta salvata rimossa",
@@ -980,34 +1012,73 @@ def charge_full_amount(appointment):
     return intent, amount
 
 
-def refund_deposit(appointment):
-    """Rimborsa su Stripe la caparra pagata online. Ritorna il Refund, o None.
+def _refused(exc) -> bool:
+    """Stripe ha risposto di no: l'errore resta legato alla chiave di idempotenza per 24 ore.
 
-    None quando non è possibile farlo da qui — Stripe non configurato, caparra
-    incassata fuori piattaforma (nessun PaymentIntent), errore Stripe: in quel
-    caso il rimborso è manuale e l'appuntamento resta «da rimborsare».
-
-    Il Refund torna intero perché il suo `status` conta: Stripe può rispondere
-    «pending» e quel denaro non è ancora arrivato alla cliente. Chi chiama non
-    deve dedurre «rimborsato» dal solo fatto che la chiamata non è esplosa.
+    Con la stessa chiave ridarebbe lo stesso errore anche dopo averne tolto la
+    causa (saldo ricaricato), mentre il messaggio dice «riprova» (02-15 della
+    revisione del 22/12/2026). Un errore di rete invece non dice se la richiesta
+    è arrivata, e con 409 e 429 Stripe non l'ha eseguita: la chiave si tiene.
     """
-    intent_id = appointment.deposit_payment_intent_id
+    status = getattr(exc, "http_status", None)
+    return status is not None and status not in (409, 429)
+
+
+def _refund_whole(intent_id: str, *, key: str, refunds: dict, account: str, what: str):
+    """Restituisce tutto quello che resta di un pagamento. Ritorna il Refund, o None.
+
+    `key` è la chiave del pagamento: due richieste insieme non restituiscono due
+    volte. Ai tentativi dopo un rifiuto si aggiunge quanti ne sono già falliti,
+    contati nei rimborsi registrati (`refunds`): partono davvero, invece di
+    riprendersi l'errore di prima (`_refused`).
+
+    Un pagamento già restituito (dalla dashboard di Stripe, o da un tentativo di
+    cui si è persa la risposta) vale come riuscito: i soldi alla cliente sono
+    tornati, e un errore qui lo lasciava da rimborsare per sempre. Un rifiuto
+    ritorna `status` «failed»; None quando la risposta non è arrivata, o quando da
+    qui non si può (Stripe non configurato, pagamento non suo).
+    """
+    from apps.agenda.services.refund_ledger import _failed_refunds  # lazy
+
     if not settings.STRIPE_SECRET_KEY or not intent_id:
         return None
+    attempt = _failed_refunds(refunds)
     stripe = _client()
     try:
         return as_dict(
             stripe.Refund.create(
                 payment_intent=intent_id,
-                idempotency_key=f"deposit-refund-{appointment.salon_id}-{appointment.id}",
-                # Sull'account dove la caparra è stata pagata, non su quello
-                # collegato oggi (vedi `deposit_account`).
-                **_account_kwargs(deposit_account(appointment)),
+                idempotency_key=key + (f"-{attempt}" if attempt else ""),
+                **_account_kwargs(account),
             )
         )
     except stripe.StripeError as exc:
-        logger.warning("Rimborso caparra non riuscito (appuntamento %s): %s", appointment.id, exc)
-        return None
+        if getattr(exc, "code", None) == "charge_already_refunded":
+            return {"id": "", "status": "succeeded"}
+        logger.warning("Rimborso %s non riuscito: %s", what, exc)
+        return {"id": "", "status": "failed"} if _refused(exc) else None
+
+
+def refund_deposit(appointment):
+    """Rimborsa su Stripe la caparra pagata online. Ritorna il Refund, o None (`_refund_whole`).
+
+    Se non si può farlo da qui (Stripe non configurato, caparra incassata fuori
+    piattaforma) o non riesce, il rimborso è manuale e l'appuntamento resta «da
+    rimborsare».
+
+    Il Refund torna intero perché il suo `status` conta: Stripe può rispondere
+    «pending» e quel denaro non è ancora arrivato alla cliente. Chi chiama non
+    deve dedurre «rimborsato» dal solo fatto che la chiamata non è esplosa.
+    """
+    return _refund_whole(
+        appointment.deposit_payment_intent_id,
+        key=f"deposit-refund-{appointment.salon_id}-{appointment.id}",
+        refunds=appointment.deposit_refunds,
+        # Sull'account dove la caparra è stata pagata, non su quello collegato
+        # oggi (vedi `deposit_account`).
+        account=deposit_account(appointment),
+        what=f"della caparra (appuntamento {appointment.id})",
+    )
 
 
 def refund_payment_intent(
@@ -1128,6 +1199,20 @@ def create_shop_checkout(order, lines) -> dict:
     }
 
 
+def shop_checkout_session(order) -> dict | None:
+    """La sessione di pagamento di un ordine com'è adesso; None se non ce l'ha o Stripe non risponde."""
+    if not order.stripe_session_id or not settings.STRIPE_SECRET_KEY:
+        return None
+    stripe = _client()
+    try:
+        return as_dict(
+            stripe.checkout.Session.retrieve(order.stripe_session_id, **_account_kwargs(order.stripe_account))
+        )
+    except stripe.StripeError as exc:
+        logger.info("Sessione dell'ordine %s non letta: %s", order.id, exc)
+        return None
+
+
 def expire_shop_checkout(order) -> bool:
     """Chiude il link di pagamento di un ordine annullato dal salone. True se Stripe l'ha chiuso.
 
@@ -1146,50 +1231,20 @@ def expire_shop_checkout(order) -> bool:
     return True
 
 
-def _refused(exc) -> bool:
-    """Stripe ha risposto di no: l'errore resta legato alla chiave di idempotenza per 24 ore.
-
-    Con la stessa chiave ridarebbe lo stesso errore anche dopo averne tolto la
-    causa (saldo ricaricato), mentre il messaggio dice «riprova» (02-15 della
-    revisione del 22/12/2026). Un errore di rete invece non dice se la richiesta
-    è arrivata, e con 409 e 429 Stripe non l'ha eseguita: la chiave si tiene.
-    """
-    status = getattr(exc, "http_status", None)
-    return status is not None and status not in (409, 429)
-
-
 def refund_shop_order(order):
-    """Rimborsa per intero il pagamento di un ordine del negozio. Ritorna il Refund, o None.
+    """Rimborsa per intero il pagamento di un ordine del negozio. Ritorna il Refund, o None (`_refund_whole`).
 
     Sull'account dove il pagamento è arrivato (`order.stripe_account`), con una
-    chiave per ordine e per tentativo: due tocchi su «Rimborsa», o il rimborso
-    automatico e quello dal gestionale, non restituiscono due volte, e dopo un
-    rifiuto il tentativo nuovo parte davvero (`_refused`).
-
-    Un pagamento già restituito (dalla dashboard di Stripe, o da un tentativo di
-    cui si è persa la risposta) vale come riuscito: i soldi alla cliente sono
-    tornati, e un errore qui lasciava l'ordine «pagato» per sempre. Un rifiuto
-    ritorna `status` «failed»; None quando la risposta non è arrivata.
+    chiave per ordine: due tocchi su «Rimborsa», o il rimborso automatico e quello
+    dal gestionale, non restituiscono due volte.
     """
-    from apps.agenda.services.refund_ledger import _failed_refunds  # lazy
-
-    if not settings.STRIPE_SECRET_KEY or not order.stripe_payment_intent_id:
-        return None
-    attempt = _failed_refunds(order.stripe_refunds)
-    stripe = _client()
-    try:
-        return as_dict(
-            stripe.Refund.create(
-                payment_intent=order.stripe_payment_intent_id,
-                idempotency_key=f"shop-refund-{order.salon_id}-{order.id}" + (f"-{attempt}" if attempt else ""),
-                **_account_kwargs(order.stripe_account or ""),
-            )
-        )
-    except stripe.StripeError as exc:
-        if getattr(exc, "code", None) == "charge_already_refunded":
-            return {"id": "", "status": "succeeded"}
-        logger.warning("Rimborso dell'ordine online %s non riuscito: %s", order.id, exc)
-        return {"id": "", "status": "failed"} if _refused(exc) else None
+    return _refund_whole(
+        order.stripe_payment_intent_id,
+        key=f"shop-refund-{order.salon_id}-{order.id}",
+        refunds=order.stripe_refunds,
+        account=order.stripe_account or "",
+        what=f"dell'ordine online {order.id}",
+    )
 
 
 def webhook_secrets() -> list[str]:

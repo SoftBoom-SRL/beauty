@@ -3,6 +3,8 @@
 from decimal import Decimal
 from unittest.mock import patch
 
+import stripe
+
 from apps.core.models import ActivityLog, OutboxEvent
 from apps.inventory.models import StockMovement
 from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
@@ -10,7 +12,7 @@ from apps.sales.models import Payment, Sale, SaleLine
 from common.testing import postgres_row_locks
 
 from ..models import ShopOrder
-from .base import PATCH_EXPIRE, PATCH_REFUND, ShopTestBase
+from .base import PATCH_EXPIRE, PATCH_REFUND, FakeStripeHTTP, ShopTestBase
 
 
 class ShopPaymentTests(ShopTestBase):
@@ -218,12 +220,23 @@ class ShopPaymentTests(ShopTestBase):
         data = self.client.get(f"/api/shop/orders/{order.id}", **self.owner_auth).json()
         self.assertTrue(data["refund_due"])
         self.assertTrue(ActivityLog.objects.filter(type="shop.order_refund_failed").exists())
+
+        def listed(status):
+            data = self.client.get(f"/api/shop/orders?status={status}", **self.owner_auth).json()
+            return [item["id"] for item in data["items"]], data["open_count"]
+
+        # Aspetta il titolare: è fra quelli da evadere, e nel contatore (02-17
+        # della revisione del 22/12/2026: stava solo fra gli annullati).
+        self.assertEqual(listed("open"), ([order.id], 1))
+        self.assertEqual(listed("closed"), ([order.id], 1))
         # il titolare lo rimborsa dal negozio
         with patch(PATCH_REFUND, return_value={"id": "re_2", "status": "succeeded"}) as retry:
             res = self.client.post(f"/api/shop/orders/{order.id}/cancel", **self.owner_auth)
         retry.assert_called_once()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["status"], "refunded")
+        self.assertEqual(listed("open"), ([], 0))
+        self.assertEqual(listed("closed"), ([order.id], 0))
 
     def test_paid_after_cancel_is_refunded(self):
         with patch(PATCH_EXPIRE, return_value=False) as expire:
@@ -241,11 +254,60 @@ class ShopPaymentTests(ShopTestBase):
 
     def test_deposit_events_are_untouched(self):
         """Un evento senza `kind=shop_order` non arriva al negozio (le caparre restano come sono)."""
+        # La visita non c'è, e la caparra si rimborsa: senza, la richiesta andava a Stripe per davvero.
+        self.restore_stripe_http()
+        stripe.default_http_client = http = FakeStripeHTTP([("POST", "/v1/refunds", {"id": "re_1", "object": "refund"})])
         with patch("apps.shop.payments.handle_stripe_event") as shop:
             obj = {"id": "pi_dep", "amount": 100, "amount_received": 100,
                    "metadata": {"appointment_id": "999999", "kind": "deposit", "salon_id": str(self.salon.id)}}
             self.post_event("payment_intent.succeeded", obj)
         shop.assert_not_called()
+        self.assertEqual(http.calls_to("/v1/refunds")[0]["data"]["payment_intent"], "pi_dep")
+
+
+class StripeDisconnectedTests(ShopTestBase):
+    """02-10 (revisione del 22/12/2026): scollegato Stripe, il link degli ordini da pagare restava aperto."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_shop()
+        self.order = self.place_order([{"listing_id": self.list_product(self.mask).id, "qty": 2}])
+
+    def disconnect(self, *, closed):
+        with patch(PATCH_EXPIRE, return_value=closed) as expire:
+            res = self.client.delete("/api/sales/stripe/connect", **self.owner_auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual([call.args[0].pk for call in expire.call_args_list], [self.order.pk])
+        self.order.refresh_from_db()
+
+    def test_the_orders_still_to_pay_are_closed(self):
+        self.disconnect(closed=True)
+        self.assertEqual((self.order.status, self.order.cancel_reason), ("cancelled", "stripe_disconnected"))
+        self.session.assert_not_called()  # chiuso il link, non può essere stato pagato
+        self.assertTrue(ActivityLog.objects.filter(
+            type="shop.order_cancelled", payload__order_id=self.order.id, location=self.location,
+        ).exists())
+
+    def test_an_order_she_has_just_paid_is_recorded(self):
+        """Un link pagato non si chiude: dopo la revoca quel pagamento non arriverebbe più."""
+        self.session.return_value = self.completed_session(self.order)
+        self.disconnect(closed=False)
+        self.assertEqual(self.order.status, "paid")
+        self.assertEqual(Sale.objects.get().total, self.order.total)
+
+    def test_a_link_stripe_does_not_close_does_not_keep_the_order(self):
+        self.disconnect(closed=False)
+        self.assertEqual(self.order.status, "cancelled")
+
+    def test_access_taken_away_from_stripe(self):
+        """Lì i link non si toccano più: l'ordine almeno smette di mostrarli e di tenere i pezzi."""
+        with patch(PATCH_EXPIRE) as expire:
+            res = self.post_event("account.application.deauthorized", {"id": "", "object": "application"})
+        self.assertEqual(res.status_code, 200, res.content)
+        expire.assert_not_called()
+        self.session.assert_not_called()
+        self.order.refresh_from_db()
+        self.assertEqual((self.order.status, self.order.cancel_reason), ("cancelled", "stripe_disconnected"))
 
 
 class ShopNotifyMailTests(ShopTestBase):

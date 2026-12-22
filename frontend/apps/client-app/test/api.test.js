@@ -34,6 +34,8 @@ const CASES = [
     ['post', '/api/clients/public/hook', { salon_slug: 'the-parlour', first_name: 'Sofia' }, { auth: false }]],
   [() => C.getShop('the-parlour'), ['get', '/api/shop/public/shop', { params: { salon: 'the-parlour' }, auth: false }]],
   [() => C.getShopProducts('the-parlour'), ['get', '/api/shop/public/products', { params: { salon: 'the-parlour' }, auth: false }]],
+  // con la sessione aperta: la sua vetrina, con i pezzi che tiene un suo ordine da pagare
+  [() => C.getShopProducts('the-parlour', true), ['get', '/api/shop/client/products']],
   // della cliente: con la sessione (nessuna opzione)
   [() => C.getAvailability({ date: '2026-09-24', items }), ['get', '/api/agenda/client/availability', { params: { date: '2026-09-24', items } }]],
   [() => C.getAvailability({ date: '2026-09-24', items, exclude_appointment_id: 12 }),

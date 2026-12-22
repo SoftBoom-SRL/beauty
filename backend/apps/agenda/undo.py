@@ -602,8 +602,8 @@ def _refresh_reliability(appointments, actor=None) -> None:
         recompute_reliability(client, actor=actor)
 
 
-def _reschedule_deposit_holds(appointments, after_snapshots) -> None:
-    """Dopo aver annullato un gesto che aveva azzerato la caparra: una scadenza nuova.
+def _reschedule_deposit_holds(entry: UndoEntry, appointments) -> None:
+    """Dopo aver annullato un gesto che aveva azzerato la caparra o chiuso il suo link: una scadenza nuova.
 
     Togliendo o staccando i servizi a pagamento la caparra da pagare scendeva
     a 0 € e diventava «nessuna», senza scadenza
@@ -611,13 +611,20 @@ def _reschedule_deposit_holds(appointments, after_snapshots) -> None:
     «richiesta» ma senza termine: niente sollecito, e se la cliente non pagava
     il posto non si liberava più. Come nel ripristino di uno slot liberato
     (`restore_released`), il termine riparte da adesso.
+
+    Riparte anche dopo un annullamento o un no-show: la cliente riceve un link
+    nuovo (`_reissue_deposit_links`), e il termine di prima correva mentre la
+    visita era annullata. Se era già passato, alla prima lettura dell'agenda il
+    posto si liberava di nuovo da solo (02-11 della revisione del 22/12/2026).
+    Una caparra senza termine resta senza.
     """
-    status_after = {snap["id"]: snap.get("deposit_status") for snap in after_snapshots}
+    status_after = {snap["id"]: snap.get("deposit_status") for snap in entry.after.get("appointments", [])}
+    new_link = entry.kind in (UndoEntry.Kind.CANCEL, UndoEntry.Kind.NO_SHOW)
     for appointment in appointments:
-        if (
-            status_after.get(appointment.id) == Appointment.DepositStatus.NONE
-            and appointment.deposit_status == Appointment.DepositStatus.REQUIRED
-        ):
+        if appointment.deposit_status != Appointment.DepositStatus.REQUIRED:
+            continue
+        asked_again = status_after.get(appointment.id) == Appointment.DepositStatus.NONE
+        if asked_again or (new_link and appointment.deposit_due_at is not None):
             schedule_deposit_hold(appointment)
 
 
@@ -722,7 +729,7 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
             _refresh_reliability(touched, actor)
         else:
             _renew_links_for_restored_amount(touched, entry.after.get("appointments", []))
-        _reschedule_deposit_holds(touched, entry.after.get("appointments", []))
+        _reschedule_deposit_holds(entry, touched)
 
         # 4. I messaggi: spariscono se erano ancora trattenuti e per la
         #    cliente non cambia niente, si rettificano se ciò che sa è diverso

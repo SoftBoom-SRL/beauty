@@ -8,7 +8,7 @@ import {
   EMPTY_CART, addToCart, cartCount, cartLines, cartTotals, cents, checkoutBody, defaultFulfilment,
   fitCart, orderStatusLabel, parseCart, productText, qtyInCart, setLineQty, shippingCentsFor, shippingMissing,
 } from '../src/lib/shop.js';
-import { fail, fakeCtx, loadScreen, pending, reply, text } from './fake-app.mjs';
+import { fail, fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
 import { button, mount } from './load.mjs';
 
 const t = (it) => it;
@@ -110,6 +110,82 @@ test('Home: negozio aperto = la voce «Negozio» porta alla vetrina', async () =
     assert.match(text(s), /NegozioI prodotti del salone, da ritirare in salone/);
     button(s.tree, /^Negozio/).props.onClick();
     assert.deepEqual(views, [['negozio', undefined]]);
+  } finally { s.unmount(); }
+});
+
+/** Il carrello con una maschera, aperto da una cliente con la sessione; `load`
+ *  risponde all'ultima lettura della vetrina. */
+async function openCart(max_qty) {
+  globalThis.localStorage = { getItem: () => JSON.stringify({ lines: [{ listing_id: MASK.id, qty: 1 }] }), setItem() {} };
+  const { default: Carrello } = await loadScreen('src/screens/Carrello.jsx');
+  const ctx = fakeCtx({ session: { access: 'x' }, client: { first_name: 'Sofia', last_name: 'Ricci' } });
+  const s = mount(Carrello);
+  const [shop] = pending('get', '/api/shop/public/shop');
+  if (shop) await reply(shop, SHOP);   // useShop lo chiede una volta sola per visita
+  const load = async () => {
+    await reply(pending('get', '/api/shop/client/products').at(-1), [{ ...MASK, max_qty, in_stock: max_qty > 0 }]);
+    s.render();
+  };
+  await load();
+  return { s, load, ...ctx };
+}
+
+test('Carrello: con la sessione la disponibilità è quella della cliente, non quella pubblica', async () => {
+  // Tornata dalla pagina di Stripe senza pagare, l'ultimo pezzo lo teneva il suo stesso
+  // ordine: la vetrina pubblica lo dava esaurito e «Paga» non chiamava nemmeno il server.
+  const { s, toasts } = await openCart(1);
+  try {
+    assert.equal(pending('get', '/api/shop/public/products').length, 0);
+    assert.doesNotMatch(text(s), /Esaurito/);
+    await tap(s, /^Paga/);
+    assert.deepEqual(toasts, []);
+    assert.deepEqual(pending('post', '/api/shop/client/checkout')[0].args[0].lines, [{ listing_id: MASK.id, qty: 1 }]);
+  } finally { s.unmount(); }
+});
+
+test('Carrello: «Paga» si riaccende quando il browser ridà la pagina com\'era', async () => {
+  // «Indietro» dalla pagina di Stripe: il pulsante restava spento fino a un ricaricamento.
+  const before = globalThis.window;
+  let onShow = null;
+  globalThis.window = {
+    location: { href: '' },
+    addEventListener: (type, fn) => { if (type === 'pageshow') onShow = fn; },
+    removeEventListener() {},
+  };
+  const { s, load } = await openCart(1);
+  const off = () => button(s.tree, /^Paga/).props['aria-disabled'];
+  try {
+    await tap(s, /^Paga/);
+    await reply(pending('post', '/api/shop/client/checkout')[0], { checkout_url: 'https://checkout.stripe.test/c/pay/cs_1' });
+    s.render();
+    assert.equal(window.location.href, 'https://checkout.stripe.test/c/pay/cs_1');
+    assert.equal(off(), true);           // si sta uscendo: un secondo tocco farebbe un altro ordine
+    onShow({ persisted: false });        // l'apertura normale della pagina
+    s.render();
+    assert.equal(off(), true);
+    onShow({ persisted: true });
+    s.render();
+    assert.equal(off(), false);
+    await load();                        // e la disponibilità si rilegge
+    await tap(s, /^Paga/);
+    assert.equal(pending('post', '/api/shop/client/checkout').length, 2);
+  } finally { s.unmount(); globalThis.window = before; }
+});
+
+test('Negozio: con la sessione scaduta la vetrina si rilegge da sola, senza errori a video', async () => {
+  const { default: Negozio } = await loadScreen('src/screens/Negozio.jsx');
+  const { toasts } = fakeCtx({ session: { access: 'scaduto' } });
+  const s = mount(Negozio);
+  try {
+    await fail(pending('get', '/api/shop/client/products')[0], 401, 'Unauthorized');
+    s.render();
+    assert.doesNotMatch(text(s), /Nessun prodotto/);
+    globalThis.__ctx.session = null;   // api.js ha chiuso la sessione
+    s.render();
+    await reply(pending('get', '/api/shop/public/products')[0], [MASK]);
+    s.render();
+    assert.match(text(s), /Maschera/);
+    assert.deepEqual(toasts, []);
   } finally { s.unmount(); }
 });
 

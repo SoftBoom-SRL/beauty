@@ -8,6 +8,7 @@ Tutti prendono il salone (`lock_salon`) prima della riga dell'appuntamento.
 import datetime as dt
 from unittest.mock import patch
 
+from django.db import connection
 from django.db.models.query import QuerySet
 from django.test import override_settings
 from django.utils import timezone
@@ -119,6 +120,51 @@ class OneStripeCustomerTests(StripeTestBase):
         self.assertEqual(len(http.calls_to("/v1/customers")), 1)
         self.client_obj.refresh_from_db()
         self.assertEqual(self.client_obj.stripe_customer_id, "cus_A")
+
+    def test_the_customer_written_first_wins(self):
+        """Mentre Stripe risponde un'altra richiesta scrive il suo codice, e la cliente ci salva la carta."""
+        from .. import stripe_service
+
+        self.connect_stripe()
+
+        def answer(url, data):
+            Client.objects.filter(pk=self.client_obj.pk).update(
+                stripe_customer_id="cus_A", stripe_account_id="acct_salon", stripe_payment_method_id="pm_A",
+            )
+            return {"id": "cus_B", "object": "customer"}
+
+        self.fake([("POST", "/v1/customers", answer)])
+        client = Client.objects.get(pk=self.client_obj.pk)
+        self.assertEqual(stripe_service.ensure_customer(client), "cus_A")
+        self.assertEqual(client.stripe_payment_method_id, "pm_A")
+        self.client_obj.refresh_from_db()
+        self.assertEqual(
+            (self.client_obj.stripe_customer_id, self.client_obj.stripe_payment_method_id), ("cus_A", "pm_A"),
+        )
+
+    def test_stripe_answers_with_no_row_locked(self):
+        """02-12 (22/12/2026): una prenotazione della stessa cliente aspettava la risposta di Stripe."""
+        from .. import stripe_service
+
+        self.connect_stripe()
+        nested = []
+
+        def answer(url, data):
+            nested.append(len(connection.savepoint_ids))  # quante transazioni aperte dentro quella del test
+            return {"id": "cus_A", "object": "customer"}
+
+        http = self.fake([("POST", "/v1/customers", answer)])
+        outside = len(connection.savepoint_ids)
+        for name in ("Sofia", "Sofia", "Sofia Maria"):
+            client = Client.objects.get(pk=self.client_obj.pk)
+            client.first_name, client.stripe_customer_id = name, ""
+            client.save()
+            stripe_service.ensure_customer(client)
+        self.assertEqual(nested, [outside] * 3)
+        # La stessa richiesta ripetuta ha la stessa chiave; con i dati cambiati Stripe la rifiuterebbe.
+        first, again, renamed = [c["headers"].get("Idempotency-Key") for c in http.calls_to("/v1/customers")]
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, renamed)
 
     def test_the_saved_card_keeps_its_own_customer(self):
         self.client_obj.stripe_customer_id = "cus_A"

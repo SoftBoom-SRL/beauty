@@ -1,17 +1,24 @@
-"""Addebito del no-show sulla carta salvata: uno solo per appuntamento, al netto della caparra."""
+"""Addebito del no-show sulla carta salvata: uno solo per appuntamento, al netto della caparra.
+
+Quello che dicono gli eventi di Stripe: l'addebito di cui si è persa la risposta
+(02-07) e quello restituito dalla dashboard di Stripe (02-08), entrambi della
+revisione del 22/12/2026.
+"""
 
 from decimal import Decimal
 from unittest.mock import patch
 
+import stripe
 from django.test import TestCase, override_settings
 from ninja.errors import HttpError
 
 from apps.clients.models import Client
-from apps.core.models import Salon, SalonSettings
+from apps.core.models import ActivityLog, Salon, SalonSettings
 from common.auth import create_staff_tokens
 
-from ..models import Sale
+from ..models import Sale, SaleRefund
 from ..reports import today_summary
+from .base import StripeTestBase, _refund, event_payload
 
 
 @override_settings(STRIPE_SECRET_KEY="sk_test_x")
@@ -181,3 +188,83 @@ class NoShowAmountTests(TestCase):
         self.assertEqual(sale.total, Decimal("70.00"))
         self.assertEqual(sale.payments.get().method, "card")
         self.assertEqual(today_summary(self.salon)["cash_in"], Decimal("70.00"))
+
+
+@override_settings(STRIPE_SECRET_KEY="sk_test_x", STRIPE_WEBHOOK_SECRET="whsec_platform")
+class NoShowEventsTests(StripeTestBase):
+    """La visita mancata da 100 €, con la carta salvata sull'account del salone."""
+
+    def setUp(self):
+        super().setUp()
+        self.connect_stripe()
+        Client.objects.filter(pk=self.client_obj.pk).update(
+            consents={"card_charge": True}, stripe_customer_id="cus_1", stripe_payment_method_id="pm_1",
+            stripe_account_id="acct_salon",
+        )
+        self.appointment = self.make_appointment(
+            deposit_status="none", deposit_amount=Decimal("0"), status="no_show",
+        )
+
+    def _charge(self):
+        return self.client.post(
+            f"/api/sales/appointments/{self.appointment.id}/charge-no-show", data="{}",
+            content_type="application/json", **self.auth,
+        )
+
+    def _event(self, event_type, obj):
+        res = self.post_event(event_payload(event_type, obj, account="acct_salon"))
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def _charged(self):
+        self._event("payment_intent.succeeded", {
+            "id": "pi_ns", "object": "payment_intent", "amount": 10000, "amount_received": 10000,
+            "metadata": self.metadata(kind="no_show"),
+        })
+
+    def _cash_in(self):
+        return today_summary(self.salon)["cash_in"]
+
+    def test_a_charge_whose_answer_got_lost_is_still_in_the_till(self):
+        with patch("stripe.PaymentIntent.create", side_effect=stripe.APIConnectionError("timed out")) as create:
+            self.assertEqual(self._charge().status_code, 400)
+        create.assert_called_once()
+        self._charged()
+        self._charged()  # Stripe lo ripete
+        self.assertEqual(Sale.objects.get().appointment, self.appointment)
+        self.assertEqual(self._cash_in(), Decimal("100.00"))
+        self.assertEqual(self._charge().status_code, 409)
+
+    def test_the_event_of_a_charge_already_in_the_till_adds_nothing(self):
+        with patch("stripe.PaymentIntent.create", return_value={"id": "pi_ns"}):
+            self.assertEqual(self._charge().status_code, 200)
+        self._charged()
+        self.assertEqual(Sale.objects.get().created_by, self.user)
+        self.assertEqual(self._cash_in(), Decimal("100.00"))
+
+    def test_a_charge_given_back_on_stripe_leaves_the_till(self):
+        self._charged()
+        self._event("refund.created", _refund("re_1", 4000, "pi_ns", status="pending"))
+        self.assertEqual(self._cash_in(), Decimal("100.00"))  # non ancora tornati alla cliente
+        self._event("refund.updated", _refund("re_1", 4000, "pi_ns"))
+        self._event("refund.created", _refund("re_1", 4000, "pi_ns", status="pending"))  # in ritardo
+        self._event("charge.refunded", {"id": "ch_1", "payment_intent": "pi_ns", "amount_refunded": 4000})
+        self.assertEqual(self._cash_in(), Decimal("60.00"))
+        self._event("refund.created", _refund("re_2", 6000, "pi_ns"))
+        self.assertEqual(self._cash_in(), Decimal("0.00"))
+        # Il secondo non riesce: quei soldi sono ancora al salone.
+        self._event("refund.failed", _refund("re_2", 6000, "pi_ns", status="failed"))
+        self.assertEqual(self._cash_in(), Decimal("60.00"))
+        self.assertEqual(SaleRefund.objects.get().sale, Sale.objects.get())
+        self.assertEqual(
+            list(ActivityLog.objects.filter(type="sale.no_show_refunded").order_by("id")
+                 .values_list("summary", "location_id")),
+            [(f"Addebito no-show: restituiti in tutto € {total} — Sofia Ricci", self.appointment.location_id)
+             for total in ("40.00", "100.00", "40.00")],
+        )
+
+    def test_a_refund_told_before_its_charge_is_not_lost(self):
+        """Stripe non garantisce l'ordine: la visita ha già l'addebito, la vendita arriva dopo."""
+        type(self.appointment).objects.filter(pk=self.appointment.pk).update(no_show_payment_intent_id="pi_ns")
+        self._event("charge.refunded", {"id": "ch_1", "payment_intent": "pi_ns", "amount_refunded": 10000})
+        self._charged()
+        self.assertEqual(self._cash_in(), Decimal("0.00"))

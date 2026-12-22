@@ -2,11 +2,11 @@
 // righe e importi, e le azioni del suo stato (pronto, spedito, ritirato,
 // annulla, annulla e rimborsa). Il rimborso lo fa il titolare.
 import React, { useState } from 'react';
-import { fmtDateIt, fmtEur, fmtTime, Icon, toastApiError } from '@youty/shared';
+import { fmtDateIt, fmtEur, fmtTime, Icon, toastApiError, toDateStr, todayStr } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkConfirm, DkModal } from '../../ui/index.js';
 import { shopApi } from '../../api/shop.js';
-import { cancelReasonLabel, orderActions, orderBadge, orderStatusMeta, partlyRefunded, refundLeft } from './lib.js';
+import { cancelReasonLabel, orderActions, orderBadge, orderStatusMeta, partlyRefunded, refundDetail, refundLeft } from './lib.js';
 
 export default function OrderModal({ order, isOwner, onClose, onChanged }) {
   const { t, lang, fireToast } = useDash();
@@ -147,8 +147,7 @@ export default function OrderModal({ order, isOwner, onClose, onChanged }) {
           ? t(`Rimborsare ${fmtEur(refundLeft(order), lang)} sulla carta della cliente?`, `Refund ${fmtEur(refundLeft(order), lang)} to the client's card?`)
           : t('Annullare l\'ordine non pagato?', 'Cancel the unpaid order?')}
         detail={confirm?.key === 'refund'
-          ? t('Il rimborso parte su Stripe, i prodotti tornano a magazzino e la vendita si annulla in cassa (con i punti fedeltà). Non si può tornare indietro.',
-            'The refund starts on Stripe, products go back to stock and the sale is voided at the register (with loyalty points). This cannot be undone.')
+          ? refundDetail(order, !!order.paid_at && toDateStr(order.paid_at) === todayStr(), t)
           : t('Il link di pagamento si chiude e i pezzi tornano disponibili.', 'The payment link closes and the items become available again.')}
         confirmLabel={confirm?.label}
         cancelLabel={t('Indietro', 'Back')}

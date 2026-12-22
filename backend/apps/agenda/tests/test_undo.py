@@ -16,6 +16,7 @@ from common.testing import bearer, put_json
 
 from ..models import Appointment, Pause, UndoEntry, WaitlistEntry
 from ..services.appointments import create_appointment, edit_appointment, move_appointment, split_appointment
+from ..services.deposit_holds import process_deposit_holds
 from ..services.transitions import cancel_appointment, check_in, mark_no_show
 from .base import WIDE, AgendaTestBase, MessagesTestBase, _aware
 
@@ -643,6 +644,33 @@ class UndoOfACancellationSendsANewLinkTests(UndoTestBase):
         self.assertEqual(sent, [""])  # link svuotato: ensure_deposit_link ne crea uno nuovo
         appointment.refresh_from_db()
         self.assertEqual(appointment.status, Appointment.Status.CONFIRMED)
+
+
+    def _undo_with_deadline(self, due_at) -> Appointment:
+        """Annullata per sbaglio e rimessa, con la caparra da pagare entro `due_at`."""
+        SalonSettings.objects.update_or_create(salon=self.salon, defaults={"deposit_hold_minutes": 60})
+        appointment = self._book()
+        Appointment.objects.filter(pk=appointment.pk).update(
+            deposit_status=Appointment.DepositStatus.REQUIRED, deposit_amount=Decimal("10.00"),
+            deposit_due_at=due_at, deposit_hold_until=due_at, deposit_reminder_sent_at=due_at,
+        )
+        appointment.refresh_from_db()
+        cancel_appointment(appointment, actor=self.user)
+        with patch("apps.sales.stripe_service.payments_enabled", return_value=True):
+            self.assertEqual(self._undo().status_code, 200)
+        appointment.refresh_from_db()
+        return appointment
+
+    def test_the_time_to_pay_starts_again(self):
+        """02-11: il termine era passato mentre la visita era annullata, e il posto si liberava di nuovo da solo."""
+        now = timezone.now()
+        appointment = self._undo_with_deadline(now - dt.timedelta(minutes=2))
+        self.assertGreater(appointment.deposit_due_at, now + dt.timedelta(minutes=59))
+        self.assertIsNone(appointment.deposit_reminder_sent_at)
+        self.assertEqual(process_deposit_holds(Salon.objects.get(pk=self.salon.pk))["released"], 0)
+
+    def test_a_deposit_without_a_deadline_stays_without(self):
+        self.assertIsNone(self._undo_with_deadline(None).deposit_due_at)
 
 
 class UndoKeepsTheDepositDeadlineOnTheRealStartTests(UndoTestBase):

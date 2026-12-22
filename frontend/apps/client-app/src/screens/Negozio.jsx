@@ -1,6 +1,7 @@
 // Negozio.jsx — la vetrina del negozio online: i prodotti del salone con prezzo
 // e disponibilità, «Aggiungi» al carrello e la barra del carrello in fondo.
-// Data: GET /api/shop/public/products. Si apre solo se il negozio è aperto
+// Data: GET /api/shop/public/products, o /client/products con la sessione
+// aperta (vedi getShopProducts). Si apre solo se il negozio è aperto
 // (la voce c'è solo allora); se nel frattempo si è chiuso, lo dice e basta.
 import { Icon, fmtEur, mediaUrl, toastApiError } from '@youty/shared';
 import { useApp, SALON_SLUG } from '../ctx.jsx';
@@ -14,8 +15,10 @@ import { addToCart, cartTotals, productText, qtyInCart } from '../lib/shop.js';
 
 export default function Negozio() {
   const { t, lang, brand, session, setView, fireToast } = useApp();
-  const { data: products, error } = useApiData(() => getShopProducts(SALON_SLUG), [], {
-    onError: (e) => { if (e?.status !== 404) toastApiError(e, fireToast, t); },
+  const signedIn = !!session;
+  const { data: products, error } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [signedIn], {
+    // 401: la sessione era scaduta, api.js l'ha chiusa e la vetrina si rilegge senza.
+    onError: (e) => { if (e?.status !== 404 && e?.status !== 401) toastApiError(e, fireToast, t); },
   });
   const [cart, setCart] = useCart();
   const totals = cartTotals(cart, products || [], null, 'pickup');
@@ -43,7 +46,7 @@ export default function Negozio() {
         )}
         {closed ? (
           <DashedEmpty>{t('Il negozio online non è disponibile in questo momento.', 'The online shop is not available right now.')}</DashedEmpty>
-        ) : !products && !error ? (
+        ) : !products && (!error || error.status === 401) ? (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             {[...Array(4)].map((_, i) => <div key={i} className="skel" style={{ height: 230, borderRadius: 'var(--r-md)' }} />)}
           </div>

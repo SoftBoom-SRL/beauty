@@ -213,25 +213,28 @@ def remove_listing_image(listing: ShopListing, *, actor=None) -> ShopListing:
 # ---- Disponibilità ----------------------------------------------------------------
 
 
-def reserved_qty(salon, *, now=None) -> dict[int, int]:
+def reserved_qty(salon, *, now=None, except_client=None) -> dict[int, int]:
     """{product_id: pezzi} tenuti dagli ordini in attesa di pagamento non ancora scaduti.
 
     Il magazzino si scarica solo quando il pagamento arriva (è lì che nasce la
     vendita): senza questo conteggio due clienti potevano pagare insieme
     l'ultimo pezzo, e una delle due andava rimborsata. Un ordine abbandonato
     smette di tenere i pezzi quando scade il suo link di pagamento.
+
+    `except_client`: senza contare gli ordini di questa cliente. Il prossimo che
+    fa prende il loro posto (`orders._replace_pending`), quindi per lei quei
+    pezzi sono liberi.
     """
     now = now or timezone.now()
-    rows = (
-        ShopOrderLine.objects.filter(
-            order__salon=salon,
-            order__status=ShopOrder.Status.PENDING_PAYMENT,
-            order__checkout_expires_at__gt=now,
-            product__isnull=False,
-        )
-        .values("product_id")
-        .annotate(qty=Sum("qty"))
+    held = ShopOrderLine.objects.filter(
+        order__salon=salon,
+        order__status=ShopOrder.Status.PENDING_PAYMENT,
+        order__checkout_expires_at__gt=now,
+        product__isnull=False,
     )
+    if except_client is not None:
+        held = held.exclude(order__client=except_client)
+    rows = held.values("product_id").annotate(qty=Sum("qty"))
     return {row["product_id"]: int(row["qty"] or 0) for row in rows}
 
 
@@ -277,13 +280,23 @@ def available_qty(product: Product, reserved: dict[int, int]) -> int:
 
 
 def public_listings(salon) -> list[ShopListing]:
-    """I prodotti in vetrina che una cliente può vedere: attivi, del magazzino attivo, non a uso interno."""
-    listings = list(
-        ShopListing.objects.filter(salon=salon, active=True, product__active=True)
-        .exclude(product__usage=Product.Usage.INTERNAL)
-        .select_related("product")
-        .order_by("order", "id")
-    )
+    """I prodotti in vetrina che una cliente può vedere: attivi, del magazzino
+    attivo, non a uso interno e con un prezzo.
+
+    Senza prezzo (0) comparivano a € 0,00 e disponibili: la cliente li metteva
+    nel carrello e solo al pagamento leggeva che non si potevano ordinare (02-14
+    della revisione del 22/12/2026). Metterli in vetrina resta possibile, il
+    prezzo si può dare dopo: la dashboard segna quelli che ancora non si vedono.
+    """
+    listings = [
+        listing for listing in (
+            ShopListing.objects.filter(salon=salon, active=True, product__active=True)
+            .exclude(product__usage=Product.Usage.INTERNAL)
+            .select_related("product")
+            .order_by("order", "id")
+        )
+        if listing.price > 0
+    ]
     return with_shop_stock(salon, listings)
 
 

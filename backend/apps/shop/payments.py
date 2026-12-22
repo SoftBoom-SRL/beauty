@@ -53,6 +53,22 @@ def handle_stripe_event(event_type: str, obj: dict, metadata: dict, account: str
         on_unpaid(metadata, account, session_id=obj.get("id") or "", reason="payment_failed")
 
 
+def settle_completed_session(order: ShopOrder) -> bool:
+    """La cliente ha già completato il pagamento di un ordine in attesa? Lo si chiede a Stripe.
+
+    Se i soldi ci sono il pagamento si registra subito, come fa l'evento: quando
+    arriva trova tutto fatto. Con un metodo di pagamento «differito» i soldi
+    arrivano dopo, ma la cliente la sua parte l'ha fatta.
+    """
+    from apps.sales.stripe_service import shop_checkout_session  # lazy: i test lo sostituiscono
+
+    session = shop_checkout_session(order) or {}
+    if session.get("status") != "complete":
+        return False
+    handle_stripe_event("checkout.session.completed", session, session.get("metadata") or {}, order.stripe_account)
+    return True
+
+
 def _stripe_id(value) -> str:
     if isinstance(value, dict):
         return value.get("id") or ""

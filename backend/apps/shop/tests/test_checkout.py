@@ -10,14 +10,15 @@ from unittest.mock import patch
 
 import stripe
 from django.utils import timezone
+from ninja.errors import HttpError
 
 from apps.inventory.models import StockMovement
 from apps.sales.models import Sale
 from common.testing import client_bearer, postgres_row_locks
 
-from .. import services
+from .. import orders, services
 from ..models import ShopOrder
-from .base import PATCH_CHECKOUT, PATCH_EXPIRE, FakeStripeHTTP, ShopTestBase, fake_session
+from .base import PATCH_CHECKOUT, PATCH_EXPIRE, PATCH_REFUND, FakeStripeHTTP, ShopTestBase, fake_session
 
 
 class ClosedShopTests(ShopTestBase):
@@ -81,6 +82,30 @@ class PublicShowcaseTests(ShopTestBase):
         # nessun dato di magazzino o di costo esce dalla vetrina pubblica
         self.assertNotIn("stock_qty", items["Shampoo"])
         self.assertNotIn("purchase_price", items["Shampoo"])
+
+    def test_a_product_without_a_price_is_not_shown(self):
+        """02-14 della revisione del 22/12/2026: compariva a € 0,00, disponibile, e
+        solo al pagamento si scopriva che non si poteva ordinare."""
+        free = self.make_product("Senza prezzo", "0.00", stock=3)
+        listing = self.list_product(free)
+        self.list_product(self.shampoo, online_price=Decimal("0.00"))  # azzerato solo online
+        self.list_product(self.make_product("Solo online", "0.00", stock=3), online_price=Decimal("9.90"))
+
+        def shown():
+            res = self.client.get("/api/shop/public/products?salon=the-parlour")
+            return [(item["title_it"], Decimal(item["price"])) for item in res.json()]
+
+        self.assertEqual(shown(), [("Solo online", Decimal("9.90"))])
+        # Chi ce l'aveva già nel carrello non lo paga: il server lo rifiuta come prima.
+        res = self.checkout([{"listing_id": listing.id, "qty": 1}])
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("non ha un prezzo", res.json()["detail"])
+        # In dashboard c'è ancora, e con un prezzo le clienti lo vedono.
+        dashboard = self.client.get("/api/shop/listings", **self.cashier_auth).json()
+        self.assertIn("Senza prezzo", [item["product_name"] for item in dashboard])
+        free.sale_price = Decimal("12.00")
+        free.save(update_fields=["sale_price"])
+        self.assertIn(("Senza prezzo", Decimal("12.00")), shown())
 
 
 class CheckoutTests(ShopTestBase):
@@ -200,6 +225,47 @@ class CheckoutTests(ShopTestBase):
         self.assertEqual(first.status, ShopOrder.Status.PENDING_PAYMENT)
         expire.assert_not_called()
 
+    def test_a_new_order_does_not_replace_the_one_just_paid(self):
+        """02-04: l'evento del pagamento tardava, e comprando altro l'acquisto di prima si rimborsava da solo."""
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.session.return_value = self.completed_session(first)
+        with postgres_row_locks():
+            second = self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        first.refresh_from_db()
+        self.assertEqual((first.status, second.status), ("paid", "pending_payment"))
+        # L'evento, quando arriva, trova tutto fatto.
+        with patch(PATCH_REFUND) as refund:
+            self.assertEqual(self.session_completed(first).status_code, 200)
+        refund.assert_not_called()
+        self.assertEqual(Sale.objects.get().total, first.total)
+
+    def test_a_payment_on_its_way_keeps_its_order(self):
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.session.return_value = self.completed_session(first, payment_status="unpaid")
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        first.refresh_from_db()
+        self.assertEqual(first.status, "pending_payment")
+
+    def test_without_an_answer_from_stripe_the_new_order_goes_on(self):
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.session.return_value = None
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        first.refresh_from_db()
+        self.assertEqual(first.cancel_reason, "replaced")
+
+    def test_an_order_replaced_while_stripe_prepares_it_has_no_link(self):
+        """02-09: due schede insieme. Il link del primo ordine, già sostituito, andava lo stesso alla cliente."""
+        lines = [{"listing_id": self.l_shampoo.id, "qty": 1}]
+        first = orders.create_order(self.salon, self.client_obj, lines=lines, fulfilment="pickup")
+        second = orders.create_order(self.salon, self.client_obj, lines=lines, fulfilment="pickup")
+        with patch(PATCH_CHECKOUT, side_effect=fake_session), patch(PATCH_EXPIRE, return_value=True) as expire:
+            with self.assertRaises(HttpError) as refused:
+                orders.start_checkout(first)
+            self.assertEqual(refused.exception.status_code, 409)
+            self.assertEqual(expire.call_args.args[0].stripe_session_id, f"cs_{first.pk}")
+            self.assertTrue(orders.start_checkout(second).checkout_url)
+        expire.assert_called_once()
+
     def test_other_clients_pending_orders_are_untouched(self):
         first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
         other = self.client_obj.__class__.objects.create(salon=self.salon, first_name="Anna", phone="+393339998888")
@@ -209,6 +275,24 @@ class CheckoutTests(ShopTestBase):
         first.refresh_from_db()
         self.assertEqual(first.status, ShopOrder.Status.PENDING_PAYMENT)
         expire.assert_not_called()
+
+    def test_her_own_unpaid_order_does_not_hide_the_products_from_her(self):
+        """Torna dalla pagina di Stripe senza pagare: il carrello le diceva esaurito
+        l'ultimo pezzo, quello che teneva il suo stesso ordine."""
+        def left(url, **auth):
+            products = self.client.get(url, **auth).json()
+            return next(p["max_qty"] for p in products if p["id"] == self.l_mask.id)
+
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 2}])
+        other = self.client_obj.__class__.objects.create(salon=self.salon, first_name="Anna", phone="+393339998888")
+        self.assertEqual(left("/api/shop/public/products?salon=the-parlour"), 0)
+        self.assertEqual(left("/api/shop/client/products", **client_bearer(other)), 0)
+        self.assertEqual(left("/api/shop/client/products", **self.client_auth), 2)
+        # …ed è quello che il server le vende davvero.
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 2}])
+        self.open_shop(enabled=False)
+        self.assertEqual(self.client.get("/api/shop/client/products", **self.client_auth).status_code, 404)
+        self.assertEqual(self.client.get("/api/shop/client/products").status_code, 401)
 
     def test_listing_no_longer_for_sale_is_409(self):
         self.l_shampoo.active = False
@@ -238,8 +322,6 @@ class CheckoutTests(ShopTestBase):
         self.assertEqual(res.status_code, 401)
 
     def test_stripe_failure_cancels_order(self):
-        from ninja.errors import HttpError
-
         with patch(PATCH_CHECKOUT, side_effect=HttpError(400, "Pagamento non avviato: carta rifiutata")):
             res = self.checkout([{"listing_id": self.l_mask.id, "qty": 2}])
         self.assertEqual(res.status_code, 400)

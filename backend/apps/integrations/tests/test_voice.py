@@ -409,6 +409,7 @@ class VoiceRescheduleCancelTests(VoiceTestBase):
 
     def test_bad_ids_and_phones_are_answered_200(self):
         self.assertEqual(self.call("cancel", appointment_id="domani")["error"], "invalid_request")
+        self.assertEqual(self.call("cancel", appointment_id="²")["error"], "invalid_request")
         self.assertEqual(self.call("cancel", customer_phone="")["error"], "invalid_request")
         self.assertEqual(self.find("abc")["error"], "invalid_request")
 

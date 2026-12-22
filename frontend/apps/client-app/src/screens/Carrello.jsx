@@ -26,8 +26,10 @@ export default function Carrello() {
   const { t, lang, brand, session, client, setView, fireToast, openAuth } = useApp();
   const shop = useShop();
   const [reloadKey, setReloadKey] = React.useState(0);
-  const { data: products } = useApiData(() => getShopProducts(SALON_SLUG), [reloadKey], {
-    onError: (e) => toastApiError(e, fireToast, t),
+  const signedIn = !!session;
+  const { data: products } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [reloadKey, signedIn], {
+    // 401: la sessione era scaduta, api.js l'ha chiusa e la vetrina si rilegge senza.
+    onError: (e) => { if (e?.status !== 401) toastApiError(e, fireToast, t); },
   });
   const [cart, setCart] = useCart();
   const [fulfilment, setFulfilment] = React.useState(null);
@@ -36,6 +38,18 @@ export default function Carrello() {
   }));
   const [notes, setNotes] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  // Con «Indietro» dalla pagina di Stripe il browser può ridare questa com'era
+  // quando si è usciti: «Paga» spento, nessuna chiamata in corso che lo riaccenda, e
+  // la disponibilità di allora.
+  React.useEffect(() => {
+    const onShow = (e) => {
+      if (!e.persisted) return;
+      setBusy(false);
+      setReloadKey((n) => n + 1);
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
 
   const how = fulfilment || defaultFulfilment(shop);
   const lines = cartLines(cart, products || []);

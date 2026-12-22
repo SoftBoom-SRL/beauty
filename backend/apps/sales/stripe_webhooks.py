@@ -5,24 +5,24 @@ come dict. Si ascoltano i pagamenti (caparre e addebiti no-show), le sessioni
 Checkout dei link caparra, i rimborsi — anche quelli fatti a mano dalla
 dashboard Stripe — e le carte salvate dalla web app; gli altri eventi si
 ignorano. Le scritture sulla caparra sotto lock e i rimborsi di quanto è
-arrivato in più stanno in deposits.py. Stava tutto dentro api.py.
+arrivato in più stanno in deposits.py, i pagamenti da restituire per intero in
+unowed_payments.py. Stava tutto dentro api.py.
 """
 
-import datetime as dt
 import logging
 
 from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
-from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
 from apps.clients.models import Client
-from apps.core.models import ActivityLog, Salon
+from apps.core.models import Salon, SalonSettings
 from apps.core.services import emit_event, log_activity
+from common.money import from_cents
 
-from . import deposits, stripe_service
+from . import deposits, stripe_service, unowed_payments
+from .refunds import record_no_show_refund
+from .services import record_no_show_charge
 
 logger = logging.getLogger("youty.stripe")
 
@@ -127,11 +127,18 @@ def on_account_updated(obj: dict, account: str) -> None:
     contrario: se Stripe sospende i pagamenti, il portale smette di mandare
     link che la cliente non potrebbe pagare. L'evento arriva sull'account
     stesso: l'oggetto deve essere quello dell'evento.
+
+    Com'è l'account si legge da Stripe, non dall'evento. Durante l'attivazione ne
+    partono diversi, e uno di prima ritentato in ritardo spegneva caparre e
+    negozio di un salone già attivo (02-03 della revisione del 22/12/2026).
     """
     account_id = obj.get("id") or ""
     if not account_id or (account and account != account_id):
         return
-    for salon, state in stripe_service.save_account_state(account_id, obj):
+    if not SalonSettings.objects.filter(stripe_account_id=account_id).exists():
+        return
+    now = stripe_service.read_account(account_id) or obj
+    for salon, state in stripe_service.save_account_state(account_id, now):
         log_activity(
             salon,
             "settings.stripe_account_updated",
@@ -215,6 +222,13 @@ def on_payment_intent_succeeded(obj: dict, metadata: dict, account: str = "") ->
         if not appointment.no_show_payment_intent_id and intent_id:
             appointment.no_show_payment_intent_id = intent_id
             appointment.save(update_fields=["no_show_payment_intent_id", "updated_at"])
+        # La vendita la registra di solito chi ha chiesto l'addebito
+        # (`api.charge_no_show`). Con la risposta di Stripe persa la carta era
+        # addebitata, riprovare rispondeva «già addebitato» e in cassa non
+        # entrava niente (02-07 della revisione del 22/12/2026).
+        record_no_show_charge(
+            appointment.salon, appointment, amount=from_cents(int(deposits.amount_received(obj) or 0)),
+        )
         log_activity(
             appointment.salon,
             "sale.no_show_paid",
@@ -230,8 +244,8 @@ def on_payment_intent_succeeded(obj: dict, metadata: dict, account: str = "") ->
 
     # Le chiamate a Stripe e gli eventi stanno FUORI dal lock: una rete lenta
     # non deve tenere bloccato l'appuntamento (e quindi l'agenda).
-    if outcome == "duplicate":
-        deposits.refund_duplicate_deposit(appointment, intent_id, obj, account)
+    if outcome == "unowed":
+        unowed_payments.give_back(appointment.salon, intent_id)
     elif outcome == "refund_due":
         from apps.agenda.services.messages import appointment_event_key  # lazy
         from apps.agenda.services.refunds import settle_deposit_refund  # lazy
@@ -280,31 +294,6 @@ def on_checkout_session_completed(obj: dict, metadata: dict, account: str = "") 
         )
 
 
-# Una riga «in corso» presa da più di così è di una consegna morta fra la presa
-# e l'esito (worker ucciso): la prima consegna che la trova la riprende. Più
-# fresca, è di una consegna ancora al lavoro, e chiamare Stripe insieme a lei
-# con la stessa chiave farebbe rifiutare una delle due.
-ORPHAN_CLAIM_TIMEOUT = dt.timedelta(minutes=10)
-
-
-def _orphan_claim_is_stuck(log, now) -> bool:
-    """Vero se la riga dice ancora «in corso» e la sua presa ha più di ORPHAN_CLAIM_TIMEOUT.
-
-    L'istante della presa è `claimed_at` nel payload; una riga che non lo ha
-    (o lo ha illeggibile) conta dalla sua creazione.
-    """
-    payload = log.payload or {}
-    if payload.get("refund_status") != "in_progress":
-        return False  # esito già scritto
-    try:
-        claimed_at = parse_datetime(str(payload.get("claimed_at") or ""))
-    except ValueError:
-        claimed_at = None
-    if claimed_at is None or timezone.is_naive(claimed_at):
-        claimed_at = log.created_at
-    return now - claimed_at > ORPHAN_CLAIM_TIMEOUT
-
-
 def _orphan_deposit_payment(obj: dict, metadata: dict, account: str) -> None:
     """Caparra pagata per un appuntamento che non esiste più: si restituisce e si scrive.
 
@@ -329,88 +318,19 @@ def _orphan_deposit_payment(obj: dict, metadata: dict, account: str) -> None:
         return
     from apps.agenda.services.locking import lock_salon  # lazy
 
-    summary = "Caparra pagata per un appuntamento che non esiste più: {}"
-    cents = deposits.amount_received(obj) or 0
-    payload = {
-        "appointment_id": metadata.get("appointment_id"),
-        "payment_intent_id": intent_id,
-        "amount_cents": int(cents),
-        "refund_id": "",
-        "refund_status": "in_progress",
-        "account": account or "",
-    }
-    # La riga si prende subito, sotto il lock del salone, con l'esito «in
-    # corso» e l'istante della presa. Stripe manda `payment_intent.succeeded` e
-    # `checkout.session.completed` quasi insieme: senza lock passavano tutte e
-    # due il controllo e le righe erano due, e la seconda poteva dire «da
-    # rimborsare a mano» se Stripe le rifiutava la chiave ancora in uso. Ora la
-    # seconda consegna trova la riga e non chiama Stripe: 200 se l'esito c'è
-    # già, 503 se il rimborso è ancora in corso (e Stripe la ripete).
     with transaction.atomic():
         lock_salon(salon)
-        now = timezone.now()
-        log = ActivityLog.objects.filter(
-            salon=salon, type="deposit.orphan_payment", payload__payment_intent_id=intent_id
-        ).first()
-        if log is None:
-            log = log_activity(
-                salon, "deposit.orphan_payment", summary.format("rimborso in corso"),
-                location=None,  # la visita non c'è più: di che sede fosse non si sa
-                payload={**payload, "claimed_at": now.isoformat()},
-            )
-        elif (log.payload or {}).get("refund_status") != "in_progress":
-            return  # esito già scritto: stesso pagamento già trattato
-        elif _orphan_claim_is_stuck(log, now):
-            # La consegna che l'aveva presa è morta prima dell'esito: i
-            # ritentativi di Stripe trovavano la riga ed uscivano, e la cliente
-            # restava senza rimborso. La si riprende con l'istante di adesso,
-            # così un altro ritentativo che arriva intanto la trova fresca e
-            # riceve 503. Il rimborso riparte con la stessa chiave: se il primo era
-            # arrivato a Stripe, Stripe lo ridà invece di rifarlo (le chiavi
-            # valgono 24 ore; dopo, il secondo rimborso di un pagamento già
-            # rimborsato è rifiutato, e la riga dice di controllare a mano).
-            log.payload = {**(log.payload or {}), "claimed_at": now.isoformat()}
-            log.save(update_fields=["payload"])
-        else:
-            # Un'altra consegna sta rimborsando: non si chiama Stripe insieme a
-            # lei. Con un 200 Stripe dava questa consegna per buona e non la
-            # ripeteva più, e se quel worker moriva prima dell'esito il rimborso
-            # non ripartiva. Con il 503 Stripe riprova: troverà l'esito, oppure
-            # una presa abbastanza vecchia da riprenderla.
-            logger.info(
-                "Caparra %s pagata per un appuntamento che non c'è più: rimborso in corso "
-                "da un'altra consegna, a Stripe si chiede di riprovare", intent_id,
-            )
-            raise HttpError(503, "Rimborso della caparra in corso: riprova tra poco")
-    # Il rimborso fuori dalla transazione: con il lock tenuto durante la
-    # chiamata, una risposta lenta di Stripe fermava l'agenda del salone per
-    # tutto quel tempo. Poi la stessa riga prende l'esito vero, anche se la
-    # chiamata esplode (worker fermato, per esempio): non resta «in corso»
-    # per sempre, e dice di controllare a mano.
-    refund = None
-    try:
-        refund = stripe_service.refund_payment_intent(
+        unowed_payments.register(
             salon,
+            unowed_payments.ORPHAN,
+            "Caparra pagata per un appuntamento che non esiste più",
             intent_id,
-            idempotency_key=f"orphan-deposit-{salon.id}-{intent_id}",
-            account=account or "",
+            cents=deposits.amount_received(obj),
+            account=account,
+            location=None,  # la visita non c'è più: di che sede fosse non si sa
+            payload={"appointment_id": metadata.get("appointment_id")},
         )
-    finally:
-        status = (refund or {}).get("status") or ""
-        if refund is None:
-            outcome = "da rimborsare a mano su Stripe"
-        elif status in ("pending", "requires_action"):
-            outcome = "rimborso in corso"
-        else:
-            outcome = "rimborsata"
-        log.summary = summary.format(outcome)
-        # I campi di sempre: l'istante della presa serve solo finché è «in corso».
-        log.payload = {
-            **{key: value for key, value in (log.payload or {}).items() if key != "claimed_at"},
-            "refund_id": (refund or {}).get("id", ""),
-            "refund_status": status,
-        }
-        log.save(update_fields=["summary", "payload"])
+    unowed_payments.give_back(salon, intent_id)
 
 
 # ---- Rimborsi ------------------------------------------------------------------
@@ -440,24 +360,28 @@ def _refund_facts(event_type: str, obj: dict) -> dict:
 
 
 def on_refund_event(obj: dict, event_type: str = "charge.refunded", account: str = "") -> None:
-    """Rimborso su un PaymentIntent nostro: aggiorna la caparra, o l'ordine del negozio online.
+    """Rimborso su un PaymentIntent nostro: la caparra, l'addebito no-show o l'ordine del negozio online.
 
     Copre anche il rimborso fatto a mano dalla dashboard Stripe, che altrimenti
     resterebbe invisibile al gestionale. Un rimborso parziale riduce solo la
     quota detraibile; uno ancora «pending» non vale come restituito. Vale per
     tutti gli eventi di `REFUND_EVENTS`: la Charge di `charge.refunded` e il
     Refund degli altri (vedi `_refund_facts`). Il Refund non dice di che cosa è
-    il pagamento: se l'intent non è di una caparra lo cerca il negozio.
+    il pagamento: se l'intent non è di una visita lo cerca il negozio.
     """
     facts = _refund_facts(event_type, obj)
     if not facts["intent_id"]:
         return
-    appointment = (
-        Appointment.objects.select_related("salon", "client")
-        .filter(deposit_payment_intent_id=facts["intent_id"])
-        .first()
-    )
+    visits = Appointment.objects.select_related("salon", "client")
+    appointment = visits.filter(deposit_payment_intent_id=facts["intent_id"]).first()
     if appointment is None:
+        charged = visits.filter(no_show_payment_intent_id=facts["intent_id"]).first()
+        if charged is not None:
+            record_no_show_refund(
+                charged, refund_id=facts["refund_id"], cents=facts["cents"], status=facts["status"],
+                floor_cents=facts["floor_cents"],
+            )
+            return
         from apps.shop.payments import on_refund  # lazy: il negozio è un'app a parte
 
         on_refund(facts, account)

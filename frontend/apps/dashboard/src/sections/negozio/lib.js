@@ -44,6 +44,7 @@ export function cancelReasonLabel(reason, t) {
     case 'checkout_failed': return t('Pagamento non avviato', 'Payment not started');
     // la cliente ha rifatto il carrello prima di pagare: vale l'ordine nuovo
     case 'replaced': return t('Sostituito da un nuovo ordine della cliente', 'Replaced by a newer order from the client');
+    case 'stripe_disconnected': return t('Stripe scollegato prima del pagamento', 'Stripe disconnected before the payment');
     default: return '';
   }
 }
@@ -96,6 +97,25 @@ export const refundLeft = (order) => centsToApi(Math.max(0, toCents(order?.total
 /** L'ordine è stato rimborsato solo in parte: una parte è tornata, il resto no. */
 export const partlyRefunded = (order) => toCents(order?.refunded_amount || 0) > 0 && toCents(refundLeft(order)) > 0;
 
+/** Che cosa succede confermando il rimborso di un ordine, come lo registra il server
+ *  (`shop.orders._close_refunded`). `paidToday`: oggi è il giorno del pagamento, sul
+ *  calendario del salone. Il testo diceva sempre che la vendita si annulla in cassa,
+ *  ma dal giorno dopo resta dov'è e il rimborso esce dalla cassa di oggi: a sera la
+ *  cassa non tornava con quello che la conferma aveva annunciato (02-16 della
+ *  revisione del 22/12/2026). */
+export function refundDetail(order, paidToday, t) {
+  if (order.refund_due || !order.sale_id) {
+    return t('Il rimborso parte su Stripe. In cassa e in magazzino non cambia niente. Non si può tornare indietro.',
+      'The refund starts on Stripe. Nothing changes at the register or in stock. This cannot be undone.');
+  }
+  if (paidToday) {
+    return t('Il rimborso parte su Stripe, i prodotti tornano a magazzino e la vendita si annulla in cassa (con i punti fedeltà). Non si può tornare indietro.',
+      'The refund starts on Stripe, products go back to stock and the sale is voided at the register (with loyalty points). This cannot be undone.');
+  }
+  return t('Il rimborso parte su Stripe, i prodotti tornano a magazzino e i punti fedeltà si tolgono. La vendita resta nel giorno in cui è stata pagata: il rimborso esce dalla cassa di oggi. Non si può tornare indietro.',
+    'The refund starts on Stripe, products go back to stock and the loyalty points are removed. The sale stays on the day it was paid: the refund leaves today’s register. This cannot be undone.');
+}
+
 /** «Shampoo ×2, Maschera»: le righe dell'ordine in una riga. */
 export function linesSummary(lines) {
   return (lines || []).map((l) => (Number(l.qty) > 1 ? `${l.name} ×${l.qty}` : l.name)).join(', ');
@@ -110,6 +130,14 @@ export function listingCandidates(products, listings, q = '') {
     .filter((p) => p.active !== false && p.usage !== 'internal' && !listed.has(p.id))
     .filter((p) => !needle || [p.name, p.brand, p.sku].some((v) => String(v || '').toLowerCase().includes(needle)))
     .sort((a, b) => String(a.name).localeCompare(String(b.name), 'it'));
+}
+
+/** Perché le clienti non vedono un prodotto che è in vetrina ("" se lo vedono, o se
+ *  l'ha spento il salone con l'interruttore). Senza prezzo non si può ordinare. */
+export function listingProblem(listing, t) {
+  if (!listing.product_active || listing.usage === 'internal') return t('non vendibile in magazzino', 'not for sale in inventory');
+  if (!(toCents(listing.price) > 0)) return t('senza prezzo: le clienti non lo vedono', 'no price: clients do not see it');
+  return '';
 }
 
 /** Il segno «in vetrina online» di un prodotto del Magazzino, o null se non c'è.

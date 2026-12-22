@@ -9,6 +9,7 @@ vera, finto solo l'HTTP (`FakeStripeHTTP` in base.py).
 
 import json
 
+from django.db import connection
 from django.test import override_settings
 
 from apps.core.models import ActivityLog, SalonSettings
@@ -100,6 +101,23 @@ class AccountLinksTests(StripeTestBase):
         self.assertEqual(len(http.calls_to("/v1/accounts")), 1)
         self.assertEqual(len(http.calls_to("/v1/account_links")), 2)
 
+    def test_the_account_written_first_wins(self):
+        """Due «Collega Stripe» insieme: il titolare completa l'account che il portale tiene."""
+        nested = []
+
+        def answer(url, data):
+            nested.append(len(connection.savepoint_ids))  # quante transazioni aperte dentro quella del test
+            SalonSettings.objects.filter(salon=self.salon).update(stripe_account_id="acct_first")
+            return _account()
+
+        http = self.fake([("POST", "/v1/accounts", answer), *self._routes()])
+        outside = len(connection.savepoint_ids)
+        self.assertEqual(self._start().status_code, 200)
+        self.assertEqual(self._settings().stripe_account_id, "acct_first")
+        self.assertEqual(http.calls_to("/v1/account_links")[0]["data"]["account"], "acct_first")
+        # A riga libera: salvare le impostazioni del salone aspettava la risposta di Stripe (02-12).
+        self.assertEqual(nested, [outside])
+
     def test_only_the_owner_connects_stripe(self):
         http = self.fake(self._routes())
         self.assertEqual(self._start(auth=self.auth).status_code, 403)
@@ -140,14 +158,18 @@ class AccountLinksTests(StripeTestBase):
         self.assertTrue(status["payments_enabled"])
         self.assertTrue(ActivityLog.objects.filter(salon=self.salon, summary__contains="attivo").exists())
 
+    def _updated(self, **state):
+        return self.post_event(event_payload(
+            "account.updated", _account(**state), account="acct_new", event_id=f"evt_{len(state)}",
+        ))
+
     def test_account_updated_turns_payments_on_and_off(self):
         self.fake(self._routes())
         self._start()
 
         def updated(**state):
-            return self.post_event(event_payload(
-                "account.updated", _account(**state), account="acct_new", event_id=f"evt_{len(state)}",
-            ))
+            self.fake(self._routes(account=_account(**state)))
+            return self._updated(**state)
 
         self.assertEqual(updated(details_submitted=True, charges_enabled=True).status_code, 200)
         self.assertTrue(self._settings().stripe_charges_enabled)
@@ -161,6 +183,24 @@ class AccountLinksTests(StripeTestBase):
         from .. import stripe_service
 
         self.assertFalse(stripe_service.payments_enabled(self.salon))
+
+    def test_an_old_event_that_arrives_late_does_not_turn_payments_off(self):
+        """02-03: l'evento di quando mancavano i dati, ritentato dopo quello dell'attivazione."""
+        self.fake(self._routes())
+        self._start()
+        active = {"details_submitted": True, "charges_enabled": True}
+        self.fake(self._routes(account=_account(**active)))
+        self._updated(**active)
+        self._updated()
+        self.assertTrue(self._settings().stripe_charges_enabled)
+        self.assertEqual(ActivityLog.objects.filter(type="settings.stripe_account_updated").count(), 1)
+
+    def test_when_the_account_cannot_be_read_the_event_is_enough(self):
+        self.fake(self._routes())
+        self._start()
+        self.fake([("GET", "/v1/accounts/acct_new", ({"error": {"message": "giù", "type": "api_error"}}, 400))])
+        self._updated(details_submitted=True, charges_enabled=True)
+        self.assertTrue(self._settings().stripe_charges_enabled)
 
     def test_an_account_event_about_another_account_changes_nothing(self):
         self.fake(self._routes())

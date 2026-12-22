@@ -147,7 +147,8 @@ class ShopOrder(TimeStampedModel):
     # «out_of_stock» (esaurito fra l'ordine e il pagamento: rimborsato),
     # «staff» (annullato dal salone), «payment_failed», «replaced» (la cliente
     # ha rifatto il carrello prima di pagarlo: lo sostituisce l'ordine nuovo),
-    # «stripe» (rimborsato a mano dalla dashboard di Stripe).
+    # «stripe» (rimborsato a mano dalla dashboard di Stripe), «stripe_disconnected»
+    # (il salone ha scollegato Stripe prima che fosse pagato).
     cancel_reason = models.CharField(max_length=40, blank=True, default="")
     refund_id = models.CharField(max_length=255, blank=True, default="")
     refund_status = models.CharField(max_length=40, blank=True, default="")

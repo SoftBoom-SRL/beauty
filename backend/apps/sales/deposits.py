@@ -1,9 +1,10 @@
 """Caparre in cassa: il pagamento arrivato da Stripe, quanto è ancora del salone, i rimborsi.
 
-Il pagamento online si applica sotto lock (`apply_deposit_payment`) e quello
-arrivato in più si restituisce (`refund_overpaid_deposit`,
-`refund_duplicate_deposit`); il conto finale detrae la quota ancora del
-salone (`deposit_retained`) e restituisce l'eccedenza (`settle_deposit_excess`);
+Il pagamento online si applica sotto lock (`apply_deposit_payment`) e quanto è
+arrivato in più si restituisce (`refund_overpaid_deposit`; un pagamento non
+dovuto torna indietro per intero, vedi unowed_payments.py); il conto finale
+detrae la quota ancora del salone (`deposit_retained`) e restituisce
+l'eccedenza (`settle_deposit_excess`);
 ogni rimborso riuscito esce dall'incasso del suo giorno (`sync_deposit_refunds`).
 Stava fra api.py (webhook) e services.py (vendita). La contabilità dei singoli
 rimborsi (le voci di `Appointment.deposit_refunds`, `record_deposit_refund`)
@@ -21,7 +22,7 @@ from apps.agenda.models import Appointment
 from apps.core.services import log_activity
 from common.money import CENT, from_cents, to_cents
 
-from . import stripe_service
+from . import stripe_service, unowed_payments
 from .models import DepositRefund, Payment, Sale
 from .services import record_deposit_cashed
 
@@ -160,10 +161,29 @@ def amount_received(obj: dict):
     return obj.get("amount_received", obj.get("amount"))
 
 
+def _unowed(appointment, log_type: str, reason: str, intent_id: str, obj: dict, account: str, **payload):
+    """Il pagamento non è dovuto: si registra fra quelli che il chiamante restituisce."""
+    unowed_payments.register(
+        appointment.salon,
+        log_type,
+        reason,
+        intent_id,
+        cents=amount_received(obj),
+        account=account,
+        client_name=appointment.client.full_name,
+        location=appointment.location_id,
+        payload={"appointment_id": appointment.id, **payload},
+    )
+    return "unowed", 0
+
+
 def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str = "") -> tuple[str, int]:
     """Applica il pagamento della caparra sotto lock; dice cosa è successo.
 
-    Ritorna (esito, centesimi pagati in più della caparra attesa).
+    Ritorna (esito, centesimi pagati in più della caparra attesa). Gli esiti:
+    `paid`; `known`, già elaborato; `refund_due`, arrivato a visita annullata o
+    conto già chiuso; `unowed`, da restituire per intero (`unowed_payments`);
+    `gone`, l'appuntamento è appena sparito.
 
     L'appuntamento viene RILETTO dentro la transazione: due consegne dello
     stesso evento (Stripe le ripete) leggevano entrambe «richiesta» fuori da
@@ -180,8 +200,11 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
         # aspetta, e quando entra rilegge lo stato già aggiornato.
         if Appointment.objects.select_for_update().filter(pk=appointment.pk).first() is None:
             return "gone", 0
+        if unowed_payments.registered(appointment.salon, intent_id):
+            return "unowed", 0
         appointment.refresh_from_db()
         client_name = appointment.client.full_name
+        received = amount_received(obj)
         fields = [
             "deposit_status",
             "deposit_payment_intent_id",
@@ -191,9 +214,13 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
         ]
 
         if appointment.deposit_status in DEPOSIT_RECEIVED_STATUSES:
-            if intent_id and intent_id != appointment.deposit_payment_intent_id:
-                return "duplicate", 0
-            return "known", 0  # già elaborato: nulla da fare
+            if not intent_id or intent_id == appointment.deposit_payment_intent_id:
+                return "known", 0  # già elaborato: nulla da fare
+            # Erano aperti due link e la cliente li ha pagati tutti e due.
+            return _unowed(
+                appointment, unowed_payments.DUPLICATE, "Seconda caparra pagata per lo stesso appuntamento",
+                intent_id, obj, account, already_paid_intent_id=appointment.deposit_payment_intent_id,
+            )
         # Conto già chiuso o appuntamento non più in piedi: il denaro è arrivato
         # ma non copre più niente. Sul conto chiuso la caparra non è stata
         # detratta (era ancora «richiesta»), quindi il salone incasserebbe due
@@ -208,6 +235,12 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
             appointment.deposit_status = "refund_due"
             appointment.deposit_payment_intent_id = intent_id
             appointment.deposit_due_at = None
+            if received:
+                # Da restituire è quanto è arrivato: il link poteva essere di un
+                # importo di prima. Con la caparra intanto scesa a zero il
+                # rimborso riusciva e la visita restava «da rimborsare».
+                appointment.deposit_amount = from_cents(int(received))
+                fields.append("deposit_amount")
             # Il rimborso va fatto sull'account dove i soldi sono arrivati.
             appointment.deposit_stripe_account = account or ""
             appointment.save(update_fields=fields)
@@ -229,30 +262,18 @@ def apply_deposit_payment(appointment, intent_id: str, obj: dict, account: str =
             )
             return "refund_due", 0
         if appointment.deposit_status != "required":
-            log_activity(
-                appointment.salon,
-                "deposit.payment_ignored",
-                f"Pagamento caparra ricevuto ma non atteso ({appointment.deposit_status}) — {client_name}",
-                location=appointment.location_id,
-                payload={"appointment_id": appointment.id, "payment_intent_id": intent_id},
+            return _unowed(
+                appointment, unowed_payments.NOT_DUE, "Caparra pagata quando non era più richiesta",
+                intent_id, obj, account,
             )
-            return "ignored", 0
         expected = to_cents(appointment.deposit_amount)
-        received = amount_received(obj)
         if received is not None and int(received) < expected:
-            log_activity(
-                appointment.salon,
-                "deposit.payment_mismatch",
-                f"Pagamento caparra insufficiente — {client_name}",
-                location=appointment.location_id,
-                payload={
-                    "appointment_id": appointment.id,
-                    "payment_intent_id": intent_id,
-                    "expected_cents": expected,
-                    "received_cents": int(received),
-                },
+            return _unowed(
+                appointment, unowed_payments.INSUFFICIENT,
+                f"Caparra pagata solo in parte (€ {from_cents(int(received))} su € {appointment.deposit_amount}), "
+                "non accettata",
+                intent_id, obj, account, expected_cents=expected, received_cents=int(received),
             )
-            return "mismatch", 0
         excess = int(received) - expected if received is not None else 0
         if excess > 0:
             # La caparra è scesa dopo l'invio del link (visita ridotta) e la
@@ -317,37 +338,6 @@ def refund_overpaid_deposit(appointment, intent_id: str, cents: int, account: st
             "appointment_id": appointment.id,
             "payment_intent_id": intent_id,
             "amount": str(excess),
-            "refund_id": (refund or {}).get("id", ""),
-        },
-    )
-
-
-def refund_duplicate_deposit(appointment, intent_id: str, obj: dict, account: str = "") -> None:
-    """Seconda caparra incassata sullo stesso appuntamento: si restituisce.
-
-    Succede quando restano aperti due link di pagamento e la cliente li paga
-    entrambi. Prima l'evento veniva semplicemente ignorato: il salone teneva il
-    doppio senza che nulla lo segnalasse. Il rimborso va sull'account da cui è
-    arrivato QUESTO pagamento.
-    """
-    cents = amount_received(obj) or 0
-    refund = stripe_service.refund_payment_intent(
-        appointment.salon,
-        intent_id,
-        idempotency_key=f"duplicate-deposit-{appointment.salon_id}-{appointment.id}-{intent_id}",
-        account=account or "",
-    )
-    log_activity(
-        appointment.salon,
-        "deposit.duplicate_payment",
-        f"Seconda caparra incassata sullo stesso appuntamento — {appointment.client.full_name}"
-        + ("" if refund is not None else " (rimborso da fare a mano)"),
-        location=appointment.location_id,
-        payload={
-            "appointment_id": appointment.id,
-            "payment_intent_id": intent_id,
-            "already_paid_intent_id": appointment.deposit_payment_intent_id,
-            "amount_cents": int(cents),
             "refund_id": (refund or {}).get("id", ""),
         },
     )

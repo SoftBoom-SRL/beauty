@@ -111,11 +111,18 @@ class Appointment(TimeStampedModel):
     # Somma dei rimborsi RIUSCITI, in euro. Un rimborso parziale non annulla la
     # caparra: la quota ancora trattenuta resta detraibile al checkout.
     deposit_refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # Rimborsi dell'addebito no-show, nella stessa forma: si fanno dalla dashboard
+    # di Stripe. `db_default`: durante il deploy il codice di prima crea visite
+    # senza conoscere la colonna.
+    no_show_refunds = models.JSONField(
+        default=dict, blank=True, db_default=models.Value({}, models.JSONField())
+    )
     # Caparra con scadenza (SalonSettings.deposit_hold_minutes): entro quando va
     # pagata, quando è partito il sollecito, il link di pagamento inviato.
     deposit_due_at = models.DateTimeField(null=True, blank=True)
     deposit_reminder_sent_at = models.DateTimeField(null=True, blank=True)
-    deposit_payment_link = models.URLField(max_length=500, blank=True, default="")
+    # Il link è un indirizzo di Stripe, che non ne dichiara la lunghezza: senza limite.
+    deposit_payment_link = models.TextField(blank=True, default="")
     # Sessione Checkout dietro al link. Serve a chiuderla quando se ne crea una
     # nuova: due link aperti sulla stessa caparra significano due pagamenti
     # possibili, e il secondo arrivava senza che nessuno lo riconciliasse.

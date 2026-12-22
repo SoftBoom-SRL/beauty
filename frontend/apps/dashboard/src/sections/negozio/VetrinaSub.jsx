@@ -9,7 +9,7 @@ import { DkConfirm, DkModal } from '../../ui/index.js';
 import { useResource } from '../../hooks/useResource.js';
 import { productsApi } from '../../api/inventory.js';
 import { shopApi } from '../../api/shop.js';
-import { listingCandidates, onlinePriceBody } from './lib.js';
+import { listingCandidates, listingProblem, onlinePriceBody } from './lib.js';
 
 export default function VetrinaSub({ liveTick }) {
   const { t, lang, fireToast } = useDash();
@@ -51,10 +51,10 @@ export default function VetrinaSub({ liveTick }) {
           <EmptyState icon="tag" title={t('Vetrina vuota', 'Empty showcase')}
             sub={t('Aggiungi i prodotti del magazzino da vendere online.', 'Add the inventory products to sell online.')} />
         ) : listings.map((l) => {
-          const unavailable = !l.product_active || l.usage === 'internal';
+          const problem = listingProblem(l, t);
           return (
             <div key={l.id} className="dk-row" onClick={() => setEdit(l)}
-              style={{ display: 'grid', gridTemplateColumns: '52px 2fr 1fr 1fr 60px', gap: 12, padding: '10px 20px', alignItems: 'center', borderTop: '1px solid var(--hair)', cursor: 'pointer', opacity: l.active && !unavailable ? 1 : 0.6 }}>
+              style={{ display: 'grid', gridTemplateColumns: '52px 2fr 1fr 1fr 60px', gap: 12, padding: '10px 20px', alignItems: 'center', borderTop: '1px solid var(--hair)', cursor: 'pointer', opacity: l.active && !problem ? 1 : 0.6 }}>
               <div style={{ width: 44, height: 44, borderRadius: 10, background: 'var(--surface-2)', overflow: 'hidden', display: 'grid', placeItems: 'center' }}>
                 {l.image_url ? <img src={mediaUrl(l.image_url)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Icon name="tag" size={18} color="var(--muted-2)" />}
               </div>
@@ -62,7 +62,7 @@ export default function VetrinaSub({ liveTick }) {
                 <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title_it || l.product_name}</div>
                 <div className="t-sm" style={{ color: 'var(--muted-2)' }}>
                   {[l.brand, l.sku].filter(Boolean).join(' · ')}
-                  {unavailable && <span style={{ color: 'var(--danger)', marginLeft: 6 }}>{t('non vendibile in magazzino', 'not for sale in inventory')}</span>}
+                  {problem && <span style={{ color: 'var(--danger)', marginLeft: 6 }}>{problem}</span>}
                 </div>
               </div>
               <div>

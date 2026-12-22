@@ -17,6 +17,7 @@ from .locking import _lock_row
 from .refund_ledger import (
     REFUND_DONE,
     REFUND_GONE,
+    _failed_refunds,
     _refund_sums,
     _refunds_done_cents,
     _with_refund,
@@ -36,20 +37,32 @@ def settle_deposit_refund(appointment: Appointment, *, actor=None) -> Appointmen
         return appointment
     client_name = appointment.client.full_name
     refund = refund_deposit(appointment)
-    if refund is not None:
-        # Il Refund di stripe-python non è un dict: `.get()` esplodeva DOPO che
-        # Stripe aveva già restituito i soldi, e la caparra restava «da rimborsare».
-        refund = as_dict(refund)
+    # Il Refund di stripe-python non è un dict: `.get()` esplodeva DOPO che
+    # Stripe aveva già restituito i soldi, e la caparra restava «da rimborsare».
+    refund = as_dict(refund) if refund is not None else {}
+    refund_id, cents, status = refund.get("id") or "", int(refund.get("amount") or 0), refund.get("status") or ""
+    if status in REFUND_GONE:
+        # Un rifiuto si conta fra i tentativi non riusciti, senza importo: se la
+        # visita torna in agenda e si annulla di nuovo, il rimborso parte con una
+        # chiave nuova invece di riprendersi lo stesso errore per 24 ore (02-15
+        # della revisione del 22/12/2026, come per gli ordini online).
+        attempt = f"tentativo-{_failed_refunds(appointment.deposit_refunds) + 1}"
+        record_deposit_refund(appointment, refund_id=refund_id or attempt, cents=cents, status=status, actor=actor)
+    elif refund and not refund_id:
+        # Già restituito per intero, senza sapere con quale rimborso: vale come il
+        # totale di `charge.refunded`, che non si somma alle voci con l'id.
+        record_deposit_refund(appointment, floor_cents=to_cents(appointment.deposit_amount), actor=actor)
+    elif refund:
         # Lo stato lo decide Stripe, non il fatto che la chiamata sia passata:
         # un rimborso «pending» non è denaro già tornato alla cliente.
         record_deposit_refund(
             appointment,
-            refund_id=refund.get("id") or f"deposit-refund-{appointment.id}",
-            cents=int(refund.get("amount") or 0) or to_cents(appointment.deposit_amount),
-            status=refund.get("status") or REFUND_DONE,
+            refund_id=refund_id,
+            cents=cents or to_cents(appointment.deposit_amount),
+            status=status or REFUND_DONE,
             actor=actor,
         )
-    else:
+    if appointment.deposit_status == Appointment.DepositStatus.REFUND_DUE:
         log_activity(
             appointment.salon,
             "deposit.refund_due",
