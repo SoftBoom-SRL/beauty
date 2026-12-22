@@ -46,12 +46,14 @@ class VoiceStatusOut(Schema):
     `connected`: il salone è collegato a Yourang (senza, non si può attivare).
     `needs_reconnect`: collegato prima che servissero gli scope `agents:*`;
     va ricollegato per attivarlo.
+    `switched_off`: l'ha spento il salone: al prossimo collegamento non si attiva da solo.
     """
 
     active: bool
     created_at: Optional[datetime] = None
     connected: bool
     needs_reconnect: bool
+    switched_off: bool = False
     tools: list[str] = []  # strumenti permessi (voice.TOOL_NAMES)
     # Il salone ha più sedi ma gli strumenti su Yourang sono di quando ne aveva
     # una: l'agente prenota solo nella principale finché non si reinstalla.

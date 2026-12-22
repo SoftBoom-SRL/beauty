@@ -42,6 +42,10 @@ class Salon(TimeStampedModel):
         max_length=64, null=True, blank=True, unique=True, editable=False
     )
     voice_api_key_created_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # Spento da Impostazioni: resta spento finché qualcuno non lo riaccende da lì.
+    # Senza, la prima sync dopo un ricollegamento a Yourang lo reinstallava, e
+    # l'agente tornava a prenotare (05-07 della revisione del 22/12/2026).
+    voice_switched_off = models.BooleanField(default=False, db_default=False, editable=False)
     # Strumenti dell'assistente che il salone NON permette (vuota = tutti):
     # cosa l'agente Yourang può leggere e fare, da Impostazioni › Assistente.
     voice_disabled_tools = models.JSONField(default=list, blank=True)

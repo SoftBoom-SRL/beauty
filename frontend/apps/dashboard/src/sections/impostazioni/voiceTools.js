@@ -24,6 +24,20 @@ export function needsToolsUpdate(status) {
   return !!(status?.active && status.connected && !status.needs_reconnect && status.tools_outdated);
 }
 
+/** Prima di attivarlo Yourang va collegato, o ricollegato: che cosa succede dopo.
+ *  Si attiva da solo, tranne quando l'ha spento il salone. */
+export function reconnectHint(status, t) {
+  const old = status.connected;   // collegato, ma prima che esistesse l'assistente
+  if (status.switched_off) {
+    return old
+      ? t('L’assistente è stato disattivato da qui, e il collegamento con Yourang è di prima che esistesse: ricollegalo, poi riattiva l’assistente da questa finestra.', 'The assistant was switched off here, and the Yourang connection predates it: reconnect it, then switch the assistant back on from this window.')
+      : t('L’assistente è stato disattivato da qui: collega Yourang, poi riattivalo da questa finestra.', 'The assistant was switched off here: connect Yourang, then switch it back on from this window.');
+  }
+  return old
+    ? t('Il collegamento con Yourang è di prima che esistesse l’assistente: ricollegalo e si attiva da solo.', 'The Yourang connection predates the assistant: reconnect it and it switches on by itself.')
+    : t('Collega Yourang: l’assistente si attiva da solo.', 'Connect Yourang: the assistant switches on by itself.');
+}
+
 /** I permessi dopo aver acceso o spento `name`, nell'ordine di VOICE_TOOLS. */
 export function toggleTool(tools, name, on) {
   const next = new Set(tools);

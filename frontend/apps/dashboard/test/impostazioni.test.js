@@ -10,7 +10,7 @@ import { setSalonTz } from '../../../packages/shared/src/format.js';
 import { amountForType, depositFields, dropCurrent, ruleSentence } from '../src/sections/impostazioni/rules.js';
 import { todayRanges } from '../src/sections/impostazioni/hours.js';
 import { logDateLabel, salonDaysAgo } from '../src/sections/impostazioni/dates.js';
-import { needsToolsUpdate, toggleTool } from '../src/sections/impostazioni/voiceTools.js';
+import { needsToolsUpdate, reconnectHint, toggleTool } from '../src/sections/impostazioni/voiceTools.js';
 import { findAll, installDom, loadComponent, mount, spy } from './grid-harness.mjs';
 
 const { default: ImpostazioniSection } = await loadComponent('apps/dashboard/src/sections/impostazioni/index.jsx', {
@@ -199,4 +199,13 @@ test('assistente: con più sedi e strumenti di prima si propone di aggiornarli, 
   assert.equal(needsToolsUpdate({ ...on, active: false, tools_outdated: true }), false);
   assert.equal(needsToolsUpdate({ ...on, needs_reconnect: true, tools_outdated: true }), false);
   assert.equal(needsToolsUpdate(null), false);
+});
+
+test('05-07: assistente spento dal salone, ricollegando Yourang non si promette che si attiva da solo', () => {
+  for (const connected of [true, false]) {
+    assert.match(reconnectHint({ connected, switched_off: false }, t), /si attiva da solo/);
+    const off = reconnectHint({ connected, switched_off: true }, t);
+    assert.doesNotMatch(off, /da solo/);
+    assert.match(off, /disattivato da qui.*riattiva/);
+  }
 });

@@ -1473,6 +1473,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).
+- L'assistente si installa da solo al collegamento di Yourang (e a ogni ricollegamento),
+  tranne quando l'ha spento il salone: DELETE `/voice/assistant` lo segna
+  (`Salon.voice_switched_off`, `switched_off` in GET `/voice/assistant`), e resta spento
+  finché non lo si riattiva con POST `/voice/assistant`.
 - Assistente e sedi: le sedi dell'assistente sono quelle della web app
   (`online_locations`: la principale e le sedi `bookable_online`); una sede che
   il titolare non ha aperto alle prenotazioni non si conta, non si elenca e non

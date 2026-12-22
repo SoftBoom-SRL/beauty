@@ -349,10 +349,13 @@ def voice_tools(request, data: VoiceToolsIn):
 
 @router.delete("/voice/assistant", auth=staff_auth, response=VoiceStatusOut)
 def voice_uninstall(request):
-    """Spegne l'assistente vocale: l'agente non può più leggere la disponibilità né prenotare."""
+    """Spegne l'assistente vocale: l'agente non può più leggere la disponibilità né prenotare.
+
+    Resta spento anche ricollegando Yourang (`switched_off`), finché non lo si riattiva.
+    """
     ctx = request.auth
     require_scope(ctx, "integrations")
-    voice.uninstall(ctx.salon, ctx.user)
+    voice.switch_off(ctx.salon, ctx.user)
     return voice.status(ctx.salon)
 
 

@@ -1,11 +1,13 @@
 """Assistente vocale: l'agente Yourang legge servizi e orari e prenota al telefono."""
 
 import datetime as dt
+import importlib
 import json
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
 import httpx
+from django.apps import apps as django_apps
 from django.test import override_settings
 from django.utils import timezone
 
@@ -14,7 +16,7 @@ from apps.agenda.services.messages import confirmed_elsewhere
 from apps.agenda.tests.base import RealShiftsTestBase
 from apps.catalog.models import Service
 from apps.clients.models import Client
-from apps.core.models import OutboxEvent
+from apps.core.models import OutboxEvent, Salon
 from apps.integrations import sync, voice
 from apps.integrations.models import YourangConnection
 from apps.integrations.sync import SyncReport
@@ -176,6 +178,42 @@ class VoiceInstallTests(VoiceTestBase):
              patch("apps.integrations.sync.sync_services", return_value=SyncReport()):
             sync.initial_sync(self.conn.pk)
         auto.assert_called_once_with(self.conn.pk)
+
+    def _first_sync(self):
+        """Quello che parte ricollegando Yourang, o al primo accesso dopo un errore del giro orario."""
+        with self.yourang() as req, \
+             patch("apps.integrations.sync.sync_clients", return_value=SyncReport()), \
+             patch("apps.integrations.sync.sync_services", return_value=SyncReport()):
+            sync.initial_sync(self.conn.pk)
+        return req
+
+    def test_switched_off_by_the_salon_it_stays_off_until_they_switch_it_on(self):
+        """05-07: si riaccendeva da solo, e l'agente tornava a prenotare."""
+        with self.yourang():
+            status = self.client.delete("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertEqual((status["active"], status["switched_off"]), (False, True))
+        self._first_sync().assert_not_called()
+        status = self.client.get("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertEqual((status["active"], status["switched_off"]), (False, True))
+        with self.yourang():
+            status = self.client.post("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertEqual((status["active"], status["switched_off"]), (True, False))
+        self._first_sync().assert_called()  # acceso, si reinstalla come prima
+
+    def test_the_salons_that_had_already_switched_it_off(self):
+        """La migrazione li riconosce dal registro: la scelta non era scritta da nessuna parte."""
+        never = Salon.objects.create(name="Mai acceso", slug="mai-acceso")
+        off = Salon.objects.create(name="Spento", slug="spento")
+        voice.rotate_key(off, None)
+        for salon in (self.salon, off):
+            voice.revoke_key(salon, None)
+        voice.rotate_key(self.salon, None)  # riacceso dopo
+        migration = importlib.import_module("apps.core.migrations.0028_assistente_spento")
+        migration.mark_switched_off(django_apps, None)
+        self.assertEqual(
+            {salon.id: salon.voice_switched_off for salon in Salon.objects.all()},
+            {self.salon.id: False, never.id: False, off.id: True},
+        )
 
 
 class VoiceAvailabilityTests(VoiceTestBase):
