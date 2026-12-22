@@ -16,6 +16,7 @@ la stessa in agenda (`frontend …/lib/stay.js`) e in cassa.
 import datetime as dt
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -41,7 +42,12 @@ def stay_clusters(appointments) -> list[list]:
 
 
 def stay_of(appointment) -> list[Appointment]:
-    """La permanenza di `appointment`, lui compreso, in ordine di inizio."""
+    """La permanenza di `appointment`, lui compreso, in ordine di inizio.
+
+    Come nella griglia non ci sono le visite incassate e tolte dall'agenda:
+    l'elenco «Stessa permanenza» ne mostrava una che in agenda non si vedeva
+    (01-14 della revisione del 22/12/2026).
+    """
     if appointment.status in Appointment.INACTIVE_STATUSES:
         return [appointment]
     day = timezone.localdate(appointment.start)
@@ -53,6 +59,7 @@ def stay_of(appointment) -> list[Appointment]:
             start__gte=start,
             start__lt=start + dt.timedelta(days=1),
         )
+        .filter(Q(removed_from_agenda_at__isnull=True) | Q(pk=appointment.pk))
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
         .select_related("operator", "sale")
         .prefetch_related("items__service", "items__operator")

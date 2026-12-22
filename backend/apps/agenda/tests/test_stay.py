@@ -4,6 +4,8 @@ import datetime as dt
 import json
 from decimal import Decimal
 
+from django.utils import timezone
+
 from apps.clients.models import Client
 from apps.core.models import OutboxEvent
 from common.auth import create_staff_tokens
@@ -37,6 +39,17 @@ class StayTests(AgendaTestBase):
         self.assertEqual([a.pk for a in stay_of(feet)], [hands.pk, feet.pk, brows.pk])
         self.assertEqual([a.pk for a in stay_of(evening)], [evening.pk])
         self.assertEqual([a.pk for a in stay_of(Appointment.objects.get(pk=cancelled.pk))], [cancelled.pk])
+
+    def test_a_visit_taken_off_the_agenda_is_not_listed(self):
+        """01-14 della revisione del 22/12/2026."""
+        hands = self.book(self.op1, self.svc60, 10)
+        feet = self.book(self.op2, self.svc30, 11)
+        Appointment.objects.filter(pk=hands.pk).update(
+            status=Appointment.Status.CLOSED, removed_from_agenda_at=timezone.now()
+        )
+        self.assertEqual([a.pk for a in stay_of(feet)], [feet.pk])
+        # Aperta lei (dallo storico), c'è: con quelle rimaste in agenda.
+        self.assertEqual([a.pk for a in stay_of(Appointment.objects.get(pk=hands.pk))], [hands.pk, feet.pk])
 
     def test_the_endpoint_lists_the_stay_and_what_is_already_billed(self):
         from apps.accounts.models import Membership, User
