@@ -480,13 +480,14 @@ class LimitedMemberWritesTests(LocationsTestBase):
         """Ogni scrittura del pannello sul collegamento (senza `connection_id`: quello di default)."""
         q = f"?connection_id={connection_id}" if connection_id else ""
         return {
+            # Prima di spegnere le scritture: da spente non si ritenta niente (409).
+            "retry": self.client.post(f"/api/treatwell/ops/{self.failed_op.id}/retry", **auth),
             "settings": put_json(self.client, f"/api/treatwell/settings{q}", {"writes_enabled": False}, **auth),
             "mapping": put_json(
                 self.client, f"/api/treatwell/mapping{q}",
                 {"staff": [{"treatwell_id": GIULIA_TW, "operator_id": self.marta.id}], "services": []}, **auth,
             ),
             "request": post_json(self.client, f"/api/treatwell/request{q}", {"what": "import"}, **auth),
-            "retry": self.client.post(f"/api/treatwell/ops/{self.failed_op.id}/retry", **auth),
             "pairing": self.client.post(f"/api/treatwell/pairing{q}", **auth),
             "disconnect": self.client.delete(f"/api/treatwell/connection{q}", **auth),
         }

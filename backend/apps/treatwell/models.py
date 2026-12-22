@@ -55,6 +55,10 @@ class TreatwellConnection(TimeStampedModel):
     # Le scritture su Treatwell partono spente: il titolare le accende dopo aver
     # controllato l'abbinamento di operatrici e servizi.
     writes_enabled = models.BooleanField(default=False)
+    # Da quando sono accese: il recupero di ciò che non è arrivato là (vedi
+    # `outbound.touched_since`) non deve disdire le visite annullate qui per
+    # prova, quando Treatwell era ancora l'agenda vera.
+    writes_since = models.DateTimeField(null=True, blank=True)
     # Ultimo elenco di operatrici e servizi di Treatwell mandato dal plugin:
     # serve alla dashboard per mostrare l'abbinamento con i nomi di Treatwell.
     catalog = models.JSONField(default=dict, blank=True)
@@ -68,6 +72,13 @@ class TreatwellConnection(TimeStampedModel):
     # "resync"}), consegnate alla prossima occasione e poi tolte.
     pending_requests = models.JSONField(default=list, blank=True)
     last_error = models.CharField(max_length=500, blank=True, default="")
+    # Id delle operatrici di Treatwell che hanno prenotazioni rimaste fuori
+    # dall'agenda perché qui non sono abbinate. Restano finché non lo sono:
+    # l'avviso spariva da solo alla prima prenotazione di una collega (06-14
+    # della revisione del 22/12/2026).
+    unmapped_staff = models.JSONField(
+        default=list, blank=True, db_default=models.Value([], models.JSONField())
+    )
     # Dove stanno gli abbinamenti di questo collegamento (`ExternalRef.source`):
     # «treatwell» per il primo, quello di sempre, che resta com'era; un codice suo
     # («treatwell:…») per ogni sede collegata dopo. Su Treatwell operatrici,
@@ -129,9 +140,11 @@ class TreatwellAppointment(models.Model):
     visita si ricreano a ogni modifica, quindi il legame è con la visita e con
     la posizione, non con l'id della riga.
 
-    I campi `remote_*` sono l'ultimo stato visto su Treatwell: una modifica in
-    arrivo si applica solo se cambia qualcosa rispetto a lì (come
+    I campi `remote_*` sono l'ultimo stato visto su Treatwell e portato qui: una
+    modifica in arrivo si applica solo se cambia qualcosa rispetto a lì (come
     `YourangEventSync`), e la visita si riscrive su Treatwell solo se è diversa.
+    Una modifica che qui non si può applicare (un'operatrice non abbinata) non ci
+    entra: sembrerebbe una differenza nata qui, e la si annullerebbe là.
     """
 
     class Origin(models.TextChoices):
@@ -162,6 +175,14 @@ class TreatwellAppointment(models.Model):
     remote_duration_min = models.PositiveIntegerField(null=True, blank=True)
     remote_state = models.CharField(max_length=20, blank=True, default="")
     remote_updated_at = models.DateTimeField(null=True, blank=True)
+    # L'ultima cosa che gli abbiamo chiesto di essere ({"date", "time",
+    # "staff_id", "service_id"}): se Treatwell l'ha scritta diversa (un orario
+    # arrotondato) non gliela si richiede a ogni giro. Vuota dopo una modifica
+    # fatta là.
+    asked = models.JSONField(default=dict, blank=True, db_default=models.Value({}, models.JSONField()))
+    # Non è più attivo perché l'abbiamo voluto da qui (disdetta, spostamento), non
+    # perché l'ha deciso Treatwell: se la visita torna in agenda si riprenota.
+    cancelled_by_us = models.BooleanField(default=False, db_default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -212,6 +233,9 @@ class TreatwellOp(models.Model):
     kind = models.CharField(max_length=10, choices=Kind.choices)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
     payload = models.JSONField(default=dict)
+    # Eseguita: gli appuntamenti scritti e tolti. Ancora da eseguire: che cosa
+    # possono aver lasciato là i tentativi di cui non si sa l'esito (`tried`,
+    # `drafts`: vedi `outbound._leftovers`).
     result = models.JSONField(default=dict, blank=True)
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(null=True, blank=True)

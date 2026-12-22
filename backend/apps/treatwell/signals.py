@@ -26,11 +26,14 @@ from .inbound import PLACEHOLDER_SERVICE_NAME
 logger = logging.getLogger("youty.treatwell")
 
 _CACHE_TTL = 30
+# «Spente» si dimentica prima: le visite salvate da un altro processo subito dopo
+# l'accensione non partivano per mezzo minuto.
+_CACHE_TTL_OFF = 5
 _linked_cache: dict[int, tuple[float, bool]] = {}
 
 
 def writes_on(salon_id: int) -> bool:
-    """Il salone ha un plugin collegato con le scritture su Treatwell accese (in cache 30 s).
+    """Il salone ha un plugin collegato con le scritture su Treatwell accese (in cache qualche secondo).
 
     Con più sedi collegate basta un collegamento: quale scrive cosa lo decide
     `outbound.reconcile`, collegamento per collegamento.
@@ -39,7 +42,7 @@ def writes_on(salon_id: int) -> bool:
 
     now = time.monotonic()
     hit = _linked_cache.get(salon_id)
-    if hit and now - hit[0] < _CACHE_TTL:
+    if hit and now - hit[0] < (_CACHE_TTL if hit[1] else _CACHE_TTL_OFF):
         return hit[1]
     value = TreatwellConnection.objects.filter(
         salon_id=salon_id, writes_enabled=True, bridge_key_hash__isnull=False
@@ -59,7 +62,7 @@ def _flush() -> None:
     for salon_id, appointment_id in sorted(pending):
         try:
             reconcile(appointment_id, salon_id)
-        except Exception:  # noqa: BLE001 — l'agenda ha già salvato: Treatwell recupera dopo
+        except Exception:  # noqa: BLE001 — l'agenda ha già salvato: ci ripensa il controllo periodico (`outbound.touched_since`)
             logger.exception("Treatwell: visita %s non riconciliata", appointment_id)
 
 
@@ -92,7 +95,11 @@ def item_changed(sender, instance, raw=False, **kwargs):
 
 @receiver(pre_delete, sender=Appointment, dispatch_uid="treatwell-appointment-deleting")
 def appointment_deleting(sender, instance, **kwargs):
-    """Una visita cancellata davvero: si ricorda cosa c'era su Treatwell per disdirlo."""
+    """Una visita cancellata davvero: si ricorda cosa c'era su Treatwell per disdirlo.
+
+    Anche senza niente là: può essere ancora in coda, e il plugin la prenoterebbe
+    (vedi `outbound._drop_orphans`).
+    """
     if not writes_on(instance.salon_id):
         return
     from .models import TreatwellAppointment  # lazy
@@ -100,18 +107,17 @@ def appointment_deleting(sender, instance, **kwargs):
     links = list(
         TreatwellAppointment.objects.filter(appointment=instance).values("treatwell_id", "remote_state", "connection_id")
     )
-    if links:
-        salon_id = instance.salon_id
+    salon_id = instance.salon_id
 
-        def cancel_there():
-            from .outbound import reconcile_deleted  # lazy
+    def cancel_there():
+        from .outbound import reconcile_deleted  # lazy
 
-            try:
-                reconcile_deleted(salon_id, links)
-            except Exception:  # noqa: BLE001
-                logger.exception("Treatwell: disdetta della visita cancellata non accodata")
+        try:
+            reconcile_deleted(salon_id, links)
+        except Exception:  # noqa: BLE001
+            logger.exception("Treatwell: disdetta della visita cancellata non accodata")
 
-        transaction.on_commit(cancel_there)
+    transaction.on_commit(cancel_there)
 
 
 # ---- segnaposto «Prenotazione Treatwell» idoneo per ogni operatrice ---------

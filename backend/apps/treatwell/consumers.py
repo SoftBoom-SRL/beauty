@@ -99,9 +99,11 @@ def _save(conn_id, **fields):
 @database_sync_to_async
 def _claim(conn_id):
     # Solo le operazioni di questo collegamento: quelle di un'altra sede le
-    # esegue il plugin della sua venue.
+    # esegue il plugin della sua venue. Una alla volta: prese in carico tutte
+    # insieme, una caduta della connessione le perdeva tutte, anche quelle mai
+    # cominciate (06-10 della revisione del 22/12/2026).
     conn = TreatwellConnection.objects.get(pk=conn_id)
-    return outbound.claim(conn.salon_id, conn=conn)
+    return outbound.claim(conn.salon_id, 1, conn=conn)
 
 
 @database_sync_to_async
@@ -115,8 +117,10 @@ def _apply_result(conn_id, msg):
     conn = TreatwellConnection.objects.select_related("salon").get(pk=conn_id)
     appointment_id = outbound.apply_result(conn, msg)
     if appointment_id:
-        # Mentre si scriveva su Treatwell la visita può essere cambiata ancora.
-        outbound.reconcile(appointment_id, conn.salon_id)
+        # Mentre si scriveva su Treatwell la visita può essere cambiata ancora. Se
+        # chiede la stessa cosa che non è riuscita, resta «non riuscita»: qui si
+        # ritenterebbe all'infinito.
+        outbound.reconcile(appointment_id, conn.salon_id, retry_failed=False)
 
 
 @database_sync_to_async

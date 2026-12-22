@@ -38,14 +38,17 @@ def local_for(salon, kind: str, treatwell_id, *, source: str = SOURCE):
     return external_refs.resolve(salon, source, kind, treatwell_id, _MODELS[kind])
 
 
-def treatwell_id_for(obj, kind: str, *, source: str = SOURCE) -> int | None:
+def treatwell_id_for(obj, kind: str, *, source: str = SOURCE, prefer=None) -> int | None:
     """L'id di Treatwell di un record del portale, o None se non è abbinato.
 
     Se più id puntano allo stesso record (due servizi di Treatwell abbinati a
     uno solo del portale) vale il primo abbinato: è quello che si usa per
-    scrivere su Treatwell.
+    scrivere su Treatwell. A meno che uno di quelli sia `prefer`, l'id che
+    l'appuntamento ha già là: riscriverlo con l'altro voleva dire cambiare
+    servizio a ogni prenotazione presa sul secondo, appena arrivava (06-08 della
+    revisione del 22/12/2026).
     """
-    value = (
+    values = (
         ExternalRef.objects.filter(
             salon_id=obj.salon_id,
             source=source,
@@ -55,9 +58,9 @@ def treatwell_id_for(obj, kind: str, *, source: str = SOURCE) -> int | None:
         )
         .order_by("id")
         .values_list("external_id", flat=True)
-        .first()
     )
-    return int(value) if value and value.isdigit() else None
+    ids = [int(v) for v in values if v.isdigit()]
+    return prefer if prefer in ids else next(iter(ids), None)
 
 
 def link(salon, kind: str, treatwell_id, obj, *, source: str = SOURCE) -> None:
@@ -99,6 +102,15 @@ def serves(conn, appointment) -> bool:
         return appointment.location_id == conn.location_id
     main = default_location(conn.salon)
     return main is not None and main.id == conn.location_id
+
+
+def served(conn) -> Q:
+    """Le visite per cui `serves` è vero, come filtro: per leggerle tutte insieme."""
+    if conn.location_id is None:
+        return Q()
+    here = Q(location_id=conn.location_id)
+    main = default_location(conn.salon)
+    return here | Q(location__isnull=True) if main is not None and main.id == conn.location_id else here
 
 
 def _fold(text: str) -> str:
