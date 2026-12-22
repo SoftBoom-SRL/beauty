@@ -18,6 +18,7 @@ import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
   isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
+  apptOperatorIds, teamFor,
 } from '../lib.js';
 import {
   itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, gapNotes, TERMINAL,
@@ -169,8 +170,10 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* ---- editable services (only when live + can write) ---- */
   const itemsEditable = !terminal && canWrite;
   const canMove = itemsEditable;
+  // le operatrici della sede della visita, e chi la visita ce l'ha già
+  const team = teamFor(operators, appt.location_id, apptOperatorIds(appt));
   // chi può prendersi la visita («Passa a») e chi ne ha già una parte (rules.js)
-  const visitOps = handoverOps(appt, operators);
+  const visitOps = handoverOps(appt, team);
   const partners = otherOpNames(appt, operators);
 
   const commitTime = () => {
@@ -193,7 +196,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   const addonServices = visitServices.filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
-  const eligibleOps = (serviceId) => operators.filter((op) => (op.service_ids || []).includes(serviceId));
+  const eligibleOps = (serviceId) => team.filter((op) => (op.service_ids || []).includes(serviceId));
   const svcDisplayName = (it) => { const s = svcOf(it.service_id); return s ? nameIn(s, lang) : (it.name || it.service_name || ''); };
   const itemsDirty = itemsSig(editItems) !== itemsSig(appt.items);
   const editTotal = editItems.reduce((s, it) => s + Number(it.price || 0), 0);
@@ -610,7 +613,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
             <ServicesEditor
               appt={appt} editItems={editItems} spans={spans} gaps={gaps} startMin={startMin} justAdded={justAdded} addedRef={addedRef}
               addingSvc={addingSvc} setAddingSvc={setAddingSvc} addonFor={addonFor} setAddonFor={setAddonFor} editTotal={editTotal} itemsDirty={itemsDirty}
-              operators={operators} opColors={opColors} t={t} lang={lang}
+              operators={operators} team={team} opColors={opColors} t={t} lang={lang}
               catalog={{ svcOf, svcColor, eligibleOps, svcDisplayName, catalogSoak, activeServices, addonServices }}
               rows={{
                 draftOf, setDraft, commitItemStart, commitItemEnd, setItemDuration, clampItemDuration, setItemOperator, setItemGap,

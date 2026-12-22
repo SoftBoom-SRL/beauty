@@ -322,6 +322,8 @@ def agenda_week(request, start: str, location_id: int = None):
                         # l'altro) si riconosce in settimana dall'id
                         "client_id": a.client_id,
                         "operator_id": a.operator_id,
+                        # trascinandola a chi lavora in un'altra sede lo si dice
+                        "location_id": a.location_id,
                         "status": a.status,
                         "duration_min": a.total_duration_min,
                         "total_price": a.total_price,

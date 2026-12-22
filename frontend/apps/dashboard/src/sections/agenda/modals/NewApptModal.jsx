@@ -13,7 +13,7 @@ import { serviceColor } from '../../../ui/palette.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
 import {
   firstName, isoAtMin, hmToMin, slotStep, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, bookingRows,
-  addonMinutes,
+  addonMinutes, locationOperators, rowsForTeam,
 } from '../lib.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import ClientPicker from '../ClientPicker.jsx';
@@ -87,7 +87,10 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
    * aggiungono col «+» sotto il servizio e non ne allungano la durata
    * (lib/addons.js). */
   const seq = useRef(1);
-  const eligibleOps = (serviceId) => operators.filter((o) => (o.service_ids || []).includes(serviceId));
+  // si sceglie fra chi lavora nella sede in cui si prenota: di un'altra il
+  // server non dà orari e rifiuta la visita anche forzando (09-04)
+  const team = locationOperators(operators, locationId);
+  const eligibleOps = (serviceId) => team.filter((o) => (o.service_ids || []).includes(serviceId));
   const isEligible = (serviceId, opId) => !!opId && eligibleOps(serviceId).some((o) => o.id === opId);
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // «Rifai la visita» porta anche gli aggiuntivi: vanno dietro al loro servizio
@@ -125,6 +128,8 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   // gli aggiuntivi seguono chi fa il loro servizio, se lo sanno fare
   const setItemOp = (key, opId) => setItems((l) => setRowOperator(l, key, opId, isEligible));
   const removeItem = (key) => setItems((l) => removeRowWithAddons(l, key));
+  // cambiata sede a cassetto aperto: chi qui non lavora non resta scelta
+  useEffect(() => { setItems((l) => rowsForTeam(l, team)); }, [locationId]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalPrice = items.reduce((s, it) => s + Number(svcOf(it.service_id)?.price || 0), 0);
   // la durata è quella dei servizi: un aggiuntivo si fa durante il suo, salvo
   // quelli che allungano la visita («Capelli lunghi +15'», lib/addons.js)
@@ -361,7 +366,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
           svcOf={svcOf} svcName={svcName} giftFor={giftFor} selSlot={selSlot} assignedName={assignedName} removeItem={removeItem}
           setItemOp={setItemOp} onClose={onClose} setTab={setTab} t={t} lang={lang}
           addonServices={addonServices} addAddon={addAddon} addonFor={addonFor} setAddonFor={setAddonFor}
-          categories={serviceCategories} allOps={operators}
+          categories={serviceCategories} allOps={team}
           folder={svcFolder} setFolder={setSvcFolder} othersFor={othersFor} setOthersFor={setOthersFor}
         />
 

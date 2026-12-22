@@ -713,7 +713,7 @@ risposte in `presenters.py`.
   che la vista non mostra (posa compresa, mai con chi); `location` = nome della sede, null
   per chi non la vede. Senza filtro è vuoto. In `/week` sta in `shifts[]`.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.
-  Ogni appuntamento compatto ha anche `client_note`, `client_is_new`,
+  Ogni appuntamento compatto ha anche `location_id`, `client_note`, `client_is_new`,
   `client_blacklisted` e, per servizio, `operator_requested`.
 - `AppointmentOut` (giorno, dettaglio, ogni gesto): `client.blacklisted`,
   `client_is_new` (prima del giorno della visita la cliente in salone non c'era

@@ -495,6 +495,10 @@ class WeekShiftsTests(RealShiftsTestBase):
         self.assertEqual(set(today), {self.giulia.id, self.marta.id, lia.id})
         self.assertNotIn(sara.id, today)
         self.assertEqual(today[lia.id]["windows"], [["09:00", "19:00"]])
+        # la sede della visita: trascinandola a Lia la dashboard dice che lavora altrove
+        monday = self.day - dt.timedelta(days=self.day.weekday())
+        res = self.client.get("/api/agenda/week", {"start": monday.isoformat()}, **self.staff_auth())
+        self.assertEqual([a["location_id"] for d in res.json() for a in d["appointments"]], [centro.id])
 
     def test_whoever_is_off_the_list_comes_with_the_name(self):
         """La colonna di una disattivata in settimana diceva «Non più in team»:

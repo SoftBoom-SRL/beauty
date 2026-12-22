@@ -70,8 +70,33 @@ export function parseHiddenIds(raw) {
   } catch { return []; }
 }
 
+/** L'operatrice è di un'altra sede (chi non ha sede lavora in tutte). Con
+ *  `locationId` vuoto nessuna lo è: una visita senza sede può andare a
+ *  chiunque, come sul server. */
+export const worksElsewhere = (operator, locationId) =>
+  !!locationId && operator?.location_id != null && operator.location_id !== locationId;
+
 /** Le operatrici della sede attiva, con la regola della settimana (weekDayOps)
  *  e del server: chi non ha sede vale per tutte. Il filtro elenca e conta
- *  queste; le altre in questa sede non hanno mai una colonna. */
-export const locationOperators = (operators, locationId) => (operators || [])
-  .filter((o) => !locationId || o.location_id == null || o.location_id === locationId);
+ *  queste; un'altra in questa sede ha una colonna solo se ci ha già una visita. */
+export const locationOperators = (operators, locationId) => (operators || []).filter((o) => !worksElsewhere(o, locationId));
+
+/** Fra chi si sceglie per una visita di quella sede: le sue operatrici e, in
+ *  più, chi la visita ce l'ha già (`keep`, gli id), anche se nel frattempo è
+ *  passata altrove. Pannello e prenotazioni proponevano quelle di tutto il
+ *  salone: scelta una dell'altra sede, «Nessun orario libero» (falso) o un
+ *  rifiuto, e con «Passa a» la visita del Centro finiva a chi quel giorno
+ *  lavora a Mare (09-04 della revisione del 22/12/2026). */
+export function teamFor(operators, locationId, keep = []) {
+  const has = new Set(keep);
+  return (operators || []).filter((o) => has.has(o.id) || !worksElsewhere(o, locationId));
+}
+
+/** Le righe di una prenotazione nella sede di `team`: chi lì non lavora torna
+ *  «Prima disponibile». Cambiando sede col cassetto aperto restava scelta
+ *  Anna di Prati, senza una pillola accesa e senza un orario libero. Se non
+ *  cambia niente è lo stesso array. */
+export function rowsForTeam(items, team) {
+  const out = (it) => it.operator_id != null && !team.some((o) => o.id === it.operator_id);
+  return items.some(out) ? items.map((it) => (out(it) ? { ...it, operator_id: null } : it)) : items;
+}

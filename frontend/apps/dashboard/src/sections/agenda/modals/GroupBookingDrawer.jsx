@@ -12,7 +12,7 @@ import { useEscLayer } from '../../../ui/layers.js';
 import { serviceColor } from '../../../ui/palette.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import { usePanelSlot } from '../../../ui/DkPanel.jsx';
-import { initialsOf, firstName, fmtMoney } from '../lib.js';
+import { initialsOf, firstName, fmtMoney, locationOperators, rowsForTeam } from '../lib.js';
 import ClientPicker from '../ClientPicker.jsx';
 import * as agendaApi from '../agendaApi.js';
 import { useGiftCards } from '../hooks/useGiftCards.js';
@@ -271,7 +271,9 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
   const svcOf = (id) => (services || []).find((s) => s.id === id);
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
-  const eligibleOps = (serviceId) => (operators || []).filter((o) => (o.service_ids || []).includes(serviceId));
+  // fra chi lavora nella sede in cui si prenota, come in «Nuova prenotazione»
+  const team = locationOperators(operators, locationId);
+  const eligibleOps = (serviceId) => team.filter((o) => (o.service_ids || []).includes(serviceId));
   // i regali della cliente, accanto ai servizi coperti (come in «Nuova prenotazione»)
   const giftFor = useGiftCards(row.client?.id);
 
@@ -288,6 +290,8 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
     : [...l, { key: 'it' + itemSeq.current++, service_id: sid, operator_id: null }]));
   const removeItem = (key) => setItems((l) => l.filter((x) => x.key !== key));
   const setItemOp = (key, opId) => setItems((l) => l.map((x) => (x.key === key ? { ...x, operator_id: opId } : x)));
+  // cambiata sede a cassetto aperto: chi qui non lavora non resta scelta
+  useEffect(() => { if (row.status !== 'done' && rowsForTeam(row.items, team) !== row.items) setItems((l) => rowsForTeam(l, team)); }, [locationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalPrice = rowPrice(row, services);
   // La posa occupa lo slot come il lavoro attivo (come in NewApptModal):
@@ -401,7 +405,7 @@ function GroupRow({ row, index, canRemove, busy, onPatch, onRemove, rowRef, onCl
           inputCss={inputCss} isSelected={isSelected} toggleService={toggleService} eligibleOps={eligibleOps} svcColor={svcColor}
           svcOf={svcOf} svcName={svcName} giftFor={giftFor} selSlot={selSlot} assignedName={assignedName} removeItem={removeItem}
           setItemOp={setItemOp} onClose={onCloseDrawer} setTab={setTab} t={t} lang={lang}
-          categories={serviceCategories} allOps={operators}
+          categories={serviceCategories} allOps={team}
           folder={svcFolder} setFolder={setSvcFolder} othersFor={othersFor} setOthersFor={setOthersFor}
         />
 

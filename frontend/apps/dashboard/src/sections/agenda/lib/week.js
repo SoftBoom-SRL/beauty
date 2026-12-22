@@ -6,7 +6,7 @@ import { isoAtMin, minutesOfDay, parseISO, timeLabel } from '@youty/shared';
 import { timedItems } from './addons.js';
 import { DOW_EN, DOW_IT, hmToMin } from './calendar.js';
 import { weekLayout } from './grid.js';
-import { awayAt, awayLabel } from './slots.js';
+import { awayAt, awayLabel, elsewhereLabel } from './slots.js';
 
 /** Sotto-colonne di un giorno in vista settimana.
  *
@@ -321,8 +321,9 @@ export function shiftText(shift, t) {
  *  fuori dal suo turno: «Fuori turno», o perché quel giorno lei non c'è
  *  («Riposo», «Ferie»…). null se va bene o se il
  *  turno non si sa. Lo spostamento si fa lo stesso (il 409 si forza, come in
- *  vista giorno): l'avviso c'è perché non lo si faccia senza accorgersene. */
-export function weekShiftWarning(blocks, day, t) {
+ *  vista giorno): l'avviso c'è perché non lo si faccia senza accorgersene.
+ *  `elsewhere`: la visita passa a chi è di un'altra sede (elsewhereLabel). */
+export function weekShiftWarning(blocks, day, t, elsewhere = false) {
   if (!day) return null;
   // anche chi a riposo non ha la colonna (trimWeek): il suo turno si sa
   const ops = day.offOps?.length ? day.dayOps.concat(day.offOps) : day.dayOps;
@@ -332,6 +333,7 @@ export function weekShiftWarning(blocks, day, t) {
     const away = awayAt(opOf(b)?.elsewhere, b.startMin, b.endMin);
     if (away) return awayLabel(away, t);
   }
+  if (elsewhere) return elsewhereLabel(t);
   if (!day.usesShifts) return null;
   for (const b of blocks || []) {
     const shift = opOf(b)?.shift;

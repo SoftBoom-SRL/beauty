@@ -4,6 +4,7 @@
 import { Icon, parseISO, timeLabel } from '@youty/shared';
 import { DOW_EN, DOW_IT } from '../lib.js';
 import { badgeSpot } from '../lib/drag.js';
+import { worksElsewhere } from '../lib/team.js';
 import { weekShiftWarning } from '../lib/week.js';
 
 /** `dg` = il trascinamento in corso, `movingObjs` = i blocchi già nel
@@ -14,8 +15,9 @@ export default function WeekDragBadge({ dg, dayData, operators, movingObjs, t })
   const op = operators.find((o) => o.id === dg.nop);
   const from = Math.min(...movingObjs.map((m) => m.startMin));
   const to = Math.max(...movingObjs.map((m) => m.endMin));
-  // fuori turno o nel giorno di riposo: ambra, come in vista giorno (si sposta lo stesso)
-  const warn = weekShiftWarning(movingObjs, day, t);
+  // fuori turno, nel giorno di riposo o a chi è di un'altra sede: ambra, come
+  // in vista giorno (si sposta lo stesso)
+  const warn = weekShiftWarning(movingObjs, day, t, dg.nop !== dg.origOp && worksElsewhere(op, dg.obj.location_id));
   return (
     <div className={'dk-drag-badge' + (warn ? ' dk-drag-badge--warn' : '')} style={badgeSpot(dg.cx, dg.cy, window)}>
       <Icon name="calendar" size={14} color="#fff" stroke={2.4} />

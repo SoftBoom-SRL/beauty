@@ -9,6 +9,7 @@
 import { aStartMin, firstName, itemBlocks } from './appt.js';
 import { hmToMin } from './calendar.js';
 import { explainSlot } from './slots.js';
+import { worksElsewhere } from './team.js';
 
 /* ---- comuni a giorno e settimana ------------------------------------------ */
 
@@ -140,6 +141,11 @@ export function canDo(operators, opId, serviceId) {
   return op.service_ids.includes(serviceId);
 }
 
+/** Chi riceve il servizio è di un'altra sede rispetto alla visita? Chi ce l'ha
+ *  già no: spostarlo d'orario nella sua colonna non cambia niente. */
+const movesElsewhere = (ctx, opId, fromOp, appt) =>
+  opId !== fromOp && worksElsewhere((ctx.operators || []).find((o) => o.id === opId), appt.location_id);
+
 export function skillVerdict(ctx, opId, blocks) {
   const { t } = ctx;
   // Con il servizio cambiano mano anche i suoi aggiuntivi che faceva la stessa
@@ -236,7 +242,9 @@ export function visitVerdict(ctx, appt, delta, origOp, nop) {
     if (!row) continue;
     // `nowMin` anche qui: senza, il badge del drag diceva «Disponibile» su un
     // orario già passato mentre il menu sullo stesso slot lo vietava.
-    const r = explainSlot(row, b.startMin + delta, b.activeMin || b.dur, { excludeApptId: appt.id, sameClientId: appt.client?.id ?? null, nowMin, t, rows: ctx.rows });
+    const r = explainSlot(row, b.startMin + delta, b.activeMin || b.dur, {
+      excludeApptId: appt.id, sameClientId: appt.client?.id ?? null, nowMin, t, rows: ctx.rows, elsewhere: movesElsewhere(ctx, opId, b.opId, appt),
+    });
     if (!r.ok) return r;
     if (r.code === 'soak') warn = r;
   }
@@ -263,7 +271,7 @@ export function validateDrag(ctx, d) {
       if (skill) return skill;
     }
     return explainSlot(row, d.ns, d.block.activeMin || d.block.dur, {
-      excludeItemId: d.itemId, sameClientId: appt.client?.id ?? null, nowMin, t, rows: ctx.rows,
+      excludeItemId: d.itemId, sameClientId: appt.client?.id ?? null, nowMin, t, rows: ctx.rows, elsewhere: movesElsewhere(ctx, d.nop, d.origOp, appt),
     });
   }
   return visitVerdict(ctx, appt, d.ns - d.orig, d.origOp, d.nop);
