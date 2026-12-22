@@ -389,6 +389,42 @@ class ImportAreaBeautyTests(TestCase):
         self.assertEqual(sale.amount_due, 0)
         self.assertEqual(sale.payments.get(method="cash").created_at, dt.datetime(2026, 10, 10, 9, tzinfo=UTC))
 
+    def rerun_with_coupon(self, **changes):
+        """L'import rifatto su un export più nuovo, dove la gift box AB13 è cambiata così."""
+        path = os.path.join(self.tmp.name, "coupon", "emessi_stato_null.json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        coupons = data["pagine"][0]["dati"]["coupons"]
+        next(c for c in coupons if c["CodiceShort"] == "AB13").update(changes)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        out = self.run_import()
+        card = GiftCard.objects.get(salon=self.salon, code="AB13")
+        return out, (card.status, card.balance, card.sessions_left)
+
+    def test_rerun_does_not_give_back_a_gift_box_used_here(self):
+        """06-24 della revisione del 22/12/2026: per l'export è ancora da usare, e tornava valida."""
+        self.run_import("--purge-test-data")
+        cards = GiftCard.objects.filter(salon=self.salon, code="AB13")
+        for status in (GiftCard.Status.REDEEMED, GiftCard.Status.CANCELLED):
+            cards.update(status=status, balance=0, sessions_left=0)
+            for changes in ({}, {"FlagAnnullato": True}):
+                with self.subTest(status=status, **changes):
+                    _, card = self.rerun_with_coupon(**{"FlagAnnullato": False, **changes})
+                    self.assertEqual(card, (status, Decimal("0"), 0))
+        cards.update(status=GiftCard.Status.EXPIRED, balance=45, sessions_left=1)
+        self.assertEqual(self.rerun_with_coupon(FlagAnnullato=False)[1][0], GiftCard.Status.EXPIRED)
+
+    def test_rerun_follows_a_gift_box_used_or_expired_there(self):
+        self.run_import("--purge-test-data")
+        out, card = self.rerun_with_coupon(FlagAnnullato=True)
+        self.assertEqual(card, (GiftCard.Status.EXPIRED, Decimal("45"), 1))
+        self.assertIn("gift box aggiornate 1", out)
+        out, card = self.rerun_with_coupon(NrUtilizzi=1)
+        self.assertEqual(card, (GiftCard.Status.REDEEMED, Decimal("0"), 0))
+        self.assertIn("gift box aggiornate 1", out)
+        self.assertNotIn("gift box aggiornate", self.rerun_with_coupon()[0])
+
     def test_dry_run_saves_nothing(self):
         out = self.run_import("--dry-run", "--purge-test-data")
         self.assertIn("PROVA", out)
