@@ -24,6 +24,7 @@ from .deposit_holds import realign_deposit_due, schedule_deposit_hold
 from .deposits import close_deposit_link_after_commit, send_deposit_link, shrink_deposit_to_total
 from .freed_slots import _appointment_spans, _slot_knowledge, _sync_freed_slots
 from .messages import _CLIENT_EVENTS, _withdraw_deposit_messages, appointment_event_key, emit_appointment_event
+from .refunds import settle_deposit_refund
 
 Status = Appointment.Status
 Deposit = Appointment.DepositStatus
@@ -59,8 +60,13 @@ def _close(appointment: Appointment, status: str, reason: str, *, paid_deposit: 
 
 
 def cancelled_elsewhere(appointment: Appointment, *, reason: str) -> None:
-    """Annullata là. Non sappiamo chi ha annullato: la caparra pagata è da rimborsare, senza penale."""
+    """Annullata là. Non sappiamo chi ha annullato: la caparra pagata si rimborsa, senza penale."""
     _close(appointment, Status.CANCELLED, reason, paid_deposit=Deposit.REFUND_DUE)
+    if appointment.deposit_status == Deposit.REFUND_DUE:
+        # Come per una visita annullata qui: il rimborso si tenta subito, a lock
+        # rilasciato perché è una chiamata a Stripe, e se non riesce il registro lo
+        # dice. Restava «da rimborsare» senza che nessuno ci provasse (02-06).
+        transaction.on_commit(lambda: settle_deposit_refund(appointment), robust=True)
 
 
 def no_show_elsewhere(appointment: Appointment, *, reason: str) -> None:

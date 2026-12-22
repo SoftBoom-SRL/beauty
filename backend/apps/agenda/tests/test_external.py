@@ -7,7 +7,7 @@ from unittest import mock
 from django.db import transaction
 from django.utils import timezone
 
-from apps.core.models import SalonSettings
+from apps.core.models import ActivityLog, SalonSettings
 from common.testing import aware
 
 from ..models import Appointment, WaitlistEntry
@@ -61,6 +61,23 @@ class ExternalChangesTests(MessagesTestBase):
         self.assertEqual(appointment.deposit_status, Deposit.REFUND_DUE)
         self.assertEqual(self.messages(), [])
         self.assertEqual(self._freed(), [(self.op1.id, aware(self.day, 10), 60)])
+
+    def test_a_deposit_paid_online_goes_back_to_her(self):
+        """02-06: restava «da rimborsare» senza che il rimborso fosse mai chiesto a Stripe."""
+        paid = {"deposit_status": Deposit.PAID, "deposit_amount": Decimal("20"), "deposit_payment_intent_id": "pi_1"}
+        answers = [
+            ({"id": "re_1", "amount": 2000, "status": "succeeded"}, Deposit.REFUNDED, "deposit.refunded"),
+            (None, Deposit.REFUND_DUE, "deposit.refund_due"),  # Stripe rifiuta: tocca al salone, e si vede
+        ]
+        for hour, (refund, status, log_type) in zip((10, 15), answers):
+            appointment = self.visit(hour, **paid)
+            with mock.patch("apps.sales.stripe_service.refund_deposit", return_value=refund) as ask:
+                self.apply(external.cancelled_elsewhere, appointment, reason="altrove")
+            ask.assert_called_once()
+            self.assertEqual(appointment.deposit_status, status)
+            self.assertTrue(ActivityLog.objects.filter(
+                type=log_type, payload__appointment_id=appointment.id, location=appointment.location_id,
+            ).exists())
 
     def test_the_deposit_link_of_a_closed_visit_is_closed(self):
         """06-20: restava pagabile per una visita che non c'è più."""
