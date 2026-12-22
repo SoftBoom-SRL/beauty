@@ -571,7 +571,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           appt={appt} t={t} itemsEditable={itemsEditable} dirty={dirty} itemsDirty={itemsDirty} noteDirty={noteDirty}
           savingItems={savingItems} editItems={editItems} terminal={terminal} canWrite={canWrite} busy={busy}
           saveChanges={saveChanges} checkIn={checkIn} startAppt={startAppt} oneStepCheckIn={!!settings?.checkin_starts_treatment} checkout={checkout} startReschedule={startReschedule}
-          stayToCash={stayToCash}
+          stayToCash={stayToCash} canCash={hasScope('sales')}
           onDiscard={discardDraft} onNoShow={openNoShow} onCancel={openCancel}
           onRemoveFromAgenda={() => setConfirmRemove(true)}
         />

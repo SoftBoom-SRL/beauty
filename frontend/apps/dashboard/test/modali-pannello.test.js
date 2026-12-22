@@ -424,6 +424,18 @@ test('senza il permesso della cassa non si registra nessuna caparra', async () =
   assert.equal(g.button('Registra caparra versata'), null);
 });
 
+test('senza il permesso vendite niente «Incassa», e si dice perché (09-16)', async () => {
+  const g = setup(visit({ status: 'in_progress' }), { hasScope: (s) => s !== 'sales' });
+  await settle(g);
+  assert.equal(g.footButton('Incassa'), null);
+  assert.ok(g.footButton('Riprogramma'));
+  assert.match(textOf(g.panel().props.foot), /Per incassare serve il permesso «vendite»/);
+  const h = setup();
+  await settle(h);
+  assert.ok(h.footButton('Incassa'));
+  assert.doesNotMatch(textOf(h.panel().props.foot), /permesso/);
+});
+
 test('stessa permanenza: le altre visite attaccate si vedono, si aprono, e l\'incasso diventa «Incassa tutto»', async () => {
   stayFixture = [
     { id: 41, start: isoAtMin(DAY, 600), end: isoAtMin(DAY, 690), status: 'confirmed', total_price: '95.00', bill_id: null, items: [] },

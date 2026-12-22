@@ -314,9 +314,9 @@ export default function CartTab({ onGoHistory }) {
 
         {/* footer — solo il pulsante (il totale è in alto) */}
         <div style={{ flexShrink: 0, padding: '14px 20px 16px', borderTop: '1px solid var(--hair)', background: 'var(--surface)' }}>
-          {clientErr && cart.length > 0 && (
+          {canSell && payErr && cart.length > 0 && (
             <div className="t-sm" style={{ color: 'var(--warn)', fontWeight: 600, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Icon name="alert" size={13} color="var(--warn)" />{clientErr}
+              <Icon name="alert" size={13} color="var(--warn)" />{payErr}
             </div>
           )}
           <button className="dk-btn dk-btn--clay" style={{ width: '100%', height: 50, fontSize: 15, fontWeight: 700 }}

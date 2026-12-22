@@ -1,7 +1,7 @@
 // La finestra del conto aperta dalla visita (pos/modals/SellModal.jsx vera,
 // montata con test/grid-harness.mjs).
 // Revisione del 22/12/2026: 09-10 (nomi lunghi: la colonna del pagamento
-// usciva dalla finestra).
+// usciva dalla finestra), 09-16 («Incassa» spento senza dire perché).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -28,6 +28,21 @@ function setup({ scopes = ['sales'] } = {}) {
   };
   return mount(SellModal, { appointment: VISIT, onDone() {}, onClose() {} });
 }
+
+test('«Incassa» spento: il motivo si legge accanto, senza passarci sopra col mouse (09-16)', () => {
+  const foot = (m) => find(m.tree, (el) => el.type?.name === 'DkModal').props.foot;
+  const button = (m) => find(foot(m), (el) => el.type === 'button' && textOf(el).includes('Incassa'));
+  const senza = setup({ scopes: ['agenda'] });
+  assert.equal(button(senza).props.disabled, true);
+  assert.match(textOf(foot(senza)), /Serve il permesso "vendite" per incassare/);
+  const con = setup();
+  assert.equal(button(con).props.disabled, false);
+  assert.doesNotMatch(textOf(foot(con)), /Serve il permesso/);
+  find(con.tree, (el) => el.type?.name === 'PaymentsPanel').props.onChange((p) => ({ ...p, method: 'gift_card' }));
+  con.render();
+  assert.equal(button(con).props.disabled, true);
+  assert.match(textOf(foot(con)), /Inserisci il codice della gift card/);
+});
 
 test('due servizi dal nome lungo: si leggono interi, e non spingono fuori il totale da incassare (09-10)', () => {
   const m = setup();

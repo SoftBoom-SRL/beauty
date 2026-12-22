@@ -242,6 +242,7 @@ export default function SellModal({ appointment, onDone, onClose }) {
   const deductedCents = Math.min(totals.depositCents, totals.totalCents);
   const excessCents = totals.excessCents;
   const payErr = paymentsError(pay, dueCents, t);
+  const blocked = canSell ? payErr : t('Serve il permesso "vendite" per incassare', 'The "sales" permission is required');
   // «Lascia da saldare»: la cliente paga adesso solo una parte, il resto resta sul conto.
   const leftCents = dueLeftCents(pay, dueCents);
   const collectCents = Math.max(0, dueCents) - leftCents;
@@ -317,9 +318,15 @@ export default function SellModal({ appointment, onDone, onClose }) {
       sub={(appt.client?.full_name || '') + ' · ' + t('ogni operatrice registra la sua vendita, poi un unico pagamento', 'each stylist records her sale, then one payment')}
       foot={(
         <>
+          {/* scritto, non solo nel suggerimento del pulsante: su un tablet non si
+              vede, e «Incassa» era spento senza un perché (09-16) */}
+          {blocked && (
+            <span className="t-sm" style={{ flex: 1, minWidth: 0, alignSelf: 'center', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--warn)', fontWeight: 600 }}>
+              <Icon name="alert" size={13} color="var(--warn)" />{blocked}
+            </span>
+          )}
           <button className="dk-btn dk-btn--ghost" onClick={closeUnlessSaving} disabled={saving}>{t('Annulla', 'Cancel')}</button>
-          <button className="dk-btn dk-btn--clay" disabled={saving || !canSell || !!payErr} onClick={() => setConfirmOpen(true)}
-            title={!canSell ? t('Permesso "vendite" mancante', 'Missing "sales" permission') : (payErr || undefined)}>
+          <button className="dk-btn dk-btn--clay" disabled={saving || !!blocked} onClick={() => setConfirmOpen(true)} title={blocked || undefined}>
             <Icon name="check" size={17} color="#fff" />
             {saving ? t('Registrazione…', 'Recording…') : <>{t('Incassa', 'Take payment')} {money(centsToEur(collectCents), lang)}</>}
           </button>
