@@ -749,6 +749,8 @@ risposte in `presenters.py`.
   Chi riceve la visita (o il servizio staccato) ma lavora in un'altra sede → 409 «Marta lavora
   in un'altra sede: Nord», che lo staff può forzare; chi ce l'ha già la tiene, e una visita senza
   sede va a chiunque (`occupancy.ensure_works_at`). La sede della visita non cambia.
+  Chi è limitato ad alcune sedi assegna solo le operatrici che vede (404), anche con la modifica
+  dei servizi (PUT); resta chi è già sulla visita.
 - POST `/appointments/{id}/check-in` (scope agenda) → status checked_in, log, emit `appointment.checked_in`.
 - POST `/appointments/{id}/start` (scope agenda) → status in_progress.
 - POST `/appointments/{id}/no-show` {reason} (scope agenda) → status no_show,

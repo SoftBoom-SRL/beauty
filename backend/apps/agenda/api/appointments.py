@@ -308,6 +308,15 @@ def update_appointment(request, appointment_id: int, data: AppointmentUpdateIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
     appointment = _get_appointment(ctx, appointment_id)
+    if allowed_location_ids(ctx) is not None:
+        # Come in creazione: chi è limitato al Centro assegna solo le sue
+        # operatrici. Su una visita senza sede il controllo del servizio non le
+        # distingue, e passava a chi lavora a Nord (01-11 della revisione del
+        # 22/12/2026). Chi è già sulla visita resta: il pannello rimanda tutte le righe.
+        known = set(appointment.items.values_list("operator_id", flat=True))
+        for item in data.items or []:
+            if item.operator_id and item.operator_id not in known:
+                _get_operator(ctx, item.operator_id)
     appointment = appointment_services.edit_appointment(
         appointment,
         items=[item.dict() for item in data.items] if data.items is not None else None,

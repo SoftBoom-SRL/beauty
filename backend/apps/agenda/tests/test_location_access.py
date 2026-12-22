@@ -235,6 +235,27 @@ class LocationAccessTests(RealShiftsTestBase):
         created = res.json()["created"]
         self.assertEqual((created["operator_id"], created["forced"]), (self.marta.id, True))
 
+    def test_editing_a_visit_does_not_give_it_to_a_stylist_of_the_other_location(self):
+        """01-11 della revisione del 22/12/2026: la modifica non guardava le sedi di chi la fa."""
+        url = f"/api/agenda/appointments/{self.nowhere.id}"
+        row = self.nowhere.items.get()
+
+        def edit(auth, *operators):
+            items = [{"id": row.id, "service_id": self.cut30.id, "operator_id": operators[0]}]
+            items += [{"service_id": self.man60.id, "operator_id": op} for op in operators[1:]]
+            return self.client.put(url, {"items": items}, content_type="application/json", **auth)
+
+        self.assertEqual(edit(self.limited, self.marta.id).status_code, 404)
+        self.assertEqual(edit(self.limited, self.lia.id, self.marta.id).status_code, 404)
+        self.nowhere.refresh_from_db()
+        self.assertEqual(self.nowhere.operator_id, self.lia.id)
+        self.assertEqual(edit(self.limited, self.giulia.id).status_code, 200)
+        # chi è già sulla visita non ferma le altre modifiche
+        row = self.nowhere.items.get()
+        self.nowhere.items.update(operator=self.marta)
+        res = edit(self.limited, self.marta.id, self.giulia.id)
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_the_search_finds_only_her_visits(self):
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.limited)
         self.assertEqual(res.json(), [])
