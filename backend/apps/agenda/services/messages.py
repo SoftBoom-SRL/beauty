@@ -173,17 +173,16 @@ def _event_payload(appointment: Appointment) -> dict:
     }
 
 
-def deposit_paid_payload(appointment: Appointment) -> dict:
-    """Payload di `deposit.paid`: quello standard più `amount`, la caparra arrivata.
+def deposit_payload(appointment: Appointment, **extra) -> dict:
+    """Payload degli eventi della caparra: quello standard più `amount` e ciò che l'evento ha di suo.
 
-    Lo emettono il pagamento online (webhook Stripe) e l'incasso al banco, e
-    deve avere la stessa forma. Il webhook lo scriveva a mano senza
-    `whatsapp_reminders` e `wa`: per le caparre pagate online Yourang non
-    sapeva se la cliente aveva spento i promemoria WhatsApp, e poteva scriverle
-    su un canale che lei aveva rifiutato. L'incasso al banco, invece, non
-    portava `amount`.
+    Erano scritti a mano, ognuno con i suoi campi: al link di pagamento e alla
+    caparra pagata dopo il rilascio mancavano la sede della visita e le
+    preferenze WhatsApp della cliente. Il messaggio non poteva dire dove, e
+    Yourang poteva scriverle su un canale che lei ha rifiutato (05-14 della
+    revisione del 22/12/2026).
     """
-    return {**_event_payload(appointment), "amount": str(appointment.deposit_amount)}
+    return {**_event_payload(appointment), "amount": str(appointment.deposit_amount), **extra}
 
 
 # Quando due eventi si fondono resta il più alto di questa scala: la conferma di
@@ -222,6 +221,12 @@ def appointment_event_key(appointment_id) -> str:
 
 def slot_event_key(appointment_id) -> str:
     return f"slot:{appointment_id}"
+
+
+def held_messages(appointment: Appointment) -> list:
+    """I messaggi alla cliente ancora trattenuti, in ordine di nascita e con le righe bloccate."""
+    held = held_events(appointment.salon, appointment_event_key(appointment.id), lock=True)
+    return [event for event in held if event.event_type in _CLIENT_EVENTS]
 
 
 def _extended_hold(event, delay: int):
@@ -383,7 +388,7 @@ def emit_appointment_event(appointment: Appointment, event_type: str, payload: d
     # Anche col ritardo spento si guarda cosa è ancora trattenuto: passando a
     # «Subito» la correzione partiva al volo e la conferma vecchia trenta
     # secondi dopo, ultima parola sbagliata per Yourang.
-    held = [e for e in held_events(salon, key, lock=True) if e.event_type in _CLIENT_EVENTS]
+    held = held_messages(appointment)
     if held and event_type in _TERMINAL_EVENTS:
         supersede_events(held)
         if any(e.event_type == "appointment.created" for e in held) and not _client_aware(appointment):

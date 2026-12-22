@@ -57,8 +57,9 @@ export default function ClientiSection() {
     ...relRange(relFilt),
   }), [q, seg, relFilt]);
 
-  /* Clienti archiviate che hanno provato a rientrare (app o modulo contatti):
-   * il server lo segnala una volta al giorno. Si offre di aprirne la scheda,
+  /* Clienti archiviate che hanno provato a rientrare (app o modulo contatti: il
+   * server lo segnala una volta al giorno) o a cui è finita la prenotazione di
+   * una persona con un altro nome. Si offre di aprirne la scheda,
    * dove c'è «Riattiva». Sparisce quando la scheda viene riattivata (evento
    * `client.updated` con `is_active`) o se la si nasconde. */
   const [dismissed, setDismissed] = useState(() => new Set());

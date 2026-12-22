@@ -38,6 +38,16 @@ from .refunds import sync_no_show_refunds
 # trattamento pagato in anticipo dalla cliente stessa. Le carte «package» nascono
 # solo dalle righe pacchetto (`create_package_credits`), mai scelte a mano.
 SOLD_GIFT_CARD_KINDS = ("gift", "prepaid")
+# Le righe che un conto può avere. L'iscrizione alla «Exclusive Card» no: si
+# vende dalla scheda della cliente (`marketing.exclusive`), che iscrive e
+# incassa insieme (`record_membership_sale`). Da qui la quota entrava in cassa e
+# non iscriveva nessuno.
+BILL_LINES = (
+    SaleLine.LineType.SERVICE,
+    SaleLine.LineType.PRODUCT,
+    SaleLine.LineType.GIFT_CARD,
+    SaleLine.LineType.PACKAGE,
+)
 # Righe spezzate in una riga per pezzo: ciascuna crea la SUA carta (o le sue
 # sedute) e la tiene collegata, come spiega `_prepare_lines`.
 ONE_PER_LINE = (SaleLine.LineType.GIFT_CARD, SaleLine.LineType.PACKAGE)
@@ -128,7 +138,7 @@ def _prepare_lines(blocks: list[dict], packages: dict | None = None) -> tuple[li
         operator_id = block.get("operator_id")
         for raw in block.get("lines") or []:
             line_type = raw.get("line_type")
-            if line_type not in SaleLine.LineType.values:
+            if line_type not in BILL_LINES:
                 raise HttpError(422, "Tipo di riga non valido")
             unit_price = raw.get("unit_price")
             # vendita gift card dal POS: il valore della card è il prezzo unitario
@@ -302,6 +312,30 @@ def _spread_coupon(prepared: list[dict], discount: Decimal) -> None:
         data["amount"] -= data["coupon_share"]
 
 
+def _money_on_gift_cards(prepared: list[dict], payments: list[dict], total: Decimal) -> None:
+    """Quanto di ogni riga «gift_card» si paga con denaro (`data["money"]`): la base del bonus della carta VIP.
+
+    Il bonus si contava sull'importo della riga, qualunque cosa la pagasse: la
+    cliente con 600 € di credito comprava una carta da 500 pagandola col suo
+    stesso credito e ne aveva 700, e così a ogni giro (03-11 della revisione del
+    22/12/2026). Il credito speso il suo bonus l'ha già avuto, quando fu
+    comprato. Si imputa prima al resto del conto: chi paga la piega con la carta
+    e il credito nuovo in contanti ha il bonus per intero.
+
+    `total` è il conto al netto dell'abbuono, che non è denaro; la parte lasciata
+    da saldare invece conta, la cliente la pagherà.
+    """
+    credit = sum(
+        (Decimal(str(p.get("amount") or 0)) for p in payments if p["method"] == Payment.Method.GIFT_CARD),
+        Decimal("0.00"),
+    )
+    money = total - credit
+    for data in prepared:
+        if data["line_type"] == SaleLine.LineType.GIFT_CARD:
+            data["money"] = max(Decimal("0.00"), min(data["amount"], money))
+            money -= data["money"]
+
+
 def _check_payments(payments: list[dict]) -> Decimal:
     """Metodi e importi dei pagamenti; ritorna quanto pagano in tutto."""
     for payment in payments:
@@ -338,12 +372,13 @@ def _left_due(
     return gap.quantize(CENT)
 
 
-def _record_payments(salon, sale: Sale, payments: list[dict], *, at) -> None:
+def _record_payments(salon, sale: Sale, payments: list[dict], *, at, location=None) -> None:
     """Scrive i pagamenti della vendita, scalando le gift card usate; `at` è quando arriva il denaro.
 
     Al conto i pagamenti prendono la data della vendita: un incasso a cavallo
     della mezzanotte finiva con la vendita in un giorno e il denaro nell'altro.
-    Un saldo pagato dopo (`settle_sale`) prende la sua.
+    Un saldo pagato dopo (`settle_sale`) prende la sua, e `location` è la sede
+    che lo incassa, quando non è quella della vendita.
     """
     for payment in payments:
         amount = Decimal(str(payment.get("amount") or 0)).quantize(CENT)
@@ -360,11 +395,12 @@ def _record_payments(salon, sale: Sale, payments: list[dict], *, at) -> None:
             # sempre, senza il parametro.
             sessions = int(payment.get("sessions") or 1)
             extra = {"sessions": sessions} if sessions > 1 else {}
-            if sale.location_id:
-                extra["location"] = sale.location_id  # per il registro attività
+            place = location.id if location is not None else sale.location_id
+            if place:
+                extra["location"] = place  # per il registro attività
             card = redeem_gift_card(salon, code, amount, **extra)
         Payment.objects.create(
-            sale=sale, method=payment["method"], amount=amount, gift_card=card, created_at=at
+            sale=sale, method=payment["method"], amount=amount, gift_card=card, created_at=at, location=location
         )
 
 
@@ -399,11 +435,11 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
         # nella stessa riga sono regali da consegnare: restano carte nuove, e
         # così quelle emesse in questo stesso conto (`before`).
         own = own_money_card(salon, client, before=sale.created_at)
-        if own is not None:
-            card = load_onto_own_card(salon, own, data["unit_price"])
+        card = load_onto_own_card(salon, own, data["unit_price"]) if own is not None else None
+        if card is not None:
             line.gift_card = card
             line.save(update_fields=["gift_card"])
-            add_vip_bonus(salon, card, line.amount, actor=actor, location=sale.location_id)
+            add_vip_bonus(salon, card, data["money"], actor=actor, location=sale.location_id)
             log_activity(
                 salon,
                 "giftcard.paid",
@@ -434,9 +470,9 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
     line.gift_card = card
     line.save(update_fields=["gift_card"])
     if card is not None and card.payment_status == card.PaymentStatus.PAID:
-        # Il bonus della carta VIP sul pagato della riga (dopo sconto e
-        # buono): la vendita resta quella, il credito sale del bonus.
-        add_vip_bonus(salon, card, line.amount, actor=actor, location=sale.location_id)
+        # Il bonus della carta VIP sul denaro della riga (`_money_on_gift_cards`):
+        # la vendita resta quella, il credito sale del bonus.
+        add_vip_bonus(salon, card, data["money"], actor=actor, location=sale.location_id)
 
 
 def finalize_sale(
@@ -510,6 +546,7 @@ def finalize_sale(
     if write_off:
         written_off, amount_due = amount_due, Decimal("0.00")
 
+    _money_on_gift_cards(prepared, payments, total - written_off)
     first_method = payments[0].get("method", "") if payments else ""
     gift_services = _gift_services(salon, prepared)
 
@@ -617,7 +654,7 @@ def finalize_sale(
     return sale
 
 
-def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sale:
+def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None, location=None) -> Sale:
     """Incassa quanto resta da saldare di una vendita (`Sale.amount_due`), tutto o in parte.
 
     La cliente che aveva lasciato 60 € da pagare torna dopo una settimana e li
@@ -625,6 +662,11 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
     cassa, e il riepilogo lo conta qui), e il dovuto della vendita scende. Il
     venduto resta quello del giorno della vendita. Pagare più di quanto resta
     è un errore: la differenza non sarebbe di nessun conto.
+
+    `location` è la sede che incassa. Il debito è della cliente col salone, non
+    con una sede: chi aveva lasciato 60 € ad Africano li paga dove si trova, e
+    il denaro sta nella cassa di lì (`Payment.location`). None, o la sede della
+    vendita: come sempre.
 
     Stessi lock delle altre scritture di cassa: il salone, poi la riga della
     vendita, riletta sotto lock. Due postazioni che saldano lo stesso conto
@@ -646,7 +688,9 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
             raise HttpError(
                 422, f"Il pagamento supera quanto resta da saldare (€ {sale.amount_due})"
             )
-        _record_payments(salon, sale, payments, at=timezone.now())
+        if location is not None and location.id == sale.location_id:
+            location = None
+        _record_payments(salon, sale, payments, at=timezone.now(), location=location)
         left = sale.amount_due - paid_total
         # Il centesimo di tolleranza vale come al conto: 59,99 su 60 chiude il debito.
         sale.amount_due = Decimal("0.00") if left <= PAYMENT_TOLERANCE else left.quantize(CENT)
@@ -654,12 +698,14 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
         paid = paid_total.quantize(CENT)
         client_label = f" — {sale.client.full_name}" if sale.client_id else ""
         left_label = f", restano € {sale.amount_due}" if sale.amount_due > 0 else ", saldato"
+        from_label = f" di {sale.location.name}" if location is not None and sale.location_id else ""
         log_activity(
             salon,
             "sale.settled",
-            f"Saldo € {paid} del conto #{sale.id}{left_label}{client_label}",
+            f"Saldo € {paid} del conto #{sale.id}{from_label}{left_label}{client_label}",
             actor=actor,
-            location=sale.location_id,
+            # Il registro lo legge chi ha in cassa quel denaro.
+            location=location.id if location is not None else sale.location_id,
             payload={
                 "sale_id": sale.id,
                 "amount": str(paid),

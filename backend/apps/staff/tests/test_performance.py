@@ -173,6 +173,14 @@ class SecondaryOperatorTests(_StaffSetup):
         # E per la principale nulla cambia.
         self.assertEqual(served_clients(self.anna)[0]["visits"], 1)
 
+    def test_served_clients_are_searched_by_full_name_and_phone(self):
+        """03-10 della revisione del 22/12/2026: con nome e cognome insieme l'elenco restava vuoto."""
+        self._visit(timezone.now() - dt.timedelta(days=3), [(self.cut, self.bea)])
+        self.xenia.first_name, self.xenia.last_name, self.xenia.phone = "Xenia", "De Luca", "+393331234567"
+        self.xenia.save()
+        for q, found in (("xenia de luca", 1), ("333 1234", 1), ("Xenia Rossi", 0)):
+            self.assertEqual(len(served_clients(self.bea, q)), found, q)
+
     def test_the_same_client_twice_in_a_day_is_one_client(self):
         """Mattina e pomeriggio, o due servizi prenotati come due appuntamenti:
         la cliente della giornata è una (le visite si contano per giorno)."""

@@ -24,7 +24,7 @@ export default function GiftCardBuilder({ amt, setAmt, name, setName, onAdd, t }
         <NumInput min={1} value={amt} onChange={setAmt}
           style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 14, width: '100%' }} />
       </div>
-      <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Destinatario (facolt.)', 'Recipient (optional)')}
+      <input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder={t('Destinatario (facolt.)', 'Recipient (optional)')}
         style={{ border: '1px solid var(--hair)', borderRadius: 10, outline: 'none', fontSize: 13, fontWeight: 600, padding: '9px 12px', fontFamily: 'var(--sans)', background: 'var(--surface)', width: 160 }} />
       <button className="dk-btn dk-btn--ghost" style={{ height: 38 }} disabled={!(toCents(amt) > 0)} onClick={onAdd}>
         <Icon name="plus" size={15} />{t('Aggiungi', 'Add')}

@@ -36,12 +36,16 @@ class Salon(TimeStampedModel):
     # Chiave dell'agente vocale Yourang che prenota al telefono
     # (integrations.voice): solo l'impronta sha256, la chiave in chiaro la vede
     # il titolare una volta sola. Vuota = assistente vocale spento. Sul salone
-    # e non sulla connessione OAuth: scollegare Yourang non deve spegnere
-    # l'agente, che la connessione non la usa.
+    # e non sulla connessione OAuth: l'agente la connessione non la usa, e un
+    # ricollegamento non deve spegnerlo. Scollegando Yourang si revoca.
     voice_api_key_hash = models.CharField(
         max_length=64, null=True, blank=True, unique=True, editable=False
     )
     voice_api_key_created_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # Spento da Impostazioni: resta spento finché qualcuno non lo riaccende da lì.
+    # Senza, la prima sync dopo un ricollegamento a Yourang lo reinstallava, e
+    # l'agente tornava a prenotare (05-07 della revisione del 22/12/2026).
+    voice_switched_off = models.BooleanField(default=False, db_default=False, editable=False)
     # Strumenti dell'assistente che il salone NON permette (vuota = tutti):
     # cosa l'agente Yourang può leggere e fare, da Impostazioni › Assistente.
     voice_disabled_tools = models.JSONField(default=list, blank=True)
@@ -352,6 +356,30 @@ class RateLimitCounter(models.Model):
 
     def __str__(self):
         return f"{self.key} = {self.count}"
+
+
+class SubmittedRequest(models.Model):
+    """Un incasso mandato da una postazione, con la chiave che lo riconosce se arriva due volte.
+
+    La scrive `core.once` nella stessa transazione dell'incasso: se l'incasso non
+    riesce non resta neanche la chiave, e lo stesso invio si può ripetere.
+    """
+
+    salon = models.ForeignKey(Salon, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=64)
+    # Che cosa si incassava («pos», «top_up:12»…): serve a chi legge la tabella.
+    kind = models.CharField(max_length=40)
+    # Impronta della richiesta: con la stessa chiave un conto diverso non è una ripetizione.
+    fingerprint = models.CharField(max_length=64)
+    result_id = models.BigIntegerField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["salon", "key"], name="submitted_request_once")]
+        indexes = [models.Index(fields=["created_at"])]
+
+    def __str__(self):
+        return f"{self.kind} → {self.result_id}"
 
 
 class ExternalRef(models.Model):

@@ -16,6 +16,7 @@ from django.db.models.functions import TruncDate, TruncMonth
 from django.utils import timezone
 
 from apps.agenda.models import Appointment, AppointmentService
+from apps.clients.search import words_filter
 from apps.sales.models import SaleLine
 from common.permissions import location_q
 
@@ -231,11 +232,7 @@ def served_clients(operator, q: str = "") -> list[dict]:
         status__in=["cancelled", "no_show"]
     )
     if q:
-        qs = qs.filter(
-            Q(client__first_name__icontains=q)
-            | Q(client__last_name__icontains=q)
-            | Q(client__phone__icontains=q)
-        )
+        qs = qs.filter(words_filter(q, "client__first_name", "client__last_name", "client__phone"))
     # Le visite sono i GIORNI (nel fuso del salone) con un appuntamento, come
     # nella scheda cliente (clients.services.visit_days): mani e piedi in
     # contemporanea sono due appuntamenti ma una visita.

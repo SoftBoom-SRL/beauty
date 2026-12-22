@@ -5,6 +5,8 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import Field
 
+from common.schemas import OptionalEmail
+
 
 # ---- Staff auth --------------------------------------------------------------
 
@@ -60,7 +62,7 @@ class StaffAuthOut(MeOut):
 
 
 class RoleIn(Schema):
-    name: str
+    name: str = Field(max_length=80)
     scopes: list[str] = []
 
 
@@ -197,10 +199,12 @@ class InvitationPreviewOut(Schema):
 
 class ClientRegisterIn(Schema):
     salon_slug: str
-    first_name: str
-    last_name: str
-    phone: str
-    email: str = ""
+    # Come le colonne della scheda: oltre, l'iscrizione rispondeva «errore del
+    # server» (04-13 della revisione del 22/12/2026).
+    first_name: str = Field(max_length=80)
+    last_name: str = Field(max_length=80)
+    phone: str = Field(max_length=32)
+    email: OptionalEmail = ""
     lang: str = "it"
 
 
@@ -240,5 +244,5 @@ class ClientMeOut(Schema):
 
 class ClientMeIn(Schema):
     lang: Optional[str] = None
-    email: Optional[str] = None
+    email: Optional[OptionalEmail] = None
     whatsapp_reminders: Optional[bool] = None

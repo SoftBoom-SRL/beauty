@@ -1,7 +1,8 @@
 // VoiceDrawer.jsx — assistente Yourang: l'agente legge e prenota al telefono e
 // in chat (backend: apps/integrations/voice.py). Un interruttore: il backend
 // installa gli strumenti sull'org Yourang da sé (anche appena il salone si
-// collega). Sotto, cosa l'agente può leggere e fare (voiceTools.js).
+// collega, se non l'ha spento). Sotto, cosa l'agente può leggere e fare
+// (voiceTools.js).
 // Prima il titolare generava una chiave, scaricava un file JSON e lo importava
 // su Yourang a mano: troppi passi per chi gestisce un salone.
 import { useEffect, useState } from 'react';
@@ -11,11 +12,11 @@ import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import { useDash } from '../../ctx.jsx';
 import { voiceApi } from '../../api/integrations.js';
-import { VOICE_TOOLS, needsToolsUpdate, toggleTool } from './voiceTools.js';
+import { VOICE_TOOLS, needsToolsUpdate, reconnectHint, toggleTool } from './voiceTools.js';
 
 export default function VoiceDrawer({ onClose, onChange, onReconnect }) {
   const { t, fireToast } = useDash();
-  const [status, setStatus] = useState(null);   // { active, created_at, connected, needs_reconnect }
+  const [status, setStatus] = useState(null);   // { active, created_at, connected, needs_reconnect, switched_off }
   const [confirmOff, setConfirmOff] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -84,9 +85,7 @@ export default function VoiceDrawer({ onClose, onChange, onReconnect }) {
         {reconnect ? (
           <>
             <div className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.5, marginBottom: 12 }}>
-              {status.connected
-                ? t('Il collegamento con Yourang è di prima che esistesse l’assistente: ricollegalo e si attiva da solo.', 'The Yourang connection predates the assistant: reconnect it and it switches on by itself.')
-                : t('Collega Yourang: l’assistente si attiva da solo.', 'Connect Yourang: the assistant switches on by itself.')}
+              {reconnectHint(status, t)}
             </div>
             <button className="dk-btn dk-btn--clay" onClick={() => { onReconnect?.(); onClose(); }}>
               <Icon name="globe" size={16} color="#fff" />{status.connected ? t('Ricollega Yourang', 'Reconnect Yourang') : t('Collega Yourang', 'Connect Yourang')}

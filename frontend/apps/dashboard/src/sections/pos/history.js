@@ -1,11 +1,21 @@
 // history.js — le righe dello storico vendite (HistoryTab). Regole pure,
 // provate da `npm test` (apps/dashboard/test/pos-history.test.js).
 import { nameIn, toDateStr } from '@youty/shared';
+import { locationName } from '../../app/locationAccess.js';
 import { toCents } from './money.js';
 
 /** Vero se il pagamento è arrivato in un giorno diverso da quello della
  *  vendita: un saldo di un conto lasciato da pagare. Giorni del salone. */
 export const paidLater = (p, sale) => !!(p?.created_at && sale?.created_at) && toDateStr(p.created_at) !== toDateStr(sale.created_at);
+
+/** Le altre sedi in cui la cliente ha lasciato dei conti da saldare, per nome e
+ *  una volta sola; [] se sono tutti della sede che incassa (o di nessuna). Il
+ *  debito è col salone: si paga dove ci si trova, ma chi è in cassa deve sapere
+ *  che quel conto non lo trova nel suo storico. */
+export function dueLocationNames(sales, salon, cashLocationId) {
+  const ids = (sales || []).map((s) => s.location_id).filter((id) => id && id !== cashLocationId);
+  return [...new Set(ids)].map((id) => locationName(salon, id)).filter(Boolean);
+}
 
 /** I rimborsi della vendita fatti in un giorno successivo (ordini online
  *  rimborsati dopo il pagamento), dal primo; [] senza, anche da un server di

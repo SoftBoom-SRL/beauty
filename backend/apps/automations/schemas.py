@@ -2,6 +2,7 @@ from datetime import datetime, time
 from typing import Optional
 
 from ninja import Schema
+from pydantic import Field
 
 
 class AutomationIn(Schema):
@@ -16,8 +17,8 @@ class AutomationIn(Schema):
     active: bool = True
     # Modello WhatsApp approvato su Yourang (vuoto = nessun invio) e i campi di
     # youty che ne riempiono i valori, in ordine (vedi GET /whatsapp-templates).
-    template_name: str = ""
-    template_language: str = ""
+    template_name: str = Field("", max_length=512)
+    template_language: str = Field("", max_length=16)
     template_parameters: list[str] = []
 
 

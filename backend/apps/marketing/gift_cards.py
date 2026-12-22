@@ -14,7 +14,7 @@ ancora qualcosa da dare, saldo o sedute (agenda, caparra, portafoglio).
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import DecimalField, F, Q, Sum, Value
+from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -61,8 +61,11 @@ def _require_payment_method(method: str) -> None:
     ma inventata («bonifico») restava sulla carta mentre in cassa il pagamento
     diventava «other». Vuoto vuol dire «non indicato», come prima: in cassa
     resta «other» (vedi `record_gift_card_cashed`).
+
+    Nemmeno «gift_card»: qui non si chiede quale, quindi la carta nuova risultava
+    pagata con un credito che nessuno scalava. Con una carta si paga dal Banco.
     """
-    if method and method not in Payment.Method.values:
+    if method and (method not in Payment.Method.values or method == Payment.Method.GIFT_CARD):
         raise HttpError(422, "Metodo di pagamento non valido")
 
 
@@ -122,6 +125,10 @@ def create_gift_card(
     if sessions > 1 and gift_service is None:
         # Le sedute contano un trattamento: una carta a importo non ne ha.
         raise HttpError(422, "Le sedute si indicano solo per un trattamento")
+    # Spesso è il nome della scheda, che fra nome e cognome arriva a 161 caratteri: si
+    # accorcia. Rifiutato dal database, fermava la vendita intera, o l'incasso che fa
+    # nascere un premio fedeltà (03-18 della revisione del 22/12/2026).
+    recipient_name = recipient_name[:GiftCard._meta.get_field("recipient_name").max_length]
     card = GiftCard.objects.create(
         salon=salon,
         kind=kind,
@@ -214,7 +221,7 @@ def add_vip_bonus(salon, card, paid, *, actor=None, location=None) -> Decimal:
     «speso» resta giusto), in cassa resta solo `paid`. Il bonus è una riga
     dello storico della carta (`GiftCardAdjustment`) col suo motivo.
     """
-    if card.gift_service_id:
+    if card.gift_service_id or Decimal(str(paid)) <= 0:
         return Decimal("0.00")
     bonus = vip_bonus_for(salon, paid)
     if bonus <= 0 or card.balance + bonus > MAX_MONEY or card.initial_value + bonus > MAX_MONEY:
@@ -245,6 +252,11 @@ def own_money_card(salon, client, *, before=None):
     (come `ownsCredit` nella scheda cliente); pagata, attiva e non scaduta. Con
     più carte vale la più vecchia: quella che la cliente conosce. `before`:
     solo carte nate prima (non quelle appena emesse nello stesso conto).
+
+    La carta premio della fedeltà resta fuori: quello che si spende con lei non
+    dà punti (`loyalty._loyalty_basis`), e la cliente che comprava la carta VIP
+    da 500 € avendo ancora il premio da 20 si ritrovava 520 € sul premio, senza
+    più maturare né punti né timbri (03-06 della revisione del 22/12/2026).
     """
     if client is None:
         return None
@@ -260,6 +272,7 @@ def own_money_card(salon, client, *, before=None):
             status=GiftCard.Status.ACTIVE,
         )
         .exclude(kind=GiftCard.Kind.PACKAGE)
+        .exclude(paid_method=LOYALTY_PAID_METHOD)
         .order_by("created_at", "id")
         .first()
     )
@@ -285,14 +298,25 @@ def load_onto_own_card(salon, card, value, *, expires_at=None):
     volta. Il nuovo credito va sulla carta che ha già. Solo saldo, valore
     iniziale (così «speso» resta giusto) e scadenza: la vendita e il bonus VIP
     li scrive chi chiama, nella sua transazione.
+
+    Chi l'ha trovata (`own_money_card`) l'ha letta senza lock: mentre questa
+    cassa vendeva 500 € di credito, l'altra incassava gli ultimi 100, e i 500
+    finivano su una carta «esaurita», che nessuna cassa accetta (03-12 della
+    revisione del 22/12/2026). Una carta appena finita torna attiva, come con
+    una ricarica; una annullata o scaduta non riceve niente: ritorna None, e chi
+    chiama ne emette una nuova.
     """
     value = Decimal(value)
     card = GiftCard.objects.select_for_update().get(pk=card.pk)
     if value <= 0 or card.balance + value > MAX_MONEY or card.initial_value + value > MAX_MONEY:
         raise HttpError(422, "Valore della gift card non valido")
+    if card.status not in (GiftCard.Status.ACTIVE, GiftCard.Status.REDEEMED) or mark_expired_if_past(card):
+        return None
     card.balance += value
     card.initial_value += value
-    card.save(update_fields=["balance", "initial_value"])
+    card.status = GiftCard.Status.ACTIVE
+    card.sessions_left = 1
+    card.save(update_fields=["balance", "initial_value", "status", "sessions_left"])
     _extend_expiry(card, expires_at)
     return card
 
@@ -418,6 +442,12 @@ def redeem_gift_card(salon, code, amount, sessions=1, *, location=None):
     return card
 
 
+def _total_of(rows, field: str):
+    """La somma di `field` sulle righe di ogni carta (`gift_card`), in una sottoquery."""
+    per_card = rows.filter(gift_card=OuterRef("pk")).order_by().values("gift_card")
+    return Subquery(per_card.annotate(t=Sum(field)).values("t"))
+
+
 def gift_card_kpis(qs) -> dict:
     """I KPI dell'elenco, sulle carte filtrate: {sold_total, redeemed_total, outstanding}."""
     # «Venduto» è il denaro davvero incassato: le carte ancora da pagare non
@@ -426,10 +456,25 @@ def gift_card_kpis(qs) -> dict:
     # Le carte annullate (create per errore) restano fuori da tutti e tre: il
     # saldo azzerato le farebbe contare per intero come «già riscattato».
     live = ~Q(status=GiftCard.Status.CANCELLED)
-    sold = (
-        Q(payment_status=GiftCard.PaymentStatus.PAID)
-        & ~Q(paid_method__in=NOT_CASHED_METHODS)
-        & live
+    paid = Q(payment_status=GiftCard.PaymentStatus.PAID) & live
+    # Quanto è stato incassato lo dicono le righe di vendita della carta,
+    # ricariche comprese. Si sommava il valore iniziale, che ci mette dentro
+    # anche il bonus della carta VIP e le modifiche del saldo (500 € pagati
+    # contavano 600), saltando per intero la carta importata dal gestionale di
+    # prima: ricaricata di 500 € contava zero (03-07 della revisione del
+    # 22/12/2026). Senza righe (le sedute di un pacchetto, le carte vendute
+    # prima che l'incasso fosse una vendita) vale il valore di partenza.
+    zero = Value(Decimal("0"), output_field=GiftCard._meta.get_field("balance"))
+    qs = qs.annotate(
+        _cashed=_total_of(SaleLine.objects.all(), "amount"),
+        _adjusted=Coalesce(_total_of(GiftCardAdjustment.objects.all(), "delta"), zero),
+    ).annotate(
+        _sold=Case(
+            When(_cashed__isnull=False, then=F("_cashed")),
+            When(paid_method__in=NOT_CASHED_METHODS, then=zero),
+            default=F("initial_value") - F("_adjusted"),
+            output_field=DecimalField(max_digits=12, decimal_places=2),
+        )
     )
     # «Da spendere» è il credito che il salone deve ancora onorare: solo carte
     # attive, pagate e non scadute.
@@ -439,7 +484,7 @@ def gift_card_kpis(qs) -> dict:
         & not_expired_q(timezone.now())
     )
     return qs.aggregate(
-        sold_total=Coalesce(Sum("initial_value", filter=sold), _ZERO),
+        sold_total=Coalesce(Sum("_sold", filter=paid), _ZERO),
         redeemed_total=Coalesce(
             Sum(
                 F("initial_value") - F("balance"),
@@ -612,17 +657,23 @@ def cash_gift_card(salon, card, *, method: str, actor=None, location=None) -> Gi
         card.paid_at = timezone.now()
         card.paid_method = method
         card.save(update_fields=["payment_status", "paid_at", "paid_method"])
+        amount = card.initial_value
         # L'incasso diventa una vendita, altrimenti il denaro non entra nei ricavi
         # e al riscatto viene addirittura sottratto.
-        record_gift_card_cashed(salon, card, method=method, actor=actor, location=location)
-    log_activity(
-        salon,
-        "giftcard.paid",
-        f"Incasso gift card {card.code}: €{card.initial_value} ({method})",
-        actor=actor,
-        location=location,
-        payload={"gift_card_id": card.id, "amount": str(card.initial_value), "method": method},
-    )
+        sale = record_gift_card_cashed(salon, card, method=method, actor=actor, location=location)
+        log_activity(
+            salon,
+            "giftcard.paid",
+            f"Incasso gift card {card.code}: €{amount} ({method})",
+            actor=actor,
+            location=location,
+            payload={"gift_card_id": card.id, "amount": str(amount), "method": method},
+        )
+        if sale is not None:
+            # Il bonus della carta VIP si perdeva pagandola dopo: la stessa carta
+            # da 500 €, comprata dall'app o messa «Da pagare», valeva 500 invece
+            # di 600 (03-09 della revisione del 22/12/2026).
+            add_vip_bonus(salon, card, amount, actor=actor, location=location)
     return card
 
 
@@ -634,6 +685,8 @@ def top_up_gift_card(
 
     Solo carte a importo, pagate e non scadute; una carta esaurita torna attiva.
     Anche il valore iniziale sale, così «speso» (iniziale − saldo) resta giusto.
+    Non la carta premio della fedeltà: il credito pagato non darebbe più punti
+    (vedi `own_money_card`).
     """
     _require_payment_method(method)
     if not method:
@@ -643,6 +696,10 @@ def top_up_gift_card(
         raise HttpError(422, "Importo della ricarica non valido")
     if card.gift_service_id:
         raise HttpError(422, "Si ricaricano solo le carte a importo")
+    if card.paid_method == LOYALTY_PAID_METHOD:
+        raise HttpError(
+            422, "È una carta premio della fedeltà e non si ricarica: vendi una gift card alla cliente"
+        )
     if mark_expired_if_past(card):
         raise HttpError(422, "Gift card scaduta: non può essere ricaricata")
     from apps.sales.services import record_gift_card_top_up  # lazy
@@ -777,8 +834,11 @@ def gift_card_movements(card) -> list[dict]:
     """Lo storico della carta, dal più vecchio: carichi, utilizzi, modifiche, annullamento.
 
     - `load`: la carta venduta o ricaricata in cassa (le righe di vendita della
-      carta); se non ne ha (importata, premio fedeltà, creata a mano) la sua
-      emissione è `issued`, col valore di partenza.
+      carta).
+    - `issued`: il valore con cui è nata, se non è passato dalla cassa (carta
+      importata, premio fedeltà, creata a mano). C'è anche se poi la carta è
+      stata ricaricata: con gli 80 € portati dal gestionale di prima e 500
+      caricati qui, lo storico ne faceva vedere 500 e il saldo era 580.
     - `use`: i pagamenti fatti con la carta (negativi).
     - `adjust`: le modifiche manuali, col motivo.
     - `cancel`: l'annullamento, col motivo.
@@ -792,8 +852,12 @@ def gift_card_movements(card) -> list[dict]:
         rows.append({"at": line.sale.created_at, "kind": "load", "amount": line.amount,
                      "note": "", "sale_id": line.sale_id})
     adjustments = list(card.adjustments.select_related("created_by"))
-    if not loads:
-        issued = card.initial_value - sum((a.delta for a in adjustments), Decimal("0.00"))
+    issued = (
+        card.initial_value
+        - sum((line.amount for line in loads), Decimal("0.00"))
+        - sum((a.delta for a in adjustments), Decimal("0.00"))
+    )
+    if issued or not loads:
         rows.append({"at": card.created_at, "kind": "issued", "amount": issued, "note": "", "sale_id": None})
     for payment in Payment.objects.filter(gift_card=card).order_by("created_at", "id"):
         rows.append({"at": payment.created_at, "kind": "use", "amount": -payment.amount,

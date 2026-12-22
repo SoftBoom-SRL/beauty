@@ -127,6 +127,21 @@ class ClientIdFilterApiTests(TestCase):
         ids = {item["id"] for item in resp.json()["items"]}
         self.assertEqual(ids, {bought.id, received.id})
 
+    def test_the_searches_take_name_and_surname(self):
+        """03-10 della revisione del 22/12/2026: con nome e cognome insieme non usciva niente."""
+        hers = Coupon.objects.create(
+            salon=self.salon, client=self.sofia, code="MINE0001", kind=Coupon.Kind.AMOUNT, value=Decimal("10"),
+        )
+        card = create_gift_card(self.salon, Decimal("50"), buyer_client=self.sofia)
+        gift = create_gift_card(self.salon, Decimal("30"), buyer_client=self.giulia, recipient_name="Nicolò De Luca")
+        for url, q, expected in (
+            ("coupons", "Sofia Ricci", [hers.id]), ("coupons", "Giulia Ricci", []), ("coupons", "mine0001", [hers.id]),
+            ("gift-cards", "Ricci Sofia", [card.id]), ("gift-cards", "nicolo luca", [gift.id]),
+            ("gift-cards", card.code[-6:], [card.id]), ("gift-cards", "Sofia Bianchi", []),
+        ):
+            items = self.client.get(f"/api/marketing/{url}", {"q": q}, **self.auth).json()["items"]
+            self.assertEqual([item["id"] for item in items], expected, (url, q))
+
     def test_loyalty_accounts_filter_by_client_id(self):
         """Senza il filtro la scheda di una cliente si trovava solo scorrendo
         tutte le pagine dei conti del programma."""
@@ -388,6 +403,7 @@ class CouponMaxUsesTests(OwnerTestBase):
         self.assertEqual(res.status_code, 422, res.content)
         body["max_uses"] = 0
         self.assertEqual(self._create(max_uses=0).status_code, 422)
+        self.assertEqual(self._create(max_uses=3_000_000_000).status_code, 422)   # la colonna non lo tiene (03-18)
         body["max_uses"] = None
         res = self.client.put(url, data=json.dumps(body), content_type="application/json", **self.auth)
         self.assertEqual(res.status_code, 200, res.content)

@@ -169,7 +169,12 @@ def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
       l'omaggio contava come timbro — il premio arrivava ogni nove visite
       pagate invece che ogni dieci. Le carte premio sono quelle con
       paid_method="loyalty" (vedi _issue_reward); i buoni premio abbassano già
-      `sale.total`, e contano solo se il conto l'hanno pagato per intero.
+      `sale.total`.
+    - Nemmeno quello che il salone regala: un conto da 100 € con «Azzera il
+      residuo» dava 100 punti senza un euro incassato, e una manicure in
+      omaggio un timbro. L'abbuono si toglie, le righe omaggio non sono servizi,
+      e un conto in cui la cliente non ha pagato niente non è una visita (03-14
+      della revisione del 22/12/2026).
     - L'ordine del negozio online (`online_order`) non è una visita, come per
       le visite della scheda cliente (`clients.services._counter_visits`): la
       cliente l'ha pagato da casa. E la sua spedizione, che nella vendita è una
@@ -186,7 +191,7 @@ def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
             sold_cards += Decimal(str(line.amount))
         else:
             other_lines += 1
-            if line.line_type == "service" and not (online_order and line.service_id is None):
+            if line.line_type == "service" and not line.is_gift and not (online_order and line.service_id is None):
                 services += 1
     reward_paid = Decimal("0")
     reward_service_cards = set()
@@ -196,13 +201,12 @@ def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
         reward_paid += Decimal(str(payment.amount))
         if payment.gift_card.gift_service_id:
             reward_service_cards.add(payment.gift_card_id)
-    reward_coupon = sale.coupons.filter(origin=Coupon.Origin.LOYALTY).exists()
-    paid = Decimal(str(sale.total)) - sold_cards - reward_paid
+    paid = Decimal(str(sale.total)) - sold_cards - reward_paid - Decimal(str(sale.written_off))
     return {
         "paid": paid,
         "only_gift_cards": gift_card_lines > 0 and other_lines == 0,
-        # Il conto l'ha pagato per intero un premio: non è una visita pagata.
-        "reward_only": (reward_paid > 0 or reward_coupon) and paid <= 0,
+        # Tutto omaggio, abbuonato o pagato da un premio: non è una visita pagata.
+        "nothing_paid": paid <= 0,
         # Ogni carta «servizio omaggio» spesa copre un servizio del conto.
         "services": max(0, services - len(reward_service_cards)),
         "visit": not online_order,
@@ -228,7 +232,7 @@ def _points_earned(sale, program, basis=None) -> int:
     if metric == LoyaltyProgram.EarnMetric.PER_EURO:
         paid = basis["paid"]
         return math.floor(paid * program.earn_ratio) if paid > 0 else 0
-    if basis["only_gift_cards"] or basis["reward_only"]:
+    if basis["only_gift_cards"] or basis["nothing_paid"]:
         return 0
     if metric == LoyaltyProgram.EarnMetric.PER_VISIT:
         if not basis.get("visit", True):
@@ -243,12 +247,16 @@ def accrue_loyalty(sale, *, online_order: bool = False):
     """Accredita punti per la vendita su ogni programma attivo; alla soglia genera
     un Coupon origin=loyalty ed emette `loyalty.reward`. No-op se la vendita è anonima.
 
+    Quello che ha dato resta scritto sulla vendita (`Sale.loyalty_points`): serve
+    a toglierlo se si annulla (`reverse_loyalty`).
+
     `online_order`: la vendita di un ordine del negozio online, che la cassa
     registra prima che l'ordine la punti (vedi `_loyalty_basis`)."""
     client = sale.client
     if client is None:
         return
     salon = sale.salon
+    given = {}
     basis = None  # calcolata al primo programma che serve, poi riusata
     for program in LoyaltyProgram.objects.filter(salon=salon, active=True):
         # Lettura del saldo, emissione dei premi e scrittura stanno in una sola
@@ -346,19 +354,40 @@ def accrue_loyalty(sale, *, online_order: bool = False):
             LoyaltyAccount.objects.filter(pk=account.pk).update(
                 points=F("points") + (points - account.points)
             )
+            given[str(program.pk)] = earned
+    sale.loyalty_points = given
+    sale.save(update_fields=["loyalty_points"])
 
 
 def reverse_loyalty(sale):
-    """Toglie i punti che la vendita aveva accreditato (vendita annullata in cassa).
+    """Toglie i punti che la vendita aveva accreditato (annullata o rimborsata).
 
-    I punti si ricalcolano con le regole di oggi (`_points_earned`): un
-    programma cambiato nel frattempo può togliere più o meno di quanto aveva
-    dato. Il saldo non scende sotto zero, e un premio già emesso resta della
-    cliente: si toglie solo quello che c'è.
+    Un premio già emesso resta della cliente, che l'ha già ricevuto o visto
+    nell'app: quindi il saldo può andare sotto zero, di quanto è costato il
+    premio, e tornare in pari con le spese dopo. Si fermava a zero, e un conto
+    annullato e rifatto col metodo giusto le regalava un secondo premio (03-02
+    della revisione del 22/12/2026).
     """
     client = sale.client
     if client is None:
         return
+    if sale.loyalty_points is None:
+        _reverse_unrecorded(sale)
+        return
+    for program_id, earned in sale.loyalty_points.items():
+        LoyaltyAccount.objects.filter(program_id=program_id, client=client).update(points=F("points") - earned)
+    sale.loyalty_points = {}
+    sale.save(update_fields=["loyalty_points"])
+
+
+def _reverse_unrecorded(sale) -> None:
+    """Come `reverse_loyalty`, per le vendite di prima, che non dicono quanti punti avevano dato.
+
+    Si ricalcolano con le regole di oggi (`_points_earned`): un programma
+    cambiato nel frattempo può togliere più o meno di quanto aveva dato, e per
+    questo il saldo non scende sotto zero.
+    """
+    client = sale.client
     basis = None
     for program in LoyaltyProgram.objects.filter(salon=sale.salon, active=True):
         with transaction.atomic():

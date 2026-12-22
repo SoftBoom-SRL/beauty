@@ -19,7 +19,7 @@ from ..models import Appointment
 from .deposits import close_deposit_link_after_commit, manual_deposit_amount, manual_deposit_method
 from .freed_slots import _appointment_spans, _sync_freed_slots, emit_with_freed_slots
 from .locking import _lock_and_reload, _lock_row, lock_salon
-from .messages import _event_payload, _withdraw_deposit_messages, appointment_event_key, deposit_paid_payload, emit_appointment_event
+from .messages import _event_payload, _withdraw_deposit_messages, appointment_event_key, deposit_payload, emit_appointment_event
 from .occupancy import cabins_at
 from .resolution import _validate_segments
 
@@ -179,7 +179,7 @@ def mark_deposit_cashed(appointment: Appointment, *, method: str = "cash", actor
     emit_event(
         appointment.salon,
         "deposit.paid",
-        deposit_paid_payload(appointment),
+        deposit_payload(appointment),
         coalesce_key=appointment_event_key(appointment.id),
     )
     return appointment

@@ -22,6 +22,7 @@ from ninja import File, Query, Router
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
+from apps.clients.search import words_filter
 from apps.core.services import get_salon_by_slug
 from apps.inventory.models import Product
 from common import ratelimit
@@ -196,7 +197,7 @@ def list_orders(
         qs = qs.filter(status=status)
     q = q.strip()
     if q:
-        match = Q(client__first_name__icontains=q) | Q(client__last_name__icontains=q)
+        match = words_filter(q, "client__first_name", "client__last_name")
         if q.lstrip("#").isdecimal():  # non isdigit(): «²» passava, e int() rispondeva 500
             match |= Q(number=int(q.lstrip("#")))
         qs = qs.filter(match)

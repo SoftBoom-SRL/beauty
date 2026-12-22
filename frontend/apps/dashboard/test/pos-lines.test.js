@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import {
   applyExclusiveDiscount, apptItemLine, canDiscountLine, canEditPrice, checkoutDiscountPct, checkoutGiftLine, checkoutPackageLine, checkoutPrepaidLine, checkoutProductLine,
   checkoutServiceLine, counterDiscountPct, counterGiftLine, counterPackageLine, counterPrepaidLine, counterProductLine, counterServiceLine,
-  giftLineName, needsClient, packageSummary, prepaidValue, pricePatch, toApiLine, visitItemLine,
+  discountPatch, giftLineName, needsClient, packageSummary, prepaidValue, pricePatch, toApiLine, visitItemLine,
 } from '../src/sections/pos/lines.js';
 
 const item = { id: 41, operator_id: 7, service_id: 3, service_name: 'Taglio', price: '35.00' };
@@ -188,6 +188,19 @@ test('Exclusive Card: i prodotti partono col suo sconto, le righe scontate a man
   assert.deepEqual(off.map((l) => l.disc), [0, 25, 0, 0]);
   const co = applyExclusiveDiscount([{ line_type: 'product', discount_pct: 0 }], 15, 'discount_pct');
   assert.equal(co[0].discount_pct, 15);
+});
+
+test('Exclusive Card e sconto su tutto il conto: vale il più alto dei due (03-15)', () => {
+  // con il 20% su tutto, chi ha pagato la carta (10% sui prodotti) pagava 90 € e gli altri 80
+  const [counter] = applyExclusiveDiscount([counterProductLine('p1', shampoo, 3)], 10, 'disc');
+  assert.deepEqual([0, 5, 20].map((saleDisc) => counterDiscountPct(counter, saleDisc)), [10, 10, 20]);
+  const [checkout] = applyExclusiveDiscount([checkoutProductLine('pl1', 7, shampoo)], 10, 'discount_pct');
+  assert.deepEqual([0, 5, 20].map((saleDisc) => checkoutDiscountPct(checkout, saleDisc)), [10, 10, 20]);
+  // uno sconto scritto a mano sulla riga vince, anche se è più basso
+  const byHand = { ...counter, ...discountPatch(counter, 'disc', 5) };
+  assert.equal(counterDiscountPct(byHand, 20), 5);
+  // uscire dal campo senza cambiarlo non lo rende «scritto a mano»
+  assert.deepEqual(discountPatch(counter, 'disc', 10), {});
 });
 
 test('banco: un trattamento senza appuntamento parte come riga servizio, col suo prezzo e lo sconto', () => {

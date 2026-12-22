@@ -46,9 +46,9 @@ class LocationRemovedOut(Schema):
 
 
 class LocationIn(Schema):
-    name: str
-    address: str = ""
-    phone: str = ""
+    name: str = Field(max_length=120)
+    address: str = Field("", max_length=255)
+    phone: str = Field("", max_length=40)
     is_default: bool = False
     # Facoltativo: senza (la dashboard di prima) resta com'era.
     bookable_online: Optional[bool] = None
@@ -186,7 +186,7 @@ class DepositRuleOut(Schema):
 
 
 class DepositRuleIn(Schema):
-    name: str
+    name: str = Field(max_length=120)
     conditions: dict = {}
     amount_type: str
     amount: Decimal

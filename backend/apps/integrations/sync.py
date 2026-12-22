@@ -18,13 +18,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.agenda.models import Appointment, AppointmentService
-from apps.agenda.services.freed_slots import free_slot_event
+from apps.agenda.services.external import cancelled_elsewhere, changed_elsewhere
 from apps.agenda.services.locking import lock_salon
-from apps.agenda.services.messages import appointment_event_key
-from apps.agenda.services.refunds import settle_deposit_refund
 from apps.catalog.models import Package, Service, ServiceCategory
+from apps.clients import archived
 from apps.clients.models import Client
-from apps.core.services import held_events, log_activity, supersede_events
+from apps.core.services import log_activity
 from apps.staff.models import Operator
 # La normalizzazione dei numeri (E.164, regole sullo 0 interurbano) vive in
 # common.phone: è la stessa usata da login, registrazione, form pubblico e
@@ -691,6 +690,18 @@ def _remote_client_key(data: dict) -> str:
     return f"{phone}|{name}"[:255]
 
 
+def _follow_archived_client(appt: Appointment, data: dict) -> None:
+    """La visita appena arrivata è di una cliente archiviata: la scheda torna attiva, o lo si segnala.
+
+    Solo per una visita ancora da fare: un evento passato che Yourang rimanda
+    non dice che la cliente è tornata.
+    """
+    if appt.status == Appointment.Status.CONFIRMED and appt.start > timezone.now():
+        archived.booked(
+            appt.client, str(data.get("client_full_name") or ""), how="da Yourang", source="yourang"
+        )
+
+
 def _log_event(appt: Appointment, event_type: str, summary: str, event_id: str, **extra) -> None:
     """Riga nel registro attività, che è ciò che leggono SSE e polling.
 
@@ -713,46 +724,32 @@ def _log_event(appt: Appointment, event_type: str, summary: str, event_id: str, 
     )
 
 
-def _cancel_from_remote(appt: Appointment, event_id: str) -> bool:
+def _cancel_from_remote(appt: Appointment, event_id: str) -> None:
     """Annulla un appuntamento perché su Yourang è stato annullato o cancellato.
 
     Va chiamata sotto `lock_salon`, con l'appuntamento appena riletto. Prima un
     UPDATE nudo annullava qualunque cosa (anche la visita già incassata, se su
     Yourang si faceva pulizia degli eventi passati), senza registro, senza
-    lista d'attesa e senza toccare `updated_at` (11-05, 18-13). Ora:
-    - solo un appuntamento CONFERMATO: check-in, in corso, chiuso e no-show li
-      ha decisi il salone e restano come sono;
-    - registro attività, messaggi ancora trattenuti per la cliente sostituiti
-      (uno spostamento appena fatto al banco non deve partire dopo la disdetta)
-      e slot annunciato alla lista d'attesa se è nel futuro;
-    - caparra pagata → «da rimborsare», come un annullamento del salone in
-      tempo: non sappiamo chi ha annullato, quindi niente penale.
-    Non è `agenda.services.transitions.cancel_appointment`, di proposito: quello rimanda a
-    Yourang `appointment.cancelled` (la cliente riceverebbe un secondo avviso
-    di una disdetta fatta proprio lì — l'import, allo stesso modo, non rimanda
-    la conferma) e mette l'annullamento nello storico «torna indietro» della
-    postazione, che non l'ha fatto.
-    Ritorna True se ha annullato.
+    lista d'attesa e senza toccare `updated_at` (11-05, 18-13). Ora solo un
+    appuntamento CONFERMATO: check-in, in corso, chiuso e no-show li ha decisi
+    il salone e restano come sono.
+
+    Il resto è di `cancelled_elsewhere`, come per una visita annullata su
+    Treatwell. Non è `agenda.services.transitions.cancel_appointment`, di
+    proposito: quello rimanda a Yourang `appointment.cancelled` (la cliente
+    riceverebbe un secondo avviso di una disdetta fatta proprio lì — l'import,
+    allo stesso modo, non rimanda la conferma) e mette l'annullamento nello
+    storico «torna indietro» della postazione, che non l'ha fatto.
     """
     if appt.status != Appointment.Status.CONFIRMED:
-        return False
-    appt.status = Appointment.Status.CANCELLED
-    appt.cancel_reason = "Annullato su Yourang"
-    fields = ["status", "cancel_reason", "updated_at"]
-    if appt.deposit_status == Appointment.DepositStatus.PAID:
-        appt.deposit_status = Appointment.DepositStatus.REFUND_DUE
-        fields.append("deposit_status")
-    appt.save(update_fields=fields)
-    supersede_events(list(held_events(appt.salon, appointment_event_key(appt.id), lock=True)))
+        return
+    cancelled_elsewhere(appt, reason="Annullato su Yourang")
     _log_event(
         appt,
         "appointment.cancelled",
         f"Appuntamento di {appt.client.full_name} annullato su Yourang",
         event_id,
     )
-    if appt.start > timezone.now():
-        free_slot_event(appt)
-    return True
 
 
 def _create_from_event(salon, event_id: str, data: dict, remote: dict, remote_status, placeholder):
@@ -787,6 +784,7 @@ def _create_from_event(salon, event_id: str, data: dict, remote: dict, remote_st
     _log_event(
         appt, "appointment.created", f"Prenotazione da Yourang per {client_obj.full_name}", event_id
     )
+    _follow_archived_client(appt, data)
     if appt.status == Appointment.Status.NO_SHOW:
         # Un evento che arriva già «no_show» non passa da mark_no_show: senza
         # questo la cliente lo avrebbe nello storico e non nell'affidabilità.
@@ -798,8 +796,8 @@ def _create_from_event(salon, event_id: str, data: dict, remote: dict, remote_st
 
 def _update_from_event(
     appt: Appointment, event_id: str, data: dict, remote: dict, remote_status, placeholder
-) -> bool:
-    """Applica una ri-consegna. Ritorna True se ha annullato l'appuntamento.
+) -> None:
+    """Applica una ri-consegna.
 
     Si riscrive solo ciò che su Yourang è cambiato DAVVERO rispetto all'ultimo
     evento visto (YourangEventSync): prima orario e cliente tornavano al valore
@@ -812,6 +810,11 @@ def _update_from_event(
     Orario, cliente e durata si seguono solo finché l'appuntamento è
     confermato: dal check-in in poi (e su una visita chiusa o annullata) sono
     storia del salone. Lo stato remoto conta solo per annullare un confermato.
+
+    Tutto il resto di una visita spostata è di `changed_elsewhere`, come per
+    quelle spostate su Treatwell: qui si riscriveva solo l'orario, e le 10
+    tornate libere non le sapeva nessuno in lista d'attesa (05-17 della
+    revisione del 22/12/2026).
     """
     snap = YourangEventSync.objects.filter(appointment=appt).first()
 
@@ -819,21 +822,21 @@ def _update_from_event(
         return snap is None or getattr(snap, name) != remote[name]
 
     if remote_status == Appointment.Status.CANCELLED and changed("remote_status"):
-        return _cancel_from_remote(appt, event_id)
+        _cancel_from_remote(appt, event_id)
+        return
 
-    fields = []
-    old_start = appt.start
+    old_start = start = appt.start
     items = list(appt.items.select_related("service"))
-    duration_changed = False
+    client_changed = duration_changed = False
     if appt.status == Appointment.Status.CONFIRMED:
         if changed("remote_client"):
             client_obj = _client_for_event(appt.salon, data)
             if appt.client_id != client_obj.id:
                 appt.client = client_obj
-                fields.append("client")
-        if changed("remote_start") and appt.start != remote["remote_start"]:
-            appt.start = remote["remote_start"]
-            fields.append("start")
+                appt.save(update_fields=["client", "updated_at"])
+                client_changed = True
+        if changed("remote_start"):
+            start = remote["remote_start"]
         if (
             changed("remote_duration_min")
             and len(items) == 1
@@ -846,23 +849,25 @@ def _update_from_event(
             # segnaposto segue, altrimenti l'agenda mostrerebbe ancora la durata
             # della prima importazione.
             items[0].duration_min = remote["remote_duration_min"]
-            items[0].save(update_fields=["duration_min"])
             duration_changed = True
     if not items:
         # Appuntamento rimasto senza righe (import interrotto prima di questa
         # versione, quando non era atomico): senza durata non si vede in agenda.
-        AppointmentService.objects.create(
-            appointment=appt,
-            service=placeholder,
-            operator=appt.operator,
-            duration_min=remote["remote_duration_min"],
-            soak_min=0,
-            price=0,
-        )
+        items = [
+            AppointmentService.objects.create(
+                appointment=appt,
+                service=placeholder,
+                operator=appt.operator,
+                duration_min=remote["remote_duration_min"],
+                soak_min=0,
+                price=0,
+            )
+        ]
         duration_changed = True
-    if fields:
-        appt.save(update_fields=fields + ["updated_at"])
-    if "start" in fields:
+    changes = client_changed or duration_changed or start != old_start
+    if changes and appt.status == Appointment.Status.CONFIRMED:
+        changed_elsewhere(appt, start=start, items=items)
+    if start != old_start:
         _log_event(
             appt,
             "appointment.moved",
@@ -870,14 +875,15 @@ def _update_from_event(
             event_id,
             old_start=old_start.isoformat(),
         )
-    elif fields or duration_changed:
+    elif changes:
         _log_event(
             appt,
             "appointment.updated",
             f"Prenotazione Yourang di {appt.client.full_name} aggiornata su Yourang",
             event_id,
         )
-    return False
+    if client_changed:
+        _follow_archived_client(appt, data)
 
 
 def import_event(conn: YourangConnection, event_id: str) -> Appointment | None:
@@ -921,7 +927,6 @@ def import_event(conn: YourangConnection, event_id: str) -> Appointment | None:
         "remote_status": (remote_status or raw_status)[:32],
     }
 
-    cancelled = False
     with transaction.atomic():
         lock_salon(salon)
         # Prima di leggere l'appuntamento: tutto ciò che si legge da qui in poi
@@ -942,15 +947,10 @@ def import_event(conn: YourangConnection, event_id: str) -> Appointment | None:
                 )
                 if appt is None:
                     raise RuntimeError(f"Evento Yourang {event_id}: appuntamento non creato")
-                cancelled = _update_from_event(
-                    appt, event_id, data, remote, remote_status, placeholder
-                )
+                _update_from_event(appt, event_id, data, remote, remote_status, placeholder)
         else:
-            cancelled = _update_from_event(appt, event_id, data, remote, remote_status, placeholder)
+            _update_from_event(appt, event_id, data, remote, remote_status, placeholder)
         YourangEventSync.objects.update_or_create(appointment=appt, defaults=remote)
-    if cancelled and appt.deposit_status == Appointment.DepositStatus.REFUND_DUE:
-        # Fuori dalla transazione: è una chiamata a Stripe.
-        settle_deposit_refund(appt)
     return appt
 
 
@@ -975,11 +975,9 @@ def cancel_event(conn: YourangConnection, event_id: str) -> None:
         )
         if appt is None:
             return
-        cancelled = _cancel_from_remote(appt, event_id)
+        _cancel_from_remote(appt, event_id)
         # L'evento non esiste più: per le ri-consegne che arrivassero dopo è
         # un annullato, e un salone che l'ha rimesso in agenda resta sovrano.
         YourangEventSync.objects.update_or_create(
             appointment=appt, defaults={"remote_status": Appointment.Status.CANCELLED}
         )
-    if cancelled and appt.deposit_status == Appointment.DepositStatus.REFUND_DUE:
-        settle_deposit_refund(appt)

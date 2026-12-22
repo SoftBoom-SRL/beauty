@@ -43,7 +43,7 @@ log del backend.
 | `ctx.jsx` | il contesto (`DashboardProvider`, `useDash`, `useLive`): una facciata che mette insieme i pezzi di `app/` |
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, colori delle operatrici, schermate di avvio |
 | `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`; che cosa tocca chi è limitata: `withinMyLocations`, `canEditOperator`; le sedi di un invito), selettore del salone (`salons_count`) e chiave della dashboard (`dashboardKey`: persona e salone) |
-| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop) |
+| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `api/sendOnce.js`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
 | `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useStoredState`, `useOnModalClosed` |
 | `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), …; `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |

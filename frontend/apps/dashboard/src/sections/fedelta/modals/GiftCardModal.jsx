@@ -206,7 +206,7 @@ export default function GiftCardModal({ onClose, onSaved, t, lang, fireToast, se
             </div>
             {byName ? (
               <React.Fragment>
-                <input value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder={t('Nome di chi riceve', 'Name of the recipient')} style={inputCss} />
+                <input value={recipientName} maxLength={120} onChange={(e) => setRecipientName(e.target.value)} placeholder={t('Nome di chi riceve', 'Name of the recipient')} style={inputCss} />
                 <div style={{ display: 'flex', gap: 9, marginTop: 8, padding: '10px 12px', borderRadius: 10, background: 'var(--warn-tint)' }}>
                   <Icon name="alert" size={15} color="var(--warn)" style={{ flexShrink: 0, marginTop: 1 }} />
                   <div className="t-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.45 }}>

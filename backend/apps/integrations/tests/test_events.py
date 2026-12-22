@@ -454,12 +454,25 @@ class RemoteCancelTests(_EventCase):
         Appointment.objects.filter(pk=appt.pk).update(
             deposit_status=Appointment.DepositStatus.PAID, deposit_amount=20
         )
-        with mock.patch("apps.integrations.sync.settle_deposit_refund") as settle:
+        with mock.patch("apps.agenda.services.external.settle_deposit_refund") as settle, \
+                self.captureOnCommitCallbacks(execute=True):
             sync.cancel_event(self.conn, "evt-dep")
         appt.refresh_from_db()
         self.assertEqual(appt.deposit_status, Appointment.DepositStatus.REFUND_DUE)
         self.assertFalse(appt.cancelled_late)
         settle.assert_called_once()
+
+    def test_the_link_of_an_unpaid_deposit_is_closed(self):
+        """Il link restava pagabile per una visita che non c'era più."""
+        appt = self._import("evt-link")
+        Appointment.objects.filter(pk=appt.pk).update(
+            deposit_status=Appointment.DepositStatus.REQUIRED, deposit_amount=20,
+            deposit_payment_link="https://checkout.stripe.com/c/pay/1", deposit_checkout_session_id="cs_1",
+        )
+        with mock.patch("apps.sales.stripe_service.expire_deposit_checkout") as expire, \
+                self.captureOnCommitCallbacks(execute=True):
+            sync.cancel_event(self.conn, "evt-link")
+        expire.assert_called_once()
 
     def test_remote_status_cancelled_goes_through_the_same_path(self):
         appt = self._import("evt-st")
@@ -468,6 +481,48 @@ class RemoteCancelTests(_EventCase):
         self.assertEqual(appt.status, Appointment.Status.CANCELLED)
         self.assertEqual(self._logs(), ["appointment.created", "appointment.cancelled"])
         self.assertTrue(OutboxEvent.objects.filter(salon=self.salon, event_type="slot.freed").exists())
+
+
+class RemoteMoveTests(_EventCase):
+    """05-17 della revisione del 22/12/2026: spostata su Yourang, la visita libera l'orario di prima."""
+
+    def _move(self, event_id, hours, minutes=60, **changes):
+        start = self.start + dt.timedelta(hours=hours)
+        return self._import(event_id, starting_date=start.isoformat(),
+                            ending_date=(start + dt.timedelta(minutes=minutes)).isoformat(), **changes)
+
+    def _freed(self):
+        """(inizio, minuti) dei posti annunciati alla lista d'attesa e non ritirati."""
+        events = OutboxEvent.objects.filter(salon=self.salon, event_type="slot.freed").exclude(
+            status=OutboxEvent.Status.SUPERSEDED
+        )
+        return [(dt.datetime.fromisoformat(e.payload["start"]), e.payload["duration_min"]) for e in events]
+
+    def test_the_slot_it_leaves_is_announced(self):
+        self._import("evt-move")
+        self._move("evt-move", 5)
+        self.assertEqual(self._freed(), [(self.start, 60)])
+        self._move("evt-move", 5)  # ri-consegna identica: niente di nuovo
+        self.assertEqual(len(self._freed()), 1)
+        # Nessun messaggio alla cliente: gliel'ha detto Yourang.
+        self.assertFalse(OutboxEvent.objects.filter(event_type__startswith="appointment.").exists())
+
+    def test_a_shorter_visit_frees_only_the_end(self):
+        self._import("evt-short")
+        self._move("evt-short", 0, minutes=30)
+        self.assertEqual(self._freed(), [(self.start + dt.timedelta(minutes=30), 30)])
+
+    def test_a_message_still_held_tells_the_visit_as_it_is_now(self):
+        """Spostata in salone alle 12 e un attimo dopo su Yourang alle 15: partiva «alle 12»."""
+        appt = self._import("evt-held")
+        services.move_appointment(appt, self.start + dt.timedelta(hours=2), actor=self.user,
+                                  force=True, client_overlap_ok=True)
+        self._move("evt-held", 5, client_full_name="Lucia Bianchi", client_phone_number="3470001112")
+        event = OutboxEvent.objects.get(
+            event_type__startswith="appointment.", status=OutboxEvent.Status.PENDING
+        )
+        self.assertEqual(dt.datetime.fromisoformat(event.payload["start"]), self.start + dt.timedelta(hours=5))
+        self.assertEqual(event.payload["phone"], "+393470001112")
 
 
 class LiveFeedTests(_EventCase):
@@ -611,6 +666,44 @@ class PhonelessTests(_EventCase):
             self.assertEqual(phone_key(card.phone), "")  # nessun numero vero
             self.assertEqual(card.phone_key, "")
         self.assertFalse(Client.objects.filter(salon=self.salon, phone="").exists())
+
+
+class ArchivedClientTests(_EventCase):
+    """05-16 della revisione del 22/12/2026: la prenotazione da Yourang di una cliente archiviata."""
+
+    def setUp(self):
+        super().setUp()
+        self.mario = Client.objects.create(
+            salon=self.salon, first_name="Mario", last_name="Rossi", phone="+393331234567", is_active=False
+        )
+
+    def _is_active(self):
+        self.mario.refresh_from_db()
+        return self.mario.is_active
+
+    def test_the_card_follows_the_booking(self):
+        appt = self._import("evt-arch")
+        self.assertEqual(appt.client, self.mario)
+        self.assertTrue(self._is_active())
+        self.assertEqual(self._logs("client."), ["client.updated"])
+
+    def test_a_booking_handed_to_an_archived_client(self):
+        self._import("evt-arch", client_full_name="Lucia Bianchi", client_phone_number="3470001112")
+        self.assertFalse(self._is_active())
+        self._import("evt-arch")
+        self.assertTrue(self._is_active())
+
+    def test_without_a_name_the_number_is_enough(self):
+        self._import("evt-arch", client_full_name="")
+        self.assertTrue(self._is_active())
+
+    def test_past_and_cancelled_events_say_nothing(self):
+        past = self.start - dt.timedelta(days=10)
+        self._import("evt-past", starting_date=past.isoformat(),
+                     ending_date=(past + dt.timedelta(hours=1)).isoformat())
+        self._import("evt-off", status="cancelled")
+        self.assertFalse(self._is_active())
+        self.assertEqual(self._logs("client."), [])
 
 
 class SyncedContactSinceTests(_EventCase):

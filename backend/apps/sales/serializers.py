@@ -48,6 +48,7 @@ def payment_out(payment) -> dict:
         "amount": payment.amount,
         "gift_card_code": payment.gift_card.code if payment.gift_card_id else None,
         "created_at": payment.created_at,
+        "location_id": payment.location_id,
     }
 
 

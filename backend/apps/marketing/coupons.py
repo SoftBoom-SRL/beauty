@@ -13,6 +13,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from common.money import CENT, MAX_MONEY
+from common.validation import MAX_POSITIVE_INT
 
 from .codes import mark_expired_if_past
 from .models import Coupon
@@ -76,6 +77,8 @@ def validate_max_uses(max_uses, uses: int = 0):
         return None
     if max_uses < 1:
         raise HttpError(422, "Gli utilizzi massimi devono essere almeno 1 (o senza limite)")
+    if max_uses > MAX_POSITIVE_INT:
+        raise HttpError(422, "Utilizzi massimi fuori scala: lascia vuoto per non mettere un limite")
     if max_uses <= uses:
         raise HttpError(422, f"Il coupon è già stato usato {uses} volte: indica un numero più alto")
     return max_uses

@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { setSalonTz } from '@youty/shared';
 import { addMonthsClamped, endOfSalonDayIso, expiryInMonthsIso, salonDay, shortDate } from '../src/sections/fedelta/dates.js';
 import { adjustBody, movementLabel } from '../src/sections/fedelta/movements.js';
-import { couponUsesLabel, earnFields, earnMetricsFor, effectiveStatus, isMaskedCode, maxUsesFor, STAMP_METRICS, usesMode } from '../src/sections/fedelta/meta.js';
+import { couponUsesLabel, earnFields, earnMetricsFor, effectiveStatus, isMaskedCode, loyaltyProgress, maxUsesFor, STAMP_METRICS, usesMode } from '../src/sections/fedelta/meta.js';
+import { find, findAll, loadComponent, mount, textOf, tick } from './grid-harness.mjs';
 
 test('tessera a timbri: mai «per euro», rapporto 1 (C18)', () => {
   // il modello vuoto della dashboard nasce per_euro: scegliendo «A timbri» partiva così,
@@ -21,6 +22,31 @@ test('tessera a timbri: mai «per euro», rapporto 1 (C18)', () => {
   // il selettore dei timbri offre solo visita e servizio
   assert.deepEqual(earnMetricsFor('stamps').map((m) => m.k), STAMP_METRICS);
   assert.deepEqual(STAMP_METRICS, ['per_visit', 'per_service']);
+});
+
+test('scadenza e bonus dei punti non si impostano: il server non li applica (03-08)', async () => {
+  const { default: LoyaltyEditModal } = await loadComponent('apps/dashboard/src/sections/fedelta/modals/LoyaltyEditModal.jsx', {
+    stubs: ['ColorWheel.jsx'],
+  });
+  const sent = [];
+  globalThis.__api = { put: (url, body) => { sent.push({ url, body }); return Promise.resolve({}); } };
+  const draft = {
+    id: 4, name: 'Punti', type: 'points', earn_metric: 'per_euro', earn_ratio: '1.00', reward_type: 'coupon_amount',
+    reward_value: '10.00', threshold: 100, enrollment: 'auto', points_expiry_months: 12, bonus: { birthday: true },
+    color: '#6366F1', active: true,
+  };
+  const m = mount(LoyaltyEditModal, {
+    draft, setDraft: () => {}, onClose: () => {}, onSaved: () => {}, onDeactivated: () => {}, canWrite: true,
+    t: (it) => it, lang: 'it', fireToast: () => {}, services: [],
+  });
+  const text = textOf(m.tree);
+  assert.match(text, /Regole generali.*Iscrizione.*Automatica/);
+  assert.doesNotMatch(text, /Scadenza punti|Punti bonus|Compleanno/);
+  // quello che il salone aveva già salvato non si perde
+  const save = findAll(find(m.tree, (el) => el.props.foot).props.foot, (el) => el.type === 'button').find((b) => textOf(b) === 'Salva');
+  save.props.onClick();
+  await tick();
+  assert.deepEqual([sent[0].body.points_expiry_months, sent[0].body.bonus], [12, { birthday: true }]);
 });
 
 test('programmi a punti: metrica e rapporto restano quelli scelti', () => {
@@ -112,4 +138,11 @@ test('bonus carta VIP: vale la soglia più alta raggiunta', async () => {
   assert.equal(vipBonusCents([], '500'), 0);
   assert.equal(vipBonusCents(null, '500'), 0);
   assert.equal(vipBonusCents(rules, ''), 0);
+});
+
+test('03-02: il saldo sotto zero di chi ha il premio di un conto annullato', () => {
+  assert.deepEqual(loyaltyProgress(-50, 100), { pct: 0, reached: false, left: 150 });
+  assert.deepEqual(loyaltyProgress(45, 100), { pct: 45, reached: false, left: 55 });
+  assert.deepEqual(loyaltyProgress(120, 100), { pct: 100, reached: true, left: 0 });
+  assert.deepEqual(loyaltyProgress(null, 10), { pct: 0, reached: false, left: 10 });
 });

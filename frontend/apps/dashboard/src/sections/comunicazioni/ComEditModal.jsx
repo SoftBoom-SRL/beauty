@@ -225,7 +225,7 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
         {/* LEFT — editor */}
         <div>
           <div className="t-meta" style={{ marginBottom: 6 }}>{t('Titolo', 'Title')}</div>
-          <input disabled={locked} value={title} onChange={(e) => setTitle(e.target.value)}
+          <input disabled={locked} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)}
             placeholder={t('es. Nuovo rituale viso "Lumière"', 'e.g. New "Lumière" facial ritual')}
             style={{ ...inputCss, marginBottom: 14 }} />
 
@@ -243,8 +243,9 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
           </div>
           {ctaOn ? (
             <React.Fragment>
-              <input disabled={locked} value={ctaLabel} onChange={(e) => setCtaLabel(e.target.value)}
+              <input disabled={locked} value={ctaLabel} maxLength={80} onChange={(e) => setCtaLabel(e.target.value)}
                 placeholder={t('Testo, es. Prenota ora', 'Label, e.g. Book now')} style={{ ...inputCss, marginBottom: 8 }} />
+              {/* Senza maxLength: un link incollato si taglierebbe in silenzio. Che è troppo lungo lo dice il server (03-18). */}
               <input disabled={locked} value={ctaUrl} onChange={(e) => setCtaUrl(e.target.value)}
                 placeholder={t('Link (opzionale)', 'Link (optional)')} style={{ ...inputCss, marginBottom: 18 }} />
             </React.Fragment>

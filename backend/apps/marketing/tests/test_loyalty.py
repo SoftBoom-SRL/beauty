@@ -17,6 +17,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.core.models import ActivityLog, OutboxEvent, Salon
+from apps.sales.models import Sale
 from common.auth import create_staff_tokens
 
 from ..gift_cards import create_gift_card
@@ -169,6 +170,14 @@ class LoyaltyRewardIssueTests(TestCase):
         card = GiftCard.objects.get(salon=self.salon)
         self.assertEqual(card.initial_value, Decimal("20.00"))
         self.assertIsNone(card.gift_service_id)
+
+    def test_a_long_name_does_not_stop_the_sale_that_earns_the_reward(self):
+        """03-18: nome e cognome insieme superano la colonna della carta, e l'incasso falliva."""
+        self.client_obj.first_name, self.client_obj.last_name = "M" * 80, "R" * 80
+        self.client_obj.save()
+        self._program(reward_type="gift_card", reward_value=Decimal("20.00"))
+        self._sell()
+        self.assertEqual(GiftCard.objects.get(salon=self.salon).recipient_name, f"{'M' * 80} {'R' * 39}")
 
     def test_a_coupon_reward_still_issues_a_coupon(self):
         self._program(reward_type="coupon_amount", reward_value=Decimal("15.00"))
@@ -609,6 +618,31 @@ class RewardSpentTests(_Base):
         self._sell([self._service_line(self.piega)], [], coupon_code=coupon.code)
         self.assertEqual(self._points(stamps), 0)
 
+    def test_what_the_salon_gives_away_earns_nothing(self):
+        """03-14 della revisione del 22/12/2026: 100 punti per 100 € abbuonati, un timbro per un omaggio."""
+        from apps.sales.services import finalize_sale
+
+        points = self._program(type="points", earn_metric="per_euro", threshold=1000)
+        visits = self._program(type="stamps", earn_metric="per_visit", threshold=10)
+        services = self._program(type="stamps", earn_metric="per_service", threshold=10)
+
+        def earned():
+            return [self._points(program) for program in (points, visits, services)]
+
+        def bill(lines, cash):
+            finalize_sale(
+                self.salon, kind="pos", client=self.client_obj, blocks=[{"lines": lines}],
+                payments=[{"method": "cash", "amount": cash}] if cash else [], write_off=True,
+            )
+
+        bill([self._service_line(self.piega)], None)  # 45 € tutti abbuonati
+        self.assertEqual(earned(), [0, 0, 0])
+        bill([{**self._service_line(self.manicure), "is_gift": True}], None)
+        self.assertEqual(earned(), [0, 0, 0])
+        # Piega pagata 40 € su 45 e manicure in omaggio: 40 punti, una visita, un servizio.
+        bill([self._service_line(self.piega), {**self._service_line(self.manicure), "is_gift": True}], "40.00")
+        self.assertEqual(earned(), [40, 1, 1])
+
     def test_a_paid_gift_card_bought_by_someone_else_still_earns(self):
         """Solo i premi sono esclusi: la carta regalata da un'amica è denaro vero."""
         points = self._program(type="points", earn_metric="per_euro")
@@ -617,6 +651,61 @@ class RewardSpentTests(_Base):
         self._sell([self._service_line(self.piega)],
                    [{"method": "gift_card", "amount": "45.00", "gift_card_code": card.code}])
         self.assertEqual(self._points(points), 45)
+
+
+class RewardCardIsNotHerVipCardTests(_Base):
+    """03-06: il credito che la cliente paga non finisce sulla carta premio.
+
+    Quello che si spende con un premio non dà punti: comprando la carta VIP da
+    500 € con ancora il premio da 20, il credito andava sul premio («una carta
+    sola») e da lì in poi non maturava più niente.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.points = self._program(type="points", earn_metric="per_euro", threshold=100_000)
+        self.reward = self._reward_card(value=Decimal("20.00"))
+
+    def _spend_on(self, card, service):
+        self._sell([self._service_line(service)],
+                   [{"method": "gift_card", "amount": str(service.price), "gift_card_code": card.code}])
+
+    def test_the_vip_card_is_a_card_of_its_own_and_its_credit_earns_points(self):
+        self._sell([{"line_type": "gift_card", "value": "500.00", "unit_price": "500.00", "qty": 1}],
+                   [{"method": "cash", "amount": "500.00"}])
+        body = {"kind": "prepaid", "value": "100.00", "recipient_client_id": self.client_obj.id,
+                "paid": True, "paid_method": "cash"}
+        res = self._post("/api/marketing/gift-cards", body)
+        self.assertEqual(res.status_code, 200, res.content)
+        vip = GiftCard.objects.exclude(pk=self.reward.pk).get()   # una sola: la seconda vendita la ricarica
+        self.reward.refresh_from_db()
+        self.assertEqual((vip.balance, self.reward.balance), (Decimal("600.00"), Decimal("20.00")))
+
+        self._spend_on(vip, self.piega)
+        self.assertEqual(self._points(self.points), 45)
+
+    def test_a_reward_card_is_not_topped_up(self):
+        res = self._post(f"/api/marketing/gift-cards/{self.reward.id}/top-up", {"amount": "50.00", "method": "cash"})
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("carta premio", res.json()["detail"])
+        self.assertFalse(Sale.objects.exists())
+
+    def test_the_reward_cards_already_topped_up_become_paid_cards(self):
+        """La migrazione 0011: chi aveva già messo denaro sul premio torna a maturare punti."""
+        from apps.sales.services import record_gift_card_top_up
+
+        GiftCard.objects.filter(pk=self.reward.pk).update(balance=Decimal("520.00"), initial_value=Decimal("520.00"))
+        for amount, method in (("300.00", "card"), ("200.00", "cash")):
+            record_gift_card_top_up(self.salon, self.reward, Decimal(amount), method=method)
+        untouched = self._reward_card(value=Decimal("10.00"))
+
+        import_module("apps.marketing.migrations.0011_premi_ricaricati").paid_cards(django_apps, None)
+
+        self.reward.refresh_from_db()
+        untouched.refresh_from_db()
+        self.assertEqual((self.reward.paid_method, untouched.paid_method), ("card", "loyalty"))
+        self._spend_on(self.reward, self.piega)
+        self.assertEqual(self._points(self.points), 45)
 
 
 class FreeServiceZeroPriceTests(_Base):

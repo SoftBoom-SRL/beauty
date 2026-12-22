@@ -5,7 +5,7 @@ salone; il resto stava tutto dentro la vista. Nella transazione: lock del
 salone e poi della riga, rilettura, vendita (`services.finalize_sale`), stato
 «chiuso» e registro attività. Fuori, perché parlano con Stripe o con
 l'esterno: il link della caparra chiuso, l'eccedenza restituita e l'evento
-`visit.completed`.
+`visit.completed` (visit_completed.py).
 
 Conto unico: mani e piedi in contemporanea con due operatrici sono due
 appuntamenti, ma la cliente paga una volta. Il checkout di una visita può
@@ -22,9 +22,9 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
-from apps.core.services import emit_event, log_activity
+from apps.core.services import log_activity
 
-from . import stripe_service
+from . import stripe_service, visit_completed
 from .deposits import settle_deposit_excess
 from .models import Sale
 from .reports import day_bounds
@@ -155,7 +155,7 @@ def checkout_appointment(salon, appointment_id: int, payload: dict, *, actor=Non
     # totale, la differenza va restituita (prima il conto era impossibile).
     for visit, share in _excess_shares(visits, credits, deposit_credit - sale.deposit_deducted):
         settle_deposit_excess(visit, share, actor=actor)
-    _emit_visit_completed(salon, appointment, sale)
+    visit_completed.emit(salon, visits, sale)
     return sale
 
 
@@ -269,50 +269,3 @@ def _close_deposit_link(appointment) -> None:
             appointment.id,
             exc_info=True,
         )
-
-
-def _emit_visit_completed(salon, appointment, sale) -> None:
-    """`visit.completed`: la visita incassata, con i servizi fatti, il totale e
-    `first_visit` (true alla prima visita incassata della cliente).
-
-    Uno per conto. Con il conto unico parte solo per la visita principale, con
-    i servizi di TUTTE le visite incassate (le righe del conto sono di tutte):
-    due eventi avrebbero fatto partire due richieste di recensione alla stessa
-    cliente per la stessa mattina.
-    """
-    client = appointment.client
-    service_names = [
-        line.service.name_it
-        for line in sale.lines.select_related("service")
-        if line.service_id
-    ]
-    from apps.agenda.services.messages import appointment_event_key  # lazy
-
-    # Prima visita: nessun altro conto di un appuntamento per questa cliente
-    # (contano anche quelli importati dal gestionale di prima). Senza, n8n non
-    # sapeva distinguere una cliente nuova e la richiesta di recensione «dopo la
-    # prima visita» partiva a tutte (Beauty Boutique, 11/2026). Le vendite al
-    # banco (solo prodotti, caparre) non sono visite.
-    first_visit = not (
-        Sale.objects.filter(salon=salon, client=client, kind=Sale.Kind.CHECKOUT)
-        .exclude(pk=sale.pk)
-        .exists()
-    )
-    # Con la chiave dell'appuntamento: la richiesta di recensione non parte
-    # prima di un suo messaggio ancora trattenuto (ordinati, non fusi).
-    emit_event(
-        salon,
-        "visit.completed",
-        {
-            "appointment_id": appointment.id,
-            "sale_id": sale.id,
-            "client_id": client.id,
-            "client_name": client.full_name,
-            "phone": client.contact_phone,
-            "lang": client.lang,
-            "services": service_names,
-            "total": str(sale.total),
-            "first_visit": first_visit,
-        },
-        coalesce_key=appointment_event_key(appointment.id),
-    )

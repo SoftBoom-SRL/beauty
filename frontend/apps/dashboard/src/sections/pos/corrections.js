@@ -17,16 +17,19 @@ export const CORRECTABLE_METHODS = ['cash', 'card', 'transfer', 'other'];
 export const MIN_REASON = 3;
 
 /** I pagamenti rettificabili della vendita, divisi per giorno del salone
- *  (dal più vecchio): una rettifica tocca un giorno alla volta, perché la
- *  cassa di ogni giorno deve restare quella che era.
- *  → [{ day, ids, cents, payments }] */
+ *  (dal più vecchio) e per cassa: una rettifica ne tocca una alla volta, perché
+ *  la cassa di ogni giorno e di ogni sede deve restare quella che era.
+ *  `locationId` c'è solo per un saldo incassato in un'altra sede.
+ *  → [{ key, day, locationId, ids, cents, payments }] */
 export function correctionGroups(payments) {
   const byDay = new Map();
   for (const p of payments || []) {
     if (!CORRECTABLE_METHODS.includes(p.method)) continue;
     const day = p.created_at ? toDateStr(p.created_at) : '';
-    if (!byDay.has(day)) byDay.set(day, { day, ids: [], cents: 0, payments: [] });
-    const g = byDay.get(day);
+    const locationId = p.location_id || null;
+    const key = `${day}@${locationId || ''}`;
+    if (!byDay.has(key)) byDay.set(key, { key, day, locationId, ids: [], cents: 0, payments: [] });
+    const g = byDay.get(key);
     g.ids.push(p.id);
     g.cents += toCents(p.amount);
     g.payments.push(p);

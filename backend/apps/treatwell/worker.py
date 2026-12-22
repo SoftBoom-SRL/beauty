@@ -63,6 +63,8 @@ ALIGN_BATCH = 50
 # Se cambia una di queste raccolte cambia l'elenco da abbinare in dashboard.
 CATALOG_KEYS = ("staff_members", "staff_member_treatments", "venue_treatments", "venue_treatment_groups")
 
+LOGGED_OUT = {"error": "Il plugin non è più nel gestionale di questo salone", "code": "NOT_LOGGED_IN"}
+
 
 class Worker:
     """`call`: la chiamata che esegue il plugin (vedi `driver.py`); `store`: il database."""
@@ -129,6 +131,17 @@ class Worker:
     def _can_work(self) -> bool:
         return self._venue is not None and not self._held and not self._stopping.is_set()
 
+    async def _ask_plugin(self, method, path, query=None, body=None) -> dict:
+        """Una chiamata del driver, finché il login è quello giusto.
+
+        Il login può cambiare fra il momento in cui un'operazione si prende dalla
+        coda e la sua prima chiamata, o a metà: partiva lo stesso, verso un salone
+        che non è il suo, e la visita ci rimetteva un tentativo.
+        """
+        if self._venue is None:
+            return LOGGED_OUT
+        return await self._call(method, path, query=query, body=body)
+
     async def run(self) -> None:
         """Gira fino a `stop`; solleva `Revoked` quando la chiave del plugin non vale più."""
         while not self._stopping.is_set():
@@ -192,8 +205,9 @@ class Worker:
     # ---- da Treatwell --------------------------------------------------------------------
 
     async def _start(self) -> None:
+        venue = self._venue   # letta adesso: dopo l'attesa il login può non esserci più
         conn = await self.store.load()
-        driver = Driver(self._call, self._venue, conn.reference)
+        driver = Driver(self._ask_plugin, venue, conn.reference)
         loaded = _loaded_at(driver)
         if loaded is None or timezone.now() - loaded > REFERENCE_MAX_AGE:
             await self._load_reference(driver)

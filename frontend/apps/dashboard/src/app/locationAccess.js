@@ -31,6 +31,12 @@ export function siteCount(salon) {
   return (salon?.locations?.length || 0) + (salon?.closed_locations?.length || 0);
 }
 
+/** Il nome di una sede del salone, anche chiusa o fuori da quelle della persona
+ *  («» se non c'è più): per dire di dove è un conto o dove è entrato un saldo. */
+export function locationName(salon, id) {
+  return [...(salon?.locations || []), ...(salon?.closed_locations || [])].find((l) => l.id === id)?.name || '';
+}
+
 /** Vero se la persona entra in più di un salone: solo allora c'è il selettore. */
 export function hasManySalons(session) {
   return Number(session?.salons_count || 1) > 1;

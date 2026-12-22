@@ -7,6 +7,7 @@ from pydantic import Field
 
 from apps.marketing.gift_cards import MAX_SESSIONS
 from common.money import MAX_MONEY
+from common.schemas import SentOnceIn
 
 # Visite in più in un conto unico: mani e piedi, magari una piega. Un tetto di
 # sanità, come quelli sulle righe: nessuna cliente ne fa dieci in un giorno.
@@ -77,17 +78,21 @@ class CheckoutIn(SaleIn):
     extra_appointment_ids: list[int] = Field(default_factory=list, max_length=MAX_EXTRA_VISITS)
 
 
-class PosIn(SaleIn):
+class PosIn(SaleIn, SentOnceIn):
     client_id: Optional[int] = None
     # La sede in cui si vende (facoltativa): senza, la vendita resta senza sede,
     # com'era, e la vedono tutte le sedi.
     location_id: Optional[int] = None
 
 
-class SettleIn(Schema):
+class SettleIn(SentOnceIn):
     """Pagamento (anche parziale) di quanto resta da saldare su una vendita."""
 
     payments: list[PaymentIn] = Field(..., min_length=1)
+    # La sede che incassa: un conto lasciato aperto in una sede si salda in
+    # qualunque altra, e il denaro entra nella cassa di quella. Senza, vale la
+    # sede della vendita (o l'unica sede di chi chiama, se quella non la vede).
+    location_id: Optional[int] = None
 
 
 # ---- Output ------------------------------------------------------------------
@@ -121,6 +126,8 @@ class PaymentOut(Schema):
     gift_card_code: Optional[str] = None
     # Quando è arrivato il denaro: per un saldo pagato dopo è il giorno del saldo.
     created_at: Optional[datetime] = None
+    # La sede che ha incassato, solo quando non è quella della vendita.
+    location_id: Optional[int] = None
 
 
 class SaleOut(Schema):
@@ -234,11 +241,15 @@ class SaleDetailOut(SaleOut):
 
 
 class VoidOut(Schema):
-    """Vendita annullata: l'id che aveva, il totale e le visite tornate da incassare."""
+    """Vendita annullata: l'id che aveva, il totale e le visite tornate da incassare.
+
+    `overlapping_appointment_ids`: quelle, fra le riaperte, che erano state tolte
+    dall'agenda e il cui posto intanto è di un'altra cliente (tornano `forced`)."""
 
     sale_id: int
     total: Decimal
     reopened_appointment_ids: list[int]
+    overlapping_appointment_ids: list[int] = []
 
 
 class OperatorBreakdownOut(Schema):
@@ -406,7 +417,7 @@ class CorrectPaymentsIn(Schema):
     reason: str = Field(..., max_length=300)
 
 
-class CashMovementIn(Schema):
+class CashMovementIn(SentOnceIn):
     """Movimento di cassa manuale: denaro entrato (+) o uscito (−) fuori da una vendita."""
 
     amount: Decimal = Field(..., ge=-MAX_MONEY, le=MAX_MONEY)

@@ -96,6 +96,32 @@ class LeaveDueTests(DueTestBase):
         self.assertEqual(Decimal(res.json()["amount_due"]), Decimal("20.00"))
 
 
+class SentTwiceTests(DueTestBase):
+    """03-17 e 10-03 della revisione del 22/12/2026: la rete cade dopo che il server ha
+    registrato, la cassa ripreme, e gli incassi erano due."""
+
+    def test_the_same_counter_sale_twice_is_one_sale(self):
+        body = {
+            "blocks": [{"operator_id": self.giulia.id, "lines": [self._line(self.piega, "30.00")]}],
+            "payments": [{"method": "cash", "amount": "30.00"}],
+            "request_key": "0b9c9f0e",
+        }
+        first, again = (post_json(self.client, "/api/sales/pos", body, **self.auth) for _ in range(2))
+        self.assertEqual((first.status_code, again.status_code), (200, 200), again.content)
+        self.assertEqual(first.json(), again.json())
+        self.assertEqual(Sale.objects.count(), 1)
+        # Conto cambiato dopo l'errore di rete: il primo era passato, e si dice.
+        res = post_json(self.client, "/api/sales/pos", {**body, "receipt_issued": False}, **self.auth)
+        self.assertEqual((res.status_code, Sale.objects.count()), (409, 1), res.content)
+
+    def test_the_same_partial_balance_twice_is_paid_once(self):
+        sale_id = self._bill(paid="40.00").json()["sale"]["id"]
+        body = {"payments": [{"method": "card", "amount": "20.00"}], "request_key": "0b9c9f0e"}
+        for _ in range(2):
+            res = post_json(self.client, f"/api/sales/{sale_id}/settle", body, **self.auth)
+            self.assertEqual((res.status_code, res.json()["amount_due"]), (200, "40.00"), res.content)
+
+
 class SettleTests(DueTestBase):
     def test_the_balance_is_paid_in_two_goes(self):
         sale_id = self._bill(paid="40.00").json()["sale"]["id"]

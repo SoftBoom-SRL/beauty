@@ -31,12 +31,13 @@ from common.utils import salon_get
 from apps.agenda.models import Appointment
 from apps.agenda.schemas import AppointmentOut
 from apps.clients.models import Client
-from apps.core.services import log_activity
+from apps.core.once import record_once
+from apps.core.services import log_activity, open_locations
 
 from . import corrections, notes, reports, serializers, stripe_service, stripe_webhooks
 from .checkout import checkout_appointment, other_visits_to_cash
 from .dues import client_amount_due, open_dues
-from .models import Sale
+from .models import CashAdjustment, Sale
 from .schemas import (
     CashMovementIn,
     CashMovementOut,
@@ -108,6 +109,7 @@ def checkout_other_visits(request, appointment_id: int):
 
 @router.post("/pos", auth=staff_auth, response=SaleDetailOut)
 def pos_sale(request, data: PosIn):
+    """Vendita al banco, senza appuntamento."""
     ctx = request.auth
     require_scope(ctx, "sales")
     client = None
@@ -115,20 +117,28 @@ def pos_sale(request, data: PosIn):
         client = salon_get(Client, ctx, data.client_id)
     location = requested_location(ctx, data.location_id)
     payload = data.dict()
-    sale = finalize_sale(
-        ctx.salon,
-        kind=Sale.Kind.POS,
-        location=location,
-        blocks=payload["blocks"],
-        payments=payload["payments"],
-        client=client,
-        coupon_code=payload["coupon_code"],
-        actor=ctx.user,
-        allow_due=payload["leave_due"],
-        write_off=payload["write_off"],
-        receipt_issued=payload["receipt_issued"],
-    )
-    return serializers.sale_detail(sale)
+
+    def sell():
+        return finalize_sale(
+            ctx.salon,
+            kind=Sale.Kind.POS,
+            location=location,
+            blocks=payload["blocks"],
+            payments=payload["payments"],
+            client=client,
+            coupon_code=payload["coupon_code"],
+            actor=ctx.user,
+            allow_due=payload["leave_due"],
+            write_off=payload["write_off"],
+            receipt_issued=payload["receipt_issued"],
+        )
+
+    return serializers.sale_detail(record_once(ctx.salon, "pos", data, sell, find=_sale_finder(ctx)))
+
+
+def _sale_finder(ctx):
+    """Per `record_once`: ritrova la vendita (None se intanto è stata annullata)."""
+    return lambda sale_id: Sale.objects.filter(salon=ctx.salon, pk=sale_id).first()
 
 
 # ---- Conti da saldare --------------------------------------------------------
@@ -177,12 +187,42 @@ def delete_sales_note(request, note_id: int):
 @router.post("/{int:sale_id}/settle", auth=staff_auth, response=SaleDetailOut)
 def settle(request, sale_id: int, data: SettleIn):
     """Paga (tutto o in parte) quanto resta da saldare di una vendita: i pagamenti
-    hanno la data di adesso, ed è oggi che la cassa li conta."""
+    hanno la data di adesso, ed è oggi che la cassa li conta. Un conto si salda
+    in qualunque sede, anche se chi chiama non vede quella della vendita: il
+    denaro entra nella cassa della sede che incassa (`location_id`)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    visible_or_404(ctx, salon_get(Sale, ctx, sale_id))  # 404 fuori dal salone o dalle sue sedi
-    sale = settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user)
+    sale = salon_get(Sale, ctx, sale_id)
+    location = _settling_location(ctx, sale, data.location_id)
+    sale = record_once(
+        ctx.salon, f"settle:{sale_id}", data,
+        lambda: settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user, location=location),
+        find=_sale_finder(ctx),
+    )
     return serializers.sale_detail(sale)
+
+
+def _settling_location(ctx, sale, location_id):
+    """La sede che incassa un saldo (None = quella della vendita).
+
+    Il debito è della cliente col salone: la reception di Prati lo vede in cassa
+    e nella scheda anche quando il conto è di Africano, ma «Salda adesso»
+    rispondeva 404, e con più conti aperti si fermava a metà dopo averne già
+    incassati alcuni (03-05 della revisione del 22/12/2026). Senza una sede
+    detta dalla richiesta, chi non vede quella della vendita (o la trova chiusa)
+    incassa nella sua, se è una sola.
+    """
+    location = requested_location(ctx, location_id)
+    if location is not None or sale.location_id is None:
+        return location
+    mine = [place for place in open_locations(ctx.salon) if can_see_location(ctx, place.id)]
+    if any(place.id == sale.location_id for place in mine):
+        return None
+    if len(mine) == 1:
+        return mine[0]
+    if can_see_location(ctx, sale.location_id):
+        return None
+    raise HttpError(422, "Questo conto è di un'altra sede: scegli in quale sede incassi il saldo")
 
 
 @router.post("/{int:sale_id}/void", auth=staff_auth, response=VoidOut)
@@ -530,9 +570,13 @@ def create_cash_movement(request, data: CashMovementIn):
     require_scope(ctx, "sales")
     require_owner(ctx)
     location = requested_location(ctx, data.location_id)
-    movement = corrections.record_cash_movement(
-        ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
-        location=location, actor=ctx.user,
+    movement = record_once(
+        ctx.salon, "cash_movement", data,
+        lambda: corrections.record_cash_movement(
+            ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
+            location=location, actor=ctx.user,
+        ),
+        find=lambda movement_id: CashAdjustment.objects.filter(salon=ctx.salon, pk=movement_id).first(),
     )
     return reports.movement_out(movement)
 

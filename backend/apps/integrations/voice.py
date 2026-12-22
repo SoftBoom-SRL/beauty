@@ -91,7 +91,8 @@ def rotate_key(salon, actor, key: str | None = None) -> str:
     key = key or generate_key()
     salon.voice_api_key_hash = hash_key(key)
     salon.voice_api_key_created_at = timezone.now()
-    salon.save(update_fields=["voice_api_key_hash", "voice_api_key_created_at"])
+    salon.voice_switched_off = False
+    salon.save(update_fields=["voice_api_key_hash", "voice_api_key_created_at", "voice_switched_off"])
     log_activity(salon, "integration.voice_key", "Nuova chiave dell'assistente vocale", actor=actor)
     return key
 
@@ -372,6 +373,7 @@ def status(salon) -> dict:
         "created_at": salon.voice_api_key_created_at,
         "connected": conn is not None,
         "needs_reconnect": needs_reconnect(conn),
+        "switched_off": salon.voice_switched_off,
         "tools": enabled_tools(salon),
         # Più sedi, ma gli strumenti su Yourang sono di quando ce n'era una:
         # l'agente prenota solo nella principale finché non si reinstalla.
@@ -435,8 +437,15 @@ def install(salon, actor) -> None:
     log_activity(salon, "integration.voice_installed", "Assistente vocale installato su Yourang", actor=actor)
 
 
+def switch_off(salon, actor) -> None:
+    """Il salone spegne l'assistente: non si riaccende da solo al prossimo collegamento (`auto_install`)."""
+    salon.voice_switched_off = True
+    salon.save(update_fields=["voice_switched_off"])
+    uninstall(salon, actor)
+
+
 def uninstall(salon, actor) -> None:
-    """Spegne l'assistente: via la chiave (subito) e gli strumenti da Yourang (se raggiungibile).
+    """Toglie l'assistente: via la chiave (subito) e gli strumenti da Yourang (se raggiungibile).
 
     La chiave si revoca comunque: senza, gli strumenti rimasti su Yourang
     rispondono 401 e l'agente non prenota più. La prenotazione interna di
@@ -463,11 +472,14 @@ def uninstall(salon, actor) -> None:
 def auto_install(conn_id: int) -> None:
     """Dopo il collegamento: l'assistente si attiva da solo, senza che il titolare faccia nulla.
 
+    Tranne quando l'ha spento lui: ci si passa anche ricollegando Yourang, e al
+    primo accesso di chiunque dopo un errore del giro orario.
+
     Best effort: un'org che non lo permette (scope mancanti, Yourang giù) lascia
     il cassetto su «Non attivo» con il motivo al primo «Attiva».
     """
     conn = YourangConnection.objects.select_related("salon").filter(pk=conn_id).first()
-    if conn is None:
+    if conn is None or conn.salon.voice_switched_off:
         return
     try:
         install(conn.salon, None)
@@ -612,6 +624,7 @@ def book(
     from apps.agenda.services import deposits
     from apps.agenda.services.appointments import create_appointment
     from apps.agenda.services.locking import lock_salon
+    from apps.clients import archived
     from apps.clients.blacklist import is_blacklisted
 
     from .sync import _client_for_event
@@ -653,6 +666,7 @@ def book(
             allow_soak=False,
             client_note=client_note,
         )
+        archived.booked(client, name, how="al telefono", source="yourang")
     # Fuori dalla transazione: prepara il link Stripe (chiamata esterna).
     deposits.send_deposit_link(appointment)
     return appointment

@@ -3,16 +3,21 @@ import { Icon, Toggle, NumInput, nameIn, toastApiError } from '@youty/shared';
 import { DkModal, HexInput } from '../../../ui/index.js';
 import ColorWheel from '../../../ui/ColorWheel.jsx';
 import { wantsLightText } from '../../../ui/colorTools.js';
-import { inputCss, numCss, segBtn, pillBtn } from '../formStyles.js';
-import { LOYALTY_TYPES, REWARD_TYPES, ENROLLMENTS, BONUS_KEYS, LOYALTY_COLORS, composeReward, earnFields, earnMetricsFor } from '../meta.js';
+import { inputCss, numCss, segBtn } from '../formStyles.js';
+import { LOYALTY_TYPES, REWARD_TYPES, ENROLLMENTS, LOYALTY_COLORS, composeReward, earnFields, earnMetricsFor } from '../meta.js';
 import { loyaltyApi } from '../../../api/marketing.js';
 
 /** Create/edit a loyalty program mapped to the REAL LoyaltyProgramIn fields:
  * name, type, earn_metric, earn_ratio, reward_type, reward_value, reward_service_id,
- * threshold, enrollment, points_expiry_months, bonus (dict), color, active.
+ * threshold, enrollment, color, active.
  * Prototype-only concepts with no API fields (audience tags/clients, custom icon,
  * membership fee €, earn "valid on services/products", free-text reward/description)
- * are omitted — listed as gaps in the section report. DELETE is a soft-deactivate. */
+ * are omitted — listed as gaps in the section report. DELETE is a soft-deactivate.
+ *
+ * points_expiry_months e bonus (compleanno, giorni doppi…) non si impostano più: il
+ * server li salva ma non li applica, e il titolare che sceglieva «6 mesi» lo diceva
+ * alle clienti mentre una ferma da tre anni prendeva il premio (03-08 della revisione
+ * del 22/12/2026). Il valore già salvato si rimanda com'è: quando ci saranno, tornano. */
 export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, onDeactivated, canWrite, t, lang, fireToast, services }) {
   const [saving, setSaving] = useState(false);
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
@@ -77,7 +82,6 @@ export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, on
     }
   };
 
-  const toggleBonus = (k) => set({ bonus: { ...(draft.bonus || {}), [k]: !(draft.bonus || {})[k] } });
   const unit = draft.type === 'stamps' ? t('timbri', 'stamps') : 'pt';
   // L'anteprima della tessera scriveva sempre in bianco: su un colore chiaro
   // (giallo, rosa tenue) nome e premio non si leggevano.
@@ -97,7 +101,7 @@ export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, on
         {canWrite && <button className="dk-btn dk-btn--clay" disabled={!canSave || saving} onClick={save}><Icon name="check" size={17} color="#fff" />{t('Salva', 'Save')}</button>}
       </React.Fragment>}>
 
-      <input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={t('Nome programma', 'Program name')}
+      <input value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={t('Nome programma', 'Program name')}
         style={{ border: 'none', borderBottom: '2px solid var(--hair)', outline: 'none', fontSize: 20, fontWeight: 700, fontFamily: 'var(--serif)', padding: '6px 0', background: 'transparent', width: '100%', marginBottom: 16 }} />
 
       <div className="t-meta" style={{ marginBottom: 8 }}>{t('Tipo di programma', 'Program type')}</div>
@@ -229,27 +233,10 @@ export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, on
       <div style={{ padding: '14px 16px', background: 'var(--surface-2)', borderRadius: 12, marginBottom: 16 }}>
         <div className="t-meta" style={{ marginBottom: 11 }}>{t('Regole generali', 'General rules')}</div>
         <div className="t-sm" style={{ fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>{t('Iscrizione', 'Enrollment')}</div>
-        <div style={{ display: 'flex', gap: 7, marginBottom: 13 }}>
+        <div style={{ display: 'flex', gap: 7 }}>
           {ENROLLMENTS.map((e) => (
             <button key={e.k} onClick={() => set({ enrollment: e.k })} style={{ ...segBtn(draft.enrollment === e.k), padding: '8px', fontSize: 12.5, borderRadius: 9 }}>{e[lang]}</button>
           ))}
-        </div>
-        <div className="t-sm" style={{ fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>{t('Scadenza punti', 'Points expiry')}</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginBottom: 14 }}>
-          {[[0, t('Mai', 'Never')], [6, t('6 mesi', '6 months')], [12, t('12 mesi', '12 months')], [24, t('24 mesi', '24 months')]].map(([m, l]) => (
-            <button key={m} onClick={() => set({ points_expiry_months: m })} style={pillBtn(Number(draft.points_expiry_months) === m)}>{l}</button>
-          ))}
-        </div>
-        <div className="t-sm" style={{ fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>{t('Punti bonus', 'Bonus points')}</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-          {BONUS_KEYS.map((b) => {
-            const on = !!(draft.bonus || {})[b.k];
-            return (
-              <button key={b.k} onClick={() => toggleBonus(b.k)} style={{ ...pillBtn(on), display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                {on && <Icon name="check" size={12} color="var(--clay-ink)" />}{b[lang]}
-              </button>
-            );
-          })}
         </div>
       </div>
 

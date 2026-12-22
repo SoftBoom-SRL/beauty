@@ -164,6 +164,12 @@ def status(request):
 def disconnect(request):
     ctx = request.auth
     require_owner(ctx)
+    if ctx.salon.voice_api_key_hash:
+        # Prima di togliere la connessione, che serve a disinstallare gli strumenti.
+        # Restavano sull'org con una chiave ancora buona: l'agente continuava a
+        # prenotare nel salone scollegato (05-15 della revisione del 22/12/2026).
+        # Non è una scelta di tenerlo spento: ricollegando si riattiva da solo.
+        voice.uninstall(ctx.salon, ctx.user)
     YourangConnection.objects.filter(salon=ctx.salon).delete()
     # Via anche i riferimenti remoti: restavano appiccicati ai record locali e
     # dopo una riconnessione (org e catalogo nuovi) ogni cliente veniva saltato
@@ -349,10 +355,13 @@ def voice_tools(request, data: VoiceToolsIn):
 
 @router.delete("/voice/assistant", auth=staff_auth, response=VoiceStatusOut)
 def voice_uninstall(request):
-    """Spegne l'assistente vocale: l'agente non può più leggere la disponibilità né prenotare."""
+    """Spegne l'assistente vocale: l'agente non può più leggere la disponibilità né prenotare.
+
+    Resta spento anche ricollegando Yourang (`switched_off`), finché non lo si riattiva.
+    """
     ctx = request.auth
     require_scope(ctx, "integrations")
-    voice.uninstall(ctx.salon, ctx.user)
+    voice.switch_off(ctx.salon, ctx.user)
     return voice.status(ctx.salon)
 
 
@@ -386,7 +395,8 @@ def automation_visits(request, start: str, end: str):
     {whatsapp, email, sms, phone: bool}, tutti true se la cliente non ha mai
     scelto, e `marketing_whatsapp` / `marketing_email` / `marketing_sms` /
     `marketing_phone`: consenso E canale, pronti da usare). Le vendite al banco
-    non ci sono.
+    non ci sono. Una visita con il conto annullato e rifatto passa una volta sola,
+    leggendo finestre uguali una dopo l'altra.
     Uso tipico: ogni ora, la finestra dell'ora appena passata, per mandare la
     richiesta di recensione a chi è alla prima visita.
     """

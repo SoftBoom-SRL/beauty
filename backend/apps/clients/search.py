@@ -1,6 +1,7 @@
 """Ricerca in anagrafica: nome e cognome senza accenti, telefono comunque scritto.
 
-`search_filter` è il filtro della lista clienti. `strip_accents` e
+`search_filter` è il filtro della lista clienti, `words_filter` quello degli
+altri elenchi in cui si cerca una cliente per nome. `strip_accents` e
 `APOSTROPHE_CLASS` servono anche all'import CSV, che riconosce la stessa persona
 con le stesse regole: una lettera accentata o un apostrofo tipografico non
 fanno di «D’Amico» un'altra persona.
@@ -60,6 +61,20 @@ def name_key(first_name: str, last_name: str = "") -> tuple:
     return tuple(sorted(plain.casefold().split()))
 
 
+def name_fits(client, name: str) -> bool:
+    """Il nome di una prenotazione, per intero, può essere quello della scheda?
+
+    Al telefono si dice «Anna», «Rossi», «Anna Bianchi» col cognome da sposata:
+    basta il suo nome di battesimo, o che nella scheda ci siano tutte le parole
+    dette. «Giulia Rossi» sulla scheda di Anna Rossi è un'altra persona. Senza
+    nome non c'è niente che la contraddica.
+    """
+    said = set(name_key(name))
+    first = set(name_key(client.first_name))
+    whole = set(name_key(client.first_name, client.last_name))
+    return said <= whole or (bool(first) and first <= said)
+
+
 def _accent_insensitive(word: str) -> str:
     """Espressione regolare che trova `word` con o senza accenti e apostrofi tipografici."""
     plain = strip_accents(word).lower()
@@ -75,6 +90,24 @@ def _accent_insensitive(word: str) -> str:
         else:
             parts.append(re.escape(ch))
     return "".join(parts)
+
+
+def words_filter(q: str, *fields: str) -> Q:
+    """Ogni parola di `q` compare in almeno uno dei `fields`, con o senza accenti.
+
+    Per gli elenchi che si cercano per nome della cliente (Storico, buoni, carte
+    regalo, ordini del negozio, clienti di un'operatrice). Nome e cognome sono due
+    colonne: confrontando il testo intero con ognuna, «Sofia Ricci» non trovava
+    niente, come se non avesse mai comprato (03-10 della revisione del 22/12/2026).
+    """
+    condition = Q()
+    for word in q.split():
+        pattern = _accent_insensitive(word)
+        match = Q()
+        for field in fields:
+            match |= Q(**{f"{field}__iregex": pattern})
+        condition &= match
+    return condition
 
 
 def _is_number(word: str) -> bool:

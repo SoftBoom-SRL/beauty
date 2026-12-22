@@ -4,6 +4,8 @@ from typing import Optional
 
 from ninja import Field, Schema
 
+from common.schemas import SentOnceIn
+
 from .codes import code_for, effective_status
 
 
@@ -64,7 +66,7 @@ class CouponRedeemIn(Schema):
 # ---- Gift card ---------------------------------------------------------------
 
 
-class GiftCardIn(Schema):
+class GiftCardIn(SentOnceIn):
     """Carta venduta dallo staff.
 
     `kind`: «gift» (regalo) o «prepaid» (trattamento già pagato dalla cliente,
@@ -199,7 +201,7 @@ class GiftCardMovementOut(Schema):
     sale_id: Optional[int] = None
 
 
-class TopUpIn(Schema):
+class TopUpIn(SentOnceIn):
     """Ricarica di una carta a importo: quanto si carica, come lo paga la cliente
     e in quale sede (`location_id`)."""
 
@@ -240,20 +242,28 @@ class ExclusiveQuoteOut(Schema):
     membership: Optional[ExclusiveMembershipOut] = None
 
 
-class ExclusiveSubscribeIn(Schema):
+class ExclusiveSubscribeIn(SentOnceIn):
     """Iscrizione o rinnovo: come paga la cliente la quota (non con gift card) e
-    in quale sede (`location_id`)."""
+    in quale sede (`location_id`).
+
+    `amount` e `expires_on`, facoltativi: la quota e la nuova scadenza mostrate a
+    chi incassa (GET sulla stessa cliente). Se intanto sono cambiate, 409."""
 
     method: str = Field(max_length=20)
     receipt_issued: bool = True
     location_id: Optional[int] = None  # come GiftCardIn.location_id
+    amount: Optional[Decimal] = None
+    expires_on: Optional[date] = None
 
 
 # ---- Fedeltà -----------------------------------------------------------------
 
 
 class LoyaltyProgramIn(Schema):
-    name: str
+    """Le regole di un programma fedeltà. `points_expiry_months` e `bonus` si salvano ma
+    non hanno ancora effetto: i punti non scadono e non ci sono punti in più."""
+
+    name: str = Field(max_length=120)
     type: str = "points"
     earn_metric: str = "per_euro"
     earn_ratio: Decimal = Decimal("1")
@@ -313,10 +323,13 @@ class LoyaltyEnrollIn(Schema):
 
 
 class CommunicationIn(Schema):
-    title: str
+    # I limiti sono quelli delle colonne: un link pieno di parametri di
+    # tracciamento, oltre i 300 caratteri, rispondeva «errore del server» senza
+    # dire che cosa accorciare (03-18 della revisione del 22/12/2026).
+    title: str = Field(max_length=200)
     body: str
-    cta_label: str = ""
-    cta_url: str = ""
+    cta_label: str = Field("", max_length=80)
+    cta_url: str = Field("", max_length=300)
     audience_type: str = "labels"
     audience: list[int] = []
     scheduled_at: Optional[datetime] = None

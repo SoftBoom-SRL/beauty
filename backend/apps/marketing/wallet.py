@@ -80,8 +80,11 @@ def client_wallet(salon, client) -> dict:
     ).select_related("program")
     for account in accounts:
         program = account.program
+        # Sotto zero ci va chi ha un premio di un conto poi annullato
+        # (`loyalty.reverse_loyalty`): a lei si mostra che riparte da capo.
+        points = max(0, account.points)
         progress = (
-            min(100, int(account.points * 100 / program.threshold))
+            min(100, int(points * 100 / program.threshold))
             if program.threshold
             else 0
         )
@@ -91,7 +94,7 @@ def client_wallet(salon, client) -> dict:
                 "program_name": program.name,
                 "type": program.type,
                 "color": program.color,
-                "points": account.points,
+                "points": points,
                 "threshold": program.threshold,
                 "progress_pct": progress,
             }

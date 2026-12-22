@@ -61,6 +61,10 @@ class Sale(models.Model):
     # di TUTTI gli incassi, anche quelli senza scontrino: la cassa del giorno e
     # lo storico cliente li devono mostrare, distinti (Beauty Boutique, 10/2026).
     receipt_issued = models.BooleanField(default=True, db_default=True)
+    # Punti e timbri dati da questa vendita, {id del programma: punti}: annullandola
+    # se ne tolgono altrettanti (`marketing.loyalty.reverse_loyalty`). Null = vendita
+    # di prima del 22/12/2026, di cui non si sa: si ricalcolano.
+    loyalty_points = models.JSONField(null=True, blank=True, editable=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -173,6 +177,13 @@ class Payment(models.Model):
     # conto saldato in un secondo momento (`Sale.amount_due`) è il giorno del
     # saldo, ed è lì che la cassa lo conta.
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    # Dove il denaro è entrato, quando non è la sede della vendita: Sofia lascia
+    # 60 € da saldare ad Africano e li paga due giorni dopo a Prati, e quei 60 €
+    # sono nel cassetto di Prati. Vuota = la sede della vendita (vedi
+    # `reports.paid_in`).
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
 
     class Meta:
         ordering = ["id"]

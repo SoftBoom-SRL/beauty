@@ -2,13 +2,14 @@
 
 from types import SimpleNamespace
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from apps.core.models import Salon
 from common.testing import staff_context
 
 from ..api import list_clients
 from ..models import Client
+from ..search import name_fits
 from .base import ClientsTestCase
 
 
@@ -113,6 +114,20 @@ class PhoneLookupTests(ClientsTestCase):
 # «D’Amico» scritta con l'apostrofo di iPhone e Word. La ricerca usa `iregex`,
 # che è `~*` su PostgreSQL in produzione e la REGEXP di Django su SQLite qui.
 # ---------------------------------------------------------------------------
+
+
+class NameFitsTests(SimpleTestCase):
+    """Il nome detto prenotando e quello della scheda (05-16 della revisione del 22/12/2026)."""
+
+    def test_what_she_may_say_on_the_phone(self):
+        maria = Client(first_name="Maria Grazia", last_name="D’Amico")
+        for name in ("", "maria", "Maria Grazia", "D'Amico", "damico maria grazia", "Maria Grazia Bianchi"):
+            with self.subTest(name=name):
+                self.assertTrue(name_fits(maria, name))
+        for name in ("Giulia D'Amico", "Giulia", "Mariagrazia"):
+            with self.subTest(name=name):
+                self.assertFalse(name_fits(maria, name))
+        self.assertFalse(name_fits(Client(first_name="", last_name="Rossi"), "Giulia Rossi"))
 
 
 class AccentInsensitiveSearchTests(TestCase):

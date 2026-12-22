@@ -21,8 +21,13 @@ export default function VoidSale({ sale, onVoided, fireToast, t, lang }) {
     if (busy) return;
     setBusy(true);
     try {
-      await salesApi.void(sale.id);
-      fireToast({ msg: t(`Incasso annullato · ${money(sale.total, 'it')}`, `Payment voided · ${money(sale.total, 'en')}`), icon: 'check' });
+      const done = await salesApi.void(sale.id);
+      // La visita era stata tolta dall'agenda e il suo posto l'ha preso un'altra: ora sono in due.
+      if (done?.overlapping_appointment_ids?.length) {
+        fireToast({ msg: t('Incasso annullato. Al posto di questa visita c’è già un’altra prenotazione: controlla l’agenda.', 'Payment voided. Another booking already took this visit’s place: check the calendar.'), icon: 'alert' });
+      } else {
+        fireToast({ msg: t(`Incasso annullato · ${money(sale.total, 'it')}`, `Payment voided · ${money(sale.total, 'en')}`), icon: 'check' });
+      }
       onVoided(sale.id);
     } catch (err) {
       toastApiError(err, fireToast, t);
@@ -43,7 +48,7 @@ export default function VoidSale({ sale, onVoided, fireToast, t, lang }) {
       <div className="t-sm" style={{ fontWeight: 600, color: 'var(--ink)' }}>
         {t('La vendita sparisce da storico, cassa del giorno e report; i prodotti tornano a magazzino.', 'The sale disappears from history, the day’s register and reports; products go back to stock.')}
         {' '}{hasVisit
-          ? t('La visita torna «in corso»: rifai il conto dall’agenda.', 'The visit goes back to «in progress»: redo the bill from the calendar.')
+          ? t('La visita torna da incassare: rifai il conto dall’agenda.', 'The visit goes back to unpaid: redo the bill from the calendar.')
           : t('Se serve, rifai la vendita dal banco.', 'If needed, redo the sale at the counter.')}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 10, justifyContent: 'flex-end' }}>

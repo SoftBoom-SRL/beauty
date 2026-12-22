@@ -62,35 +62,20 @@ def _client_profile(client) -> dict:
     }
 
 
-# Una segnalazione al salone per scheda archiviata al giorno: vedi
-# `_notify_archived_client`.
-ARCHIVED_NOTICE_WINDOW_SECONDS = 24 * 3600
-
-
-def _notify_archived_client(salon, client) -> None:
+def _notify_archived_client(client) -> None:
     """Avvisa il salone se `client` è una scheda archiviata che prova a entrare.
 
     Alla cliente archiviata l'app non può dire nulla di diverso da un numero
     sconosciuto — la risposta rivelerebbe la rubrica — e il codice non le parte:
     restava fuori senza che nessuno lo sapesse. Il salone invece deve saperlo:
-    la segnalazione arriva nel feed (scope clienti) con la scheda da aprire e
-    riattivare, e l'app intanto le dice di contattare il salone. Non la si
-    riattiva da sola: il numero potrebbe essere passato a un'altra persona, che
-    entrerebbe nello storico di chi non è più cliente.
+    la segnalazione arriva nel feed con la scheda da aprire e riattivare
+    (`clients.archived`), e l'app intanto le dice di contattare il salone.
     """
     if client is None or client.is_active:
         return
-    if not ratelimit.hit(
-        f"archived-notice:{client.id}", 1, ARCHIVED_NOTICE_WINDOW_SECONDS
-    ):
-        return
-    log_activity(
-        salon,
-        "client.reactivation_requested",
-        f"{client.full_name}: scheda archiviata, ha provato ad accedere dall'app. "
-        "Riattivala se vuoi che entri.",
-        payload={"client_id": client.id},
-    )
+    from apps.clients import archived  # lazy: evita cicli in fase di load
+
+    archived.knocked(client, "ha provato ad accedere dall'app")
 
 
 # ---- Registrazione e accesso con OTP -------------------------------------------
@@ -125,7 +110,7 @@ def client_register(request, data: ClientRegisterIn):
     if existing is not None:
         # Stessa risposta per la scheda attiva e per quella archiviata: l'app
         # mostra la schermata che spiega entrambi i casi e offre di chiamare.
-        _notify_archived_client(salon, existing)
+        _notify_archived_client(existing)
         raise HttpError(400, "Numero di telefono già registrato")
     # Il tetto per salone si conta DOPO il controllo sul numero: contato prima,
     # lo riempivano anche i tentativi respinti (numeri già in rubrica, che non
@@ -149,7 +134,7 @@ def client_register(request, data: ClientRegisterIn):
                 first_name=data.first_name.strip(),
                 last_name=data.last_name.strip(),
                 phone=phone,
-                email=(data.email or "").strip(),
+                email=data.email,
                 lang=data.lang if data.lang in ("it", "en") else "it",
                 # Data di prima iscrizione: è l'unico campo su cui si appoggia il KPI
                 # «nuovi clienti» del cruscotto, e nessuno lo valorizzava — il numero
@@ -236,7 +221,7 @@ def client_request_otp(request, data: OTPRequestIn):
         else:
             ratelimit.hit(issued_key, OTP_MAX_ISSUED_PER_SALON, OTP_WINDOW_SECONDS)
     else:
-        _notify_archived_client(salon, find_client_by_phone(salon, data.phone))
+        _notify_archived_client(find_client_by_phone(salon, data.phone))
     return OkOut()
 
 
@@ -279,7 +264,7 @@ def client_update_me(request, data: ClientMeIn):
             raise HttpError(400, "Lingua non valida")
         values["lang"] = updates["lang"]
     if "email" in updates:
-        values["email"] = (updates["email"] or "").strip()
+        values["email"] = updates["email"] or ""
     if "whatsapp_reminders" in updates:
         values["whatsapp_reminders"] = bool(updates["whatsapp_reminders"])
     changed = [name for name, value in values.items() if getattr(client, name) != value]

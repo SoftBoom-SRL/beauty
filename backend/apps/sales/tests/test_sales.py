@@ -259,6 +259,12 @@ class ListSalesApiTests(TestCase):
         self.assertEqual(body["items"][0]["id"], self.sale_sofia.id)
         self.assertEqual(body["kpi"]["revenue"], "50.00")
 
+    def test_the_search_takes_name_and_surname_in_any_order(self):
+        """03-10 della revisione del 22/12/2026: «Sofia Ricci» dava 0 conti, come se non avesse mai comprato."""
+        for q, found in (("Sofia Ricci", 1), ("ricci  sofià", 1), ("Ricci", 1), ("Sofia Bianchi", 0), ("i", 2)):
+            resp = self.client.get("/api/sales/", {"q": q}, **self.auth)
+            self.assertEqual(resp.json()["count"], found, q)
+
     def test_an_impossible_date_is_a_400(self):
         """Bug sospetti del 24/09, voce 15: «2026-02-30» è scritta bene ma non
         esiste, e `parse_date` solleva ValueError: lo storico rispondeva 500."""
@@ -344,6 +350,16 @@ class SaleAmountValidationTests(TestCase):
                 [{"method": "cash", "amount": Decimal("20.00")}, {"method": "card", "amount": Decimal("-10.00")}],
             )
         self.assertEqual(caught.exception.status_code, 422)
+
+    def test_a_membership_is_not_a_line_of_the_bill(self):
+        """La quota entrava in cassa e non iscriveva nessuno (area 03 della revisione del 22/12/2026)."""
+        with self.assertRaises(HttpError) as caught:
+            self._finalize(
+                [{"line_type": "membership", "unit_price": Decimal("50.00")}],
+                [{"method": "cash", "amount": Decimal("50.00")}],
+            )
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertEqual(Sale.objects.count(), 0)
 
     def test_zero_qty_and_out_of_range_discount_rejected(self):
         bad_lines = (

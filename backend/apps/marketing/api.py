@@ -18,6 +18,8 @@ from ninja.pagination import LimitOffsetPagination, paginate
 
 from apps.catalog.models import Service
 from apps.clients.models import Client
+from apps.clients.search import words_filter
+from apps.core.once import record_once
 from apps.core.services import log_activity
 from apps.sales.models import Sale
 from common import ratelimit
@@ -106,12 +108,12 @@ def list_coupons(
     if status:
         qs = qs.filter(status_q(Coupon, status))
     if q:
-        match = Q(client__first_name__icontains=q) | Q(client__last_name__icontains=q)
+        fields = ["client__first_name", "client__last_name"]
         # A chi vede i codici mascherati la ricerca per codice direbbe comunque
         # se un pezzo di codice esiste: carattere dopo carattere lo ricostruisce.
         if not codes_hidden(ctx):
-            match |= Q(code__icontains=q)
-        qs = qs.filter(match)
+            fields.append("code")
+        qs = qs.filter(words_filter(q, *fields))
     if client_id:
         qs = qs.filter(client_id=client_id)
     # `id` come spareggio: le pagine restano stabili anche a parità di data.
@@ -269,17 +271,14 @@ def list_gift_cards(
     if kind:
         qs = qs.filter(kind=kind)
     if q:
-        match = (
-            Q(recipient_name__icontains=q)
-            | Q(buyer_client__first_name__icontains=q)
-            | Q(buyer_client__last_name__icontains=q)
-            | Q(gift_service__name_it__icontains=q)
-            | Q(package__name__icontains=q)
-        )
+        fields = [
+            "recipient_name", "buyer_client__first_name", "buyer_client__last_name",
+            "gift_service__name_it", "package__name",
+        ]
         # Codici mascherati: niente ricerca per pezzi di codice (vedi list_coupons).
         if not codes_hidden(ctx):
-            match |= Q(code__icontains=q)
-        qs = qs.filter(match)
+            fields.append("code")
+        qs = qs.filter(words_filter(q, *fields))
     if client_id:
         # il cliente può comparire come acquirente e/o destinatario della carta
         qs = qs.filter(Q(buyer_client_id=client_id) | Q(recipient_client_id=client_id))
@@ -315,23 +314,33 @@ def create_gift_card_staff(request, data: GiftCardIn):
     # gift_service_id None => carta monetaria.
     gift_service = salon_get(Service, ctx, data.gift_service_id) if data.gift_service_id else None
     recipient = _get_client(ctx, data.recipient_client_id) if data.recipient_client_id else None
-    return sell_gift_card(
-        ctx.salon,
-        data.value,
-        gift_service=gift_service,
-        buyer=buyer,
-        recipient=recipient,
-        recipient_name=data.recipient_name,
-        paid=data.paid,
-        paid_method=data.paid_method,
-        delivery_date=data.delivery_date,
-        expires_at=data.expires_at,
-        actor=ctx.user,
-        kind=data.kind,
-        sessions=data.sessions,
-        imported=data.imported,
-        location=requested_location(ctx, data.location_id),
-    )
+    location = requested_location(ctx, data.location_id)
+
+    def sell():
+        return sell_gift_card(
+            ctx.salon,
+            data.value,
+            gift_service=gift_service,
+            buyer=buyer,
+            recipient=recipient,
+            recipient_name=data.recipient_name,
+            paid=data.paid,
+            paid_method=data.paid_method,
+            delivery_date=data.delivery_date,
+            expires_at=data.expires_at,
+            actor=ctx.user,
+            kind=data.kind,
+            sessions=data.sessions,
+            imported=data.imported,
+            location=location,
+        )
+
+    return record_once(ctx.salon, "gift_card", data, sell, find=_card_finder(ctx))
+
+
+def _card_finder(ctx):
+    """Per `record_once`: ritrova la carta venduta o ricaricata."""
+    return lambda card_id: GiftCard.objects.filter(salon=ctx.salon, pk=card_id).first()
 
 
 @router.post("/gift-cards/{int:card_id}/top-up", auth=staff_auth, response=GiftCardOut)
@@ -340,9 +349,14 @@ def top_up_gift_card_staff(request, card_id: int, data: TopUpIn):
     ctx = request.auth
     require_scope(ctx, "sales")
     card = salon_get(GiftCard, ctx, card_id)
-    return top_up_gift_card(
-        ctx.salon, card, data.amount, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
-        location=requested_location(ctx, data.location_id),
+    location = requested_location(ctx, data.location_id)
+    return record_once(
+        ctx.salon, f"top_up:{card_id}", data,
+        lambda: top_up_gift_card(
+            ctx.salon, card, data.amount, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
+            location=location,
+        ),
+        find=_card_finder(ctx),
     )
 
 
@@ -444,9 +458,14 @@ def subscribe_exclusive_card(request, client_id: int, data: ExclusiveSubscribeIn
     ctx = request.auth
     require_scope(ctx, "sales")
     client = _get_client(ctx, client_id)
-    membership = exclusive.subscribe(
-        ctx.salon, client, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
-        location=requested_location(ctx, data.location_id),
+    location = requested_location(ctx, data.location_id)
+    membership = record_once(
+        ctx.salon, f"exclusive:{client_id}", data,
+        lambda: exclusive.subscribe(
+            ctx.salon, client, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
+            location=location, seen_amount=data.amount, seen_expires_on=data.expires_on,
+        ),
+        find=lambda _id: exclusive.membership_of(ctx.salon, client),
     )
     return exclusive.membership_out(membership)
 
@@ -714,7 +733,7 @@ def client_create_gift_card(request, data: ClientGiftCardIn):
             f"Il valore della gift card dev'essere fra €{CLIENT_GIFT_CARD_MIN:.0f} "
             f"e €{CLIENT_GIFT_CARD_MAX:.0f}",
         )
-    recipient_name = (data.recipient_name or "").strip()[:120]
+    recipient_name = (data.recipient_name or "").strip()
     # Nessuna carta viene pagata al momento: senza un limite, un ciclo dall'app
     # riempie la tabella di carte fantasma che il salone si ritrova da smaltire.
     ratelimit.enforce(

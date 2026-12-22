@@ -395,6 +395,43 @@ class QueueTests(WorkerTestBase):
         await self.until(lambda: self.conn().treatwell_logged_in)
         await self.stop()
 
+    async def _book_and_lose_the_login(self, hour: int, already_made: int) -> int:
+        """Una visita da portare di là, col login che sparisce dopo `already_made` chiamate: quante ne sono uscite."""
+        await sync_to_async(self.a.book_here)(self.day, hour)
+        before, real, claim = len(self.tw.calls), self.worker._call, store.Store.__dict__["claim"]
+
+        async def call(*args, **kwargs):
+            answer = await real(*args, **kwargs)
+            if len(self.tw.calls) == before + already_made:
+                self.worker.logout()
+            return answer
+
+        async def claimed(db):
+            op = await claim.__get__(db, store.Store)()
+            if op is not None and not already_made:
+                self.worker.logout()
+            return op
+
+        with mock.patch.object(self.worker, "_call", call), mock.patch.object(store.Store, "claim", claimed):
+            self.worker.wake()
+            await self.until(lambda: TreatwellOp.objects.filter(status="pending", last_error__contains="non è più").exists())
+            await asyncio.sleep(0.1)
+        return len(self.tw.calls) - before
+
+    async def test_the_login_that_changes_while_an_operation_starts_lets_no_call_out(self):
+        """La reception entra in un altro salone proprio mentre si prende una visita dalla coda, o a metà."""
+        await self.start()
+        await self.settled()
+        for already_made in (0, 2):
+            with self.subTest(already_made=already_made):
+                self.assertEqual(await self._book_and_lose_the_login(10 + already_made, already_made), already_made)
+                self.assertEqual((await sync_to_async(self.ops)())[-1], ("book", "pending", 0))
+                self.worker.login(VENUE)
+                await sync_to_async(TreatwellOp.objects.update)(next_attempt_at=None)
+                await self.until(lambda: self.ops()[-1] == ("book", "done", 1))
+        self.assertEqual([time for _, time, _, _ in self.tw.booked()], ["10:00", "12:00"])
+        await self.stop()
+
     async def test_a_plugin_that_does_not_answer_costs_one_attempt_not_one_per_visit(self):
         await self.start()
         await self.settled()

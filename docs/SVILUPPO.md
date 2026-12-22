@@ -45,7 +45,9 @@ Le app, con i moduli di dominio principali:
 - **core** — salone, sedi, impostazioni, regole della caparra, registro attività.
   `services.py` (`log_activity`, `emit_event`, `get_salon_by_slug`,
   `default_location`, `open_locations`, `location_delete_blocker`: quando una
-  sede non si può eliminare, per API e admin), `locations.py` (la sede con una
+  sede non si può eliminare, per API e admin), `once.py` (`record_once`: un
+  incasso mandato due volte si registra una volta sola, con la chiave di
+  `common.schemas.SentOnceIn`), `locations.py` (la sede con una
   storia si chiude, quella vuota si elimina; si riapre), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle
@@ -70,7 +72,9 @@ Le app, con i moduli di dominio principali:
   consensi), `profiles.py` (creazione, modifica, archivio), `search.py`
   (ricerca senza accenti), `importer.py` (import CSV), `labels.py`
   (etichette), `records.py` (note, allegati, schede tecniche), `history.py`
-  (storico unificato), `hook.py` (form pubblico dei contatti).
+  (storico unificato), `hook.py` (form pubblico dei contatti), `archived.py`
+  (la cliente archiviata che si fa viva: segnalazione al salone, o scheda di
+  nuovo attiva se arriva una sua prenotazione da fuori).
   `blacklist.py` (lista nera: metterla, toglierla, il rifiuto neutro per app
   e assistente vocale); in `services.py` anche `first_visit_days` (il segno
   «Nuova», con la regola delle visite di `client_stats`).
@@ -100,6 +104,7 @@ Le app, con i moduli di dominio principali:
   per risorsa.
 - **sales** — cassa. `services.py` (l'unico che scrive vendite, righe e
   pagamenti), `checkout.py` (chiusura del conto di un appuntamento),
+  `visit_completed.py` (l'evento `visit.completed`, uno per visita),
   `deposits.py` (la caparra vista dalla cassa), `unowed_payments.py` (le caparre
   pagate e non dovute, restituite una volta sola), `stripe_service.py` (il
   gateway Stripe: tutte e sole le chiamate a Stripe), `stripe_webhooks.py`
@@ -172,7 +177,7 @@ Le app, con i moduli di dominio principali:
 | `auth.py` | JWT, `staff_auth` / `client_auth`, `StaffContext` / `ClientContext` |
 | `permissions.py` | `SCOPES`, `require_scope`, `require_owner`, `has_scope` (per decidere cosa mostrare) |
 | `ratelimit.py` | contatori su database: `hit`, `enforce` (429), `enforce_public` (per IP sugli endpoint pubblici) |
-| `schemas.py` | `OkOut` (`{"ok": true}`) |
+| `schemas.py` | `OkOut` (`{"ok": true}`), `SentOnceIn` (incassi da registrare una volta sola), `OptionalEmail` |
 | `money.py` | `CENT`, `MAX_MONEY`, `to_cents`, `from_cents` |
 | `intervals.py` | `merge_intervals` (turni, aperture, occupazioni) |
 | `validation.py` | colore esadecimale, validazione delle categorie |
@@ -250,7 +255,10 @@ se è chiusa); chi legge lo storico le accetta tutte.
 ### 3.1 Un endpoint nuovo
 
 1. Lo schema di ingresso e di uscita in `schemas.py` (il docstring diventa la
-   descrizione in OpenAPI). Per `{"ok": true}` c'è `common.schemas.OkOut`.
+   descrizione in OpenAPI). Per `{"ok": true}` c'è `common.schemas.OkOut`. Un
+   testo ha `Field(max_length=…)` come la sua colonna: PostgreSQL rifiuta quello
+   troppo lungo con un 500, e SQLite, nei test, lo accetta
+   (`common/tests/test_text_limits.py` confronta schemi e colonne).
 2. La regola nel modulo di dominio dell'argomento (o in uno nuovo, fratello di
    `services.py`), con la transazione se serve.
 3. L'endpoint in `api.py` (o nel modulo giusto di `api/`): permesso,

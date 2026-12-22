@@ -3,12 +3,13 @@
 // Un conto battuto in contanti e pagato con la carta restava sbagliato per
 // sempre nei totali per metodo, e l'unica strada era annullare l'incasso e
 // rifarlo. Qui si cambia metodo o ripartizione a parità di totale, un giorno
-// di cassa alla volta, con il motivo obbligatorio. Caparre, addebiti no-show
+// di cassa (e una sede) alla volta, con il motivo obbligatorio. Caparre, addebiti no-show
 // e pagamenti con gift card non si toccano: il server dice perché
 // (`correction_blocker`).
 import { useMemo, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
 import { salesApi } from '../../api/sales.js';
+import { locationName } from '../../app/locationAccess.js';
 import { inputCss, money, payMethods, sanitizeAmtInput } from './lib.js';
 import { centsToEur } from './money.js';
 import {
@@ -17,7 +18,7 @@ import {
 
 let rowSeq = 0;
 
-export default function CorrectPayments({ sale, onCorrected, fireToast, t }) {
+export default function CorrectPayments({ sale, salon, onCorrected, fireToast, t }) {
   const groups = useMemo(() => correctionGroups(sale.payments), [sale.payments]);
   const [open, setOpen] = useState(false);
   const [dayIdx, setDayIdx] = useState(0);
@@ -68,11 +69,12 @@ export default function CorrectPayments({ sale, onCorrected, fireToast, t }) {
     return (
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '8px 0 0', flexWrap: 'wrap' }}>
         {groups.map((g, i) => (
-          <button key={g.day} className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5 }} onClick={() => start(i)}>
+          <button key={g.key} className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5 }} onClick={() => start(i)}>
             <Icon name="edit" size={14} />
             {groups.length > 1
               ? t(`Rettifica pagamenti del ${dayLabel(g.day)}`, `Correct payments of ${dayLabel(g.day)}`)
               : t('Rettifica pagamenti', 'Correct payments')}
+            {locationName(salon, g.locationId) ? ' · ' + locationName(salon, g.locationId) : ''}
           </button>
         ))}
       </div>

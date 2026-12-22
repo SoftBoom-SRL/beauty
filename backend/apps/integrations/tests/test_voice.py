@@ -1,11 +1,13 @@
 """Assistente vocale: l'agente Yourang legge servizi e orari e prenota al telefono."""
 
 import datetime as dt
+import importlib
 import json
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
 import httpx
+from django.apps import apps as django_apps
 from django.test import override_settings
 from django.utils import timezone
 
@@ -14,7 +16,7 @@ from apps.agenda.services.messages import confirmed_elsewhere
 from apps.agenda.tests.base import RealShiftsTestBase
 from apps.catalog.models import Service
 from apps.clients.models import Client
-from apps.core.models import OutboxEvent
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from apps.integrations import sync, voice
 from apps.integrations.models import YourangConnection
 from apps.integrations.sync import SyncReport
@@ -177,6 +179,56 @@ class VoiceInstallTests(VoiceTestBase):
             sync.initial_sync(self.conn.pk)
         auto.assert_called_once_with(self.conn.pk)
 
+    def _first_sync(self):
+        """Quello che parte ricollegando Yourang, o al primo accesso dopo un errore del giro orario."""
+        with self.yourang() as req, \
+             patch("apps.integrations.sync.sync_clients", return_value=SyncReport()), \
+             patch("apps.integrations.sync.sync_services", return_value=SyncReport()):
+            sync.initial_sync(self.conn.pk)
+        return req
+
+    def test_switched_off_by_the_salon_it_stays_off_until_they_switch_it_on(self):
+        """05-07: si riaccendeva da solo, e l'agente tornava a prenotare."""
+        with self.yourang():
+            status = self.client.delete("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertEqual((status["active"], status["switched_off"]), (False, True))
+        self._first_sync().assert_not_called()
+        status = self.client.get("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertEqual((status["active"], status["switched_off"]), (False, True))
+        with self.yourang():
+            status = self.client.post("/api/integrations/voice/assistant", **self.owner).json()
+        self.assertEqual((status["active"], status["switched_off"]), (True, False))
+        self._first_sync().assert_called()  # acceso, si reinstalla come prima
+
+    def test_disconnecting_yourang_takes_the_assistant_away(self):
+        """05-15: gli strumenti restavano sull'org con la chiave ancora buona, e l'agente prenotava."""
+        with self.yourang() as req:
+            res = self.client.delete("/api/integrations/yourang/connection", **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(
+            [c.args[:2] for c in req.call_args_list],
+            [("DELETE", f"/external-tools/{n}") for n in voice.TOOL_NAMES],
+        )
+        self.assertEqual(self.services().status_code, 401)
+        # Non l'ha spento il salone: collegando di nuovo si riattiva da solo.
+        self.salon.refresh_from_db()
+        self.assertFalse(self.salon.voice_switched_off)
+
+    def test_the_salons_that_had_already_switched_it_off(self):
+        """La migrazione li riconosce dal registro: la scelta non era scritta da nessuna parte."""
+        never = Salon.objects.create(name="Mai acceso", slug="mai-acceso")
+        off = Salon.objects.create(name="Spento", slug="spento")
+        voice.rotate_key(off, None)
+        for salon in (self.salon, off):
+            voice.revoke_key(salon, None)
+        voice.rotate_key(self.salon, None)  # riacceso dopo
+        migration = importlib.import_module("apps.core.migrations.0028_assistente_spento")
+        migration.mark_switched_off(django_apps, None)
+        self.assertEqual(
+            {salon.id: salon.voice_switched_off for salon in Salon.objects.all()},
+            {self.salon.id: False, never.id: False, off.id: True},
+        )
+
 
 class VoiceAvailabilityTests(VoiceTestBase):
     def test_services_are_the_public_price_list(self):
@@ -256,6 +308,36 @@ class VoiceBookingTests(VoiceTestBase):
         self.assertTrue(data["alternatives"])
         self.assertNotIn("10:00", data["alternatives"])
         self.assertFalse(Client.objects.filter(first_name="Carla").exists())
+
+    def test_an_archived_client_who_calls_is_a_client_again(self):
+        """05-16 della revisione del 22/12/2026: la visita entrava in agenda e la
+        cliente restava archiviata, fuori dalle liste e saltata dai promemoria."""
+        Client.objects.filter(pk=self.anna.pk).update(is_active=False)
+        data = self.book_call(customer_phone="333 000 0001", customer_name="anna")
+        self.assertEqual(Appointment.objects.get(id=data["appointment_id"]).client, self.anna)
+        self.anna.refresh_from_db()
+        self.assertTrue(self.anna.is_active)
+        row = ActivityLog.objects.get(type="client.updated")
+        self.assertEqual(row.summary, f"Cliente riattivato: {self.anna.full_name} ha prenotato al telefono")
+        self.assertEqual(row.payload, {"client_id": self.anna.id, "fields": ["is_active"], "source": "yourang"})
+
+    def test_a_number_that_changed_hands_is_left_to_the_salon(self):
+        Client.objects.filter(pk=self.anna.pk).update(is_active=False)
+        self.assertTrue(self.book_call(customer_phone="333 000 0001", customer_name="Carla Neri")["success"])
+        self.anna.refresh_from_db()
+        self.assertFalse(self.anna.is_active)
+        row = ActivityLog.objects.get(type="client.reactivation_requested")
+        self.assertIn("Carla Neri, arrivata al telefono", row.summary)
+        self.assertEqual(row.payload["client_id"], self.anna.id)
+
+    def test_a_booking_that_fails_leaves_the_archived_card_alone(self):
+        Client.objects.filter(pk=self.bea.pk).update(is_active=False)
+        self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        self.book(self.anna, self.marta, aware(self.day, 10), [(self.cut30, 30, 0)])
+        data = self.book_call(customer_phone=self.bea.phone, customer_name=self.bea.first_name)
+        self.assertEqual(data["error"], "unavailable")
+        self.bea.refresh_from_db()
+        self.assertFalse(self.bea.is_active)
 
     def test_bad_data_is_answered_200_with_the_reason(self):
         self.assertEqual(self.book_call(time="mattina")["error"], "invalid_request")

@@ -13,7 +13,7 @@ export default function GiftCardForm({ form, setForm, onAdd, onCancel, t }) {
           onChange={(amt) => setForm((g) => ({ ...g, amt }))}
           style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: '100%' }} />
       </div>
-      <input value={form.name} onChange={(e) => setForm((g) => ({ ...g, name: e.target.value }))}
+      <input value={form.name} maxLength={120} onChange={(e) => setForm((g) => ({ ...g, name: e.target.value }))}
         placeholder={t('Destinatario (facolt.)', 'Recipient (optional)')} style={{ ...inputCss, flex: 1, minWidth: 120 }} />
       <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} disabled={!(toCents(form.amt) > 0)} onClick={onAdd}>
         <Icon name="plus" size={13} />{t('Aggiungi', 'Add')}

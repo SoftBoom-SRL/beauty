@@ -289,6 +289,38 @@ class ClientOTPSecurityTests(TestCase):
         self.assertFalse(any(otp.code in line for line in logs.output), logs.output)
 
 
+class ClientRegisterFieldsTests(TestCase):
+    """04-13: un cognome troppo lungo era un errore del server, un'email sbagliata si salvava."""
+
+    def setUp(self):
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+
+    def _register(self, **fields):
+        return post_json(
+            self.client,
+            "/api/auth/client/register",
+            {"salon_slug": "the-parlour", "first_name": "Sofia", "last_name": "Ricci", "phone": "+393331112222", **fields},
+        )
+
+    def test_what_does_not_fit_or_is_not_an_email_is_said(self):
+        for field, value in (
+            ("first_name", "S" * 81), ("last_name", "R" * 81), ("phone", "3" * 33),
+            ("email", "sofia@esempio"), ("email", "non una mail"), ("email", f"{'s' * 250}@esempio.it"),
+        ):
+            with self.subTest(field=field, value=value[:20]):
+                res = self._register(**{field: value})
+                self.assertEqual(res.status_code, 422, res.content)
+                self.assertEqual(res.json()["detail"][0]["loc"][-1], field)
+        self.assertFalse(_client_model().objects.exists())
+
+    def test_the_email_is_optional_and_spaces_do_not_matter(self):
+        self.assertEqual(self._register(email=" sofia@esempio.it ").status_code, 200)
+        self.assertEqual(self._register(phone="+393331113333", email="  ").status_code, 200)
+        self.assertEqual(
+            list(_client_model().objects.order_by("phone").values_list("email", flat=True)), ["sofia@esempio.it", ""]
+        )
+
+
 class ClientRegisterRateLimitTests(TestCase):
     """La registrazione è pubblica e ogni successo accoda un messaggio a spese
     del salone: senza tetto uno script crea schede e manda codici a raffica."""
@@ -538,6 +570,12 @@ class ClientProfileTests(TestCase):
         self.sofia.consents = {"privacy": True, "marketing": False}
         self.sofia.save(update_fields=["consents"])
         self.assertIs(self.client.get("/api/auth/client/me", **self.auth).json()["marketing_consent"], False)
+
+    def test_a_wrong_email_is_not_saved_and_an_empty_one_removes_it(self):
+        self.assertEqual(self._put({"email": "sofia@esempio.it"}).json()["email"], "sofia@esempio.it")
+        self.assertEqual(self._put({"email": "sofia@"}).status_code, 422)
+        self.assertEqual(self._put({"lang": "en"}).json()["email"], "sofia@esempio.it")
+        self.assertEqual(self._put({"email": None}).json()["email"], "")
 
     def test_saving_from_the_app_does_not_overwrite_what_the_salon_changed_meanwhile(self):
         """La scheda è letta all'autenticazione; il salone la modifica prima del salvataggio."""

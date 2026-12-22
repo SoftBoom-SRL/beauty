@@ -15,8 +15,11 @@ import { QrGlyph } from '../components.jsx';
 import { dateLabel, rewardLabel } from '../helpers.js';
 import { couponsApi, giftCardsApi, loyaltyApi } from '../../../api/marketing.js';
 import { vipBonusCents } from '../../fedelta/vipBonus.js';
-import { creditIcon, creditKind, creditOrigin, giverName, ownsCredit, sessionsLabel, sessionsLeftText, splitClientCredits } from '../../fedelta/credits.js';
-import { effectiveStatus } from '../../fedelta/meta.js';
+import {
+  canTopUpCard, creditIcon, creditKind, creditOrigin, giverName, isOwnCredit, isRewardCard, ownsCredit, sessionsLabel, sessionsLeftText,
+  splitClientCredits,
+} from '../../fedelta/credits.js';
+import { effectiveStatus, loyaltyProgress } from '../../fedelta/meta.js';
 import { posLocationParams } from '../../../app/locationAccess.js';
 import { payMethods } from '../../pos/lib.js';
 import ReceiptToggle from '../../pos/ReceiptToggle.jsx';
@@ -185,10 +188,9 @@ export default function WalletTab({ c }) {
   const activeGifts = credits.others.filter((g) => g.status === 'active').length;
   const viewKind = giftView ? creditKind(giftView) : 'gift';
   const viewTreatment = !!giftView && giftView.gift_service_id != null;
-  const canTopUp = (g) => hasScope('sales') && g.gift_service_id == null && g.payment_status === 'paid'
-    && effectiveStatus(g) !== 'expired' && ownsCredit(g, c.id);
-  // Modifica manuale del saldo: come la ricarica (cassa, carta a importo sua), ma senza incasso.
-  const canAdjust = (g) => canTopUp(g) && g.status !== 'cancelled';
+  const canTopUp = (g) => hasScope('sales') && canTopUpCard(g, c.id);
+  // Modifica manuale del saldo: è della cassa come la ricarica, ma senza incasso.
+  const canAdjust = (g) => hasScope('sales') && isOwnCredit(g, c.id);
   const doTopUp = async (g) => {
     const amount = Number(String(topUp.amt).replace(',', '.'));
     if (!(amount > 0)) { fireToast({ msg: t('Indica quanto ricaricare', 'Enter the top-up amount'), icon: 'alert' }); return; }
@@ -288,9 +290,7 @@ export default function WalletTab({ c }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {loyalty.map(({ program: p, points, failed }) => {
             const val = points != null ? points : 0;
-            const pctDone = Math.min(100, Math.round(val / Math.max(1, p.threshold) * 100));
-            const reached = val >= p.threshold;
-            const left = Math.max(0, p.threshold - val);
+            const { pct: pctDone, reached, left } = loyaltyProgress(val, p.threshold);
             const u = p.type === 'stamps' ? t('timbri', 'stamps') : t('pt', 'pt');
             return (
               <div key={p.id} className="dk-card" style={{ padding: 16, boxShadow: 'none', border: '1px solid var(--hair)' }}>
@@ -312,7 +312,11 @@ export default function WalletTab({ c }) {
                   ? <div className="t-sm" style={{ marginTop: 8, color: 'var(--muted-2)' }}>{t('Non ancora iscritta al programma', 'Not enrolled yet')}</div>
                   : reached
                     ? <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 8, fontSize: 12, fontWeight: 700, color: 'var(--ok)' }}><Icon name="check" size={13} color="var(--ok)" stroke={2.4} />{t('Premio raggiunto → il coupon compare qui sopra con origine Fedeltà', 'Reward reached → the coupon appears above with Loyalty origin')}</div>
-                    : <div className="t-sm" style={{ marginTop: 8, color: 'var(--muted)' }}>{t(`Mancano ${left} ${u} al premio`, `${left} ${u} to the reward`)}</div>}
+                    : <div className="t-sm" style={{ marginTop: 8, color: 'var(--muted)' }}>
+                        {t(`Mancano ${left} ${u} al premio`, `${left} ${u} to the reward`)}
+                        {/* il premio di un conto annullato resta alla cliente (marketing.loyalty.reverse_loyalty) */}
+                        {val < 0 && t('. È sotto zero perché le è rimasto il premio di un conto annullato.', '. Below zero because the client kept the reward from a voided sale.')}
+                      </div>}
               </div>
             );
           })}
@@ -399,7 +403,7 @@ export default function WalletTab({ c }) {
                 [t('Sedute', 'Sessions'), sessionsLeftText(giftView, t)],
                 ...(Number(giftView.sessions_total) > 1 ? [[t('Una seduta', 'One session'), fmtEurNoFree(giftView.session_value, lang)]] : []),
               ] : [
-                [t('Tipo', 'Type'), isCredit(giftView) ? t('Credito prepagato', 'Prepaid credit') : giftView.buyer_client_id === c.id ? t('Acquistata · da regalare', 'Bought · to gift') : t('Ricevuta in regalo', 'Received as a gift')],
+                [t('Tipo', 'Type'), isRewardCard(giftView) ? t('Premio fedeltà', 'Loyalty reward') : isCredit(giftView) ? t('Credito prepagato', 'Prepaid credit') : giftView.buyer_client_id === c.id ? t('Acquistata · da regalare', 'Bought · to gift') : t('Ricevuta in regalo', 'Received as a gift')],
                 [giftView.buyer_client_id === c.id ? t('Destinataria', 'For') : t('Regalata da', 'From'), (giftView.buyer_client_id === c.id ? giftView.recipient_name : giftView.buyer_name) || '—'],
                 ...(viewTreatment ? [[t('Trattamento', 'Treatment'), [giftView.gift_service_name, sessionsLabel(giftView, t)].filter(Boolean).join(' · ')]] : []),
               ]),

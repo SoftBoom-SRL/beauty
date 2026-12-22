@@ -119,6 +119,8 @@ in cui vivono le funzioni principali.
   `coalesce_key` per oggetto. Due eventi trattenuti sullo stesso appuntamento si
   fondono in uno solo: prenotare e correggere l'orario un istante dopo manda un
   messaggio, non due, e quello che «torna indietro» annulla non parte affatto.
+  `appointment.updated` parte solo se cambia ciò che la cliente vede (orari,
+  operatrice, servizi): una nota interna no.
   Gli eventi immediati (OTP, link di pagamento) NON si ritardano e non aspettano
   i messaggi trattenuti; aspettano solo quelli della stessa chiave in
   ritentativo.
@@ -234,7 +236,7 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 
 **Endpoint cliente**
 - POST `/client/register` {salon_slug, first_name, last_name, phone, email?, lang} (no auth) →
-  crea Client (se telefono già esistente → 400) + emit `client.created` → invia OTP.
+  crea Client (se telefono già esistente → 400; email scritta male → 422) + emit `client.created` → invia OTP.
 - POST `/client/request-otp` {salon_slug, phone} (no auth) → genera ClientOTP,
   `emit_event(salon, "client.otp", {phone, code, lang})` (Yourang lo consegnerà; in DEBUG logga il codice).
   Telefono sconosciuto → 404 "Numero non registrato". Max 3 OTP validi contemporanei → 429.
@@ -851,7 +853,8 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   (= qty×unit_price×(1−discount/100), 0 se is_gift).
 - `Payment`: sale FK related_name="payments", method cash/card/other/gift_card,
   amount Decimal, gift_card FK null (usata come pagamento), created_at (quando è
-  arrivato il denaro: al conto la data della vendita, per un saldo il giorno del saldo).
+  arrivato il denaro: al conto la data della vendita, per un saldo il giorno del saldo),
+  location FK null (la sede che ha incassato un saldo, quando non è quella della vendita).
 - `CashAdjustment` (movimento di cassa manuale del titolare): salon FK, location FK
   null, day Date (il giorno di cassa, nel fuso del salone), amount Decimal (+ entrato,
   − uscito), method cash/card/transfer/other, reason, created_by FK user null,
@@ -886,17 +889,21 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `marketing.credits.create_package_credits(salon, package, client, amount=line.amount,
   sale, line, paid_method=<primo metodo>, actor)`: le sedute della cliente;
   `marketing.loyalty.accrue_loyalty(sale)`; log `sale.created`.
-- `settle_sale(salon, sale_id, payments)`: lock del salone, poi della vendita;
-  aggiunge i pagamenti con la data di adesso e riduce `amount_due` (400 se già
-  saldato, 422 se si paga più di quanto resta); log `sale.settled`.
+- `settle_sale(salon, sale_id, payments, location=None)`: lock del salone, poi della
+  vendita; aggiunge i pagamenti con la data di adesso e riduce `amount_due` (400 se già
+  saldato, 422 se si paga più di quanto resta); log `sale.settled`. `location` = la
+  sede che incassa: se non è quella della vendita resta scritta sul pagamento
+  (`Payment.location`), e il denaro sta nella cassa di lì.
 - `voiding.void_sale(salon, sale_id)`: annulla un conto chiuso per sbaglio. Lock
   del salone, poi della vendita; 422 con il motivo di `void_blocker(sale)` se il
   conto ha caparra, buono, gift card/pacchetti/Exclusive Card già usati o
   modificati, o pagamento con gift card (o è caparra / addebito no-show). Le carte
-  emesse intatte si annullano con `cancel_gift_card`, l'iscrizione Exclusive
+  emesse intatte si annullano con `cancel_gift_card` (una annullata a mano prima, e
+  mai usata, non blocca: resta com'è), l'iscrizione Exclusive
   torna com'era (solo se è l'ultima operazione). Rimette a magazzino gli scarichi
   della vendita (movimento «adjustment»), `marketing.loyalty.reverse_loyalty`,
-  le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress` e
+  le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress`
+  (`confirmed` se devono ancora cominciare) e
   visibili in agenda (log `appointment.reopened`); log `sale.voided` con righe e
   pagamenti, poi la vendita si cancella.
 - `refunds.refund_sale(salon, sale_id, amount, method, key, reason)`: rimborso in un
@@ -906,10 +913,12 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   data di adesso, log `sale.refunded`. Stessa `key` → ritorna il rimborso già scritto;
   importo ≤ 0 o più alto di quanto la vendita ha incassato → 422.
   `refunds.same_cash_day(sale)`: la vendita è del giorno di cassa di adesso.
-- `reports.cash_movements(salon, start, end)`: il denaro entra quando arriva.
-  `due_left` = parte delle vendite del periodo non pagata nel periodo (dovuto
-  ancora aperto + saldi arrivati dopo), `settled` = pagamenti del periodo per
-  vendite di prima, `written_off` = abbuoni sulle vendite del periodo,
+- `reports.cash_movements(salon, start, end, location_ids=None)`: il denaro entra quando
+  arriva, e dove arriva (`reports.paid_in`: la sede del pagamento, altrimenti quella
+  della vendita). `due_left` = parte delle vendite del periodo non entrata in quella
+  cassa nel periodo (dovuto ancora aperto + saldi arrivati dopo o in un'altra sede),
+  `settled` = pagamenti del periodo per vendite di prima o di un'altra sede,
+  `written_off` = abbuoni sulle vendite del periodo,
   `gift_card_redeemed` = pagamenti con gift card del periodo,
   `package_sold`, `adjustments` = movimenti di cassa manuali dei giorni del periodo
   (`CashAdjustment`, voce «Rettifiche»), `sale_refunded` = rimborsi del periodo su
@@ -919,7 +928,7 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   − sale_refunded, lo stesso numero nella Cassa del giorno e in Analisi).
 - `corrections.correct_payments(salon, sale_id, payments, reason, payment_ids=None)`:
   lock del salone, poi della vendita; sostituisce i pagamenti cash/card/transfer/other
-  `payment_ids` (di serie tutti, che devono essere dello stesso giorno del salone) con
+  `payment_ids` (di serie tutti, che devono essere dello stesso giorno e della stessa cassa) con
   `payments`, che devono sommare uguale (422 altrimenti, o se non cambia niente, o
   senza motivo); le righe nuove prendono l'istante di quelle vecchie, quindi la cassa
   di ogni giorno resta quella. 422 con `correction_blocker(sale)` per caparre,
@@ -958,7 +967,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   prima) senza restituire a nessuna più di quanto ha versato. Dopo la vendita la
   principale è `closed` e le altre `closed` con `paid_in_sale` = la vendita, ognuna
   col suo `appointment.closed`. `visit.completed` è uno solo, per la visita
-  principale, con i servizi di tutto il conto.
+  principale, con i servizi di tutto il conto, e uno solo per visita: annullando il conto
+  si ritira quello ancora in coda, e rifacendolo non se ne manda un altro se il primo è
+  già partito (`visit_completed.py`).
 - GET `/checkout/{appointment_id}/other-visits` (scope sales) → [AppointmentOut]: le
   altre visite aperte della cliente nello stesso giorno, ancora da incassare (la
   sezione «Altre visite oggi» della cassa).
@@ -968,13 +979,26 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   line_type package con {package_id}.
   `location_id?` (facoltativo, 403 se non è fra le sedi del membro): la sede della vendita; senza
   resta senza sede, com'era.
-- POST `/{id}/settle` (scope sales) {payments:[…]} → settle_sale; response: dettaglio vendita.
+- Gli incassi mandati due volte (`core.once.record_once`): POST `/pos`, `/{id}/settle`,
+  `/cash-movements`, e in /api/marketing POST `/gift-cards`, `/gift-cards/{id}/top-up`,
+  `/exclusive-cards/client/{id}/subscribe` accettano `request_key` (≤ 64 caratteri, scelta da
+  chi manda la richiesta). La stessa richiesta con la stessa chiave ritorna quello che la
+  prima ha registrato (la rete era caduta prima della risposta); con un corpo diverso, o se
+  l'incasso intanto è stato annullato, 409. Un incasso rifiutato non consuma la chiave. Le
+  chiavi (`core.SubmittedRequest`) si tengono 7 giorni.
+- POST `/{id}/settle` (scope sales) {payments:[…], location_id?} → settle_sale; response:
+  dettaglio vendita. Il debito è della cliente col salone: un conto si salda in qualunque
+  sede, anche da chi non vede quella della vendita. `location_id` = la sede che incassa (403
+  se non è fra quelle del membro, 400 se è chiusa); senza, quella della vendita o, per chi
+  non la vede (o se è chiusa), l'unica sua (422 se ne ha più d'una).
 - POST `/{id}/void` (scope sales + titolare) → void_sale; response {sale_id, total,
-  reopened_appointment_ids}. Il dettaglio vendita porta `void_blocker` ("" = annullabile).
+  reopened_appointment_ids, overlapping_appointment_ids: quelle tolte dall'agenda il cui
+  posto è stato preso da un'altra cliente, che tornano `forced`}. Il dettaglio vendita porta
+  `void_blocker` ("" = annullabile).
 - GET `/dues?client_id=` (scope sales) → {client_id, amount_due, sales:[SaleOut]}: i
   conti da saldare della cliente, dal più vecchio.
 - Sedi: storico, `/register` e `/today-summary` contano le vendite delle sedi del membro e quelle
-  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico,
+  senza sede; una vendita di un'altra sede è un 404 (dettaglio, annullo), ma si salda. Storico,
   `/register` e `/today-summary` accettano `location_id` (facoltativo, 403 se non è sua). La
   dashboard lo manda solo con più sedi: Cassa del giorno e Storico hanno il selettore «Tutte le
   sedi / sede» («Tutte» di serie), il riepilogo di cassa dell'agenda segue la sede dell'agenda.
@@ -1181,7 +1205,9 @@ per fornitore; receive con discrepanza → partial.
   reward_value Decimal default 0, reward_service FK "catalog.Service" null/blank,
   threshold int, enrollment auto/request/paid default auto,
   points_expiry_months int default 0 (0 = mai), bonus JSON default dict
-  ({birthday, referral, prebooking, review, double_days}), color (#hex), active bool.
+  ({birthday, referral, prebooking, review, double_days}): si salvano ma nessuno li
+  legge (i punti non scadono), e la dashboard non li fa impostare. color (#hex),
+  active bool.
 - `LoyaltyAccount`: program FK related_name="accounts", client FK, points int default 0,
   joined_at. unique (program, client).
 - `Communication`: salon FK, title, body, image ImageField null/blank, cta_label blank,
@@ -1205,23 +1231,40 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   `gift_service` valore = prezzo × sedute; prepaid = acquirente e destinataria la stessa
   cliente). `has_remaining_q()`: carte con saldo o con sedute di un trattamento ancora da
   fare — la regola di agenda (`spendable_gift_cards`), caparra e portafoglio.
+- La «carta VIP» (`gift_cards.own_money_card(salon, client)`): la carta a importo della
+  cliente ancora in uso, pagata, attiva e non scaduta. Chi ne compra un'altra per sé, dallo
+  staff o in cassa, non ne ha due: il credito va su quella (`top_up_gift_card`,
+  `load_onto_own_card`). Mai sulla carta premio della fedeltà (`paid_method="loyalty"`), che
+  non si ricarica (422): quello che si spende con lei non dà punti. Il bonus
+  (`gift_card_bonus_rules`, `add_vip_bonus`) è credito in più su ogni carta a importo
+  venduta, incassata o ricaricata, contato sul denaro: non sulla parte pagata con un'altra
+  gift card né su quella abbuonata. In cassa entra solo il pagato.
 - `gift_cards.adjust_gift_card(salon, card, *, note, delta=None, new_balance=None, actor=None)`:
   modifica manuale del saldo di una carta a importo pagata e attiva/esaurita, senza
   vendita né pagamento; `note` obbligatoria; saldo mai sotto zero; anche
   `initial_value` si sposta di `delta`. Riga `GiftCardAdjustment` + log `giftcard.adjusted`.
   Endpoint POST `/gift-cards/{id}/adjust` {amount? (+/−) | new_balance?, note} (scope sales)
   e GET `/gift-cards/{id}/movements` → [{at, kind issued|load|use|adjust|cancel, amount,
-  note, by, sale_id}] dal più vecchio (`gift_cards.gift_card_movements`).
+  note, by, sale_id}] dal più vecchio (`gift_cards.gift_card_movements`; `issued` = la
+  parte del valore iniziale non passata dalla cassa: carta importata, premio).
 - `credits.create_package_credits(salon, *, package, client, amount, sale=None, line=None,
   paid_method="", actor=None, expires_at=None)`: una carta kind=package per servizio del
   pacchetto (sedute = qty), importo diviso in proporzione al listino, scadenza
   `validity_days` dalla vendita. La chiama la cassa per le righe «package».
 - `loyalty.accrue_loyalty(sale)`: se sale.client None → no-op. Per ogni programma attivo:
   account esistente o auto-creato se enrollment=auto; accrue per earn_metric
-  (per_euro: floor(total×ratio); per_visit: ratio; per_service: ratio×n righe servizio);
+  (per_euro: floor(pagato×ratio); per_visit: ratio; per_service: ratio×n righe servizio).
+  «Pagato» = totale meno carte e pacchetti venduti, premi spesi e abbuono
+  (`written_off`); le righe omaggio non sono servizi, e se il pagato è 0 niente visita;
   se points ≥ threshold → scala threshold + crea Coupon origin=loyalty
   (percent se discount_pct, altrimenti amount con value=reward_value) +
   emit `loyalty.reward` {client, program, coupon_code} + log.
+  I punti dati restano scritti sulla vendita (`Sale.loyalty_points`, {id programma: punti}).
+- `loyalty.reverse_loyalty(sale)` (vendita annullata o rimborsata): toglie quei punti. Un
+  premio già emesso resta della cliente, quindi il saldo può andare sotto zero di quanto è
+  costato (nell'app lei legge 0) e tornare in pari con le spese dopo: un conto annullato e
+  rifatto non regala un secondo premio. Le vendite di prima del campo si ricalcolano con le
+  regole di oggi e non scendono sotto zero.
 - `coupons.validate_coupon(salon, code, client=None)` → coupon attivo non scaduto
   (e del cliente se client-bound), altrimenti HttpError 404/422.
 
@@ -1235,8 +1278,9 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   di un'altra, o senza cliente, 422 «Coupon riservato a un altro cliente:
   intestalo alla vendita» (come in cassa).
 - GET `/gift-cards?status=&payment_status=&kind=&q=&client_id=` + KPI {sold_total,
-  redeemed_total, outstanding} sulle carte filtrate; `q` cerca anche trattamento e
-  pacchetto. Ogni carta porta kind, sessions_total, sessions_left, session_value,
+  redeemed_total, outstanding} sulle carte filtrate (`sold_total` = quanto è stato incassato:
+  le righe di vendita delle carte, ricariche comprese e bonus esclusi); `q` cerca anche
+  trattamento e pacchetto. Ogni carta porta kind, sessions_total, sessions_left, session_value,
   package_id, package_name.
   POST `/gift-cards` (creazione/vendita manuale: se paid → vendita in cassa e log
   incasso) con `kind` gift | prepaid e `sessions` (1–100, solo con gift_service_id: il
@@ -1244,13 +1288,16 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   cliente (422 senza cliente o con due clienti diverse); package → 422 (nasce solo
   dalla vendita del pacchetto in cassa).
   POST `/gift-cards/{id}/mark-paid` {method, location_id?}. `paid_method`/`method` è uno dei metodi
-  della cassa (`cash`, `card`, `other`, `gift_card`; "" = non indicato), al massimo
-  20 caratteri; altrimenti 422 «Metodo di pagamento non valido».
+  della cassa in denaro (`cash`, `card`, `transfer`, `other`; "" = non indicato), al massimo
+  20 caratteri; altrimenti 422 «Metodo di pagamento non valido». Con un'altra gift card si
+  paga solo dal Banco, che ne chiede il codice.
   Ogni incasso fuori dal Banco (POST `/gift-cards` pagata, `/top-up`, `/mark-paid`,
   `/exclusive-cards/client/{id}/subscribe`) prende `location_id`, la sede che incassa, con le
   regole di POST `/api/sales/pos`: 404 se non è del salone, 403 se chi chiama non la vede.
   Senza, la vendita non ha sede e conta nella cassa di tutte: con più sedi la dashboard
   manda quella attiva.
+  `/subscribe` accetta anche `amount` e `expires_on`, la quota e la nuova scadenza mostrate a
+  chi incassa: se intanto sono cambiate (l'ha iscritta un'altra postazione) risponde 409.
 - In agenda (`appt.gifts`, `agenda.presenters._gifts_out`) ogni trattamento già pagato
   che copre un servizio della visita: {gift_card_id, code, service_id, service_name,
   balance, from_name, kind, sessions_total, sessions_left, session_value, package_name,
@@ -1442,8 +1489,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   vuoti. Le modifiche fatte qui non salgono su Yourang.
 - Webhook in ingresso: firma col segreto del salone dell'`organization_id`;
   `contact.*` con `resource_id` riconcilia solo quel contatto. Gli annullamenti
-  arrivati DA Yourang non vengono rimandati a Yourang come
-  `appointment.cancelled`.
+  e gli spostamenti arrivati DA Yourang non vengono rimandati a Yourang come
+  `appointment.cancelled`/`appointment.moved`; il posto che liberano va alla
+  lista d'attesa (`slot.freed`), come per una visita cambiata su Treatwell
+  (`agenda.services.external`).
 - Assistente vocale (prenotazioni al telefono, `voice.py`): l'agente Yourang usa
   tre strumenti esterni con `Authorization: Bearer <chiave del salone>` (a
   database solo l'sha256, `Salon.voice_api_key_hash`; chiave assente o sbagliata
@@ -1469,10 +1518,19 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   Prenotazione per una cliente in lista nera → `success: false, error:
   "not_allowed"` con un messaggio cortese (contattare il salone). Conta la
   cliente per cui si prenota: con il numero della mamma e il nome della figlia
-  che si contatta tramite lei, la scheda della figlia. `notes` resta
+  che si contatta tramite lei, la scheda della figlia. Una scheda archiviata
+  torna attiva con la prenotazione (`client.updated`); se il nome è di un'altra
+  persona resta archiviata e il salone riceve `client.reactivation_requested`
+  (`clients/archived.py`, lo stesso per gli eventi di Yourang e per le
+  prenotazioni di Treatwell). `notes` resta
   nella nota interna; `client_note` (facoltativa) va in
   `Appointment.client_note`; le operatrici le trova la ricerca
   (`operator_requested: false`).
+- L'assistente si installa da solo al collegamento di Yourang (e a ogni ricollegamento),
+  tranne quando l'ha spento il salone: DELETE `/voice/assistant` lo segna
+  (`Salon.voice_switched_off`, `switched_off` in GET `/voice/assistant`), e resta spento
+  finché non lo si riattiva con POST `/voice/assistant`. DELETE `/yourang/connection`
+  (titolare) lo toglie: chiave revocata e strumenti via da Yourang.
 - Assistente e sedi: le sedi dell'assistente sono quelle della web app
   (`online_locations`: la principale e le sedi `bookable_online`); una sede che
   il titolare non ha aperto alle prenotazioni non si conta, non si elenca e non

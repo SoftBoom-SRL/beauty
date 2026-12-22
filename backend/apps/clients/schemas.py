@@ -15,6 +15,7 @@ from typing import Literal, Optional
 from ninja import Schema
 from pydantic import Field
 
+from common.schemas import OptionalEmail
 from common.validation import MAX_POSITIVE_INT
 
 
@@ -440,7 +441,7 @@ class HookLeadIn(Schema):
     first_name: str = Field(max_length=80)
     last_name: str = Field("", max_length=80)
     phone: str = Field(max_length=32)
-    email: str = Field("", max_length=254)
+    email: OptionalEmail = ""
     marketing: bool = False
     privacy: bool = False
     # Lingua dell'app da cui arriva il modulo ('it' | 'en'), per il contatto

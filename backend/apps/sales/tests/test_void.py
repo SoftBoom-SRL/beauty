@@ -10,13 +10,15 @@ from django.utils import timezone
 from apps.agenda.models import Appointment, AppointmentService
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
-from apps.core.models import ActivityLog, Salon
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from apps.inventory.models import Product, Supplier
 from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
+from apps.marketing.wallet import client_wallet
 from apps.staff.models import Operator
 from common.testing import bearer, post_json, postgres_row_locks
 
 from ..models import Payment, Sale
+from ..services import finalize_sale
 
 
 class VoidSaleTests(TestCase):
@@ -111,9 +113,28 @@ class VoidSaleTests(TestCase):
     def test_la_visita_tolta_dall_agenda_torna_visibile(self):
         sale = self._checkout()
         Appointment.objects.filter(pk=self.visit.pk).update(removed_from_agenda_at=timezone.now())
-        self.assertEqual(self._void(sale).status_code, 200)
+        res = self._void(sale)
+        self.assertEqual((res.status_code, res.json()["overlapping_appointment_ids"]), (200, []))
         self.visit.refresh_from_db()
         self.assertIsNone(self.visit.removed_from_agenda_at)
+        self.assertFalse(self.visit.forced)
+
+    def test_la_visita_che_torna_sopra_un_altra_cliente_si_vede(self):
+        """01-07 della revisione del 22/12/2026: tolta dall'agenda Sofia, alle 10 con Giulia si
+        prenotava Bea; annullando l'incasso di Sofia erano in due, senza un avviso."""
+        sale = self._checkout()
+        Appointment.objects.filter(pk=self.visit.pk).update(removed_from_agenda_at=timezone.now())
+        bea = Client.objects.create(salon=self.salon, first_name="Bea", phone="+393339998877")
+        other = Appointment.objects.create(
+            salon=self.salon, client=bea, operator=self.giulia, start=self.visit.start + timezone.timedelta(minutes=30),
+        )
+        AppointmentService.objects.create(
+            appointment=other, service=self.manicure, operator=self.giulia, duration_min=45, price=Decimal("30.00"),
+        )
+        res = self._void(sale)
+        self.assertEqual((res.status_code, res.json()["overlapping_appointment_ids"]), (200, [self.visit.id]))
+        self.visit.refresh_from_db()
+        self.assertTrue(self.visit.forced)
 
     def test_toglie_i_punti_fedelta_accreditati(self):
         program = LoyaltyProgram.objects.create(
@@ -128,6 +149,74 @@ class VoidSaleTests(TestCase):
         self.assertEqual(self._void(sale).status_code, 200)
         account.refresh_from_db()
         self.assertEqual(account.points, 0)
+
+    def _completed(self) -> list:
+        """I `visit.completed` che partono o sono partiti: la vendita di cui parlano."""
+        events = OutboxEvent.objects.filter(event_type="visit.completed")
+        return [e.payload["sale_id"] for e in events.exclude(status=OutboxEvent.Status.SUPERSEDED).order_by("id")]
+
+    def test_un_conto_rifatto_non_chiede_due_recensioni(self):
+        """03-03 e 05-08: partivano due `visit.completed`, entrambi «prima visita»."""
+        # annullato prima che l'evento partisse: parte solo quello del conto buono
+        self._void(self._checkout())
+        self.assertEqual(self._completed(), [])
+        again = self._checkout()
+        self.assertEqual(self._completed(), [again.id])
+        # già partito: il conto rifatto non ne manda un altro
+        OutboxEvent.objects.filter(event_type="visit.completed", status="pending").update(status="sent")
+        self._void(again)
+        self._checkout()
+        self.assertEqual(self._completed(), [again.id])
+
+    def test_un_evento_gia_tentato_puo_essere_arrivato(self):
+        sale = self._checkout()
+        OutboxEvent.objects.filter(event_type="visit.completed").update(attempts=1)
+        self._void(sale)
+        self._checkout()
+        self.assertEqual(self._completed(), [sale.id])
+
+    def _points_program(self, **fields):
+        return LoyaltyProgram.objects.create(**{
+            "salon": self.salon, "name": "Punti", "type": LoyaltyProgram.Type.POINTS,
+            "earn_metric": LoyaltyProgram.EarnMetric.PER_EURO, "earn_ratio": Decimal("1"),
+            "reward_type": LoyaltyProgram.RewardType.COUPON_AMOUNT, "reward_value": Decimal("10"),
+            "threshold": 50, "enrollment": LoyaltyProgram.Enrollment.AUTO, **fields,
+        })
+
+    def test_un_conto_annullato_e_rifatto_non_regala_un_altro_premio(self):
+        """03-02: il conto si annulla proprio per rifarlo, e ogni volta usciva un buono nuovo."""
+        program = self._points_program()
+        for _ in range(3):
+            self.assertEqual(self._void(self._checkout()).status_code, 200)
+        account = LoyaltyAccount.objects.get(program=program, client=self.sofia)
+        # Il premio è rimasto a lei: finché il conto non si rifà, i punti che è costato mancano.
+        self.assertEqual(account.points, -50)
+        self.assertEqual(client_wallet(self.salon, self.sofia)["loyalty"][0]["points"], 0)
+        self._checkout()
+        account.refresh_from_db()
+        self.assertEqual(account.points, 0)
+        self.assertEqual(self.sofia.coupons.count(), 1)
+        self.assertEqual(OutboxEvent.objects.filter(event_type="loyalty.reward").count(), 1)
+
+    def test_si_tolgono_i_punti_che_aveva_dato_anche_se_il_programma_e_cambiato(self):
+        program = self._points_program(threshold=1000)
+        sale = self._checkout()
+        LoyaltyProgram.objects.filter(pk=program.pk).update(earn_ratio=Decimal("3"))
+        later = self._points_program(name="Nato dopo", threshold=1000)
+        LoyaltyAccount.objects.create(program=later, client=self.sofia, points=70)
+        LoyaltyAccount.objects.filter(program=program).update(points=80)  # 50 del conto, 30 di prima
+        self.assertEqual(self._void(sale).status_code, 200)
+        self.assertEqual(
+            dict(LoyaltyAccount.objects.values_list("program_id", "points")), {program.id: 30, later.id: 70}
+        )
+
+    def test_le_vendite_di_prima_si_ricalcolano_e_non_vanno_sotto_zero(self):
+        program = self._points_program(threshold=1000)
+        sale = self._checkout()
+        Sale.objects.filter(pk=sale.pk).update(loyalty_points=None)
+        LoyaltyAccount.objects.filter(program=program).update(points=20)
+        self.assertEqual(self._void(sale).status_code, 200)
+        self.assertEqual(LoyaltyAccount.objects.get(program=program).points, 0)
 
     def test_vendita_al_banco_senza_appuntamento(self):
         res = post_json(self.client, "/api/sales/pos", {
@@ -185,6 +274,58 @@ class VoidSaleTests(TestCase):
         card.refresh_from_db()
         self.assertEqual(card.status, GiftCard.Status.CANCELLED)
         self.assertEqual(card.balance, Decimal("0.00"))
+
+    def test_la_visita_pagata_in_anticipo_torna_confermata(self):
+        """03-16 della revisione del 22/12/2026: la visita di venerdì, pagata oggi per
+        sbaglio, risultava «in corso» con tre giorni di anticipo e senza promemoria."""
+        Appointment.objects.filter(pk=self.visit.pk).update(start=timezone.now() + timezone.timedelta(days=3))
+        self.assertEqual(self._void(self._checkout()).status_code, 200)
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.status, Appointment.Status.CONFIRMED)
+
+    def test_la_carta_annullata_a_mano_non_blocca_l_annullo_del_conto(self):
+        """03-13 della revisione del 22/12/2026: la carta alla cliente sbagliata si annulla da
+        Promozioni, che manda in cassa per il rimborso, e la cassa la diceva «già usata»."""
+        from apps.marketing.gift_cards import cancel_gift_card
+        from apps.marketing.models import GiftCard
+
+        sale = self._gift_card_sale()
+        card = cancel_gift_card(self.salon, GiftCard.objects.get(salon=self.salon), reason="Cliente sbagliata")
+        res = self._void(sale)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(Sale.objects.filter(pk=sale.id).exists())
+        card.refresh_from_db()
+        self.assertEqual((card.status, card.cancel_reason), (GiftCard.Status.CANCELLED, "Cliente sbagliata"))
+
+    def test_il_motivo_dice_che_cosa_e_successo_alla_carta(self):
+        from apps.marketing.gift_cards import adjust_gift_card, cancel_gift_card, redeem_gift_card
+        from apps.marketing.models import GiftCard
+
+        def pos(line, method, **extra):
+            """Un conto al banco senza cliente: ogni carta venduta così è una carta nuova."""
+            return finalize_sale(
+                self.salon, kind=Sale.Kind.POS, client=None, blocks=[{"lines": [line]}],
+                payments=[{"method": method, "amount": Decimal("50"), **extra}],
+            )
+
+        def blocker(change):
+            sale = pos({"line_type": "gift_card", "value": Decimal("50"), "qty": 1}, "cash")
+            change(GiftCard.objects.latest("id"))
+            detail = self.client.get(f"/api/sales/{sale.id}", **self.auth).json()
+            res = self._void(sale)
+            self.assertEqual((res.status_code, res.json()["detail"]), (422, detail["void_blocker"]))
+            return detail["void_blocker"]
+
+        def spend_and_cancel(card):
+            nails = {"line_type": "service", "service_id": self.manicure.id, "unit_price": Decimal("50"), "qty": 1}
+            pos(nails, "gift_card", gift_card_code=card.code)
+            cancel_gift_card(self.salon, card)
+
+        self.assertIn("è già stata usata", blocker(spend_and_cancel))
+        self.assertIn("bonus della carta VIP o una modifica", blocker(
+            lambda card: adjust_gift_card(self.salon, card, delta="10.00", note="Omaggio")))
+        self.assertIn("non è più com'era", blocker(
+            lambda card: redeem_gift_card(self.salon, card.code, Decimal("20"))))
 
     def test_conto_con_gift_card_gia_usata_non_si_annulla_e_il_dettaglio_dice_perche(self):
         from apps.marketing.models import GiftCard

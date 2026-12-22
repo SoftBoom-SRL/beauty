@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
+from apps.clients.search import words_filter
 from common.money import CENT
 from common.permissions import location_q
 
@@ -38,6 +39,19 @@ def _location_ids(value):
     return frozenset(value)
 
 
+def paid_in(location_ids) -> Q:
+    """I pagamenti entrati nella cassa di quelle sedi (None = tutte).
+
+    La sede è quella del pagamento quando c'è (un conto di Africano saldato a
+    Prati: `Payment.location`), altrimenti quella della vendita; una vendita
+    senza sede sta nella cassa di tutte, come sempre.
+    """
+    if location_ids is None:
+        return Q()
+    ids = _location_ids(location_ids)
+    return Q(location__in=list(ids)) | (Q(location__isnull=True) & location_q(ids, "sale__location"))
+
+
 def cash_movements(salon, start, end, location_ids=None) -> dict:
     """I movimenti di cassa di [start, end) che non stanno nel venduto del periodo.
 
@@ -45,11 +59,13 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
     quando ARRIVA (`Payment.created_at`). Le due cose coincidevano finché ogni
     conto si pagava per intero al banco; con i conti da saldare no:
 
-    - `due_left`: la parte delle vendite del periodo non pagata nel periodo.
-      È quanto resta ancora da saldare (`amount_due`) più i saldi arrivati
-      DOPO la fine del periodo: per il mese scorso, il saldo pagato questo mese
-      è denaro di questo mese, non di quello.
-    - `settled`: i pagamenti arrivati nel periodo per vendite di prima (i saldi).
+    - `due_left`: la parte delle vendite del periodo non entrata in questa
+      cassa nel periodo. È quanto resta ancora da saldare (`amount_due`) più i
+      saldi arrivati DOPO la fine del periodo (per il mese scorso, il saldo
+      pagato questo mese è denaro di questo mese, non di quello) e quelli
+      pagati in un'altra sede.
+    - `settled`: i pagamenti arrivati nel periodo per vendite di prima (i saldi)
+      o di un'altra sede.
     - `written_off`: gli abbuoni sulle vendite del periodo (`Sale.written_off`):
       venduto che non entrerà mai in cassa, né adesso né dopo.
     - `gift_card_redeemed`: i pagamenti con gift card arrivati nel periodo,
@@ -70,23 +86,25 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
 
     `location_ids` (None = tutte) limita alle vendite di quelle sedi e a quelle
     senza sede, come i dati dell'agenda (`common.permissions.location_q`); lo
-    stesso per i movimenti manuali (`adjustments`).
+    stesso per i movimenti manuali (`adjustments`). Il denaro è della sede che
+    l'ha incassato (`paid_in`): il venduto resta ad Africano, il saldo pagato a
+    Prati sta nella cassa di Prati.
     """
     zero = Decimal("0.00")
     location_ids = _location_ids(location_ids)
     billed = Sale.objects.filter(
         salon=salon, created_at__gte=start, created_at__lt=end, deposit_appointment__isnull=True
     ).filter(location_q(location_ids))
-    payments = Payment.objects.filter(
-        sale__salon=salon, sale__deposit_appointment__isnull=True
-    ).filter(location_q(location_ids, "sale__location"))
+    payments = Payment.objects.filter(sale__salon=salon, sale__deposit_appointment__isnull=True)
+    in_period = payments.filter(created_at__gte=start, created_at__lt=end).filter(paid_in(location_ids))
     still_due = billed.aggregate(t=Sum("amount_due"))["t"] or zero
     written_off = billed.aggregate(t=Sum("written_off"))["t"] or zero
-    paid_later = (
-        payments.filter(sale__in=billed, created_at__gte=end).aggregate(t=Sum("amount"))["t"] or zero
-    )
-    in_period = payments.filter(created_at__gte=start, created_at__lt=end)
-    settled = in_period.filter(sale__created_at__lt=start).aggregate(t=Sum("amount"))["t"] or zero
+    # Per differenza, non cercando «dopo» e «altrove» uno per uno: quello che la
+    # cassa ha incassato nel periodo (`cashed`) è sempre la somma delle due parti.
+    cashed = in_period.aggregate(t=Sum("amount"))["t"] or zero
+    cashed_of_billed = in_period.filter(sale__in=billed).aggregate(t=Sum("amount"))["t"] or zero
+    paid_of_billed = payments.filter(sale__in=billed).aggregate(t=Sum("amount"))["t"] or zero
+    settled = cashed - cashed_of_billed
     gift_card_redeemed = (
         in_period.filter(method=Payment.Method.GIFT_CARD).aggregate(t=Sum("amount"))["t"] or zero
     )
@@ -99,7 +117,7 @@ def cash_movements(salon, start, end, location_ids=None) -> dict:
     adjustments = cash_adjustments(salon, start, end, location_ids).aggregate(t=Sum("amount"))["t"] or zero
     sale_refunded = sale_refunds(salon, start, end, location_ids).aggregate(t=Sum("amount"))["t"] or zero
     return {
-        "due_left": still_due + paid_later,
+        "due_left": still_due + paid_of_billed - cashed_of_billed,
         "settled": settled,
         "written_off": written_off,
         "gift_card_redeemed": gift_card_redeemed,
@@ -242,9 +260,7 @@ def sales_history(
     if d := _filter_day(date_to):
         qs = qs.filter(created_at__date__lte=d)
     if q:
-        qs = qs.filter(
-            Q(client__first_name__icontains=q) | Q(client__last_name__icontains=q)
-        )
+        qs = qs.filter(words_filter(q, "client__first_name", "client__last_name"))
     if client_id:
         qs = qs.filter(client_id=client_id)
     if operator_id:
@@ -357,15 +373,15 @@ def day_register(salon, day: dt.date, location_ids=None) -> dict:
       quel giorno su vendite di giorni prima (`SaleRefund`): denaro uscito, già
       tolto da `cash_in`, fuori da `by_method`. Senza rimborsi 0, {} e [].
 
-    `location_ids` (None = tutte): i pagamenti delle vendite di quelle sedi e
-    di quelle senza sede.
+    `location_ids` (None = tutte): i pagamenti entrati nella cassa di quelle
+    sedi (`paid_in`), e quelli delle vendite senza sede.
     """
     zero = Decimal("0.00")
     location_ids = _location_ids(location_ids)
     start, end = day_bounds(day)
     payments = list(
         Payment.objects.filter(sale__salon=salon, created_at__gte=start, created_at__lt=end)
-        .filter(location_q(location_ids, "sale__location"))
+        .filter(paid_in(location_ids))
         .select_related("sale__client", "gift_card")
         .order_by("-created_at", "-id")
     )
@@ -386,9 +402,9 @@ def day_register(salon, day: dt.date, location_ids=None) -> dict:
             "client_id": sale.client_id,
             "client_name": sale.client.full_name if sale.client_id else "",
             "receipt_issued": sale.receipt_issued,
-            # Saldo di un conto di un altro giorno, o caparra: la cassa li
-            # mostra con un'etichetta, perché non sono il venduto di oggi.
-            "is_settlement": sale.created_at < start,
+            # Saldo di un conto di un altro giorno o di un'altra sede, o caparra:
+            # la cassa li mostra con un'etichetta, perché non sono il venduto di oggi.
+            "is_settlement": sale.created_at < start or p.location_id is not None,
             "is_deposit": sale.deposit_appointment_id is not None,
         })
     refunded = (
@@ -431,8 +447,9 @@ def method_totals(salon, start, end, location_ids=None) -> dict:
     I pagamenti con gift card stanno nel loro metodo ma non sono denaro nuovo
     (entrato quando la carta fu venduta): `cash_in` è la somma dei `net` degli
     altri metodi, lo stesso «Incassato» della Cassa del giorno e degli insight.
-    `location_ids` (None = tutte) come la Cassa: le vendite di quelle sedi e
-    quelle senza sede (le caparre restituite per la sede della visita).
+    `location_ids` (None = tutte) come la Cassa: il denaro entrato in quelle
+    sedi (`paid_in`) e quello delle vendite senza sede (le caparre restituite
+    per la sede della visita).
     """
     zero = Decimal("0.00")
     location_ids = _location_ids(location_ids)
@@ -442,7 +459,7 @@ def method_totals(salon, start, end, location_ids=None) -> dict:
 
     payments = by_method(
         Payment.objects.filter(sale__salon=salon, created_at__gte=start, created_at__lt=end)
-        .filter(location_q(location_ids, "sale__location"))
+        .filter(paid_in(location_ids))
     )
     adjustments = by_method(cash_adjustments(salon, start, end, location_ids))
     deposit_refunds = by_method(
