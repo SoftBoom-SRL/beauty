@@ -33,6 +33,7 @@ import OperatorHeaderCell from './grid/OperatorHeaderCell.jsx';
 import HourGutter from './grid/HourGutter.jsx';
 import GridLines from './grid/GridLines.jsx';
 import NowLine from './grid/NowLine.jsx';
+import AwayBlocks from './grid/AwayBlocks.jsx';
 import ClosedHours from './grid/ClosedHours.jsx';
 import GhostBlocks from './grid/GhostBlocks.jsx';
 import VisitBlocks from './grid/VisitBlocks.jsx';
@@ -498,6 +499,7 @@ export default function DayGrid({
                 {/* prima di «nel team dal» o dopo «fino al» non è un giorno fuori turno: lo dice */}
                 <ClosedHours windows={row.windows} g0={G0} g1={G1} pxm={pxm} t={t}
                   labels={row.out_of_team ? { some: null, none: offLabel({ out: row.out_of_team }, t) } : null} />
+                <AwayBlocks away={row.elsewhere} g0={G0} pxm={pxm} t={t} />
                 {/* la traccia dei servizi che si muovono la disegna VisitBlocks,
                     nella loro corsia; qui quella della pausa */}
                 {dragging && d.kind === 'pause' && d.origOp === o.id && (

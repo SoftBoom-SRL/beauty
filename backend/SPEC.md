@@ -691,7 +691,10 @@ risposte in `presenters.py`.
   escluse, orari della sede (vedi §5 «Sedi»). Disponibilità e conferma di una visita usano
   la sua sede allo stesso modo, anche la chiusura del centro per la posa finale.
 - GET `/day?date=YYYY-MM-DD&location_id=` → per ogni operatrice attiva:
-  {operator, windows di turno, appointments:[{...items, client{...}}], pauses}.
+  {operator, windows di turno, appointments:[{...items, client{...}}], pauses, elsewhere}.
+  `elsewhere`: [{start, end, location}] (HH:MM), quando l'operatrice è impegnata in una sede
+  che la vista non mostra (posa compresa, mai con chi); `location` = nome della sede, null
+  per chi non la vede. Senza filtro è vuoto. In `/week` sta in `shifts[]`.
 - GET `/week?start=YYYY-MM-DD` → per giorno: conteggi + appuntamenti compatti.
   Ogni appuntamento compatto ha anche `client_note`, `client_is_new`,
   `client_blacklisted` e, per servizio, `operator_requested`.

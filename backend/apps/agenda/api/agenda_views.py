@@ -29,7 +29,7 @@ from ..presenters import (
 )
 from ..schemas import AppointmentOut, DayMoneyOut
 from ..services import deposit_holds
-from ..services.occupancy import _operators_qs
+from ..services.occupancy import _operators_qs, busy_elsewhere
 from .params import _parse_day
 
 router = Router()
@@ -79,6 +79,22 @@ def _windows_at(shift_windows, operator, day, location_id):
     return shift_windows(operator, day, location_id)
 
 
+def _elsewhere_out(ctx, spans) -> list[dict]:
+    """Gli impegni di un'operatrice in altre sedi (`busy_elsewhere`), per la griglia.
+
+    Il nome della sede solo a chi la vede: chi è limitato a Mare legge che
+    Giulia è impegnata altrove, non dove.
+    """
+    return [
+        {
+            "start": _fmt_min(start),
+            "end": _fmt_min(end),
+            "location": location.name if can_see_location(ctx, location.id) else None,
+        }
+        for start, end, location in spans
+    ]
+
+
 def _by_local_day(appointments) -> dict:
     """{giorno: [visite]}, col giorno del salone (non quello UTC)."""
     by_day = defaultdict(list)
@@ -94,7 +110,11 @@ def agenda_day(request, date: str, location_id: int = None):
     `location_id` filtra la sede (con le operatrici e le visite senza sede);
     senza, chi vede solo alcune sedi vede quelle. Una sede che non è fra le sue
     è un 403. Con una sede sola i turni (`windows`) sono quelli di quella sede:
-    i turni legati a un'altra sede non contano, e valgono i suoi orari."""
+    i turni legati a un'altra sede non contano, e valgono i suoi orari.
+
+    `elsewhere`: quando l'operatrice è impegnata in una sede che la vista non
+    mostra, `[{start, end, location}]` in HH:MM, senza dire con chi;
+    `location` è il nome della sede, null per chi non la vede."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     day = _parse_day(date)
@@ -158,6 +178,7 @@ def agenda_day(request, date: str, location_id: int = None):
             .order_by("order", "id")
         )
         operators = operators + orphans
+    elsewhere = busy_elsewhere(ctx.salon, day, day, scope, {o.id for o in operators})
 
     return [
         {
@@ -179,6 +200,7 @@ def agenda_day(request, date: str, location_id: int = None):
                 for a in appointments_by_operator.get(operator.id, [])
             ],
             "pauses": [_pause_out(p) for p in pauses_by_operator.get(operator.id, [])],
+            "elsewhere": _elsewhere_out(ctx, elsewhere.get((day, operator.id), ())),
         }
         for operator in operators
     ]
@@ -197,6 +219,7 @@ def agenda_week(request, start: str, location_id: int = None):
     assenza se quel giorno è assente. Senza, la settimana tratteggiava solo
     gli orari del centro: non si vedeva chi lavorava, e si trascinava una
     cliente sul giorno di riposo di un'operatrice senza accorgersene.
+    `shifts[].elsewhere`: i suoi impegni in altre sedi, come nella vista giorno.
 
     `extra_operators`: chi quel giorno ha un servizio ma non è fra le
     operatrici attive della sede (disattivata, o di un'altra sede), con nome
@@ -244,6 +267,8 @@ def agenda_week(request, start: str, location_id: int = None):
         )
         operators += orphans
 
+    elsewhere = busy_elsewhere(ctx.salon, days[0], days[-1], scope, {o.id for o in operators})
+
     def day_extra_operators(day_appointments):
         ids = {a.operator_id for a in day_appointments}
         ids.update(item.operator_id for a in day_appointments for item in a.items.all())
@@ -271,6 +296,7 @@ def agenda_week(request, start: str, location_id: int = None):
                     # fuori dal rapporto di lavoro («before»/«after»): la colonna
                     # dice «Non ancora in team» invece di «Riposo»
                     "out_of_team": status["out_of_team"],
+                    "elsewhere": _elsewhere_out(ctx, elsewhere.get((day, operator.id), ())),
                 }
             )
         return shifts
