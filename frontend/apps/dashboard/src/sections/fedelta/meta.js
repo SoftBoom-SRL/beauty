@@ -113,14 +113,6 @@ export const ENROLLMENTS = [
   { k: 'paid', it: 'A pagamento', en: 'Paid' },
 ];
 
-export const BONUS_KEYS = [
-  { k: 'birthday', it: 'Compleanno', en: 'Birthday' },
-  { k: 'referral', it: 'Porta un’amica', en: 'Referral' },
-  { k: 'prebook', it: 'Pre-prenotazione', en: 'Pre-booking' },
-  { k: 'review', it: 'Recensione / social', en: 'Review / social' },
-  { k: 'doubleday', it: 'Giorni doppi punti', en: 'Double-point days' },
-];
-
 /** Il saldo di una cliente rispetto al premio: { pct, reached, left }. Può stare
  *  sotto zero, quando il conto che le aveva dato un premio è stato annullato: il
  *  premio resta suo e i punti si rifanno con le spese dopo. */

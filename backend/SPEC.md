@@ -1193,7 +1193,9 @@ per fornitore; receive con discrepanza → partial.
   reward_value Decimal default 0, reward_service FK "catalog.Service" null/blank,
   threshold int, enrollment auto/request/paid default auto,
   points_expiry_months int default 0 (0 = mai), bonus JSON default dict
-  ({birthday, referral, prebooking, review, double_days}), color (#hex), active bool.
+  ({birthday, referral, prebooking, review, double_days}): si salvano ma nessuno li
+  legge (i punti non scadono), e la dashboard non li fa impostare. color (#hex),
+  active bool.
 - `LoyaltyAccount`: program FK related_name="accounts", client FK, points int default 0,
   joined_at. unique (program, client).
 - `Communication`: salon FK, title, body, image ImageField null/blank, cta_label blank,

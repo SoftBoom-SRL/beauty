@@ -253,6 +253,9 @@ class ExclusiveSubscribeIn(Schema):
 
 
 class LoyaltyProgramIn(Schema):
+    """Le regole di un programma fedeltà. `points_expiry_months` e `bonus` si salvano ma
+    non hanno ancora effetto: i punti non scadono e non ci sono punti in più."""
+
     name: str
     type: str = "points"
     earn_metric: str = "per_euro"
