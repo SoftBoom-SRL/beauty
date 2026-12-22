@@ -48,6 +48,15 @@ test('29 febbraio: vale solo negli anni bisestili (o senza anno)', () => {
   assert.equal(parseFlexibleDate('31/04/2020'), null);
 });
 
+test('una virgoletta in mezzo al testo non si mangia le righe dopo', () => {
+  const text = 'Nome;Nota;Telefono\nAnna;unghia da 5" rotta;3482210094\nBea "la mora";ok;3331184420\nCarla;"scrive ""ciao""; poi arriva";3401112223\n';
+  assert.deepEqual(parseCsvLines(text, ';').slice(1).map((r) => [r.line, ...r.cells]), [
+    [2, 'Anna', 'unghia da 5" rotta', '3482210094'],
+    [3, 'Bea "la mora"', 'ok', '3331184420'],
+    [4, 'Carla', 'scrive "ciao"; poi arriva', '3401112223'],
+  ]);
+});
+
 test('le date come le riscrive Excel: «15-mar», «15-mar-90»', () => {
   assert.equal(parseFlexibleDate('15-mar'), '--03-15');
   assert.equal(parseFlexibleDate('15-mar-90'), '1990-03-15');

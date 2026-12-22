@@ -41,7 +41,10 @@ export function detectDelimiter(text) {
  *  → [{ cells: string[], line }] senza le righe vuote. `line` è il numero della
  *  riga nel FILE (1 = la prima, intestazione compresa, righe vuote comprese):
  *  quella che si ritrova aprendolo in Excel. Contare le sole righe di dati
- *  mandava a cercare «Riga 12» dove il file aveva la 14 (14-17). */
+ *  mandava a cercare «Riga 12» dove il file aveva la 14 (14-17).
+ *  Le virgolette aprono solo in testa alla cella, come vuole la regola: una in
+ *  mezzo al testo («unghia da 5" rotta») prendeva con sé tutto quello che
+ *  seguiva fino alla prossima, e le righe dopo sparivano dall'importazione. */
 export function parseCsvLines(text, delim) {
   const out = []; let row = []; let cell = ''; let q = false; let line = 1;
   const s = text.replace(/^\uFEFF/, '');
@@ -51,7 +54,7 @@ export function parseCsvLines(text, delim) {
     if (q) {
       if (ch === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
       else cell += ch;
-    } else if (ch === '"') q = true;
+    } else if (ch === '"' && !cell.trim()) q = true;
     else if (ch === delim) { row.push(cell); cell = ''; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && s[i + 1] === '\n') i++;
