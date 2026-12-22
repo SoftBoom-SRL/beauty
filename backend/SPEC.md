@@ -1489,8 +1489,10 @@ del salone cifrati sulla connessione, segreto del webhook per salone.
   vuoti. Le modifiche fatte qui non salgono su Yourang.
 - Webhook in ingresso: firma col segreto del salone dell'`organization_id`;
   `contact.*` con `resource_id` riconcilia solo quel contatto. Gli annullamenti
-  arrivati DA Yourang non vengono rimandati a Yourang come
-  `appointment.cancelled`.
+  e gli spostamenti arrivati DA Yourang non vengono rimandati a Yourang come
+  `appointment.cancelled`/`appointment.moved`; il posto che liberano va alla
+  lista d'attesa (`slot.freed`), come per una visita cambiata su Treatwell
+  (`agenda.services.external`).
 - Assistente vocale (prenotazioni al telefono, `voice.py`): l'agente Yourang usa
   tre strumenti esterni con `Authorization: Bearer <chiave del salone>` (a
   database solo l'sha256, `Salon.voice_api_key_hash`; chiave assente o sbagliata

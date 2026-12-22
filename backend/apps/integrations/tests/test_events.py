@@ -470,6 +470,48 @@ class RemoteCancelTests(_EventCase):
         self.assertTrue(OutboxEvent.objects.filter(salon=self.salon, event_type="slot.freed").exists())
 
 
+class RemoteMoveTests(_EventCase):
+    """05-17 della revisione del 22/12/2026: spostata su Yourang, la visita libera l'orario di prima."""
+
+    def _move(self, event_id, hours, minutes=60, **changes):
+        start = self.start + dt.timedelta(hours=hours)
+        return self._import(event_id, starting_date=start.isoformat(),
+                            ending_date=(start + dt.timedelta(minutes=minutes)).isoformat(), **changes)
+
+    def _freed(self):
+        """(inizio, minuti) dei posti annunciati alla lista d'attesa e non ritirati."""
+        events = OutboxEvent.objects.filter(salon=self.salon, event_type="slot.freed").exclude(
+            status=OutboxEvent.Status.SUPERSEDED
+        )
+        return [(dt.datetime.fromisoformat(e.payload["start"]), e.payload["duration_min"]) for e in events]
+
+    def test_the_slot_it_leaves_is_announced(self):
+        self._import("evt-move")
+        self._move("evt-move", 5)
+        self.assertEqual(self._freed(), [(self.start, 60)])
+        self._move("evt-move", 5)  # ri-consegna identica: niente di nuovo
+        self.assertEqual(len(self._freed()), 1)
+        # Nessun messaggio alla cliente: gliel'ha detto Yourang.
+        self.assertFalse(OutboxEvent.objects.filter(event_type__startswith="appointment.").exists())
+
+    def test_a_shorter_visit_frees_only_the_end(self):
+        self._import("evt-short")
+        self._move("evt-short", 0, minutes=30)
+        self.assertEqual(self._freed(), [(self.start + dt.timedelta(minutes=30), 30)])
+
+    def test_a_message_still_held_tells_the_visit_as_it_is_now(self):
+        """Spostata in salone alle 12 e un attimo dopo su Yourang alle 15: partiva «alle 12»."""
+        appt = self._import("evt-held")
+        services.move_appointment(appt, self.start + dt.timedelta(hours=2), actor=self.user,
+                                  force=True, client_overlap_ok=True)
+        self._move("evt-held", 5, client_full_name="Lucia Bianchi", client_phone_number="3470001112")
+        event = OutboxEvent.objects.get(
+            event_type__startswith="appointment.", status=OutboxEvent.Status.PENDING
+        )
+        self.assertEqual(dt.datetime.fromisoformat(event.payload["start"]), self.start + dt.timedelta(hours=5))
+        self.assertEqual(event.payload["phone"], "+393470001112")
+
+
 class LiveFeedTests(_EventCase):
     """11-06: ciò che arriva da Yourang scrive nel registro (SSE e polling)."""
 

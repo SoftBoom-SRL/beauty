@@ -1,4 +1,4 @@
-"""Una visita cambiata su un altro gestionale (Treatwell): qui segue, senza scrivere alla cliente.
+"""Una visita cambiata su un altro sistema (Treatwell, Yourang): qui segue, senza scrivere alla cliente.
 
 L'avvisa chi l'ha cambiata, quindi niente messaggi e niente «torna indietro»
 sulla postazione, che non ha fatto niente; il registro lo scrive chi chiama, che

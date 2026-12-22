@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.agenda.models import Appointment, AppointmentService
+from apps.agenda.services.external import changed_elsewhere
 from apps.agenda.services.freed_slots import free_slot_event
 from apps.agenda.services.locking import lock_salon
 from apps.agenda.services.messages import appointment_event_key
@@ -826,6 +827,11 @@ def _update_from_event(
     Orario, cliente e durata si seguono solo finché l'appuntamento è
     confermato: dal check-in in poi (e su una visita chiusa o annullata) sono
     storia del salone. Lo stato remoto conta solo per annullare un confermato.
+
+    Tutto il resto di una visita spostata è di `changed_elsewhere`, come per
+    quelle spostate su Treatwell: qui si riscriveva solo l'orario, e le 10
+    tornate libere non le sapeva nessuno in lista d'attesa (05-17 della
+    revisione del 22/12/2026).
     """
     snap = YourangEventSync.objects.filter(appointment=appt).first()
 
@@ -835,19 +841,18 @@ def _update_from_event(
     if remote_status == Appointment.Status.CANCELLED and changed("remote_status"):
         return _cancel_from_remote(appt, event_id)
 
-    fields = []
-    old_start = appt.start
+    old_start = start = appt.start
     items = list(appt.items.select_related("service"))
-    duration_changed = False
+    client_changed = duration_changed = False
     if appt.status == Appointment.Status.CONFIRMED:
         if changed("remote_client"):
             client_obj = _client_for_event(appt.salon, data)
             if appt.client_id != client_obj.id:
                 appt.client = client_obj
-                fields.append("client")
-        if changed("remote_start") and appt.start != remote["remote_start"]:
-            appt.start = remote["remote_start"]
-            fields.append("start")
+                appt.save(update_fields=["client", "updated_at"])
+                client_changed = True
+        if changed("remote_start"):
+            start = remote["remote_start"]
         if (
             changed("remote_duration_min")
             and len(items) == 1
@@ -860,23 +865,25 @@ def _update_from_event(
             # segnaposto segue, altrimenti l'agenda mostrerebbe ancora la durata
             # della prima importazione.
             items[0].duration_min = remote["remote_duration_min"]
-            items[0].save(update_fields=["duration_min"])
             duration_changed = True
     if not items:
         # Appuntamento rimasto senza righe (import interrotto prima di questa
         # versione, quando non era atomico): senza durata non si vede in agenda.
-        AppointmentService.objects.create(
-            appointment=appt,
-            service=placeholder,
-            operator=appt.operator,
-            duration_min=remote["remote_duration_min"],
-            soak_min=0,
-            price=0,
-        )
+        items = [
+            AppointmentService.objects.create(
+                appointment=appt,
+                service=placeholder,
+                operator=appt.operator,
+                duration_min=remote["remote_duration_min"],
+                soak_min=0,
+                price=0,
+            )
+        ]
         duration_changed = True
-    if fields:
-        appt.save(update_fields=fields + ["updated_at"])
-    if "start" in fields:
+    changes = client_changed or duration_changed or start != old_start
+    if changes and appt.status == Appointment.Status.CONFIRMED:
+        changed_elsewhere(appt, start=start, items=items)
+    if start != old_start:
         _log_event(
             appt,
             "appointment.moved",
@@ -884,14 +891,14 @@ def _update_from_event(
             event_id,
             old_start=old_start.isoformat(),
         )
-    elif fields or duration_changed:
+    elif changes:
         _log_event(
             appt,
             "appointment.updated",
             f"Prenotazione Yourang di {appt.client.full_name} aggiornata su Yourang",
             event_id,
         )
-    if "client" in fields:
+    if client_changed:
         _follow_archived_client(appt, data)
     return False
 
