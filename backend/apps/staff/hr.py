@@ -17,7 +17,8 @@ Come si contano:
   lavorativi persi).
 Un giorno coperto da due assenze di giornata intera conta una volta sola, per
 quella iniziata più di recente: la malattia segnata durante le ferie le
-interrompe, come vuole il contratto.
+interrompe, come vuole il contratto. Lo stesso per le ore: due assenze a ore che si
+accavallano (o lo stesso permesso salvato due volte) le tolgono una volta sola.
 
 I giorni già passati si contano col turno di allora: chi cambia i turni o gli
 orari del centro chiama prima `keep_past_shifts`, che lo scrive sull'assenza.
@@ -37,7 +38,7 @@ from common.money import MAX_MONEY
 from common.permissions import has_scope
 
 from .models import Absence, LeaveAllowance, Operator, OperatorContract
-from .services import _time_to_min, opening_windows, out_of_team, planned_windows
+from .services import _subtract, _time_to_min, opening_windows, out_of_team, planned_windows
 
 HOURS = Decimal("0.01")
 MIN_YEAR, MAX_YEAR = 2000, 2100
@@ -238,19 +239,22 @@ def _tally(operator: Operator, absences: list, first: date_cls, last: date_cls, 
             if current is None or (absence.date_from, absence.id) >= (current.date_from, current.id):
                 full_days[day] = absence
     # Le assenze a ore contano le ore che tolgono al turno; in un giorno già
-    # assente per intero non tolgono più niente.
+    # assente per intero, o in una fascia già tolta da un'altra, non tolgono
+    # più niente.
+    taken: dict[date_cls, list] = {}
     for absence in absences:
         if not absence.is_partial:
             continue
-        start_min, end_min = _time_to_min(absence.start_time), _time_to_min(absence.end_time)
+        band = (_time_to_min(absence.start_time), _time_to_min(absence.end_time))
         for day in days_of(absence):
             if day in full_days:
                 continue
             windows = _shifts_of(operator, absence, day, has_pattern, kept)
-            if windows is not None:
-                minutes = _overlap(windows, start_min, end_min)
-            else:
-                minutes = max(0, end_min - start_min)
+            if windows is None:
+                windows = [(0, 24 * 60)]  # turno sconosciuto: conta la fascia intera
+            before = taken.setdefault(day, [])
+            minutes = sum(_overlap(windows, start, end) for start, end in _subtract([band], before))
+            before.append(band)
             row = row_of(absence.type)
             row["minutes"] += minutes
             row["partial_minutes"] += minutes

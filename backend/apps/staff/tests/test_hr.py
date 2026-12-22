@@ -101,6 +101,20 @@ class HrSummaryCountTests(TestCase):
         self.assertEqual(out["permits"]["used_hours"], Decimal("0.00"))
         self.assertEqual(out["vacation"]["used_days"], Decimal("1"))
 
+    def test_the_same_hours_are_taken_once(self):
+        """07-11 della revisione del 22/12/2026: il permesso 9–11 salvato da due persone
+        scalava quattro ore invece di due."""
+        day = dt.date(2026, 3, 2)
+        for hours in (((9, 0), (11, 0)), ((9, 0), (11, 0)), ((10, 0), (12, 0))):
+            self.absence(day, day, Absence.Type.PERMIT, hours)
+        self.assertEqual(hr_summary(_op(self.anna), 2026)["permits"]["used_hours"], Decimal("3.00"))
+        # un altro giorno e un'altra fascia contano come sempre
+        self.absence(day, day + dt.timedelta(days=1), Absence.Type.PERMIT, ((16, 0), (17, 0)))
+        self.assertEqual(hr_summary(_op(self.anna), 2026)["permits"]["used_hours"], Decimal("5.00"))
+        # senza turni impostati, lo stesso
+        WeeklyShift.objects.filter(operator=self.anna).delete()
+        self.assertEqual(hr_summary(_op(self.anna), 2026)["permits"]["used_hours"], Decimal("5.00"))
+
     def test_sickness_during_vacation_interrupts_it(self):
         LeaveAllowance.objects.create(operator=self.anna, year=2026, vacation_days=Decimal("26"))
         self.absence(dt.date(2026, 8, 3), dt.date(2026, 8, 9), Absence.Type.VACATION)
