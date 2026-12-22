@@ -6,19 +6,20 @@
 // il modulo cartaceo o l'accettazione con la spunta. Le regole su cosa manca
 // per firmare e sul corpo da mandare sono in consents.js.
 import React, { useEffect, useState } from 'react';
-import { Icon, SignaturePad, toastApiError } from '@youty/shared';
+import { Icon, SignaturePad, healthBody, healthDraft, rebaseHealth, toastApiError, writeHealth } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { useEscLayer } from '../../ui/layers.js';
 import DkSeg from '../../ui/DkSeg.jsx';
 import { clientConsentsApi, consentDocsApi } from '../../api/consents.js';
-import {
-  docStatus, docStatusMeta, docText, healthBody, healthFieldLabel, healthForm, kindLabel, pregnancyOptions, signBlocker, signBody,
-} from './consents.js';
+import HealthFields from './HealthFields.jsx';
+import { docStatus, docStatusMeta, docText, kindLabel, signBlocker, signBody } from './consents.js';
 
 const fieldCss = {
   width: '100%', boxSizing: 'border-box', border: '1px solid var(--hair)', borderRadius: 10, padding: '9px 11px',
   fontSize: 14, fontFamily: 'var(--sans)', background: 'var(--surface)', color: 'var(--ink)', resize: 'vertical',
 };
+
+const NO_DRAWING = { valid: false, png: null }; // il riquadro della firma ancora vuoto
 
 /**
  * `client`: { id, full_name, lang }; `documents`: righe di stato del server
@@ -28,14 +29,15 @@ const fieldCss = {
  */
 export default function SignModal({ client, documents, documentId, health, appointmentId, onClose, onDone }) {
   const { t, fireToast } = useDash();
+  const [rows, setRows] = useState(documents || []);
   const [doc, setDoc] = useState(null);           // il modulo completo, col testo
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [readLang, setReadLang] = useState(client?.lang === 'en' ? 'en' : 'it');
   const [channel, setChannel] = useState('tablet');
   const [signerName, setSignerName] = useState(client?.full_name || '');
-  const [pad, setPad] = useState({ valid: false, png: null });
+  const [pad, setPad] = useState(NO_DRAWING);
   const [accepted, setAccepted] = useState(false);
-  const [hForm, setHForm] = useState(() => healthForm(health));
+  const [draft, setDraft] = useState(() => healthDraft(health));
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   useEscLayer(true, () => { if (!busy) onClose(); });
@@ -46,13 +48,31 @@ export default function SignModal({ client, documents, documentId, health, appoi
       const full = await consentDocsApi.get(id);
       setDoc(full);
       setChannel(full.requires_signature ? 'tablet' : 'staff');
-      setPad({ valid: false, png: null });
+      setPad(NO_DRAWING);
       setAccepted(false);
     } catch (err) { toastApiError(err, fireToast, t); }
     finally { setLoadingDoc(false); }
   };
+  const pickChannel = (v) => {
+    if (v === channel) return;
+    setChannel(v);
+    setAccepted(false);
+    // Tornando da «Modulo cartaceo» il riquadro è nuovo e bianco, ma «Firma»
+    // restava accesa e registrava il disegno di prima, che nessuno vedeva più
+    // (11-11 della revisione del 22/12/2026).
+    setPad(NO_DRAWING);
+  };
   // Il modulo indicato da chi apre: lo si carica all'apertura.
   useEffect(() => { if (documentId) pick(documentId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // La dichiarazione cambiata altrove mentre lei legge entra nella bozza.
+  useEffect(() => { setDraft((d) => rebaseHealth(d, health)); }, [health]);
+  useEffect(() => { setRows(documents || []); }, [documents]);
+  /* Il modulo o la dichiarazione sono cambiati mentre lei leggeva: si rileggono. */
+  const refresh = async () => {
+    const now = await clientConsentsApi.get(client.id);
+    setRows(now.documents);
+    setDraft((d) => rebaseHealth(d, now.health));
+  };
 
   const submit = async () => {
     if (busy || !doc) return;
@@ -60,17 +80,29 @@ export default function SignModal({ client, documents, documentId, health, appoi
     if (blocker) { fireToast({ msg: blocker, icon: 'info' }); return; }
     setBusy(true);
     try {
-      const changedHealth = healthBody(hForm, health);
-      if (changedHealth) delete changedHealth.expected_updated_at;
+      // Firmando si conferma la dichiarazione che si ha davanti: parte sempre la
+      // sua data, e se nel frattempo è cambiata il server si ferma (412). Senza,
+      // la firma portava la copia di un'allergia che lei non aveva visto, o ne
+      // cancellava una appena scritta (11-02 della revisione del 22/12/2026).
       await clientConsentsApi.sign(client.id, signBody({
         document: doc, channel, lang: readLang, signerName, png: pad.png, accepted,
-        appointmentId, health: changedHealth,
+        appointmentId, health: showHealth ? healthBody(draft, { always: true }) : null,
       }));
       setDone(true);
       onDone && onDone();
     } catch (err) {
-      toastApiError(err, fireToast, t);
-      // 409: il modulo è cambiato mentre lo si leggeva → si torna alla scelta.
+      const changed = err?.status === 412;     // la dichiarazione di salute
+      if (!changed) toastApiError(err, fireToast, t);
+      if (changed || err?.status === 409) {
+        try {
+          await refresh();
+          // Il modulo aperto e la firma nel riquadro restano dove sono.
+          if (changed) fireToast({ msg: tc('La dichiarazione di salute è cambiata: controllala e premi di nuovo «Firma»', 'The health declaration has changed: check it and press “Sign” again'), icon: 'info' });
+        } catch (e) { toastApiError(e, fireToast, t); }
+      }
+      // 409: il modulo è cambiato mentre lo si leggeva → si torna alla scelta,
+      // riletta: la versione nuova ha un altro id, e dall'elenco di prima si
+      // riapriva la vecchia, che non si può più firmare (12-05, 22/12/2026).
       if (err?.status === 409) setDoc(null);
     } finally { setBusy(false); }
   };
@@ -114,7 +146,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
             loadingDoc ? <div className="skel" style={{ height: 220, borderRadius: 16 }} /> : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="t-meta" style={{ marginBottom: 4 }}>{t('Quale modulo?', 'Which form?')}</div>
-                {(documents || []).map((d) => {
+                {rows.map((d) => {
                   const meta = docStatusMeta(docStatus(d), t);
                   return (
                     <button key={d.document_id} className="dk-card dk-row" onClick={() => pick(d.document_id)}
@@ -128,7 +160,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
                     </button>
                   );
                 })}
-                {!(documents || []).length && <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Nessun modulo da firmare: creali da Impostazioni → Moduli e consensi.', 'No forms to sign: create them in Settings → Forms & consents.')}</div>}
+                {!rows.length && <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Nessun modulo da firmare: creali da Impostazioni → Moduli e consensi.', 'No forms to sign: create them in Settings → Forms & consents.')}</div>}
               </div>
             )
           )}
@@ -151,26 +183,13 @@ export default function SignModal({ client, documents, documentId, health, appoi
               {showHealth && (
                 <div style={{ marginBottom: 18 }}>
                   <div className="t-meta" style={{ marginBottom: 8 }}>{tc('Dichiarazione di salute (conferma o aggiorna)', 'Health declaration (confirm or update)')}</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-                    {['allergies', 'sensitivities', 'contraindications', 'medications'].map((f) => (
-                      <label key={f} style={{ display: 'block' }}>
-                        <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{healthFieldLabel(f, tc)}</div>
-                        <textarea rows={2} value={hForm[f]} maxLength={2000} onChange={(e) => setHForm((h) => ({ ...h, [f]: e.target.value }))} style={fieldCss}
-                          placeholder={tc('Nessuna', 'None')} />
-                      </label>
-                    ))}
-                    <label style={{ display: 'block' }}>
-                      <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{healthFieldLabel('pregnancy', tc)}</div>
-                      <select value={hForm.pregnancy} onChange={(e) => setHForm((h) => ({ ...h, pregnancy: e.target.value }))} style={fieldCss}>
-                        {pregnancyOptions(tc).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                      </select>
-                    </label>
-                  </div>
+                  <HealthFields draft={draft} onWrite={(f, v) => setDraft((d) => writeHealth(d, f, v))} t={tc} inputStyle={fieldCss} minWidth={220}
+                    placeholder={tc('Nessuna', 'None')} fields={['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy']} />
                 </div>
               )}
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                <DkSeg value={channel} onChange={(v) => { setChannel(v); setAccepted(false); }} options={channelOptions} />
+                <DkSeg value={channel} onChange={pickChannel} options={channelOptions} />
                 <input value={signerName} onChange={(e) => setSignerName(e.target.value)} maxLength={160}
                   placeholder={tc('Nome e cognome', 'Full name')} aria-label={tc('Nome e cognome', 'Full name')}
                   style={{ ...fieldCss, width: 'auto', flex: 1, minWidth: 180 }} />

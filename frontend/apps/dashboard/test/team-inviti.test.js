@@ -211,9 +211,27 @@ test('team: ogni membro ha la sua scheda Staff, e cambiarla libera quella di pri
   assert.equal(select.props.value, 12);
   assert.deepEqual(findAll(select, (el) => el.type === 'option').map((o) => o.props.value), ['', 11, 12]);
   await select.props.onChange({ target: { value: '11' } });
-  assert.deepEqual(calls.slice(-2), [['PUT', '/api/staff/12', { user_id: null }], ['PUT', '/api/staff/11', { user_id: 21 }]]);
+  // in una richiesta sola: con due, se cadeva la seconda restava senza nessuna (11-19)
+  assert.deepEqual(calls, [['PUT', '/api/staff/11', { user_id: 21, move_user: true }]]);
   m.render();
   assert.equal(find(row(2), (el) => el.type === 'select').props.value, 11);
+  await find(row(2), (el) => el.type === 'select').props.onChange({ target: { value: '' } });
+  assert.deepEqual(calls.at(-1), ['PUT', '/api/staff/11', { user_id: null }]);
+});
+
+test('team: se il cambio di scheda dà errore si rilegge com’è sul server (11-19)', async () => {
+  const { m } = drawer();
+  await tick(); await tick(); m.render();
+  const select = () => find(find(m.tree, (el) => el.props?.['data-member'] === 2), (el) => el.type === 'select' && el.props.value !== 3);
+  assert.equal(select().props.value, 12);
+  // la richiesta è andata, la risposta no
+  const now = (await globalThis.__api.get('/api/auth/members')).map((x) => (x.id === 2 ? { ...x, operator: { id: 11, name: 'Mara Rizzo' } } : x));
+  globalThis.__api.get = () => Promise.resolve(now);
+  globalThis.__api.put = () => Promise.reject(new globalThis.__ApiError(0, 'Errore di rete'));
+  await select().props.onChange({ target: { value: '11' } });
+  await tick(); m.render();
+  assert.equal(select().props.value, 11);
+  assert.match(globalThis.__dash.fireToast.calls.at(-1)[0].msg, /Errore di rete/);
 });
 
 // 04-14 della revisione del 22/12/2026: chi entra con Yourang arriva senza ruolo,
@@ -224,6 +242,29 @@ test('team: chi non ha un ruolo è segnalata, il titolare no', async () => {
   const warned = findAll(m.tree, (el) => el.props?.['data-member'] !== undefined)
     .filter((row) => find(row, (el) => el.props?.['data-no-role'] !== undefined)).map((row) => row.props['data-member']);
   assert.deepEqual(warned, [3]);
+});
+
+// nota dell'area 11, revisione del 22/12/2026: per la manager di sede l'invito
+// di un'altra sede diceva «Nessuna sede aperta», e i suoi membri sembravano senza
+test('team: la manager di Nord legge «altra sede» accanto a chi lavora altrove', async () => {
+  const invitations = [
+    { id: 5, email: 'a@x.it', role: ROLES[0], operator: null, token: null, link: null, location_ids: [1], status: 'pending', expires_at: '2099-01-01T00:00:00Z', sent_at: null, send_error: '', can_email: true },
+  ];
+  const { m } = drawer({
+    invitations, more: [
+      { id: 3, user: { id: 22, name: 'Nora V', email: 'nora@x.it' }, role: ROLES[0], is_owner: false, operator: null, location_ids: [1] },
+      { id: 4, user: { id: 23, name: 'Ada P', email: 'ada@x.it' }, role: ROLES[0], is_owner: false, operator: null, location_ids: [2] },
+    ],
+  });
+  Object.assign(globalThis.__dash, {
+    locations: [{ id: 2, name: 'Nord' }, { id: 3, name: 'Sud' }],
+    session: { is_owner: false, user: { id: 24 }, salon: { name: 'The Parlour' }, scopes: ['agenda', 'clients', 'team'], location_ids: [2, 3] },
+  });
+  await tick(); await tick(); m.render();
+  assert.match(textOf(find(m.tree, (el) => el.props?.['data-invitation'] === 5)), /Front desk · Altra sede · scade/);
+  const other = (id) => find(find(m.tree, (el) => el.props?.['data-member'] === id), (el) => el.props?.['data-other-locations'] !== undefined);
+  assert.equal(textOf(other(3)), 'Altra sede');
+  assert.equal(other(4), null);
 });
 
 /* ---- la scheda dell'operatrice ---- */

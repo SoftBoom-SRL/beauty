@@ -26,7 +26,7 @@ const POPOVER_AWAY = { event: 'pointerdown', capture: true, escape: true };
 
 /* `onAsk`: apre l'assistente, per chi può usarlo (Shell). */
 export default function Topbar({ onAsk }) {
-  const { t, lang, salon, tab, setTab, search, setSearch, openModal, modal, session, live, agendaDate, setDeepLink, hasScope } = useDash();
+  const { t, lang, salon, tab, setTab, leavePage, search, setSearch, openModal, modal, session, live, agendaDate, setDeepLink, hasScope } = useDash();
   /* In agenda si prenota sul giorno che si ha davanti; altrove il drawer decide
    * da sé (oggi). */
   const openBooking = useCallback(
@@ -64,10 +64,12 @@ export default function Topbar({ onAsk }) {
   const searchRef = useRef(null);
   useClickAway(searchRef, apptOpen, () => setApptOpen(false), POPOVER_AWAY);
   const canSeeAgenda = hasScope('agenda');
+  /* Si passa prima dalla pagina aperta: se ha qualcosa di non salvato e si
+   * resta lì, il collegamento non deve aspettare la prossima volta in agenda. */
+  const toAgenda = (link) => leavePage(() => { setDeepLink(link); setTab('agenda'); });
   const pickAppt = (h) => {
     setApptOpen(false);
-    setDeepLink(apptLink(h.id));
-    setTab('agenda');
+    toAgenda(apptLink(h.id));
   };
   const [newMenu, setNewMenu] = useState(false);
   const notifRef = useRef(null);
@@ -136,7 +138,7 @@ export default function Topbar({ onAsk }) {
                 // Stava nella barra dell'agenda come «Gruppo»: è una creazione,
                 // e il posto delle creazioni è qui. Il drawer vive con l'agenda
                 // (che resta visibile dietro): ci si arriva con il deepLink.
-                hasScope('agenda') && { icon: 'clients', title: t('Prenotazione di gruppo', 'Group booking'), sub: t('Più clienti insieme, scaglionando gli orari sull\'agenda', 'Several clients at once, staggering times on the agenda'), act: () => { setDeepLink('group-booking'); setTab('agenda'); } },
+                hasScope('agenda') && { icon: 'clients', title: t('Prenotazione di gruppo', 'Group booking'), sub: t('Più clienti insieme, scaglionando gli orari sull\'agenda', 'Several clients at once, staggering times on the agenda'), act: () => toAgenda('group-booking') },
                 // Si usa quando il salone arriva da un altro gestionale. Nella barra
                 // dell'agenda era una freccia senza nome: qui ha titolo e
                 // spiegazione, come le altre creazioni.

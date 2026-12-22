@@ -50,5 +50,8 @@ export const communicationsApi = {
   create: (body) => api.post('/api/marketing/communications', body),
   update: (id, body) => api.put(`/api/marketing/communications/${id}`, body),
   remove: (id) => api.del(`/api/marketing/communications/${id}`),
+  /** {chosen, recipients}: quante clienti sono scelte, e quante la riceverebbero. */
+  recipients: (audience) => api.post('/api/marketing/communications/recipients', audience),
+  /** {scheduled_at, edits?}: con `edits` le modifiche si salvano insieme all'invio. */
   send: (id, body) => api.post(`/api/marketing/communications/${id}/send`, body),
 };

@@ -38,12 +38,18 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
 
   // ultimi valori per il ricarico dal feed live (la callback vive più a lungo del render)
   const live = useRef({});
-  live.current = { detail, form, weeks };
+  live.current = { id, detail, form, weeks };
+  /* Chi aspetta una risposta controlla, quando arriva, di essere ancora sulla
+   * stessa scheda: con le frecce si passa da un'operatrice all'altra senza
+   * uscire, e la risposta in ritardo di Inés prendeva il posto dei dati di
+   * Dafne, assenze e clienti comprese. Il primo «Salva» scriveva poi su Dafne i
+   * turni di Inés (nota dell'area 11, revisione del 22/12/2026). */
+  const stillHere = () => live.current.id === id;
 
   /* ---- load: detail + performance + absences ---- */
   useEffect(() => {
     let alive = true;
-    setDetail(null); setForm(null); setPerf(null); setAbsences(null);
+    setDetail(null); setForm(null); setPerf(null); setAbsences(null); setClients(null);
     Promise.all([
       staffApi.get(id),
       staffApi.performance(id, { months: 6 }),
@@ -58,18 +64,19 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
   /* ---- served clients (debounced server-side search) ---- */
   const qTimer = useRef(null);
   useEffect(() => {
+    let alive = true;   // conta solo l'ultima ricerca, non l'ultima risposta
     clearTimeout(qTimer.current);
     qTimer.current = setTimeout(() => {
       staffApi.clients(id, { q: clientQ || undefined })
-        .then(setClients)
-        .catch(() => setClients([]));
+        .then((rows) => { if (alive) setClients(rows); })
+        .catch(() => { if (alive) setClients([]); });
     }, clientQ ? 300 : 0);
-    return () => clearTimeout(qTimer.current);
+    return () => { alive = false; clearTimeout(qTimer.current); };
   }, [id, clientQ]);
 
   const reloadAbsences = useCallback(
-    () => absencesApi.list(id).then(setAbsences),
-    [id],
+    () => absencesApi.list(id).then((rows) => { if (stillHere()) setAbsences(rows); }),
+    [id], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   /* ---- cosa c'è da salvare ----
@@ -88,27 +95,29 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
    * non torna indietro. La lunghezza del ciclo va insieme ai turni: scritta
    * prima, da sola, restava anche quando i turni venivano rifiutati. Se coi
    * turni nuovi restano fuori visite già prenotate il server risponde 409 e
-   * niente è cambiato: `conflict` lo dice, `confirmShifts` salva lo stesso. */
+   * niente è cambiato: `conflict` lo dice, `confirmShifts` salva lo stesso.
+   * Tornano true se è tutto salvato, null se i turni aspettano quella
+   * conferma, false se qualcosa non va (l'avviso dice che cosa). */
   const pendingRefresh = useRef(false);
   const savingRef = useRef(false);   // sincrono: lo stato `saving` arriva solo al render dopo
   const saveParts = async ({ basics, shifts, force = false }) => {
-    if (saving || !form || !detail) return;
+    if (saving || !form || !detail) return false;
     const changes = basics ? changedOperatorFields(form, detail) : {};
     const doBasics = Object.keys(changes).length > 0;
     const doShifts = shifts && shiftsDirty;
     if (!doBasics && !doShifts) {
       fireToast({ msg: t('Nessuna modifica da salvare', 'Nothing to save'), icon: 'info' });
-      return;
+      return true;
     }
     if (doBasics && (!String(form.first_name).trim() || !String(form.last_name).trim())) {
       fireToast({ msg: t('Nome e cognome sono obbligatori', 'First and last name are required'), icon: 'alert' });
-      return;
+      return false;
     }
     let rows = null;
     if (doShifts) {
       try { rows = shiftsFromWeeks(weeks, t); } catch (err) {
         fireToast({ msg: err.message, icon: 'alert' });
-        return;
+        return false;
       }
     }
     setSaving(basics ? 'all' : 'shifts');
@@ -117,7 +126,7 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
     try {
       if (doBasics) {
         const updated = await staffApi.update(id, changes);
-        setDetail((d) => ({ ...d, ...updated }));
+        if (stillHere()) setDetail((d) => ({ ...d, ...updated }));
         basicsSaved = true;
       }
       if (doShifts) {
@@ -126,9 +135,11 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
           ...(weeks.length !== detail.cycle_weeks ? { cycle_weeks: weeks.length } : {}),
           ...(force ? { force: true } : {}),
         });
-        setConflict(null);
-        setDetail((d) => ({ ...d, cycle_weeks: weeks.length, shifts: saved }));
-        setWeeks(weeksFromShifts(saved, weeks.length));
+        if (stillHere()) {
+          setConflict(null);
+          setDetail((d) => ({ ...d, cycle_weeks: weeks.length, shifts: saved }));
+          setWeeks(weeksFromShifts(saved, weeks.length));
+        }
       }
       reload.operators().catch(() => {});
       fireToast({
@@ -137,13 +148,15 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
             : t('Modifiche salvate', 'Changes saved'),
         icon: 'check',
       });
+      return true;
     } catch (err) {
-      if (isConflict(err)) {
-        setConflict(apiErrorText(err, t));
-        // l'anagrafica intanto è salvata: la conferma riguarda solo i turni
-        if (basicsSaved) fireToast({ msg: t('Anagrafica salvata; i turni aspettano la conferma', 'Profile saved; the shifts wait for your confirmation'), icon: 'info' });
-      } else { setConflict(null); toastErr(err); }
       if (basicsSaved) reload.operators().catch(() => {});
+      if (!stillHere()) { toastErr(err); return false; }
+      if (!isConflict(err)) { setConflict(null); toastErr(err); return false; }
+      setConflict(apiErrorText(err, t));
+      // l'anagrafica intanto è salvata: la conferma riguarda solo i turni
+      if (basicsSaved) fireToast({ msg: t('Anagrafica salvata; i turni aspettano la conferma', 'Profile saved; the shifts wait for your confirmation'), icon: 'info' });
+      return null;
     } finally {
       savingRef.current = false;
       setSaving(null);
@@ -162,10 +175,11 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
    * se nel frattempo sono cambiati anche altrove. */
   const refreshDetail = async () => {
     if (savingRef.current) { pendingRefresh.current = true; return; }
+    const asked = live.current.id;
     let fresh;
-    try { fresh = await staffApi.get(id); } catch { return; }
-    const { detail: old, form: curForm, weeks: curWeeks } = live.current;
-    if (!old || !curForm) return;
+    try { fresh = await staffApi.get(asked); } catch { return; }
+    const { id: shown, detail: old, form: curForm, weeks: curWeeks } = live.current;
+    if (shown !== asked || !old || !curForm) return;
     const merged = rebaseDraft(curForm, formFromDetail(old), formFromDetail(fresh), sameOperatorField);
     const oldWeeks = weeksFromShifts(old.shifts, old.cycle_weeks);
     const newWeeks = weeksFromShifts(fresh.shifts, fresh.cycle_weeks);
@@ -210,12 +224,12 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
      * «creato e abilitato» anche a chi poi usciva senza salvare.
      * Si scrive subito il solo elenco dei servizi (PUT parziale),
      * partendo da quello del server. */
-    if (!canEditProfile) return 'created';
+    if (!canEditProfile || !stillHere()) return 'created';
     const addTo = (ids) => [...new Set([...(ids || []), svc.id])];
     setForm((f) => ({ ...f, service_ids: addTo(f.service_ids) }));
     try {
       const updated = await staffApi.update(id, { service_ids: addTo(live.current.detail?.service_ids) });
-      setDetail((d) => ({ ...d, ...updated }));
+      if (stillHere()) setDetail((d) => ({ ...d, ...updated }));
       reload.operators().catch(() => {});
       return 'enabled';
     } catch { return 'pending'; }

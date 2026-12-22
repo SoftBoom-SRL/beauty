@@ -14,6 +14,7 @@ from .models import (
 )
 from .locations import has_history
 from .services import (
+    default_location,
     location_delete_blocker,
     make_only_default_location,
     normalize_opening_hours_week,
@@ -50,9 +51,10 @@ class LocationAdmin(ModelAdmin):
         # «predefinita» una seconda sede ne restavano due, e l'app clienti
         # continuava a lavorare sulla più vecchia (vedi `default_location`).
         with transaction.atomic():
+            before = default_location(obj.salon)
             super().save_model(request, obj, form, change)
             if obj.is_default:
-                make_only_default_location(obj.salon, obj)
+                make_only_default_location(obj.salon, obj, before=before)
 
     def get_deleted_objects(self, objs, request):
         """Le sedi che non si possono eliminare compaiono fra gli oggetti «protetti».

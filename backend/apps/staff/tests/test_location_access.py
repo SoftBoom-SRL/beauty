@@ -79,6 +79,17 @@ class StaffLocationAccessTests(TestCase):
         self.assertTrue(self.lia.active)
         self.assertEqual(self.lia.role_title, "")
 
+    def test_she_cannot_take_the_access_from_a_stylist_of_another_location(self):
+        """Passare l'accesso da una scheda all'altra modifica tutte e due (11-19)."""
+        body = {"user_id": self.all_user.id, "move_user": True}
+        url, auth = f"/api/staff/{self.giulia.id}", bearer(self.centro_user, self.salon)
+        for there in (self.marta, self.lia):
+            with self.subTest(operator=there.first_name):
+                Operator.objects.update(user=None)
+                Operator.objects.filter(pk=there.pk).update(user=self.all_user)
+                self.assertEqual(put_json(self.client, url, body, **auth).status_code, 403)
+                self.assertEqual(Operator.objects.get(user=self.all_user), there)
+
     def test_she_still_changes_the_shift_cycle_of_a_floating_stylist(self):
         """La lunghezza del ciclo va con i turni, che di chi gira fra le sedi gestisce anche lei."""
         res = put_json(

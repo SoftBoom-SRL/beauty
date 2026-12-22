@@ -3,7 +3,7 @@
 // operatrici a quelli del salone, righe del file → visite da mandare al server.
 // Codifica e parsing del CSV sono quelli dell'import clienti (importCsv.js).
 import { isoAtMin, todayStr } from '@youty/shared';
-import { parseFlexibleDate, splitFullName } from '../../clienti/importCsv.js';
+import { fieldsByTitle, parseFlexibleDate, splitFullName } from '../../clienti/importCsv.js';
 
 /* ---------- campi e riconoscimento ---------- */
 export const FIELDS = (t) => ([
@@ -26,10 +26,10 @@ export const FIELDS = (t) => ([
 /* Senza questi non c'è un appuntamento da scrivere. */
 export const REQUIRED = ['date', 'time', 'duration', 'service', 'operator'];
 
-/* Ordine = priorità: «Nome cliente» è il nominativo, non il nome. */
+/* «Nome cliente» è il nominativo, non il nome. */
 const SYN = {
   full_name_rev: ['cognome e nome', 'cognome nome', 'nominativo'],
-  full_name: ['cliente', 'nome cliente', 'nome e cognome', 'nome completo', 'client', 'customer', 'client name', 'customer name', 'full name'],
+  full_name: ['nome cliente', 'nome e cognome', 'nome completo', 'client name', 'customer name', 'full name'],
   first_name: ['nome', 'first name'],
   last_name: ['cognome', 'last name', 'surname'],
   date: ['data', 'data appuntamento', 'giorno', 'date', 'day'],
@@ -42,6 +42,9 @@ const SYN = {
   price: ['prezzo', 'importo', 'costo', 'totale', 'price', 'amount', 'total'],
   note: ['note', 'nota', 'notes', 'commento', 'commenti'],
 };
+/* Solo a titolo intero: nelle altre colonne («Codice cliente», «Telefono
+ * cliente») «cliente» non dice che lì c'è il nome (11-06, 22/12/2026). */
+const WHOLE = { full_name: ['cliente', 'client', 'customer'] };
 /* «Durata (h)», «Prezzo (€)»: l'unità fra parentesi non fa parte del titolo. */
 const normHeader = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[_\-.:]/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -49,24 +52,8 @@ export function looksLikeHeader(row) {
   return guessMapping(row).some((k) => k !== 'ignore');
 }
 
-/** Mappatura iniziale colonna → campo, dai soli titoli. Prima il titolo
- *  esatto, poi quello che contiene il sinonimo come parola intera: «nome» sta
- *  dentro «cognome», e «ora» dentro «collaboratore». */
-export function guessMapping(header) {
-  const heads = (header || []).map(normHeader);
-  const map = heads.map(() => 'ignore');
-  const taken = new Set();
-  const assign = (test) => {
-    for (const [k, list] of Object.entries(SYN)) {
-      if (taken.has(k)) continue;
-      const i = heads.findIndex((h, idx) => map[idx] === 'ignore' && h && list.some((w) => test(h, w)));
-      if (i >= 0) { map[i] = k; taken.add(k); }
-    }
-  };
-  assign((h, w) => h === w);
-  assign((h, w) => ` ${h} `.includes(` ${w} `));
-  return map;
-}
+/** Mappatura iniziale colonna → campo, dai soli titoli. */
+export const guessMapping = (header) => fieldsByTitle((header || []).map(normHeader), SYN, { whole: WHOLE });
 
 /* ---------- orari, durate, prezzi ---------- */
 /** «09:00», «9.30», «9h30» → minuti da mezzanotte; null se non è un orario. */
@@ -163,8 +150,8 @@ export function buildRows(dataRows, mapping, { dateOrder = 'dmy', durationUnit =
     if (time) { r.startMin = parseTime(time); if (r.startMin == null) warn.push('time:' + time); }
     const whole = full || rev;
     if (whole && !r.first_name) {
-      const { first, last } = splitFullName(whole, !full);
-      r.first_name = first; r.last_name = r.last_name || last;
+      const { first, last } = splitFullName(whole, !full, r.last_name);
+      r.first_name = first; r.last_name = last;
     }
     const missing = ['date', 'startMin', 'durationMin', 'service', 'operator'].filter((k) => r[k] == null || r[k] === '');
     if (!r.first_name && !r.phone) missing.push('client');

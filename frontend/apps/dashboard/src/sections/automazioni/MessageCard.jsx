@@ -42,17 +42,20 @@ export default function MessageCard({ wa, event, value, onChange, canWrite, t, l
   } else {
     const current = templateKey(value.template_name, value.template_language);
     const template = wa.templates.find((tpl) => templateKey(tpl.name, tpl.language) === current);
+    const propose = (tpl) => defaultTemplateFields(tpl.parameters, wa.fields.map((f) => f.value));
     const pick = (key) => {
       const tpl = wa.templates.find((x) => templateKey(x.name, x.language) === key);
       onChange(tpl
-        ? { template_name: tpl.name, template_language: tpl.language, template_parameters: defaultTemplateFields(tpl.parameters) }
+        ? { template_name: tpl.name, template_language: tpl.language, template_parameters: propose(tpl) }
         : { template_name: '', template_language: '', template_parameters: [] });
     };
-    const setField = (i, key) => {
-      const next = [...value.template_parameters];
-      next[i] = key;
-      onChange({ ...value, template_parameters: next });
-    };
+    /* Il modello cambiato su Yourang può avere più valori (o meno) di quelli
+     * salvati: i menu sembravano tutti compilati, perché un <select> senza la sua
+     * voce mostra la prima, ma l'elenco restava corto e nessun messaggio partiva
+     * più (nota dell'area 11, revisione del 22/12/2026). */
+    const fields = value.template_parameters;
+    const slots = template ? template.parameters : [];
+    const setFields = (choose) => onChange({ ...value, template_parameters: slots.map((_, i) => choose(i) || '') });
     body = (
       <React.Fragment>
         <div className="t-meta" style={{ marginBottom: 7 }}>{t('Modello WhatsApp', 'WhatsApp template')}</div>
@@ -66,16 +69,31 @@ export default function MessageCard({ wa, event, value, onChange, canWrite, t, l
         {!wa.templates.length && (
           <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 8 }}>{t('Nessun modello approvato: crealo su Yourang (WhatsApp → Modelli) e attendi l’approvazione di Meta.', 'No approved template: create one on Yourang (WhatsApp → Templates) and wait for Meta’s approval.')}</div>
         )}
-        {template && template.parameters.length > 0 && (
+        {template && fields.length !== slots.length && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, padding: '10px 13px', borderRadius: 10, background: 'var(--warn-tint)' }}>
+            <Icon name="alert" size={15} color="var(--warn)" />
+            <span className="t-sm" style={{ flex: 1, color: 'var(--ink-2)', fontWeight: 600, lineHeight: 1.45 }}>
+              {t('Il modello è cambiato su Yourang: così i messaggi non partono. Aggiorna i valori, controlla l’anteprima e salva.',
+                'The template changed on Yourang: messages will not go out like this. Update the values, check the preview and save.')}
+            </span>
+            {canWrite && (
+              <button className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5, flexShrink: 0 }} onClick={() => setFields((i) => fields[i] || propose(template)[i])}>
+                {t('Aggiorna i valori', 'Update the values')}
+              </button>
+            )}
+          </div>
+        )}
+        {slots.length > 0 && (
           <div style={{ marginTop: 14, display: 'grid', gap: 8 }}>
             <div className="t-meta">{t('Valori del messaggio', 'Message values')}</div>
-            {template.parameters.map((p, i) => (
+            {slots.map((p, i) => (
               <div key={p.key} style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10, alignItems: 'center' }}>
                 <span className="t-sm" style={{ fontWeight: 700, color: 'var(--ink-2)' }}>
                   {p.key.startsWith('body:') ? `{{${p.key.slice(5)}}}` : t('Link pulsante', 'Button link')}
                   {p.label ? <span style={{ color: 'var(--muted)', fontWeight: 500 }}> · {p.label}</span> : null}
                 </span>
-                <select aria-label={`${t('Valore', 'Value')} ${i + 1}`} value={value.template_parameters[i] || ''} disabled={!canWrite} onChange={(e) => setField(i, e.target.value)} style={selectCss}>
+                <select aria-label={`${t('Valore', 'Value')} ${i + 1}`} value={fields[i] || ''} disabled={!canWrite} onChange={(e) => setFields((j) => (j === i ? e.target.value : fields[j]))} style={selectCss}>
+                  {!fields[i] && <option value="">{t('Scegli il valore…', 'Pick a value…')}</option>}
                   {wa.fields.map((f) => <option key={f.value} value={f.value}>{fieldLabel(f.value)}</option>)}
                 </select>
               </div>
@@ -86,7 +104,7 @@ export default function MessageCard({ wa, event, value, onChange, canWrite, t, l
           <div style={{ marginTop: 14 }}>
             <div className="t-meta" style={{ marginBottom: 8 }}>{t('Anteprima messaggio', 'Message preview')}</div>
             <div style={{ background: 'var(--paper-2)', borderRadius: '4px 12px 12px 12px', padding: '9px 12px', fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)', whiteSpace: 'pre-wrap' }}>
-              {renderTemplate(template, value.template_parameters)}
+              {renderTemplate(template, fields, fieldLabel)}
             </div>
           </div>
         )}

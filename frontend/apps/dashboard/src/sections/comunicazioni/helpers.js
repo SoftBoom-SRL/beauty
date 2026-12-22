@@ -46,11 +46,35 @@ export function isPastSchedule(dtLocal, now = Date.now()) {
   return !!iso && Date.parse(iso) <= now;
 }
 
+const clients = (n, t) => (n === 1 ? t('1 cliente', '1 client') : t(`${n} clienti`, `${n} clients`));
+
+/** Che cosa dire dopo l'invio (o la programmazione), con quante la ricevono davvero. */
+export function sentMessage(comm, t) {
+  const who = clients(comm.recipients, t);
+  return comm.status === 'scheduled'
+    ? t(`Invio programmato per ${comWhenLabel(comm.scheduled_at, 'it')} · ${who}`, `Send scheduled for ${comWhenLabel(comm.scheduled_at, 'en')} · ${who}`)
+    : t(`Comunicazione inviata a ${who}`, `Communication sent to ${who}`);
+}
+
+/** Quante la riceveranno, da dire prima dell'invio: `count` è {chosen, recipients}
+ *  del server, null finché non c'è. Prima si leggeva solo il nome dell'etichetta,
+ *  e una campagna a chi non aveva dato il consenso risultava inviata (11-05 della
+ *  revisione del 22/12/2026). */
+export function recipientsText(count, t) {
+  if (!count) return t('solo clienti con consenso marketing', 'marketing-consent clients only');
+  const { chosen, recipients } = count;
+  if (!chosen) return t('non la riceverebbe nessuno: qui non c’è nessuna cliente attiva', 'nobody would receive it: there are no active clients here');
+  if (!recipients) return t('non la riceverebbe nessuno: nessuna ha dato il consenso marketing', 'nobody would receive it: none of them gave marketing consent');
+  const who = recipients === 1 ? t('la riceverà 1 cliente', '1 client will receive it') : t(`la riceveranno ${recipients} clienti`, `${recipients} clients will receive it`);
+  if (recipients === chosen) return who;
+  return who + t(` su ${chosen}: alle altre manca il consenso marketing`, ` out of ${chosen}: the others have not given marketing consent`);
+}
+
 /** Human summary of a communication's audience, given the salon's client categories. */
 export function audienceSummary(comm, clientCategories, t) {
   const audience = comm.audience || [];
   if (!audience.length) return t('Nessuna destinataria', 'No recipients');
-  if (comm.audience_type === 'clients') return audience.length + ' ' + t('clienti', 'clients');
+  if (comm.audience_type === 'clients') return clients(audience.length, t);
   const names = audience
     .map((id) => clientCategories.find((c) => c.id === id))
     .filter(Boolean)

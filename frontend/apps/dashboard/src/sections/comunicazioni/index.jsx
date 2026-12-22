@@ -29,7 +29,7 @@ export default function ComunicazioniSection() {
 
   /* ---- modals (local — 'comunicazioni' has no registry modals) ---- */
   const [edit, setEdit] = useState(null);       // null | 'new' | CommunicationOut
-  const [sendFor, setSendFor] = useState(null); // null | CommunicationOut
+  const [sendFor, setSendFor] = useState(null); // null | { comm: CommunicationOut, edits? }
 
   /* Biglietto della richiesta in corso: cambiando lo stato del filtro mentre
    * «Carica altre» è in volo, la risposta vecchia veniva appesa alla lista
@@ -76,8 +76,13 @@ export default function ComunicazioniSection() {
   /* ---- mutation callbacks: close modal, refetch ---- */
   const onSaved = () => { setEdit(null); refetch(); };
   const onDeleted = () => { setEdit(null); refetch(); };
-  const onSendRequest = (comm) => { setEdit(null); setSendFor(comm); };
-  const onSent = () => { setSendFor(null); refetch(); };
+  // L'editor resta aperto sotto la finestra d'invio: «Annulla» torna a quello che
+  // si stava scrivendo. Una bozza è appena stata salvata, e da lì in poi è quella.
+  const onSendRequest = (comm, edits) => {
+    setSendFor({ comm, edits });
+    if (!edits) { setEdit(comm); refetch(); }
+  };
+  const onSent = () => { setSendFor(null); setEdit(null); refetch(); };
 
   return (
     <div className="dk-page" style={{ maxWidth: 1180 }}>
@@ -120,7 +125,7 @@ export default function ComunicazioniSection() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
             {list.map((c) => (
               <ComCard key={c.id} comm={c} t={t} lang={lang} clientCategories={clientCategories}
-                canWrite={canWrite} onOpen={() => setEdit(c)} onSend={() => setSendFor(c)} />
+                canWrite={canWrite} onOpen={() => setEdit(c)} onSend={() => setSendFor({ comm: c })} />
             ))}
           </div>
           {more && (
@@ -156,7 +161,7 @@ export default function ComunicazioniSection() {
         <ComEditModal comm={edit === 'new' ? null : edit} onClose={() => setEdit(null)}
           onSaved={onSaved} onDeleted={onDeleted} onSend={onSendRequest} />
       )}
-      {sendFor && <SendConfirmModal comm={sendFor} onClose={() => setSendFor(null)} onSent={onSent} />}
+      {sendFor && <SendConfirmModal comm={sendFor.comm} edits={sendFor.edits} onClose={() => setSendFor(null)} onSent={onSent} />}
     </div>
   );
 }

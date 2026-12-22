@@ -39,6 +39,46 @@ test('un «Codice» a 8 cifre non è un telefono; un file senza intestazione si 
   assert.deepEqual(guessMapping(null, bare), ['first_name', 'last_name', 'phone', 'birthday']);
 });
 
+test('11-06: tessera, codice e consensi non rubano il telefono e il nome alle colonne giuste', () => {
+  const guess = (titles, ...rows) => guessMapping(titles, rows);
+  assert.deepEqual(guess(['Numero tessera', 'Nome', 'Cognome', 'Cellulare'], ['100234', 'Anna', 'Bianchi', '3482210094']),
+    ['ignore', 'first_name', 'last_name', 'phone']);
+  assert.deepEqual(guess(['Codice cliente', 'Cognome', 'Nome', 'Cellulare'], ['1024', 'Bianchi', 'Anna', '3482210094']),
+    ['ignore', 'last_name', 'first_name', 'phone']);
+  assert.deepEqual(guess(['Nome cliente', 'Telefono cliente', 'Email cliente'], ['Anna Bianchi', '3482210094', 'anna@example.com']),
+    ['full_name', 'phone', 'email']);
+  // la parola generica vale a titolo intero, se nessun'altra colonna è più chiara e il contenuto torna
+  assert.deepEqual(guess(['Cliente', 'Numero'], ['Anna Bianchi', '3482210094']), ['full_name', 'phone']);
+  assert.deepEqual(guess(['Numero', 'Cliente', 'Tel. casa'], ['12', 'Anna Bianchi', '3482210094']), ['ignore', 'full_name', 'phone']);
+  assert.deepEqual(guess(['Cliente', 'Nominativo'], ['1024', 'Bianchi Anna']), ['ignore', 'full_name_rev']);
+  // il contenuto smentisce il titolo che contiene la parola e basta
+  assert.deepEqual(guess(['Nome', 'Consenso WhatsApp', 'Numero di telefono', 'Luogo di nascita'], ['Anna Bianchi', 'sì', '3482210094', 'Roma']),
+    ['full_name', 'ignore', 'phone', 'ignore']);
+  // le parole sono intere, e vince la più lunga
+  assert.deepEqual(guess(['Nome utente', 'Nome', 'Cognome', 'Codice postale', 'Mailing list', 'Telefono1'], []),
+    ['ignore', 'first_name', 'last_name', 'ignore', 'ignore', 'phone']);
+  assert.deepEqual(guess(['Client ID', 'First Name', 'Last Name', 'Mobile Number', 'Date of Birth'], []),
+    ['ignore', 'first_name', 'last_name', 'phone', 'birthday']);
+  // con nome e cognome, una terza colonna col nominativo non serve
+  assert.deepEqual(guess(['Cliente', 'Nome', 'Cognome'], ['Bianchi Anna', 'Anna', 'Bianchi']), ['ignore', 'first_name', 'last_name']);
+});
+
+test('11-06: un codice messo a mano su «Nome e cognome» non diventa il cognome', () => {
+  const map = ['full_name', 'first_name', 'last_name', 'phone'];
+  const [code, name] = buildRows([['1024', 'Anna', '', '3482210094'], ['Bea Neri', 'Bea', '', '3331184420']], map, opts);
+  assert.equal(code.last_name, '');
+  assert.equal(name.last_name, 'Neri');
+});
+
+test('col cognome in una colonna a parte, «Name» tiene tutti i nomi', () => {
+  const titles = ['Name', 'Surname', 'Phone'];
+  const rows = [['Anna Maria', 'Rossi', '3482210094'], ['Bea Neri', 'Neri', '3331184420'], ['Ada Conti', '', '3401112223'], ['Neri', 'Neri', '3401112224']];
+  const map = guessMapping(titles, rows);
+  assert.deepEqual(map, ['full_name', 'last_name', 'phone']);
+  assert.deepEqual(buildRows(rows, map, opts).map((r) => [r.first_name, r.last_name]),
+    [['Anna Maria', 'Rossi'], ['Bea', 'Neri'], ['Ada', 'Conti'], ['Neri', 'Neri']]);
+});
+
 test('29 febbraio: vale solo negli anni bisestili (o senza anno)', () => {
   assert.equal(parseFlexibleDate('29/02/1991'), null);
   assert.equal(parseFlexibleDate('1991-02-29'), null);
@@ -46,6 +86,15 @@ test('29 febbraio: vale solo negli anni bisestili (o senza anno)', () => {
   assert.equal(parseFlexibleDate('29/02/1992'), '1992-02-29');
   assert.equal(parseFlexibleDate('29/02'), '--02-29');
   assert.equal(parseFlexibleDate('31/04/2020'), null);
+});
+
+test('una virgoletta in mezzo al testo non si mangia le righe dopo', () => {
+  const text = 'Nome;Nota;Telefono\nAnna;unghia da 5" rotta;3482210094\nBea "la mora";ok;3331184420\nCarla;"scrive ""ciao""; poi arriva";3401112223\n';
+  assert.deepEqual(parseCsvLines(text, ';').slice(1).map((r) => [r.line, ...r.cells]), [
+    [2, 'Anna', 'unghia da 5" rotta', '3482210094'],
+    [3, 'Bea "la mora"', 'ok', '3331184420'],
+    [4, 'Carla', 'scrive "ciao"; poi arriva', '3401112223'],
+  ]);
 });
 
 test('le date come le riscrive Excel: «15-mar», «15-mar-90»', () => {

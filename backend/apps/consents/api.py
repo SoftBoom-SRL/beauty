@@ -71,6 +71,15 @@ def _user_agent(request) -> str:
     return (request.META.get("HTTP_USER_AGENT") or "")[:300]
 
 
+def _health_in(data: HealthIn | None) -> tuple[dict, object]:
+    """I campi della dichiarazione arrivati col modulo e la copia che chi scrive
+    aveva davanti (`health.check_copy`). Null e assente sono due cose diverse:
+    null = non c'era una dichiarazione, assente = non si confronta."""
+    declared = data.dict(exclude_unset=True) if data else {}
+    copy = declared.pop("expected_updated_at", health.ANY_COPY)
+    return declared, copy
+
+
 def _client_write_limit(ctx) -> None:
     ratelimit.enforce(
         f"consents:client:{ctx.client.id}",
@@ -236,6 +245,7 @@ def sign_in_salon(request, client_id: int, data: ConsentSignIn):
         # esiste (profili sede): la firma non si lega a una visita fuori dalle sue sedi.
         if appointment is None or not can_see_location(ctx, appointment.location_id):
             raise HttpError(404, "Appuntamento non trovato per questa cliente")
+    declared, copy = _health_in(data.health)
     sig = signatures.sign_document(
         ctx.salon,
         client,
@@ -249,7 +259,8 @@ def sign_in_salon(request, client_id: int, data: ConsentSignIn):
         ip=ratelimit.client_ip(request),
         user_agent=_user_agent(request),
         appointment=appointment,
-        health=data.health.dict(exclude_unset=True, exclude={"expected_updated_at"}) if data.health else None,
+        health=declared,
+        health_copy=copy,
         content_hash=data.content_hash,
     )
     return signature_out(sig, detail=True)
@@ -278,11 +289,8 @@ def update_client_health(request, client_id: int, data: HealthIn):
     """Dichiarazione di salute: scrive i campi presenti e ne lascia la revisione."""
     ctx = request.auth
     client = _client(ctx, client_id, writing=True)
-    payload = data.dict(exclude_unset=True)
-    expected = payload.pop("expected_updated_at", None)
-    profile = health.update_health(
-        ctx.salon, client, payload, actor=ctx.user, source="dashboard", expected_updated_at=expected
-    )
+    declared, copy = _health_in(data)
+    profile = health.update_health(ctx.salon, client, declared, actor=ctx.user, source="dashboard", copy=copy)
     return health_out(profile)
 
 
@@ -411,6 +419,7 @@ def client_sign(request, data: ConsentClientSignIn):
     document = ConsentDocument.objects.filter(salon=ctx.salon, id=data.document_id).first()
     if document is None:
         raise HttpError(404, "Modulo non trovato")
+    declared, copy = _health_in(data.health)
     sig = signatures.sign_document(
         ctx.salon,
         ctx.client,
@@ -422,7 +431,8 @@ def client_sign(request, data: ConsentClientSignIn):
         accepted=data.accepted,
         ip=ratelimit.client_ip(request),
         user_agent=_user_agent(request),
-        health=data.health.dict(exclude_unset=True, exclude={"expected_updated_at"}) if data.health else None,
+        health=declared,
+        health_copy=copy,
         content_hash=data.content_hash,
     )
     return signature_out(sig, for_client=True)
@@ -451,9 +461,6 @@ def client_health(request, data: HealthIn):
     ctx = request.auth
     app_settings.require_health(ctx.salon)
     _client_write_limit(ctx)
-    payload = data.dict(exclude_unset=True)
-    expected = payload.pop("expected_updated_at", None)
-    profile = health.update_health(
-        ctx.salon, ctx.client, payload, source="app", expected_updated_at=expected
-    )
+    declared, copy = _health_in(data)
+    profile = health.update_health(ctx.salon, ctx.client, declared, source="app", copy=copy)
     return health_out(profile)

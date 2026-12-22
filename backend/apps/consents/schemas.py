@@ -151,8 +151,9 @@ class ConsentStatusOut(Schema):
 
 class HealthIn(Schema):
     """Dichiarazione di salute: solo i campi presenti cambiano.
-    `expected_updated_at`: la data della copia che si aveva davanti (412 se è
-    cambiata nel frattempo)."""
+    `expected_updated_at`: la data (`updated_at`) della copia che si aveva
+    davanti, null se non c'era ancora una dichiarazione: 412 se nel frattempo
+    è cambiata. Assente = non si confronta."""
 
     allergies: Optional[str] = Field(None, max_length=MAX_HEALTH_TEXT)
     sensitivities: Optional[str] = Field(None, max_length=MAX_HEALTH_TEXT)
@@ -169,7 +170,9 @@ class HealthIn(Schema):
 class ConsentSignIn(Schema):
     """Firma raccolta in salone. `signature_png`: data URL PNG del disegno
     (obbligatoria se il modulo la chiede, tranne con `channel: paper`).
-    `health`: la dichiarazione di salute confermata insieme alla firma.
+    `health`: la dichiarazione di salute confermata insieme alla firma; con
+    `expected_updated_at`, 412 se è cambiata nel frattempo (la firma non si
+    registra), anche quando non porta altri campi.
     `content_hash`: l'impronta del testo mostrato alla cliente (409 se il
     modulo è stato corretto nel frattempo; assente = non si confronta)."""
 
@@ -187,7 +190,8 @@ class ConsentSignIn(Schema):
 class ConsentClientSignIn(Schema):
     """Firma dall'app: il disegno col dito (`signature_png`) o, per i moduli senza
     firma, l'accettazione (`accepted: true`). `content_hash`: l'impronta del
-    testo letto (409 se nel frattempo è cambiato)."""
+    testo letto (409 se nel frattempo è cambiato). `health` con
+    `expected_updated_at`: 412 se la dichiarazione è cambiata nel frattempo."""
 
     document_id: int
     lang: Literal["it", "en"] = "it"

@@ -57,6 +57,8 @@ export default function NewClientModal({ client, onClose, onSaved, afterSave = '
   const [archived, setArchived] = useState(null);   // { id, name }
   // scheda attiva che ha già questo numero (400 con chi lo ha): { id, name, allowed }
   const [holder, setHolder] = useState(null);
+  // scheda appena creata (o riattivata) la cui prima nota non si è salvata
+  const [unnoted, setUnnoted] = useState(null);
   const set = (k, v) => { setF((o) => ({ ...o, [k]: v })); if (k === 'phone') { setArchived(null); setHolder(null); } };
   // Il telefono non è obbligatorio: la bambina, chi riceve un regalo, chi
   // usa il numero della mamma non ne hanno uno loro.
@@ -71,12 +73,25 @@ export default function NewClientModal({ client, onClose, onSaved, afterSave = '
   const ready = !missing.length && !phoneBad && !saving;
 
   /* Dopo una creazione (o la riattivazione della scheda archiviata con quel
-   * numero): o si apre la scheda, o si torna alla prenotazione con lei scelta. */
+   * numero) si salva la prima nota. Se cade, la scheda c'è già ma la finestra
+   * resta, con il testo: «allergica all'acetone» si perdeva senza una parola
+   * (11-18 della revisione del 22/12/2026). Si riprova, o si va avanti senza. */
   const afterCreate = async (saved) => {
     if (f.note.trim()) {
       try { await clientNotesApi.create(saved.id, { text: f.note.trim(), visibility: 'private' }); }
-      catch { /* il cliente esiste: la nota non deve far fallire il flusso */ }
+      catch (e) { setUnnoted(saved); setErr(apiErrorText(e, t)); return; }
     }
+    proceed(saved);
+  };
+  const retryNote = async () => {
+    if (saving) return;
+    setSaving(true); setErr('');
+    await afterCreate(unnoted);
+    setSaving(false);
+  };
+
+  /* Finito: o si apre la scheda, o si torna alla prenotazione con lei scelta. */
+  const proceed = (saved) => {
     if (afterSave !== 'book') {
       setSelClient(saved.id);
       if (tab !== 'clienti') setTab('clienti');
@@ -169,6 +184,23 @@ export default function NewClientModal({ client, onClose, onSaved, afterSave = '
     setF((o) => ({ ...o, phone: '', contact }));
     save({ phone: '', contact });
   };
+
+  if (unnoted) {
+    return (
+      <DkModal open onClose={() => { if (!saving) proceed(unnoted); }} width={480}
+        title={t('La nota non è stata salvata', 'The note was not saved')}
+        sub={t(`La scheda di ${unnoted.full_name} invece c’è`, `${unnoted.full_name}’s profile is there, though`)}
+        foot={<React.Fragment>
+          <button className="dk-btn dk-btn--ghost" disabled={saving} onClick={() => proceed(unnoted)}>{t('Prosegui senza nota', 'Continue without it')}</button>
+          <button className="dk-btn dk-btn--clay" disabled={saving} onClick={retryNote}>
+            <Icon name="refresh" size={16} color="#fff" />{saving ? t('Salvo…', 'Saving…') : t('Riprova', 'Retry')}
+          </button>
+        </React.Fragment>}>
+        <textarea value={f.note} onChange={(e) => set('note', e.target.value)} rows={3} aria-label={t('Prima nota', 'First note')} style={{ ...inputCss, resize: 'none', lineHeight: 1.5 }} />
+        {err && <div role="alert" className="t-sm" style={{ color: 'var(--danger)', fontWeight: 600, marginTop: 8 }}>{err}</div>}
+      </DkModal>
+    );
+  }
 
   return (
     <DkModal open onClose={onClose}

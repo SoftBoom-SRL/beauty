@@ -8,7 +8,7 @@ import { staffApi } from '../../api/staff.js';
 import LocationSelect from '../../ui/LocationSelect.jsx';
 import { chosenLocation } from '../../ui/locationFilter.js';
 import { HIDDEN, eur, monthShort, occupancyStats, perfStats } from './lib.js';
-import { performanceParams, servicesStats } from './performance.js';
+import { monthCount, performanceParams } from './performance.js';
 
 /* Con più sedi la Performance si legge anche sede per sede (rilievo 38): la
  * serie di tutte le sedi arriva dalla scheda (`perf`), quella di una sede si
@@ -41,14 +41,15 @@ export default function PerformancePanel({ perf: allPerf, operatorId, ...rest })
 }
 
 /* ================= Performance (hand-rolled bar chart, port of prototype) ================= */
-function PerformanceBody({ perf, clients, color, hourlyCost, rev, t, lang }) {
+function PerformanceBody({ perf, color, hourlyCost, rev, t, lang }) {
   const { hidden, max, last, delta, avg } = perfStats(perf);
   const chartH = 150;
   const cur = perf[perf.length - 1] || {};
   const salesThisMonth = perf[perf.length - 1] ? perf[perf.length - 1].sales_count : 0;
 
   const occ = occupancyStats(perf);
-  const done = servicesStats(perf);
+  const done = monthCount(perf, 'services_count');
+  const served = monthCount(perf, 'clients_count');
   const metrics = [
     { label: t('Incasso mese', 'Month revenue'), value: rev(hidden ? null : last) },
     // L'incasso diviso: trattamenti e vendita di prodotti (gift card e pacchetti restano solo nel totale).
@@ -57,7 +58,7 @@ function PerformanceBody({ perf, clients, color, hourlyCost, rev, t, lang }) {
     { label: t('Vendite (mese)', 'Sales (month)'), value: salesThisMonth },
     // i trattamenti fatti da lei nelle visite chiuse, anche senza incasso (non gli scontrini)
     ...(done.known ? [{ label: t('Servizi svolti (mese)', 'Services done (month)'), value: done.last }] : []),
-    { label: t('Clienti serviti', 'Clients served'), value: clients ? clients.length : '—' },
+    ...(served.known ? [{ label: t('Clienti serviti (mese)', 'Clients served (month)'), value: served.last }] : []),
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
     // con un server che non la manda ancora (o un mese senza turni) resta «—»
     ...(occ.known ? [{ label: t('Occupazione mese', 'Month occupancy'), value: occ.last == null ? '—' : `${occ.last}%` }] : []),

@@ -2,7 +2,7 @@
 // collegata, titolarità) e inviti.
 // Members: GET /api/auth/members, POST /members/{id}/role, DELETE /members/{id},
 // POST /members/{id}/transfer-ownership (owner only); la scheda Staff si
-// collega con PUT /api/staff/{id} { user_id }.
+// collega con PUT /api/staff/{id} { user_id, move_user }.
 // Inviti (19/10, «è confusionario e non arrivano le mail»): prima un codice da
 // copiare, nessuna mail e nessun posto dove usarlo. Ora l'invito è un LINK
 // (/invito/<codice>): parte per mail se il server ha la posta configurata,
@@ -23,7 +23,7 @@ import { InviteLocations, ShareLink, deliveryLine, roleSummary } from './InviteP
 import { handAssignable, linkableOperators, openInvites } from './invites.js';
 import {
   canEditOperator, defaultInviteLocations, inviteLocationBody, lostLocations, memberLocationsLabel,
-  toggleMemberLocation, withinMyLocations,
+  outsideMyLocations, toggleMemberLocation, withinMyLocations,
 } from '../../app/locationAccess.js';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
@@ -153,21 +153,27 @@ export default function TeamDrawer({ onClose, onRoles }) {
     } catch (err) { toastApiError(err, fireToast, t); } finally { setSavingLoc(null); }
   };
 
-  /* La scheda Staff di un membro: si libera quella di prima e si lega la
-   * nuova (Operator.user è uno a uno). */
+  /* La scheda Staff di un membro: `move_user` libera quella di prima (Operator.user
+   * è uno a uno) nella stessa richiesta. Con due, se la seconda cadeva il membro
+   * restava senza nessuna scheda, e il menu mostrava ancora quella di prima (11-19
+   * della revisione del 22/12/2026). In errore si rilegge: la risposta persa di
+   * una modifica riuscita direbbe il contrario di com'è. */
   const [linking, setLinking] = useState(null);
   const linkOperator = async (m, opId) => {
     const current = m.operator?.id ?? null;
     if (current === opId || linking) return;
     setLinking(m.id);
     try {
-      if (current) await staffApi.update(current, { user_id: null });
-      if (opId) await staffApi.update(opId, { user_id: m.user.id });
+      if (opId) await staffApi.update(opId, { user_id: m.user.id, move_user: true });
+      else await staffApi.update(current, { user_id: null });
       const op = operators.find((o) => o.id === opId);
       setMembers((l) => l.map((x) => (x.id === m.id ? { ...x, operator: op ? { id: op.id, name: opName(op) } : null } : x)));
       reload?.operators?.().catch(() => {});
       fireToast({ msg: op ? t(`Collegato alla scheda di ${opName(op)}`, `Linked to ${opName(op)}'s profile`) : t('Scheda Staff scollegata', 'Staff profile unlinked'), icon: 'check' });
-    } catch (err) { toastApiError(err, fireToast, t); } finally { setLinking(null); }
+    } catch (err) {
+      toastApiError(err, fireToast, t);
+      membersApi.list().then(setMembers).catch(() => {});
+    } finally { setLinking(null); }
   };
 
   const sendInvite = async () => {
@@ -318,6 +324,10 @@ export default function TeamDrawer({ onClose, onRoles }) {
                           </button>
                         );
                       })}
+                      {/* senza, la receptionist di Centro compariva alla manager di Nord con tutte le sedi spente */}
+                      {outsideMyLocations(session, ids).length > 0 && (
+                        <span data-other-locations className="t-sm" style={{ color: 'var(--muted)' }}>{memberLocationsLabel(outsideMyLocations(session, ids), [], t, session)}</span>
+                      )}
                     </div>
                   );
                 })()}
@@ -364,7 +374,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                             <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i.email}</div>
                             <div className="t-sm" style={{ color: 'var(--muted)' }}>
                               {/* giorno del salone, non del dispositivo (17-15, 15-22) */}
-                              {(i.role?.name || '—')}{i.operator ? ` · ${t('scheda', 'profile')} ${i.operator.name}` : ''}{multiLocation ? ` · ${memberLocationsLabel(i.location_ids, locations, t)}` : ''} · {i.expired ? t('scaduto', 'expired') : t('scade', 'expires')} {new Date(i.expires_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
+                              {(i.role?.name || '—')}{i.operator ? ` · ${t('scheda', 'profile')} ${i.operator.name}` : ''}{multiLocation ? ` · ${memberLocationsLabel(i.location_ids, locations, t, session)}` : ''} · {i.expired ? t('scaduto', 'expired') : t('scade', 'expires')} {new Date(i.expires_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
                             </div>
                           </div>
                           <span style={{ fontSize: 10, fontWeight: 700, color: i.expired ? 'var(--muted)' : 'var(--warn)', background: i.expired ? 'var(--paper-2)' : 'var(--warn-tint)', padding: '1px 7px', borderRadius: 99, flexShrink: 0 }}>{i.expired ? t('scaduto', 'expired') : t('in attesa', 'pending')}</span>

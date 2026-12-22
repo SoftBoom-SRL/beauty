@@ -51,6 +51,20 @@ class HealthTests(ConsentsTestCase):
         res = self.put(self.url(), {"notes": "ok 2", "expected_updated_at": current["updated_at"]})
         self.assertEqual(res.status_code, 200, res.content)
 
+    def test_the_first_declaration_does_not_overwrite_one_born_meanwhile(self):
+        """11-02 della revisione del 22/12/2026: chi compilava una dichiarazione
+        ancora vuota non diceva di averla vista vuota, e se la cliente l'aveva
+        appena data dall'app la sovrascriveva senza saperlo."""
+        self.put(self.url(), {"allergies": "Lattice"})
+        res = self.put(self.url(), {"allergies": "Nichel", "expected_updated_at": None})
+        self.assertEqual(res.status_code, 412)
+        self.assertEqual(HealthProfile.objects.get().allergies, "Lattice")
+
+    def test_null_is_right_when_there_is_no_declaration_yet(self):
+        res = self.put(self.url(), {"allergies": "Nichel", "expected_updated_at": None})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(HealthProfile.objects.get().allergies, "Nichel")
+
     def test_an_unknown_pregnancy_value_is_refused(self):
         res = self.put(self.url(), {"pregnancy": "forse"})
         self.assertIn(res.status_code, (400, 422))

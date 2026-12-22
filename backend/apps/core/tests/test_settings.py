@@ -376,6 +376,34 @@ class LocationDefaultTests(TestCase):
         self.assertFalse(Location.objects.get(pk=first["id"]).is_default)
         self.assertTrue(Location.objects.get(pk=second["id"]).is_default)
 
+    def test_the_previous_default_stays_bookable_online(self):
+        """11-04 della revisione del 22/12/2026: scelta un'altra predefinita, quella
+        di prima usciva dalla web app: il suo interruttore era spento."""
+        from ..services import online_locations
+
+        def online():
+            return [loc.name for loc in online_locations(self.salon)]
+
+        # nessuna predefinita: l'app lavora sulla prima
+        first = self._post({"name": "Prati"}).json()
+        second = self._post({"name": "Africano", "bookable_online": True}).json()
+        self._post({"name": "Magazzino"})
+        self.assertEqual(online(), ["Prati", "Africano"])
+
+        def save(location, **body):
+            resp = put_json(self.client, f"/api/core/locations/{location['id']}", body, **self.auth)
+            self.assertEqual(resp.status_code, 200, resp.content)
+
+        save(second, name="Africano", is_default=True, bookable_online=True)
+        self.assertEqual(online(), ["Africano", "Prati"])
+        # rinominare la predefinita non accende niente
+        Location.objects.filter(pk=first["id"]).update(bookable_online=False)
+        save(second, name="Africano 2", is_default=True, bookable_online=False)
+        self.assertEqual(online(), ["Africano 2"])
+        # una sede nuova che nasce predefinita
+        self._post({"name": "Eur", "is_default": True})
+        self.assertEqual(online(), ["Eur", "Africano 2"])
+
     def test_the_admin_keeps_a_single_default_too(self):
         """Bug sospetti del 24/09, voce 29: anche da /admin/ la sede predefinita resta una.
 
@@ -385,7 +413,7 @@ class LocationDefaultTests(TestCase):
         """
         from apps.accounts.models import User
 
-        from ..services import default_location
+        from ..services import default_location, online_locations
 
         Location.objects.create(salon=self.salon, name="Centro", address="Via Roma 1", is_default=True)
         second = Location.objects.create(salon=self.salon, name="Nuova sede", address="Via Milano 2")
@@ -406,6 +434,8 @@ class LocationDefaultTests(TestCase):
         resp = self.client.post("/admin/core/location/add/", {**form, "name": "Terza sede"})
         self.assertEqual(resp.status_code, 302, resp.content)
         self.assertEqual(defaults(), ["Terza sede"])
+        # e chi era predefinita resta prenotabile dall'app, come dall'API
+        self.assertEqual([loc.name for loc in online_locations(self.salon)], ["Terza sede", "Centro", "Nuova sede"])
 
 
 class SettingsAuditExtrasTests(TestCase):

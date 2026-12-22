@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toastApiError } from '@youty/shared';
 import { AGENDA_LIVE_RE } from '../constants.js';
 import * as agendaApi from '../agendaApi.js';
-import { useLatest } from './useLatest.js';
+import { useLatest } from '../../../hooks/useLatest.js';
 
 /** Ritorna { days (null = caricamento), refetchWeek, refetchWeekRef }. */
 export function useWeekData({ weekStart, locationId, live, t, fireToast }) {

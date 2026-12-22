@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { matchRestockKey, restockRowsBody } from '../src/sections/magazzino/lib.js';
-import { findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
+import { matchRestockKey, matchRestockRow, parseRestockCsv, restockRowsBody } from '../src/sections/magazzino/lib.js';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 const { default: MagazzinoSection } = await loadComponent('apps/dashboard/src/sections/magazzino/index.jsx', {
   stubs: ['ProdottiSub.jsx', 'OrdiniSub.jsx', 'FornitoriSub.jsx', 'StoricoSub.jsx'],
@@ -48,6 +48,56 @@ test('una chiave sconosciuta è un prodotto nuovo', () => {
   const r = matchRestockKey('Balsamo', [davines, lacca]);
   assert.equal(r.product, null);
   assert.equal(r.candidates.length, 0);
+});
+
+/* ---- il testo incollato (08-04 della revisione del 22/12/2026) ---- */
+const read = (text) => { const { rows, bad } = parseRestockCsv(text); return [rows.map((r) => [r.key, r.qty]), bad]; };
+
+test('08-04: la virgola dei decimali non è un separatore', () => {
+  assert.deepEqual(read('Prodotto;Quantità\nShampoo;2,5\nLacca;0,5\nTinta 6;1.000\nGel;2.75\nShampoo, 250 ml; 3\nCera;12 pz;'), [
+    [['Shampoo', 2.5], ['Lacca', 0.5], ['Tinta 6', 1000], ['Gel', 2.75], ['Shampoo, 250 ml', 3], ['Cera', 12]], [],
+  ]);
+  assert.deepEqual(read('Shampoo\t2,5\r\nLacca\t3\r\n'), [[['Shampoo', 2.5], ['Lacca', 3]], []]);
+  // il formato dell'esempio nel riquadro, e un nome con la virgola fra virgolette
+  assert.deepEqual(read('Base coat, 50\nGEL-RD-001, 12\n"Shampoo, 250 ml", 3'), [[['Base coat', 50], ['GEL-RD-001', 12], ['Shampoo, 250 ml', 3]], []]);
+});
+
+test('08-04: le righe che non si leggono tornano com’erano, non spariscono', () => {
+  // «2,5» separato con le virgole può essere due colonne: non si indovina
+  assert.deepEqual(read('Shampoo, 2,5\nLacca, 3'), [[['Lacca', 3]], ['Shampoo, 2,5']]);
+  assert.deepEqual(read('Shampoo; tre\nLacca; -2\nGel; 0\nSolo il nome\n; 4\nCera; 5,90 €\nTinta; 7'), [
+    [['Tinta', 7]], ['Shampoo; tre', 'Lacca; -2', 'Gel; 0', 'Solo il nome', '; 4', 'Cera; 5,90 €'],
+  ]);
+});
+
+test('una riga con nome, SKU e quantità trova il prodotto da una colonna o dall’altra', () => {
+  const [byName, bySku, comma] = parseRestockCsv('Lacca forte; XX-99; 3\nShampoo idratante; SH-01; 2\nMai vista; ZZ; 1').rows;
+  const prods = [davines, kerastase, lacca, nuovoSh];
+  assert.equal(matchRestockRow(byName, prods).product, lacca);
+  assert.equal(matchRestockRow(bySku, prods).product, nuovoSh, 'il nome è di due prodotti, lo SKU di uno');
+  assert.deepEqual(matchRestockRow(comma, prods), { product: null, candidates: [] });
+  const [withComma] = parseRestockCsv('Lacca forte, LF-01, 3').rows;
+  assert.equal(matchRestockRow(withComma, prods).product, lacca);
+});
+
+test('08-04: «Carico merce» carica 2,5 e tiene nel riquadro la riga da correggere', async () => {
+  const { default: RestockModal } = await loadComponent('apps/dashboard/src/sections/magazzino/RestockModal.jsx');
+  const posts = [];
+  globalThis.__dash = { t: (it) => it, lang: 'it', fireToast: () => {}, locations: [] };
+  globalThis.__api = { post: (url, body) => { posts.push([url, body]); return Promise.resolve({ loaded: 1, created: 0, errors: 0, results: [] }); } };
+  const m = mount(RestockModal, { allProds: [lacca], suppliers: [], onClose() {}, onDone() {} });
+  const press = (label) => { findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b) === label).props.onClick(); m.render(); };
+  press('CSV');
+  find(m.tree, (el) => el.type === 'textarea').props.onChange({ target: { value: 'LF-01; 2,5\nLacca forte; poche' } });
+  m.render();
+  press('Aggiungi righe');
+  assert.equal(find(m.tree, (el) => el.type === 'textarea').props.value, 'Lacca forte; poche');
+  assert.match(textOf(find(m.tree, (el) => el.props?.['data-unread'] != null)), /Una riga non si legge/);
+  const foot = m.tree.props.foot;
+  assert.match(textOf(foot), /Totale in arrivo\+2,5/);
+  findAll(foot, (el) => el.type === 'button').find((b) => textOf(b) === 'Conferma carico').props.onClick();
+  await tick();
+  assert.deepEqual(posts, [['/api/inventory/load-csv', { rows: [{ product_id: 13, name: 'Lacca forte', sku: 'LF-01', qty: 2.5 }], supplier_id: null }]]);
 });
 
 test('10-14: «Elimina» di un fornitore chiede conferma, poi cancella', async () => {

@@ -74,3 +74,16 @@ test('il messaggio dice se la sede è stata chiusa o eliminata', async () => {
     assert.deepEqual(toasts, [msg]);
   }
 });
+
+test('11-04: scegliendo un’altra predefinita si legge che quella di prima resta prenotabile', async () => {
+  const { m } = await page();
+  const note = () => find(m.tree, (n) => n.props?.['data-replaced'] !== undefined);
+  const flag = (checked) => { find(m.tree, (n) => n.type === 'input' && n.props.type === 'checkbox').props.onChange({ target: { checked } }); m.render(); };
+  const row = (i) => { findAll(m.tree, (n) => /dk-row/.test(n.props?.className || ''))[i].props.onClick(); m.render(); };
+  row(1);                                   // Nord
+  assert.equal(note(), null);
+  flag(true);
+  assert.match(textOf(note()), /Al posto di Centro, che resta prenotabile/);
+  row(0);                                   // Centro, che lo è già
+  assert.equal(note(), null);
+});

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HOLD_MS, HOLD_SLOP } from '../constants.js';
 import { EDGE_DELAY_FRAMES, edgeSpeed } from '../lib/drag.js';
-import { useLatest } from './useLatest.js';
+import { useLatest } from '../../../hooks/useLatest.js';
 
 /* Un fotogramma (requestAnimationFrame dove c'è, altrimenti un timer). */
 const nextFrame = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));

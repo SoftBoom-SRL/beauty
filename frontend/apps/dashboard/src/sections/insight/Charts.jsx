@@ -59,20 +59,29 @@ export function BarTrend({ points, granularity, lang, t, valueKey = 'revenue', f
   );
 }
 
-/** Revenue-by-category ProgressBar rows — ports the "Per categoria" card. */
-export function CategoryBars({ rows, lang }) {
+/** Revenue-by-category ProgressBar rows — ports the "Per categoria" card. La
+ *  somma delle righe è il venduto del periodo: il server ci mette anche gift
+ *  card, pacchetti e «Altro», quando ce ne sono (08-06 della revisione del
+ *  22/12/2026). */
+export function CategoryBars({ rows, lang, t }) {
   if (!rows || !rows.length) return null;
   const vals = rows.map((r) => Number(r.revenue));
   const max = Math.max(1, ...vals);
   return (
     <div>
       {rows.map((r, i) => (
-        <div key={r.category} style={{ marginTop: i ? 13 : 0 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
-            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{r.category}</span>
+        // una categoria di servizi può chiamarsi «Pacchetti» come la voce dei pacchetti venduti
+        <div key={r.kind + '|' + r.category} style={{ marginTop: i ? 13 : 0 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 5 }}>
+            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{(lang === 'en' && r.category_en) || r.category}</span>
             <span className="t-num" style={{ fontSize: 14 }}>{fmtEurNoFree(r.revenue, lang)}</span>
           </div>
-          <ProgressBar value={(Number(r.revenue) / max) * 100} color={CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]} />
+          <ProgressBar value={Math.max(0, (Number(r.revenue) / max) * 100)} color={CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]} />
+          {r.kind === 'other' && (
+            <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 5 }}>
+              {t('Servizi eliminati o senza categoria, mancate presentazioni, spedizioni', 'Deleted or uncategorised services, no-show fees, shipping')}
+            </div>
+          )}
         </div>
       ))}
     </div>

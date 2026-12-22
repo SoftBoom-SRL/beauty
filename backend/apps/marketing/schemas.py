@@ -355,8 +355,32 @@ class CommunicationOut(Schema):
         return obj.image.url if obj.image else None
 
 
+class CommunicationAudienceIn(Schema):
+    audience_type: str = "labels"
+    audience: list[int] = []
+
+
+class CommunicationRecipientsOut(Schema):
+    """`chosen`: le clienti attive scelte; `recipients`: quante di loro hanno il
+    consenso marketing adesso, cioè a quante andrebbe."""
+
+    chosen: int
+    recipients: int
+
+
 class CommunicationSendIn(Schema):
+    """`scheduled_at` assente = la data salvata, `null` = adesso. `edits`: le
+    modifiche non ancora salvate, scritte insieme all'invio; servono per cambiare
+    una comunicazione programmata, che se l'invio è rifiutato resta com'era."""
+
     scheduled_at: Optional[datetime] = None
+    edits: Optional[CommunicationIn] = None
+
+
+class CommunicationSentOut(CommunicationOut):
+    """La comunicazione dopo l'invio, con quante clienti la ricevono."""
+
+    recipients: int
 
 
 # ---- Wallet cliente ----------------------------------------------------------

@@ -41,7 +41,10 @@ export function detectDelimiter(text) {
  *  → [{ cells: string[], line }] senza le righe vuote. `line` è il numero della
  *  riga nel FILE (1 = la prima, intestazione compresa, righe vuote comprese):
  *  quella che si ritrova aprendolo in Excel. Contare le sole righe di dati
- *  mandava a cercare «Riga 12» dove il file aveva la 14 (14-17). */
+ *  mandava a cercare «Riga 12» dove il file aveva la 14 (14-17).
+ *  Le virgolette aprono solo in testa alla cella, come vuole la regola: una in
+ *  mezzo al testo («unghia da 5" rotta») prendeva con sé tutto quello che
+ *  seguiva fino alla prossima, e le righe dopo sparivano dall'importazione. */
 export function parseCsvLines(text, delim) {
   const out = []; let row = []; let cell = ''; let q = false; let line = 1;
   const s = text.replace(/^\uFEFF/, '');
@@ -51,7 +54,7 @@ export function parseCsvLines(text, delim) {
     if (q) {
       if (ch === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
       else cell += ch;
-    } else if (ch === '"') q = true;
+    } else if (ch === '"' && !cell.trim()) q = true;
     else if (ch === delim) { row.push(cell); cell = ''; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && s[i + 1] === '\n') i++;
@@ -84,14 +87,13 @@ export const FIELDS = (t) => ([
   { k: 'lang', label: t('Lingua', 'Language') },
   { k: 'note', label: t('Note', 'Notes') },
 ]);
-/* Ordine = priorità quando un titolo contiene più sinonimi: «Cognome e nome
- * cliente» è un nominativo al contrario, non un «nome» né un «cliente». */
+/* Le parole che dicono il campo, da sole o dentro il titolo («Telefono cliente»). */
 const SYN = {
   full_name_rev: ['cognome e nome', 'cognome nome', 'cognome/nome', 'cognome, nome', 'nominativo', 'surname and name', 'surname name', 'last name first name', 'last name, first name'],
-  full_name: ['nome completo', 'nome e cognome', 'nome cognome', 'nome/cognome', 'cliente', 'client', 'full name', 'fullname', 'name', 'ragione sociale', 'contatto', 'contact'],
+  full_name: ['nome completo', 'nome e cognome', 'nome cognome', 'nome/cognome', 'full name', 'fullname', 'name', 'ragione sociale'],
   first_name: ['nome', 'first name', 'firstname', 'first_name', 'given name', 'given'],
   last_name: ['cognome', 'surname', 'last name', 'lastname', 'last_name', 'family name'],
-  phone: ['telefono', 'tel', 'tel.', 'cell', 'cellulare', 'mobile', 'phone', 'whatsapp', 'numero', 'number', 'recapito'],
+  phone: ['telefono', 'telefoni', 'telefonico', 'tel', 'cell', 'cellulare', 'cellulari', 'mobile', 'phone', 'telephone', 'cellphone', 'whatsapp'],
   email: ['email', 'e-mail', 'mail', 'posta'],
   gender: ['genere', 'sesso', 'gender', 'sex'],
   birthday: ['compleanno', 'nascita', 'data di nascita', 'data nascita', 'birthday', 'birth', 'dob', 'born', 'birthdate', 'nato il', 'nata il'],
@@ -101,14 +103,55 @@ const SYN = {
   lang: ['lingua', 'language', 'lang', 'idioma'],
   note: ['note', 'notes', 'nota', 'commenti', 'commento', 'osservazioni', 'annotazioni', 'memo'],
 };
+/* Parole che dicono il campo solo se sono TUTTO il titolo: «Codice cliente» non
+ * è il nome, «Numero tessera» non è il telefono. */
+const WHOLE = {
+  full_name: ['cliente', 'client', 'contatto', 'contact'],
+  phone: ['numero', 'number', 'recapito'],
+};
 const norm = (s) => String(s || '').toLowerCase().replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim();
-export function guessFieldByHeader(header) {
-  const h = norm(header);
-  if (!h) return 'ignore';
-  // "nome" da solo è ambiguo: se c'è anche "cognome" lo decide guessMapping
-  for (const [k, list] of Object.entries(SYN)) if (list.some((w) => h === w)) return k;
-  for (const [k, list] of Object.entries(SYN)) if (list.some((w) => h.includes(w))) return k;
-  return 'ignore';
+
+const LETTER = /\p{L}/u;
+/* `w` nel titolo come parola intera, senza guardare le cifre («Telefono1»):
+ * «nome» sta dentro «cognome», «ora» dentro «collaboratore». */
+const hasWord = (title, w) => {
+  for (let i = title.indexOf(w); i >= 0; i = title.indexOf(w, i + 1)) {
+    if (!LETTER.test(title[i - 1] || '') && !LETTER.test(title[i + w.length] || '')) return true;
+  }
+  return false;
+};
+const ofTitle = (dict, title) => Object.keys(dict).find((k) => dict[k].includes(title)) || null;
+/* Fra più parole decide la più lunga: «Cognome e nome cliente» non è un «nome». */
+const insideTitle = (dict, title) => {
+  let field = null, longest = 0;
+  for (const [k, list] of Object.entries(dict)) {
+    for (const w of list) if (w.length > longest && hasWord(title, w)) { field = k; longest = w.length; }
+  }
+  return field;
+};
+
+/** Titoli (già ripuliti) → il campo di ogni colonna, 'ignore' se non ne nominano
+ *  uno. Prima i titoli che SONO la parola di un campo, poi quelli che la
+ *  contengono, per ultime le parole generiche (`whole`), solo a titolo intero e
+ *  se il campo è rimasto libero. Con «contiene» per tutte, «Numero tessera»
+ *  prendeva il telefono a «Cellulare» e il «Codice cliente» diventava il cognome
+ *  (11-06 della revisione del 22/12/2026).
+ *  `multi`: i campi che più colonne possono riempire; `fits(campo, colonna)`: il
+ *  contenuto non smentisce un titolo che contiene soltanto la parola («Consenso
+ *  WhatsApp» con dei sì e dei no, «Luogo di nascita»). */
+export function fieldsByTitle(titles, words, { whole = {}, multi = new Set(), fits = () => true } = {}) {
+  const map = titles.map(() => 'ignore');
+  const taken = new Set();
+  const give = (fieldOf, check) => titles.forEach((title, i) => {
+    const k = title && map[i] === 'ignore' ? fieldOf(title) : null;
+    if (!k || (taken.has(k) && !multi.has(k)) || !check(k, i)) return;
+    map[i] = k;
+    taken.add(k);
+  });
+  give((title) => ofTitle(words, title), () => true);
+  give((title) => insideTitle(words, title), fits);
+  give((title) => ofTitle(whole, title), fits);
+  return map;
 }
 
 /* Un numero di telefono, non un codice o una data qualsiasi fatta di cifre:
@@ -133,11 +176,15 @@ export function guessFieldByContent(values) {
   if (share((v) => !!parseGender(v)) > 0.8) return 'gender';
   return 'text';
 }
+/** La riga nomina almeno un campo e non ha né numeri né email: è l'intestazione. */
 export function looksLikeHeader(row) {
-  return row.some((c) => guessFieldByHeader(c) !== 'ignore') && !row.some((c) => looksPhone(c) || looksEmail(c));
+  return row.some((c) => knownTitle(c)) && !row.some((c) => looksPhone(c) || looksEmail(c));
 }
+const knownTitle = (title) => { const h = norm(title); return !!(ofTitle(SYN, h) || insideTitle(SYN, h) || ofTitle(WHOLE, h)); };
 
-const MULTI = new Set(['ignore', 'categories', 'note']);   // campi che più colonne possono riempire
+const MULTI = new Set(['categories', 'note']);   // campi che più colonne possono riempire
+const isText = (v) => LETTER.test(v);
+const FITS = { phone: looksPhone, email: looksEmail, birthday: looksDate, since: looksDate, full_name: isText, full_name_rev: isText, first_name: isText, last_name: isText };
 
 /** mappatura iniziale colonna → campo.
  *  Prima i titoli riconosciuti, poi il contenuto e solo per i campi rimasti
@@ -147,17 +194,16 @@ const MULTI = new Set(['ignore', 'categories', 'note']);   // campi che più col
  *  di nascita» e i compleanni diventavano ultime visite (14-07). */
 export function guessMapping(header, rows) {
   const n = Math.max(header?.length || 0, ...rows.map((r) => r.length), 0);
-  const map = [];
-  const taken = new Set();
   // 1) titoli riconosciuti: un campo va alla prima colonna che lo nomina
-  for (let i = 0; i < n; i++) {
-    let k = header ? guessFieldByHeader(header[i]) : 'ignore';
-    if (!MULTI.has(k)) { if (taken.has(k)) k = 'ignore'; else taken.add(k); }
-    map.push(k);
-  }
+  const fits = (k, i) => {
+    const values = rows.map((r) => String(r[i] ?? '').trim()).filter(Boolean).slice(0, 30);
+    return !FITS[k] || !values.length || values.some(FITS[k]);
+  };
+  const map = fieldsByTitle(Array.from({ length: n }, (_, i) => norm(header?.[i])), SYN, { whole: WHOLE, multi: MULTI, fits });
+  const taken = new Set(map);
   // 2) contenuto, per le colonne senza un titolo riconosciuto
   for (let i = 0; i < n; i++) {
-    if (map[i] !== 'ignore' || (header && guessFieldByHeader(header[i]) !== 'ignore')) continue;
+    if (map[i] !== 'ignore' || knownTitle(header?.[i])) continue;
     const byContent = guessFieldByContent(rows.map((r) => r[i]));
     if (byContent === 'text' || byContent === 'ignore') { if (!header && byContent === 'text') map[i] = 'text'; continue; }
     // Un titolo che non conosciamo sopra una colonna di date può essere
@@ -169,12 +215,16 @@ export function guessMapping(header, rows) {
   const textIdx = map.map((k, i) => (k === 'text' ? i : -1)).filter((i) => i >= 0);
   if (textIdx.length >= 2) { map[textIdx[0]] = 'first_name'; map[textIdx[1]] = 'last_name'; }
   else if (textIdx.length === 1) map[textIdx[0]] = 'full_name';
-  // "nome" con "cognome" presente resta nome; "nome" senza cognome → nome completo
-  if (map.includes('first_name') && !map.includes('last_name') && header) {
+  // «Nome» con «Cognome» presente resta nome; «Nome» (o «Nome cliente») senza
+  // cognome → nome completo. Con tutti e due, una terza colonna («Cliente») non
+  // serve: finiva nel cognome di chi non lo ha.
+  const has = (k) => map.includes(k);
+  if (has('first_name') && !has('last_name') && !has('full_name') && !has('full_name_rev') && header) {
     const i = map.indexOf('first_name');
-    if (norm(header[i]) === 'nome' || norm(header[i]) === 'name') map[i] = 'full_name';
+    if (hasWord(norm(header[i]), 'nome')) map[i] = 'full_name';
   }
-  return map.map((k) => (k === 'text' ? 'ignore' : k));
+  const both = has('first_name') && has('last_name');
+  return map.map((k) => (k === 'text' || (both && (k === 'full_name' || k === 'full_name_rev')) ? 'ignore' : k));
 }
 
 /* ---------- normalizzazione valori ---------- */
@@ -230,9 +280,16 @@ const excelScientific = (raw) => /^\d+([.,]\d+)?e\+?\d+$/i.test(String(raw || ''
 /* Particelle dei cognomi: «DE LUCA MARIA» è Maria De Luca, non Luca Maria De. */
 const PARTICLES = new Set(['de', 'di', 'da', 'del', 'della', 'dello', 'delle', 'dei', 'degli', 'dal', 'dalla', 'dalle', 'dai', 'lo', 'la', 'le', 'li', 'van', 'von', 'der', 'den', 'mc', 'mac', 'san', 'santa', 'st']);
 
-/** «Nome e cognome» / «Cognome e nome» → { first, last }. */
-export function splitFullName(full, surnameFirst = false) {
+/** «Nome e cognome» / «Cognome e nome» → { first, last }. `surname`: il cognome,
+ *  se il file ce l'ha in un'altra colonna; tutto il resto è il nome. Con «Name»
+ *  e «Surname» si divideva lo stesso, e di «Anna Maria» restava «Anna». */
+export function splitFullName(full, surnameFirst = false, surname = '') {
   const parts = String(full || '').trim().split(/\s+/).filter(Boolean);
+  if (surname) {
+    const known = surname.toLowerCase().split(/\s+/);
+    const first = parts.filter((w) => !known.includes(w.toLowerCase()));
+    return { first: (first.length ? first : parts).join(' '), last: surname };
+  }
   if (parts.length < 2) return { first: parts[0] || '', last: '' };
   if (!surnameFirst) return { first: parts[0], last: parts.slice(1).join(' ') };
   // il cognome è la prima parola, con le particelle che la precedono
@@ -291,10 +348,12 @@ export function buildRows(dataRows, mapping, { dateOrder = 'dmy', lines = null, 
     });
     const whole = full || rev;
     if (whole && !r.first_name) {
-      const { first, last } = splitFullName(whole, !full);
-      r.first_name = first; r.last_name = r.last_name || last;
+      const { first, last } = splitFullName(whole, !full, r.last_name);
+      r.first_name = first; r.last_name = last;
     } else if (whole && !r.last_name) {
-      r.last_name = whole.replace(r.first_name, '').trim();
+      // un codice o una tessera non sono un cognome (11-06, 22/12/2026)
+      const rest = whole.replace(r.first_name, '').trim();
+      if (isText(rest)) r.last_name = rest;
     }
     if (!r.first_name) warn.push('name');
     if (!r.phone) warn.push('nophone');

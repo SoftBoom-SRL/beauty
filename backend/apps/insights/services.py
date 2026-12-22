@@ -266,41 +266,56 @@ def revenue_series(
     return points
 
 
+# Quello che si vende oltre ai servizi, nell'ordine in cui «Per categoria» lo elenca.
+_SOLD_BESIDES_SERVICES = (
+    ("product", "Prodotti", "Products"),
+    ("gift_card", "Gift card", "Gift cards"),
+    ("package", "Pacchetti", "Packages"),
+    ("membership", "Exclusive Card", "Exclusive Card"),
+)
+
+
 def revenue_by_category(
     salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
     date_to: date_cls | None = None, location_ids=None,
 ) -> list[dict]:
-    """Ricavi per categoria servizio nel periodo; le righe prodotto confluiscono in "Prodotti"."""
+    """Il venduto del periodo voce per voce: le categorie di servizi, i prodotti e il resto.
+
+    La somma delle voci è sempre il venduto dei KPI. Prima c'erano solo le
+    categorie e i prodotti: con 571 € venduti, 250 dei quali in gift card, il
+    riquadro ne mostrava 321 e niente spiegava la differenza (08-06 della
+    revisione del 22/12/2026). Le gift card, i pacchetti e le Exclusive Card
+    vendute compaiono se nel periodo ce ne sono; in «Altro» finisce quello che
+    una categoria non ce l'ha: i servizi eliminati o senza categoria, gli
+    addebiti per mancata presentazione, le spedizioni.
+    """
     start, end = resolve_range(period, date, date_from, date_to)
-    in_locations = location_q(location_ids, "sale__location")
-    service_rows = (
-        SaleLine.objects.filter(
-            sale__salon=salon,
-            sale__created_at__gte=start,
-            sale__created_at__lt=end,
-            line_type="service",
-        )
-        .filter(in_locations)
-        .values("service__category_id")
-        .annotate(revenue=Sum("amount"))
-    )
-    revenue_by_cat_id = {row["service__category_id"]: row["revenue"] or ZERO for row in service_rows}
+    # Stessa base dei KPI: senza le vendite-caparra, che il conto comprende già.
+    sales = Sale.objects.filter(
+        salon=salon, created_at__gte=start, created_at__lt=end, deposit_appointment__isnull=True
+    ).filter(location_q(location_ids))
+    sold = sales.aggregate(total=Sum("total"))["total"] or ZERO
+    by_category: dict[int, Decimal] = {}
+    by_type: dict[str, Decimal] = {}
+    lines = SaleLine.objects.filter(sale__in=sales).values("line_type", "service__category_id")
+    for row in lines.annotate(revenue=Sum("amount")):
+        if row["line_type"] == "service":
+            by_category[row["service__category_id"]] = row["revenue"]
+        else:
+            by_type[row["line_type"]] = by_type.get(row["line_type"], ZERO) + row["revenue"]
 
-    categories = ServiceCategory.objects.filter(salon=salon).order_by("order", "id")
     result = [
-        {"category": c.name_it, "revenue": revenue_by_cat_id.get(c.id, ZERO)} for c in categories
+        {"kind": "service", "category": c.name_it, "category_en": c.name_en, "revenue": by_category.get(c.id, ZERO)}
+        for c in ServiceCategory.objects.filter(salon=salon).order_by("order", "id")
     ]
-
-    product_revenue = (
-        SaleLine.objects.filter(
-            sale__salon=salon,
-            sale__created_at__gte=start,
-            sale__created_at__lt=end,
-            line_type="product",
-        ).filter(in_locations).aggregate(total=Sum("amount"))["total"]
-        or ZERO
-    )
-    result.append({"category": "Prodotti", "revenue": product_revenue})
+    for kind, name, name_en in _SOLD_BESIDES_SERVICES:
+        revenue = by_type.get(kind, ZERO)
+        if revenue or kind == "product":
+            result.append({"kind": kind, "category": name, "category_en": name_en, "revenue": revenue})
+    # Per differenza, così la somma torna qualunque riga abbia la vendita.
+    other = sold - sum((row["revenue"] for row in result), ZERO)
+    if other:
+        result.append({"kind": "other", "category": "Altro", "category_en": "Other", "revenue": other})
     return result
 
 

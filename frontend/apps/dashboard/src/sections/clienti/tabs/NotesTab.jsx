@@ -13,7 +13,8 @@ export { VisibilityToggle } from '../NoteBits.jsx';
 export default function NotesTab({ clientId }) {
   const { t, lang, fireToast, hasScope } = useDash();
   const canWrite = hasScope('clients');
-  const [notes, setNotes] = useState(null);
+  const [notes, setNotes] = useState(null);   // null: in lettura, false: non caricate
+  const [tries, setTries] = useState(0);
   const [filter, setFilter] = useState('all'); // all | free | visit | files
 
   useEffect(() => {
@@ -21,9 +22,9 @@ export default function NotesTab({ clientId }) {
     setNotes(null);
     clientNotesApi.list(clientId)
       .then((rows) => { if (!dead) setNotes(rows); })
-      .catch((err) => { if (!dead) { setNotes([]); toastApiError(err, fireToast, t); } });
+      .catch((err) => { if (!dead) { setNotes(false); toastApiError(err, fireToast, t); } });
     return () => { dead = true; };
-  }, [clientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clientId, tries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = (notes || []).filter((n) => filter === 'all' || (filter === 'free' && !n.appointment_id) || (filter === 'visit' && n.appointment_id) || (filter === 'files' && n.attachments?.length));
   const aiCount = (notes || []).filter((n) => n.visibility === 'ai' || n.visibility === 'shared').length;
@@ -48,6 +49,11 @@ export default function NotesTab({ clientId }) {
 
       {notes == null ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{[...Array(2)].map((_, i) => <div key={i} className="skel" style={{ height: 86, borderRadius: 12 }} />)}</div>
+      ) : notes === false ? (
+        /* «Nessuna nota» faceva credere che non ci fosse niente da sapere: qui
+         * si scrivono anche le allergie. */
+        <EmptyState icon="alert" title={t('Note non caricate', 'Notes not loaded')} sub={t('Controlla la connessione e riprova.', 'Check the connection and try again.')}
+          action={t('Riprova', 'Retry')} onAction={() => setTries((n) => n + 1)} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {list.map((n) => (

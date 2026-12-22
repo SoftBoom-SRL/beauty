@@ -2,11 +2,15 @@
 // arrivano mentre la si modifica (logica pura, provata con node --test).
 import { rebaseDraft, sameValue } from '../../ui/rebase.js';
 
-// le condizioni hanno id locali (per le key React): nel confronto non contano
-const stripIds = (conds) => (conds || []).map(({ id, ...r }) => r);
+// Le condizioni hanno id locali (per le key React), e PostgreSQL ne riordina le
+// chiavi: nel confronto non contano né gli uni né l'ordine.
+const plainConds = (conds) => (conds || []).map((c) => [c.field, c.cmp, c.value]);
 
 /** Confronto di un campo della bozza (condizioni senza gli id locali). */
-export const sameDraftField = (a, b, k) => (k === 'conds' ? sameValue(stripIds(a), stripIds(b)) : sameValue(a, b));
+export const sameDraftField = (a, b, k) => (k === 'conds' ? sameValue(plainConds(a), plainConds(b)) : sameValue(a, b));
+
+/** La bozza `cur` è quella di partenza `base`: non c'è niente da salvare. */
+export const sameRuleDraft = (cur, base) => Object.keys(base).every((k) => sameDraftField(cur[k], base[k], k));
 
 /**
  * Fonde la bozza `cur` (partita da `oldBase`) con `newBase`, tutte nel formato

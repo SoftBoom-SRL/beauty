@@ -113,8 +113,12 @@ def working_at(location) -> list[str]:
     return [operator.full_name for operator in found.order_by("order", "id")]
 
 
-def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
+def save_operator(operator: Operator, ctx, payload: dict, *, free: Optional[Operator] = None) -> Operator:
     """Applica `payload` (i soli campi da scrivere) e salva.
+
+    `free`: la scheda che cede il suo accesso (`user_id`) a questa. Si libera
+    nella stessa transazione: con due richieste, se la seconda cadeva il membro
+    del team restava senza nessuna scheda (11-19 della revisione del 22/12/2026).
 
     In creazione arriva il corpo completo. In modifica solo i campi presenti
     nella richiesta (C19): la scheda costruiva la PUT dal modulo letto
@@ -144,7 +148,7 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
             # `Operator.user` è OneToOne: collegare a un'operatrice un utente già
             # legato a un'altra faceva saltare l'insert con un 500 anonimo.
             taken = Operator.objects.filter(user=user).exclude(pk=operator.pk).first()
-            if taken is not None:
+            if taken is not None and taken != free:
                 raise HttpError(400, f"Utente già collegato a {taken.first_name} {taken.last_name}")
         operator.user = user
         fields.append("user")
@@ -173,6 +177,17 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
                 # Ciclo e sede (con i suoi orari) decidono i giorni di turno:
                 # le assenze già passate restano contate com'erano.
                 keep_past_shifts(Operator.objects.filter(pk=operator.pk))
+            if free is not None:
+                free.user = None
+                free.save(update_fields=["user"])
+                log_activity(
+                    ctx.salon,
+                    "operator.updated",
+                    f"Accesso passato dalla scheda di {free.first_name} a quella di {operator.first_name}",
+                    actor=ctx.user,
+                    location=free.location_id,
+                    payload={"operator_id": free.id},
+                )
             if fields:
                 operator.save(update_fields=fields)
             if "cycle_weeks" in payload:

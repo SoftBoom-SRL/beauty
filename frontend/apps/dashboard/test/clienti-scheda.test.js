@@ -10,6 +10,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { clientChanges, consentStamp, exclusiveBadge } from '../src/sections/clienti/helpers.js';
+import { find, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
+
+const { default: NewClientModal } = await loadComponent('apps/dashboard/src/sections/clienti/modals/NewClientModal.jsx');
 
 /* La scheda come l'ha letta la reception aprendo «Modifica». */
 const opened = {
@@ -106,4 +109,59 @@ test('Exclusive Card in testata: niente senza iscrizione, poi attiva, in scadenz
   assert.equal(exclusiveBadge({ expires_on: '2026-12-20', active: true, days_left: 24 }, t, 'it').text, 'Exclusive Card scade il 20 dic 2026');
   assert.deepEqual(exclusiveBadge({ expires_on: '2026-10-01', active: false, days_left: -56 }, t, 'it'),
     { tone: 'off', text: 'Exclusive Card scaduta il 1 ott 2026' });
+});
+
+test('la prima nota che non si salva resta a video, con «Riprova» (11-18 della revisione del 22/12/2026)', async () => {
+  installDom();
+  const sofia = { id: 31, full_name: 'Sofia Ricci' };
+  let down = true;
+  const sent = [];
+  globalThis.__api = {
+    post: async (url, body) => {
+      sent.push([url, body.text ?? body.first_name]);
+      if (url === '/api/clients/') return sofia;
+      if (down) throw new globalThis.__ApiError(0, 'Errore di rete');
+      return { id: 1 };
+    },
+  };
+  globalThis.__dash = { t: (it) => it, lang: 'it', clientCategories: [], fireToast: spy(), setSelClient: spy(), setTab: spy(), tab: 'agenda', openModal: spy() };
+  const props = { onClose: spy(), onSaved: spy() };
+  const m = mount(NewClientModal, props);
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); m.render(); };
+  const write = (type, value, ok = () => true) => { find(m.tree, (el) => el.type === type && ok(el.props)).props.onChange({ target: { value } }); m.render(); };
+  const button = (label) => find(m.tree.props.foot, (el) => el.type === 'button' && textOf(el).includes(label)).props;
+  write('input', 'Sofia', (p) => p.autoFocus);
+  write('textarea', 'Allergica all’acetone');
+  button('Crea cliente').onClick();
+  await settle();
+  assert.equal(m.tree.props.title, 'La nota non è stata salvata');
+  assert.equal(find(m.tree, (el) => el.type === 'textarea').props.value, 'Allergica all’acetone');
+  assert.equal(props.onClose.calls.length, 0);
+  down = false;
+  button('Riprova').onClick();
+  await settle();
+  assert.deepEqual(sent, [['/api/clients/', 'Sofia'], ['/api/clients/31/notes', 'Allergica all’acetone'], ['/api/clients/31/notes', 'Allergica all’acetone']]);
+  assert.deepEqual([props.onSaved.calls, props.onClose.calls.length, globalThis.__dash.setSelClient.calls], [[[sofia]], 1, [[31]]]);
+  m.unmount();
+});
+
+test('senza la nota si può andare avanti: la scheda c’è già e non se ne crea un’altra (11-18)', async () => {
+  installDom();
+  const sofia = { id: 31, full_name: 'Sofia Ricci' };
+  const created = [];
+  globalThis.__api = { post: async (url, body) => { if (url !== '/api/clients/') throw new globalThis.__ApiError(0, 'Errore di rete'); created.push(body.first_name); return sofia; } };
+  globalThis.__dash = { t: (it) => it, lang: 'it', clientCategories: [], fireToast: spy(), setSelClient: spy(), setTab: spy(), tab: 'agenda', openModal: spy() };
+  const props = { onClose: spy(), afterSave: 'book' };
+  const m = mount(NewClientModal, props);
+  find(m.tree, (el) => el.type === 'input' && el.props.autoFocus).props.onChange({ target: { value: 'Sofia' } });
+  m.render();
+  find(m.tree, (el) => el.type === 'textarea').props.onChange({ target: { value: 'Preferisce Marta' } });
+  m.render();
+  find(m.tree.props.foot, (el) => el.type === 'button' && textOf(el).includes('Crea cliente')).props.onClick();
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  m.render();
+  m.tree.props.onClose();                 // anche la «x»: la prenotazione prosegue con lei
+  assert.deepEqual([created, props.onClose.calls.length], [['Sofia'], 1]);
+  assert.deepEqual(globalThis.__dash.openModal.calls, [['newappt', { prefill: { clientId: 31, clientName: 'Sofia Ricci' } }]]);
+  m.unmount();
 });

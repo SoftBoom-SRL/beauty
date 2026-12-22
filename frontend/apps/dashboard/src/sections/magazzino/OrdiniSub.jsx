@@ -9,10 +9,12 @@ import { useDash } from '../../ctx.jsx';
 import { Pager, SkelRows } from './bits.jsx';
 import { ordersApi } from '../../api/inventory.js';
 import OrderCard from './OrderCard.jsx';
-import { defaultMoveLocation } from './locations.js';
+import { defaultMoveLocation, locationShortages } from './locations.js';
+import { fmtQty } from './lib.js';
 import { useResource } from '../../hooks/useResource.js';
 
 const PAGE = 20;
+const SHOWN_TO_MOVE = 6; // quante scorte da spostare si scrivono per nome
 
 export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared, liveTick, byLocation }) {
   const { t, lang, fireToast, salon, locations, locationId } = useDash();
@@ -23,6 +25,12 @@ export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared
   const [offset, setOffset] = useState(0);
   const [tick, setTick] = useState(0);
   const [generating, setGenerating] = useState(false);
+  /* Dopo «Genera ordini»: la merce che nel salone basta ma manca in una sede.
+   * Il riordino guarda il totale: con 14 gel al Centro e 4 a Nord (minimo 5) qui
+   * si leggeva «tutti i prodotti sono sopra soglia» subito dopo l'avviso «Sotto
+   * scorta a Nord» (08-05 della revisione del 22/12/2026). */
+  const [checked, setChecked] = useState(false);
+  const short = useMemo(() => (byLocation ? locationShortages(allProds, locations) : []), [byLocation, allProds, locations]);
 
   const prodById = useMemo(() => {
     const m = new Map();
@@ -49,9 +57,15 @@ export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared
     setGenerating(true);
     try {
       const orders = await ordersApi.generate();
+      setChecked(true);
       if (orders.length) {
         fireToast({ msg: t(`${orders.length} bozze d'ordine generate dai prodotti sotto soglia`, `${orders.length} order drafts generated from below-threshold products`), icon: 'check' });
         setStatusF('all'); setOffset(0); refresh();
+      } else if ((allProds || []).some((p) => p.active && p.stock_state === 'low')) {
+        // il server non riordina due volte: anche qui si leggeva «tutti sopra soglia»
+        fireToast({ msg: t('Niente da aggiungere · i prodotti sotto soglia sono già in un ordine aperto', 'Nothing to add · the products below threshold are already in an open order'), icon: 'check' });
+      } else if (short.length) {
+        fireToast({ msg: t('Nessun riordino necessario · nel totale del salone la merce basta', 'No reorders needed · the salon has enough stock overall'), icon: 'check' });
       } else {
         fireToast({ msg: t('Nessun riordino necessario · tutti i prodotti sono sopra soglia', 'No reorders needed · all products are above threshold'), icon: 'check' });
       }
@@ -73,6 +87,24 @@ export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared
         </div>
         {canWrite && <button className="dk-btn dk-btn--clay" onClick={generate} disabled={generating} style={{ flexShrink: 0 }}><Icon name="refresh" size={16} color="#fff" />{t('Genera ordini', 'Generate orders')}</button>}
       </div>
+
+      {checked && short.length > 0 && (
+        <div data-to-move style={{ display: 'flex', alignItems: 'flex-start', gap: 9, padding: '12px 16px', background: 'var(--warn-tint)', borderRadius: 12, marginBottom: 18 }}>
+          <Icon name="mapPin" size={18} color="var(--warn)" style={{ marginTop: 1 }} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-2)' }}>{t('Sotto soglia in una sede, ma nel salone la merce basta: non serve ordinarla, basta spostarla', 'Below threshold in one location, but the salon has enough: no need to order, just move it')}</div>
+            <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 3 }}>
+              {short.slice(0, SHOWN_TO_MOVE).map((s) => t(`${s.product.name} a ${s.location.name} (${fmtQty(s.qty, lang)}, minimo ${fmtQty(s.min, lang)})`, `${s.product.name} at ${s.location.name} (${fmtQty(s.qty, lang)}, minimum ${fmtQty(s.min, lang)})`)).join(' · ')}
+              {short.length > SHOWN_TO_MOVE && ' · ' + (short.length === SHOWN_TO_MOVE + 1 ? t('e un altro', 'and one more') : t(`e altri ${short.length - SHOWN_TO_MOVE}`, `and ${short.length - SHOWN_TO_MOVE} more`))}
+            </div>
+            <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 3 }}>
+              {locations.length > 1
+                ? t('Per spostarla: Prodotti, il pulsante «−» del prodotto, causale «Trasferimento ad altra sede».', 'To move it: Products, the “−” button of the product, reason “Transfer to another location”.')
+                : t('Chiedi a chi vede le altre sedi di trasferirla.', 'Ask someone who can see the other locations to transfer it.')}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 7, marginBottom: 18, flexWrap: 'wrap' }}>
         {chips.map(([k, l]) => {

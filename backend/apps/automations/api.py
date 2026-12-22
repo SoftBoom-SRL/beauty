@@ -110,6 +110,16 @@ def _validated(data: AutomationIn) -> dict:
             f"{payload['offset_unit']}",
         )
     payload["offset_value"] = offset
+    # «1 giorno prima» dell'appuntamento creato, scritto pensando al promemoria,
+    # si salvava, restava «Attiva» e non partiva mai (11-16 della revisione del
+    # 22/12/2026).
+    before = payload["offset_direction"] == Automation.OffsetDirection.BEFORE
+    if offset and before and payload["event"] not in Automation.DATED_EVENTS:
+        raise HttpError(
+            400,
+            "«Prima» vale solo per l'appuntamento in arrivo e il compleanno: "
+            "gli altri eventi si conoscono quando succedono. Scegli «Dopo».",
+        )
     if not isinstance(payload.get("conditions") or {}, dict):
         raise HttpError(400, "Condizioni non valide")
     return payload
@@ -265,6 +275,7 @@ def events_catalog(request):
         "events": _catalog_items(EVENTS),
         "operators": _catalog_items(OPERATORS),
         "fields": _catalog_items(FILTER_FIELDS),
+        "dated_events": list(Automation.DATED_EVENTS),
     }
 
 

@@ -9,7 +9,7 @@ import { afterEach, test } from 'node:test';
 import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatus, docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, signerOf, healthBody, healthForm, revokeConsequence, signBlocker,
+  docStatus, docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, signerOf, revokeConsequence, signBlocker,
   signBody, signatureImageSrc, sourceLabel, visitAlerts, withdrawnNote,
 } from '../src/sections/clienti/consents.js';
 import {
@@ -99,16 +99,6 @@ test('in evidenza solo ciò che conta per il trattamento', () => {
   const h = { allergies: ' Nichel ', sensitivities: '', contraindications: 'Pacemaker', medications: 'Antistaminici', pregnancy: 'no', notes: 'x' };
   assert.deepEqual(healthAlerts(h, t).map((a) => [a.field, a.text]), [['allergies', 'Nichel'], ['contraindications', 'Pacemaker']]);
   assert.deepEqual(healthAlerts({ ...h, allergies: '', contraindications: '', pregnancy: 'breastfeeding' }, t).map((a) => a.text), ['In allattamento']);
-});
-
-test('la dichiarazione si salva con i soli campi cambiati e la data della copia', () => {
-  const saved = { allergies: 'Nichel', sensitivities: '', contraindications: '', medications: '', pregnancy: '', notes: '', updated_at: '2026-12-01T10:00:00.000Z' };
-  const form = healthForm(saved);
-  assert.equal(healthBody(form, saved), null, 'niente cambiato, niente da mandare');
-  assert.deepEqual(healthBody({ ...form, allergies: 'Nichel, lattice ', pregnancy: 'pregnant' }, saved),
-    { allergies: 'Nichel, lattice', pregnancy: 'pregnant', expected_updated_at: '2026-12-01T10:00:00.000Z' });
-  // la prima dichiarazione: nessuna copia da proteggere
-  assert.deepEqual(healthBody({ ...healthForm(null), allergies: 'Nichel' }, null), { allergies: 'Nichel' });
 });
 
 test('la firma: cosa manca, e il corpo che parte', () => {
@@ -309,4 +299,170 @@ test('la scheda «Moduli e salute» fa firmare di nuovo chi ha tolto il consenso
 test('chi firma: la lingua dalla scheda completa, l’italiano se non c’è', () => {
   assert.deepEqual(signerOf({ id: 7, full_name: 'Mary' }, { id: 7, lang: 'en' }), { id: 7, full_name: 'Mary', lang: 'en' });
   assert.deepEqual(signerOf({ id: 7, full_name: 'Mary' }, null), { id: 7, full_name: 'Mary', lang: 'it' });
+});
+
+/* ---- la dichiarazione cambiata altrove (11-02 della revisione del 22/12/2026) ---- */
+
+const NO_HEALTH = { declared: false, allergies: '', sensitivities: '', contraindications: '', medications: '', pregnancy: '', notes: '', updated_at: null };
+const LATEX = { ...NO_HEALTH, declared: true, allergies: 'Lattice', updated_at: '2026-12-22T09:00:00.000Z' };
+const area = (tree, label) => find(find(tree, (el) => el.type === 'label' && textOf(el).startsWith(label)), (el) => el.type === 'textarea');
+const click = (m, label) => find(m.tree, (el) => el.type === 'button' && textOf(el) === label).props.onClick();
+
+test('la scheda: l’allergia dichiarata dalla cliente mentre si scrive non si cancella al «Salva»', async () => {
+  const { default: ModuliTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/ModuliTab.jsx', {
+    stubs: ['SignModal.jsx', 'DkModal.jsx', 'DkConfirm.jsx'], expand: ['HealthFields'],
+  });
+  installDom();
+  let health = NO_HEALTH;
+  const conflict = new globalThis.__ApiError(412, 'La dichiarazione è cambiata nel frattempo: ricarica la scheda');
+  const answers = [];
+  globalThis.__api = {
+    get: spy(() => Promise.resolve({ documents: [], signatures: [], health })),
+    put: spy(() => answers.shift()()),
+  };
+  const toasts = [];
+  globalThis.__dash = { t, lang: 'it', hasScope: () => true, fireToast: (x) => toasts.push(x.msg) };
+  const m = mount(ModuliTab, { c: { id: 7, full_name: 'Maria Russo', lang: 'it' } });
+  mounted.push(m);
+  const settle = async () => { await flush(); m.render(); m.render(); };
+  await settle();
+  click(m, 'Compila');
+  m.render();
+  area(m.tree, 'Farmaci').props.onChange({ target: { value: 'Eutirox' } });
+  m.render();
+  // la cliente, dall'app
+  health = LATEX;
+  globalThis.__useLive([{ type: 'client.health_updated', payload: { client_id: 7 } }]);
+  await settle(); await settle();
+  assert.deepEqual([area(m.tree, 'Allergie').props.value, area(m.tree, 'Farmaci').props.value], ['Lattice', 'Eutirox']);
+  assert.match(textOf(find(m.tree, (el) => el.props['data-news'])), /cambiata nel frattempo \(Allergie\)/);
+
+  // cambia ancora, e questa volta l'evento non arriva: 412, si rilegge e quello che si è scritto resta
+  health = { ...LATEX, medications: 'Cortisone', updated_at: '2026-12-22T09:05:00.000Z' };
+  answers.push(() => Promise.reject(conflict), () => Promise.resolve(health));
+  click(m, 'Salva');
+  await settle(); await settle();
+  assert.deepEqual(toasts, ['Nel frattempo la dichiarazione è cambiata: controllala e salva di nuovo']);
+  assert.equal(area(m.tree, 'Farmaci').props.value, 'Eutirox');
+  assert.match(textOf(find(m.tree, (el) => el.props['data-theirs'])), /Scritto nel frattempo: Cortisone/);
+  click(m, 'Salva');
+  await settle();
+  assert.deepEqual(globalThis.__api.put.calls.map((c) => c[1]), [
+    { medications: 'Eutirox', expected_updated_at: LATEX.updated_at },
+    { medications: 'Eutirox', expected_updated_at: health.updated_at },
+  ]);
+});
+
+test('la firma: parte la dichiarazione che si ha davanti; se è cambiata si ricontrolla senza rifare la firma', async () => {
+  const { default: SignModal } = await loadComponent('apps/dashboard/src/sections/clienti/SignModal.jsx', { expand: ['HealthFields'] });
+  installDom();
+  const doc = { id: 9, kind: 'informed', title_it: 'Consenso laser', body_it: 'Testo', warnings_it: '', requires_signature: true };
+  const conflict = new globalThis.__ApiError(412, 'La dichiarazione è cambiata nel frattempo');
+  const answers = [() => Promise.reject(conflict), () => Promise.resolve({ id: 1 })];
+  globalThis.__api = {
+    get: spy((path) => Promise.resolve(path.includes('/documents/') ? doc : { documents: [], health: LATEX })),
+    post: spy(() => answers.shift()()),
+  };
+  const toasts = [];
+  globalThis.__dash = { t, lang: 'it', fireToast: (x) => toasts.push(x.msg) };
+  let signed = 0;
+  const m = mount(SignModal, { client: { id: 7, full_name: 'Maria Russo', lang: 'it' }, documents: [], documentId: 9, health: NO_HEALTH, onClose() {}, onDone: () => { signed += 1; } });
+  mounted.push(m);
+  const settle = async () => { await flush(); m.render(); m.render(); };
+  await settle();
+  find(m.tree, (el) => el.type?.name === 'SignaturePad').props.onChange({ valid: true, png: 'data:image/png;base64,AA' });
+  m.render();
+  click(m, 'Firma');
+  await settle();
+  // non ha toccato niente, ma la data parte: conferma quello che ha letto
+  assert.deepEqual(globalThis.__api.post.calls[0][1].health, { expected_updated_at: null });
+  assert.equal(signed, 0);
+  assert.deepEqual(toasts, ['La dichiarazione di salute è cambiata: controllala e premi di nuovo «Firma»']);
+  assert.equal(area(m.tree, 'Allergie').props.value, 'Lattice');
+  click(m, 'Firma');
+  await settle();
+  const second = globalThis.__api.post.calls[1][1];
+  assert.deepEqual([second.health, second.signature_png], [{ expected_updated_at: LATEX.updated_at }, 'data:image/png;base64,AA']);
+  assert.equal(signed, 1);
+});
+
+test('11-11: passando al cartaceo e ritorno il riquadro è vuoto, e senza una firma nuova non si firma', async () => {
+  const { default: SignModal } = await loadComponent('apps/dashboard/src/sections/clienti/SignModal.jsx');
+  installDom();
+  const doc = { id: 9, kind: 'privacy', title_it: 'Privacy', body_it: 'Testo', warnings_it: '', requires_signature: true };
+  globalThis.__api = { get: spy(() => Promise.resolve(doc)), post: spy(() => Promise.resolve({ id: 1 })) };
+  const toasts = [];
+  globalThis.__dash = { t, lang: 'it', fireToast: (x) => toasts.push(x.msg) };
+  const m = mount(SignModal, { client: { id: 7, full_name: 'Maria Russo', lang: 'it' }, documents: [], documentId: 9, health: null, onClose() {} });
+  mounted.push(m);
+  await flush(); m.render(); m.render();
+  const mode = () => find(m.tree, (el) => el.type?.name === 'DkSeg' && el.props.options.some((o) => o.value === 'paper'));
+  const draw = () => { find(m.tree, (el) => el.type?.name === 'SignaturePad').props.onChange({ valid: true, png: 'data:image/png;base64,AA' }); m.render(); };
+  const ready = () => !find(m.tree, (el) => el.type === 'button' && textOf(el) === 'Firma').props['aria-disabled'];
+  draw();
+  assert.equal(ready(), true);
+  mode().props.onChange('tablet'); m.render();       // la scelta che c'è già: il disegno resta
+  assert.equal(ready(), true);
+  mode().props.onChange('paper'); m.render();
+  mode().props.onChange('tablet'); m.render();
+  assert.equal(ready(), false);
+  click(m, 'Firma');
+  await flush();
+  assert.equal(globalThis.__api.post.calls.length, 0);
+  assert.deepEqual(toasts, ['Manca la firma: firma nel riquadro']);
+  draw();
+  assert.equal(ready(), true);
+});
+
+test('11-12: firmato l’ultimo modulo, o se la rilettura cade, il foglio della firma resta aperto', async () => {
+  installDom();
+  const missing = { missing: [{ document_id: 9, title_it: 'Consenso laser', version: 1, status: 'missing', service_ids: [3] }], has_alerts: false, health: null };
+  const checks = [() => Promise.resolve(missing), () => Promise.resolve({ missing: [], has_alerts: false, health: null }), () => Promise.reject(new Error('rete'))];
+  globalThis.__api = { get: spy((path) => {
+    if (path.endsWith('/check')) return checks.shift()();
+    return Promise.resolve(path === '/api/clients/7' ? { id: 7, full_name: 'Maria Russo', lang: 'it' } : { documents: [], health: NO_HEALTH });
+  }) };
+  globalThis.__dash = { t, lang: 'it', services: [{ id: 3, name_it: 'Laser' }], hasScope: () => true, fireToast() {} };
+  const props = { appt: { id: 41, updated_at: 'x', client: { id: 7, full_name: 'Maria Russo' } } };
+  const m = mount(ConsentAlert, props);
+  mounted.push(m);
+  const settle = async () => { await flush(); m.render(); };
+  const sheet = () => find(m.tree, (el) => el.type?.name === 'SignModal');
+  await settle();
+  click(m, 'Fai firmare');
+  await settle();
+  sheet().props.onDone();                                     // firmato: non manca più niente
+  m.render(); await settle();
+  assert.equal(textOf(m.tree), '');
+  assert.ok(sheet(), 'resta «Grazie, modulo firmato»');
+  props.appt = { ...props.appt, updated_at: 'y' };            // la visita cambia altrove, e la rilettura cade
+  m.render(); await settle();
+  assert.equal(checks.length, 0);
+  assert.ok(sheet(), 'la firma in corso non va persa');
+  sheet().props.onClose(); m.render();
+  assert.equal(sheet(), null);
+});
+
+test('12-05: modulo aggiornato mentre la cliente lo legge, si sceglie dall’elenco riletto', async () => {
+  const { default: SignModal } = await loadComponent('apps/dashboard/src/sections/clienti/SignModal.jsx');
+  installDom();
+  const doc = (id) => ({ id, kind: 'privacy', title_it: 'Privacy', body_it: 'Testo', warnings_it: '', requires_signature: false });
+  const row = (document_id, version) => ({ document_id, kind: 'privacy', title_it: 'Privacy', version, status: 'missing' });
+  globalThis.__api = {
+    get: spy((path) => Promise.resolve(path.includes('/documents/') ? doc(Number(path.split('/').pop())) : { documents: [row(12, 2)], health: null })),
+    post: spy(() => Promise.reject(new globalThis.__ApiError(409, 'Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare'))),
+  };
+  const toasts = [];
+  globalThis.__dash = { t, lang: 'it', fireToast: (x) => toasts.push(x.msg) };
+  const m = mount(SignModal, { client: { id: 7, full_name: 'Maria Russo', lang: 'it' }, documents: [row(9, 1)], documentId: 9, health: null, onClose() {} });
+  mounted.push(m);
+  await flush(); m.render(); m.render();
+  find(m.tree, (el) => el.type === 'input' && el.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  m.render();
+  click(m, 'Firma');
+  await flush(); m.render();
+  assert.deepEqual(toasts, ['Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare']);
+  find(m.tree, (el) => el.type === 'button' && textOf(el).startsWith('Privacy')).props.onClick();
+  await flush();
+  assert.equal(globalThis.__api.get.calls.at(-1)[0], '/api/consents/documents/12');   // prima riapriva la 9
 });

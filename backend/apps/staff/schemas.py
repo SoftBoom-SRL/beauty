@@ -45,6 +45,9 @@ class OperatorPatchIn(Schema):
     `location_id`, `user_id`, `employed_from` e `employed_until` accettano
     null (nessuna sede, nessun utente, nessun limite al rapporto di lavoro);
     gli altri campi, se presenti, non possono essere null.
+
+    `move_user`: l'utente di `user_id` può avere già un'altra scheda del salone,
+    e la si libera nella stessa operazione; senza, 400.
     """
 
     first_name: Optional[str] = Field(None, max_length=80)  # come in OperatorIn
@@ -61,6 +64,7 @@ class OperatorPatchIn(Schema):
     employed_until: Optional[date] = None
     active: Optional[bool] = None
     order: Optional[int] = None
+    move_user: bool = False
 
 
 class OperatorColorIn(Schema):
@@ -237,6 +241,9 @@ class PerformanceOut(Schema):
     # incasso), non gli scontrini di `sales_count`, e senza gli aggiuntivi. Non è
     # un dato di cassa.
     services_count: int = 0
+    # Clienti servite nel mese, ognuna una volta sola (visite già cominciate,
+    # senza annullate e no-show). Neanche questo è un dato di cassa.
+    clients_count: int = 0
     cash_hidden: bool = False
     # Occupazione del mese (stessa regola di Analisi): minuti dei suoi servizi
     # negli stati che occupano / minuti delle sue finestre di turno. Null se

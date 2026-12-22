@@ -32,6 +32,9 @@ export default function LocationsPage({ onBack }) {
   const open = (list || []).filter((l) => !l.closed_at);
   const closed = (list || []).filter((l) => l.closed_at);
   const withHours = !!edit && showLocationHours(open, edit);
+  // La predefinita di adesso, se la bozza le sta togliendo il posto.
+  const main = open.find((l) => l.is_default) || open[0];
+  const replaced = edit?.is_default && main && main.id !== edit.id ? main : null;
 
   const load = useCallback(async () => {
     try { setList(await locationsApi.list({ closed: true })); }
@@ -182,6 +185,13 @@ export default function LocationsPage({ onBack }) {
             <input type="checkbox" checked={!!edit.is_default} onChange={(e) => setEdit((d) => ({ ...d, is_default: e.target.checked }))} />
             <span style={{ fontWeight: 600, fontSize: 13.5 }}>{t('Sede predefinita', 'Default location')}</span>
           </label>
+          {/* Il server la lascia prenotabile (11-04 della revisione del 22/12/2026). */}
+          {replaced && (
+            <div className="t-sm" data-replaced style={{ color: 'var(--muted)', padding: '7px 2px 0' }}>
+              {t(`Al posto di ${replaced.name}, che resta prenotabile dall'app delle clienti: se non deve più esserlo, spegnilo poi nella sua scheda.`,
+                `In place of ${replaced.name}, which stays bookable from the client app: if it should not, turn that off afterwards in its own page.`)}
+            </div>
+          )}
           {/* Le clienti prenotano dall'app nella sede predefinita; le altre
             * compaiono nel passo «Scegli la sede» solo se il titolare lo decide
             * qui (spento di serie: una sede creata per la cassa non deve

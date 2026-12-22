@@ -107,6 +107,10 @@ DATABASES = {
     "default": dj_database_url.config(
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
         conn_max_age=600,
+        # La connessione tenuta aperta si prova all'inizio di ogni richiesta:
+        # riavviato PostgreSQL, ogni thread del sito rispondeva 500 una volta,
+        # anche a chi stava incassando (08-03 della revisione del 22/12/2026).
+        conn_health_checks=True,
     )
 }
 

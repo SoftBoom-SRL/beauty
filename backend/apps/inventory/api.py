@@ -2,6 +2,7 @@ from typing import Optional
 
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import (
     Case, DecimalField, F, IntegerField, OuterRef, Prefetch, ProtectedError, Q, Subquery, Value, When,
 )
@@ -604,7 +605,13 @@ def list_orders(request, status: str = "", supplier_id: Optional[int] = None):
 
 @router.post("/orders/generate", auth=staff_auth, response=list[OrderOut])
 def generate_orders(request):
-    """Genera bozze d'ordine per i prodotti sotto soglia, raggruppate per fornitore."""
+    """Genera bozze d'ordine per i prodotti sotto soglia, raggruppate per fornitore.
+
+    Conta la giacenza totale del salone. Con le giacenze per sede, un prodotto
+    che nel totale basta ma manca in una sede (`stock_levels`) non genera
+    ordini: la merce c'è già e va trasferita. Restano fuori anche i prodotti
+    già in una bozza o in un ordine inviato.
+    """
     ctx = request.auth
     require_scope(ctx, "inventory")
     orders = generate_draft_orders(ctx.salon, author=ctx.user)
@@ -647,15 +654,20 @@ def send_order(request, order_id: int, data: OrderSendIn):
     method = data.method or order.supplier.order_method
     if method not in Supplier.OrderMethod.values:
         raise HttpError(400, "Metodo d'invio non valido")
-    order, lines = mark_order_sent(order, method)
-    emit_event(ctx.salon, "supplier.order", supplier_order_payload(order, method, lines))
-    log_activity(
-        ctx.salon,
-        "order.sent",
-        f"Ordine #{order.id} inviato a {order.supplier.name} ({method})",
-        actor=ctx.user,
-        payload={"order_id": order.id, "method": method},
-    )
+    # Lo stato e l'evento insieme, o nessuno dei due. L'evento si accodava dopo la
+    # transazione: con il processo fermato in mezzo (un deploy, il database che si
+    # riavvia) l'ordine risultava «inviato», al fornitore non arrivava niente e un
+    # secondo invio era rifiutato (nota dell'area 08, revisione del 22/12/2026).
+    with transaction.atomic():
+        order, lines = mark_order_sent(order, method)
+        emit_event(ctx.salon, "supplier.order", supplier_order_payload(order, method, lines))
+        log_activity(
+            ctx.salon,
+            "order.sent",
+            f"Ordine #{order.id} inviato a {order.supplier.name} ({method})",
+            actor=ctx.user,
+            payload={"order_id": order.id, "method": method},
+        )
     return order
 
 

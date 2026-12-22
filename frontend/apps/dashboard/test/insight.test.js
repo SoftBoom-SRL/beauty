@@ -144,3 +144,27 @@ test('rilievo 39: un errore del confronto sedi si vede (con «Riprova»), non la
   assert.equal(compareView({ loading: true, data: { locations: [] }, error: null }), 'data');
   assert.equal(compareView({ loading: false, data: null, error: null }), 'none');
 });
+
+test('08-06: «Per categoria» mostra anche gift card e «Altro», nella lingua di chi legge', async () => {
+  const { findAll, installDom, loadComponent, mount, textOf } = await import('./grid-harness.mjs');
+  const { CategoryBars } = await loadComponent('apps/dashboard/src/sections/insight/Charts.jsx');
+  installDom();
+  const rows = [
+    { kind: 'service', category: 'Mani', category_en: 'Hands', revenue: '300.00' },
+    { kind: 'service', category: 'Pacchetti', category_en: '', revenue: '0.00' }, // una categoria con lo stesso nome
+    { kind: 'package', category: 'Pacchetti', category_en: 'Packages', revenue: '150.00' },
+    { kind: 'other', category: 'Altro', category_en: 'Other', revenue: '-3.00' },
+  ];
+  const read = (lang) => {
+    const m = mount(CategoryBars, { rows, lang, t: (it, en) => (lang === 'en' ? en : it) });
+    try {
+      const keys = m.tree.props.children.map((el) => el.key);
+      assert.equal(new Set(keys).size, rows.length); // chiavi diverse: nessuna riga si perde
+      return [textOf(m.tree), findAll(m.tree, (el) => el.type?.name === 'ProgressBar').map((el) => el.props.value)];
+    } finally { m.unmount(); }
+  };
+  const [text, bars] = read('it');
+  assert.match(text, /Mani.*Pacchetti.*Pacchetti.*Altro.*Servizi eliminati o senza categoria/);
+  assert.deepEqual(bars, [100, 0, 50, 0]); // una differenza negativa non riempie la barra
+  assert.match(read('en')[0], /Hands.*Pacchetti.*Packages.*Other.*Deleted or uncategorised/);
+});

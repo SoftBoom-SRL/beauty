@@ -222,6 +222,7 @@ const CASES = [
   [() => communicationsApi.create(B), ['POST', '/api/marketing/communications', { body: B }]],
   [() => communicationsApi.update(141, B), ['PUT', '/api/marketing/communications/141', { body: B }]],
   [() => communicationsApi.remove(141), ['DELETE', '/api/marketing/communications/141']],
+  [() => communicationsApi.recipients(B), ['POST', '/api/marketing/communications/recipients', { body: B }]],
   [() => communicationsApi.send(141, B), ['POST', '/api/marketing/communications/141/send', { body: B }]],
   // automazioni
   [() => automationsApi.list(), ['GET', '/api/automations/']],

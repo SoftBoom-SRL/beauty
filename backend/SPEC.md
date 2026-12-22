@@ -483,7 +483,9 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
   today_clients (n. clienti di oggi; per chi è limitato ad alcune sedi solo le visite delle sue
   sedi e quelle senza sede, come l'incasso): i KPI stanno in `staff/stats.py`.
-- CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
+- CRUD operatrici (scope team, log). PUT `/{id}` {user_id, move_user: true} passa l'accesso di
+  un membro da un'altra scheda del salone a questa, tutto insieme; senza `move_user`, un utente
+  già collegato altrove → 400. PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
   `location_id` (anche null = tutte le sedi) è la sede della riga; se manca la riga tiene
   la sede delle righe di quel giorno (la dashboard di prima non la manda). Sede di un altro
   salone → 404; una sede nuova non fra quelle di chi salva → 403; per un'operatrice di una
@@ -511,6 +513,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   da lei (anche dentro la visita di una collega e anche senza incasso), non gli
   scontrini di `sales_count`; solo i trattamenti principali, gli aggiuntivi
   (`is_addon`) non contano; non è un dato di cassa (`stats.services_done_by_month`).
+  `clients_count`: le clienti servite nel mese, ognuna una volta sola, con le visite
+  di `/{id}/clients` (`stats.clients_by_month`).
   `location_id` (facoltativo): solo le vendite e le visite di quella sede e quelle senza
   sede, anche al numeratore dell'occupazione; al denominatore, per chi gira fra le sedi
   (senza sede), i suoi turni di quella sede e quelli senza sede, come Analisi per sede.
@@ -920,7 +924,8 @@ risposte in `presenters.py`.
   `db_default`), scritto da POST/PUT `/api/core/locations` (facoltativo: se manca resta
   com'è) e letto in `LocationOut`. La predefinita si prenota sempre; le altre solo se
   accese dal titolare (Impostazioni → Sedi). Un salone che aveva già più sedi resta
-  con l'app sulla predefinita finché il titolare non ne accende un'altra.
+  con l'app sulla predefinita finché il titolare non ne accende un'altra. Scegliendo
+  un'altra predefinita, quella di prima resta prenotabile (`bookable_online` acceso).
 
 **Endpoint pubblici della web app** (no auth, salone per slug)
 - GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default,
@@ -1269,7 +1274,8 @@ rettifiche di cassa (`test_corrections`).
   data inesistente → 400). `location_id` facoltativo; chi è limitato ad alcune sedi vede i
   movimenti delle sue e quelli senza sede. `MovementOut.location_id`/`location_name`.
 - CRUD `/suppliers` (la propagazione ai prodotti è automatica via FK).
-- GET `/orders`; POST `/orders/generate` → generate_draft_orders;
+- GET `/orders`; POST `/orders/generate` → generate_draft_orders (sul totale del salone:
+  una sede scoperta quando il totale basta non genera ordini, si trasferisce la merce);
   PUT `/orders/{id}` {lines:[{id, qty_ordered}]} (la stessa riga due volte → 400 «La stessa
   riga d'ordine compare più volte»); POST `/orders/{id}/send` {method} →
   status sent + emit `supplier.order` {supplier, righe} + log;
@@ -1412,10 +1418,16 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   valore della carta) il trattamento già pagato, quello in omaggio e il «servizio omaggio»
   della fedeltà non ancora toccati: la riga è pagata anche dove il listino è più alto.
 - CRUD `/loyalty-programs`; GET `/loyalty-programs/{id}/accounts` (paginate).
-- CRUD `/communications`; POST `/communications/{id}/send` → risolve audience in
-  client ids (labels → clienti con quelle categorie; consents.marketing True) →
+- CRUD `/communications`; POST `/communications/recipients` {audience_type, audience} →
+  {chosen: clienti attive scelte, recipients: quelle con il consenso marketing}, senza
+  scrivere niente. POST `/communications/{id}/send` {scheduled_at?, edits?} → risolve
+  audience in client ids (labels → clienti con quelle categorie; consents.marketing True) →
   emit `communication.send` {title, body, cta, client_ids, langs per cliente} →
-  status sent, sent_at. Scheduled: status scheduled con scheduled_at; l'evento
+  status sent, sent_at; la risposta ha in più `recipients`, quante sono, e con zero è 422:
+  la campagna resta com'era. `edits` (gli stessi campi della PUT) salva le modifiche nella
+  stessa transazione dell'invio: è il modo di cambiare una programmata, che la PUT riporta
+  in bozza; se l'invio è rifiutato resta programmata col testo di prima.
+  Scheduled: status scheduled con scheduled_at; l'evento
   resta TRATTENUTO in outbox fino a scheduled_at e arriva a Yourang ALLA data
   (scheduled_at ≈ adesso): Yourang lo invia subito. Modificare, riprogrammare o
   eliminare una programmata ferma l'evento ancora in coda; per quello che Yourang
@@ -1466,7 +1478,10 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
 - GET `/` ; POST/PUT/DELETE (su create/update: log + emit `automation.updated`
   con la definizione completa — Yourang si sincronizza da qui). Create e update
   salvano sotto il lock del salone; un PUT su un'automazione eliminata nel
-  frattempo → 404 «Automazione non trovata».
+  frattempo → 404 «Automazione non trovata». Un anticipo (`before`) si accetta
+  solo per gli eventi con una data già nota (`dated_events` del catalogo:
+  `appointment_upcoming`, `birthday`), altrimenti 400: gli altri si conoscono
+  quando succedono, e la regola non partirebbe mai.
 - POST `/{id}/toggle` → active on/off + emit `automation.updated`.
 - GET `/whatsapp-templates` → {state, templates, events, fields}: i modelli WhatsApp
   approvati su Yourang che una regola può inviare e i campi che ne riempiono i
@@ -1488,7 +1503,7 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   quando doveva partire: chi ha prenotato un'ora fa per domani lo sa già.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
-  visits, noshow_count) — serve al costruttore UI.
+  visits, noshow_count) + `dated_events` (i soli eventi con «prima») — serve al costruttore UI.
 - POST `/hook/{webhook_token}` (no auth): trigger esterno → log `automation.triggered` +
   emit `automation.triggered` {automation_id, payload ricevuto}. Token sconosciuto → 404.
   L'URL endpoint mostrato in dashboard (sola lettura) è `/api/automations/hook/<token>`.
@@ -1523,8 +1538,11 @@ helper `periods.period_range(period, date)` → (start, end).
   già tolti da `cash_in`; il venduto del periodo del pagamento non cambia) }.
   Ogni KPI fallito per dati mancanti → 0, mai errore.
 - GET `/revenue-series?period=&granularity=day|week|month` → [{date, revenue, sales_count}] (sales_count = passaggi in cassa, senza le caparre).
-- GET `/revenue-by-category?period=` → [{category (ServiceCategory name_it), revenue}]
-  (righe service via service.category; righe product → "Prodotti").
+- GET `/revenue-by-category?period=` → [{kind, category, category_en, revenue}]: righe service
+  via service.category (`kind` service, category = name_it; tutte, anche a zero), righe product →
+  "Prodotti" (sempre), poi solo se non sono zero "Gift card", "Pacchetti", "Exclusive Card"
+  (`kind` = line_type) e "Altro" (`kind` other: servizi eliminati o senza categoria, mancate
+  presentazioni, spedizioni). Stessa base dei KPI, senza le caparre: la somma è `revenue`.
 - GET `/occupancy-by-weekday?period=` → [{weekday 0-6, occupancy_pct}].
 - GET `/services?period=` (anche `date_from`/`date_to`, `location_id`) → {total, revenue,
   by_operator:[{operator_id, name, count, revenue}], by_service:[{service_id, name_it,
@@ -1875,9 +1893,12 @@ quello. Il lato staff non dipende dagli interruttori.
   `accepted`; 409 se la versione non è più in uso o se `content_hash`, l'impronta
   del testo mostrato, non è più quella del modulo, corretto sul posto nel
   frattempo; la riga del modulo è bloccata durante la firma, come durante la
-  modifica); POST `/clients/{id}/signatures/{sid}/revoke` {reason}.
-- PUT `/clients/{id}/health` {campi…, expected_updated_at?} (412 se la copia è
-  vecchia); GET `/clients/{id}/health/revisions`.
+  modifica; 412 se `health.expected_updated_at` non è più la copia salvata, anche
+  senza altri campi: firmando si conferma la dichiarazione che si ha davanti);
+  POST `/clients/{id}/signatures/{sid}/revoke` {reason}.
+- PUT `/clients/{id}/health` {campi…, expected_updated_at?} (la data della copia da
+  cui si parte, null = non c'era ancora una dichiarazione: 412 se nel frattempo è
+  cambiata; assente = non si confronta); GET `/clients/{id}/health/revisions`.
 - PUT `/clients/{id}/preferences` {marketing?, channels?: {canale: bool}}.
 - GET `/appointments/{id}/check` (scope `agenda` o `clients`) → {missing:
   [{document_id, title_it/en, version, status missing|outdated, service_ids}],
@@ -1900,7 +1921,8 @@ quello. Il lato staff non dipende dagli interruttori.
 - GET `/client/documents/{id}` (in uso e attivo, o una versione che ha firmato),
   GET `/client/signatures/{id}`, POST `/client/signatures` {document_id, lang,
   signer_name, signature_png | accepted, health?, content_hash?} (`health` con
-  la dichiarazione spenta → 400; `content_hash` come per lo staff → 409), PUT `/client/preferences` {marketing?, channels?}, PUT
+  la dichiarazione spenta → 400; `content_hash` come per lo staff → 409, e la
+  copia della dichiarazione → 412), PUT `/client/preferences` {marketing?, channels?}, PUT
   `/client/health` (404 se la dichiarazione dall'app è spenta).
 
 ## 13d. apps/shop — negozio online (vetrina, ordini, pagamento con Stripe)

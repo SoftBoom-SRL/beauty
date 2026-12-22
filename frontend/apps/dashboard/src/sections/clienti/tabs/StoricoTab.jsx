@@ -27,19 +27,31 @@ export default function StoricoTab({ c }) {
   const [composer, setComposer] = useState(null); // appointment id | 'free' | null
   const [showUpcoming, setShowUpcoming] = useState(true);
 
-  const load = useCallback(() => (
+  /* Una rilettura che cade lascia lo storico com'è a video: diventava «Nessuna
+   * visita registrata», e con le visite spariva la nota che si stava scrivendo
+   * sotto una di loro (11-13 della revisione del 22/12/2026). Che non si è
+   * caricato si dice solo se non c'è ancora niente da mostrare. */
+  const load = useCallback(({ quiet = false } = {}) => (
     clientsApi.history(c.id)
       .then(setHist)
-      .catch((err) => { setHist({ entries: [], counts: {} }); toastApiError(err, fireToast, t); })
+      .catch((err) => { setHist((h) => h || { failed: true }); if (!quiet) toastApiError(err, fireToast, t); })
   ), [c.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setHist(null); load(); }, [load]);
+  const reload = useCallback(() => { setHist(null); load(); }, [load]);
+  useEffect(() => { reload(); }, [reload]);
   // `deposit.`: una caparra pagata o rimborsata altrove cambia l'etichetta della visita
-  useLive(/^(appointment|sale|visit|deposit|client\.note|client\.sheet)/, () => load());
+  useLive(/^(appointment|sale|visit|deposit|client\.note|client\.sheet)/, () => load({ quiet: true }));
   // la scheda tecnica si crea in un modale del registro: al suo chiudersi ricarico
   useOnModalClosed(modal, ['techsheet'], load);
 
   if (hist == null) {
     return <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{[...Array(3)].map((_, i) => <div key={i} className="skel" style={{ height: 96, borderRadius: 14 }} />)}</div>;
+  }
+
+  if (hist.failed) {
+    return (
+      <EmptyState icon="alert" title={t('Storico non caricato', 'History not loaded')} sub={t('Controlla la connessione e riprova.', 'Check the connection and try again.')}
+        action={t('Riprova', 'Retry')} onAction={reload} />
+    );
   }
 
   const entries = hist.entries || [];

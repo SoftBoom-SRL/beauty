@@ -243,9 +243,10 @@ def create_location(request, data: LocationIn):
     ctx = request.auth
     require_owner(ctx)
     with transaction.atomic():
+        before = default_location(ctx.salon)
         location = Location.objects.create(salon=ctx.salon, **_location_fields(data))
         if location.is_default:
-            make_only_default_location(ctx.salon, location)
+            make_only_default_location(ctx.salon, location, before=before)
         _location_hours(ctx, location, data)
     return Location.objects.select_related("salon__settings").get(pk=location.pk)
 
@@ -253,16 +254,18 @@ def create_location(request, data: LocationIn):
 @router.put("/locations/{int:location_id}", auth=staff_auth, response=LocationOut)
 def update_location(request, location_id: int, data: LocationIn):
     """Modifica la sede (solo il titolare). I campi facoltativi che mancano
-    (`bookable_online`, `opening_hours_week`) restano com'erano."""
+    (`bookable_online`, `opening_hours_week`) restano com'erano. Diventando lei la
+    predefinita, quella di prima resta prenotabile online (`bookable_online`)."""
     ctx = request.auth
     require_owner(ctx)
     with transaction.atomic():
+        before = default_location(ctx.salon)
         loc = open_location(ctx, location_id)
         for name, value in _location_fields(data).items():
             setattr(loc, name, value)
         loc.save()
         if loc.is_default:
-            make_only_default_location(ctx.salon, loc)
+            make_only_default_location(ctx.salon, loc, before=before)
         _location_hours(ctx, loc, data)
     # riletta: gli orari della risposta sono quelli appena salvati
     return Location.objects.select_related("salon__settings").get(pk=loc.pk)

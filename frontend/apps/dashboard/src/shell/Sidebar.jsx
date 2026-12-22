@@ -110,7 +110,7 @@ function NavItem({ n, active, onClick, subtabs, subTab, onSub }) {
  * creazione appuntamenti la usano come `location_id`, quindi cambiare sede
  * cambia davvero i dati mostrati, non solo l'etichetta. */
 function LocationSwitcher() {
-  const { t, salon, session, locations, fireToast, locationId, setLocationId, location: active } = useDash();
+  const { t, salon, session, locations, fireToast, locationId, setLocationId, location: active, leavePage } = useDash();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -128,7 +128,6 @@ function LocationSwitcher() {
     staffAccountApi.salons().then(setSalons).catch((err) => { setSalons([]); toastApiError(err, fireToast, t); });
   }, [open, manySalons, salons, fireToast, t]);
   const switchSalon = async (s) => {
-    if (s.current || switching) return;
     setSwitching(s.id);
     try {
       const next = await staffAccountApi.switchSalon(switchSalonBody(session, s.id));
@@ -164,7 +163,9 @@ function LocationSwitcher() {
               {salons === null ? (
                 <div className="skel" style={{ height: 40, borderRadius: 9, margin: '0 4px' }} />
               ) : salons.map((s) => (
-                <div key={s.id} data-salon={s.id} className="dk-row" onClick={() => switchSalon(s)}
+                <div key={s.id} data-salon={s.id} className="dk-row"
+                  // la pagina si ricarica: chi ha qualcosa di non salvato lo si sente prima
+                  onClick={() => { if (!s.current && !switching) leavePage(() => switchSalon(s)); }}
                   style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, cursor: s.current ? 'default' : 'pointer', opacity: switching && switching !== s.id ? 0.5 : 1 }}>
                   <Icon name="home" size={16} color={s.current ? 'var(--clay-ink)' : 'var(--muted)'} />
                   <div style={{ flex: 1, minWidth: 0 }}>

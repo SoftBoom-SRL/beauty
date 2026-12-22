@@ -57,7 +57,14 @@ class RevenuePointOut(Schema):
 
 
 class CategoryRevenueOut(Schema):
+    """Una voce del venduto. `kind`: service (una categoria di servizi, anche a
+    zero), product (sempre presente), poi gift_card, package, membership e
+    other solo se nel periodo hanno venduto qualcosa. `category_en` vuoto = la
+    categoria non ha il nome inglese."""
+
+    kind: str
     category: str
+    category_en: str = ""
     revenue: Decimal
 
 

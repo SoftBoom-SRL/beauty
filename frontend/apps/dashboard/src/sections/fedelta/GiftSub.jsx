@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { fmtEurNoFree, Icon, EmptyState, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { GroupedFilterMenu } from '../../ui/index.js';
-import QrMini from './QrMini.jsx';
+import CardQr from './CardQr.jsx';
 import Pager from './Pager.jsx';
 import GiftCardModal from './modals/GiftCardModal.jsx';
 import { ConfirmModal } from '../clienti/components.jsx';
-import { GC_STATUS_META, effectiveStatus, isMaskedCode } from './meta.js';
+import { GC_STATUS_META, effectiveStatus } from './meta.js';
+import { canPrintCard, printCard } from './printCard.js';
 import { shortDate } from './dates.js';
 import { creditIcon, creditKind, creditOrigin, sessionsLabel } from './credits.js';
 import { giftCardsApi } from '../../api/marketing.js';
@@ -206,8 +207,6 @@ export default function GiftSub() {
             // scaduta si legge scaduta anche se la risposta dice ancora «attiva» (07-07)
             const status = effectiveStatus(g);
             const st = GC_STATUS_META[status] || GC_STATUS_META.active;
-            // codice mascherato (chi non ha marketing né cassa, C21): niente QR da usare
-            const masked = isMaskedCode(g.code);
             const due = g.payment_status === 'unpaid';
             const value = Number(g.initial_value);
             const balance = Number(g.balance);
@@ -221,14 +220,7 @@ export default function GiftSub() {
             return (
               <div key={g.id} className="dk-card" style={{ padding: 18, opacity: status === 'redeemed' || status === 'expired' || cancelled ? 0.72 : 1, borderLeft: '3px solid ' + (due ? 'var(--warn)' : status === 'active' ? 'var(--clay)' : 'var(--faint)') }}>
                 <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
-                  {masked ? (
-                    <div title={t('Codice visibile a chi ha i permessi marketing o vendite', 'Code visible with the marketing or sales permission')}
-                      style={{ flexShrink: 0, width: 54, height: 54, padding: 7, border: '1px solid var(--hair)', borderRadius: 10, background: 'var(--surface-2)', display: 'grid', placeItems: 'center', boxSizing: 'content-box' }}>
-                      <Icon name="lock" size={20} color="var(--muted-2)" />
-                    </div>
-                  ) : (
-                    <div style={{ flexShrink: 0, padding: 7, border: '1px solid var(--hair)', borderRadius: 10, background: '#fff' }}><QrMini code={g.code} /></div>
-                  )}
+                  <CardQr code={g.code} t={t} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
                       <span className="t-num" style={{ fontSize: 24, color: 'var(--clay-ink)' }}>{fmtEurNoFree(value, lang)}</span>
@@ -296,17 +288,24 @@ export default function GiftSub() {
                       ? t('Annullata', 'Cancelled') + (g.cancelled_at ? ' · ' + dateLabel(g.cancelled_at, lang) : '') + (g.cancel_reason ? ' · ' + g.cancel_reason : '')
                       : g.expires_at ? t('Scade: ', 'Expires: ') + dateLabel(g.expires_at, lang) : t('Nessuna scadenza', 'No expiry')}
                   </span>
-                  {due && canCash && status === 'active' && (
-                    <button className="dk-btn dk-btn--ghost" style={{ marginLeft: 'auto', height: 32, fontSize: 12.5 }} onClick={() => setMarkingId(markingId === g.id ? null : g.id)}>
-                      <Icon name="check" size={14} />{t('Segna pagata', 'Mark paid')}
-                    </button>
-                  )}
-                  {!cancelled && canCancel(g) && (
-                    <button className="dk-btn dk-btn--ghost" style={{ marginLeft: due && canCash && status === 'active' ? 0 : 'auto', height: 32, fontSize: 12.5, color: 'var(--danger)' }}
-                      onClick={() => { setCancelReason(''); setCancelling(g); }}>
-                      <Icon name="x" size={14} color="var(--danger)" />{t('Annulla', 'Cancel')}
-                    </button>
-                  )}
+                  <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+                    {due && canCash && status === 'active' && (
+                      <button className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5 }} onClick={() => setMarkingId(markingId === g.id ? null : g.id)}>
+                        <Icon name="check" size={14} />{t('Segna pagata', 'Mark paid')}
+                      </button>
+                    )}
+                    {canPrintCard(g) && (
+                      <button className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5 }} onClick={() => printCard({ card: g, salonName: salon?.name, t, lang, fireToast })}>
+                        <Icon name="barcode" size={14} />{t('Stampa', 'Print')}
+                      </button>
+                    )}
+                    {!cancelled && canCancel(g) && (
+                      <button className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5, color: 'var(--danger)' }}
+                        onClick={() => { setCancelReason(''); setCancelling(g); }}>
+                        <Icon name="x" size={14} color="var(--danger)" />{t('Annulla', 'Cancel')}
+                      </button>
+                    )}
+                  </div>
                   {markingId === g.id && (
                     <React.Fragment>
                       <div onClick={() => setMarkingId(null)} style={{ position: 'fixed', inset: 0, zIndex: 60 }} />

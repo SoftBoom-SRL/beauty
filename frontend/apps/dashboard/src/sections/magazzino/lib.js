@@ -1,5 +1,7 @@
 // lib.js — Magazzino: API-enum metadata + pure helpers shared by the sub-tabs.
-import { fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
+import { amountText, fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
+import { parseCsvLines } from '../clienti/importCsv.js';
+import { escHtml as esc, openPrint } from '../../ui/print.js';
 
 /* ---- stock_state (server-computed: low / warning / ok) ---- */
 export const STOCK_META = {
@@ -74,22 +76,41 @@ export function fmtWhen(iso, lang) {
   return `${day} · ${fmtTime(iso)}`;
 }
 
-/* ---- CSV paste parsing (restock import) ----
- * One row per product: "name-or-sku, qty" (delimiter , ; or tab).
- * Header rows are skipped. Returns [{ key, qty }] where key = name or SKU. */
+/* ---- carico merce incollato ----
+ * Una riga per prodotto: nome o SKU, quantità (l'ultima colonna); la riga dei
+ * titoli si salta. Il separatore è uno per tutto il testo: tabulazione, se no
+ * «;», se no «,». Cercati tutti insieme in ogni riga, la virgola dei decimali
+ * divideva la quantità, e «Shampoo;2,5» caricava 5 pezzi (08-04 della revisione
+ * del 22/12/2026). */
+
+/** La quantità scritta nella riga («12», «2,5», «1.000», «12 pz»), o null. */
+function restockQty(cells, delim) {
+  const [prev, last] = cells.slice(-2);
+  if (!/^\+?\d[\d.,]*\s*\p{L}*\.?$/u.test(last)) return null;
+  // «Shampoo, 2,5» separato con le virgole: due pezzi e mezzo, o due colonne?
+  if (delim === ',' && cells.length > 2 && /^\d+$/.test(prev) && /^\d+$/.test(last)) return null;
+  const qty = round2(amountText(last));
+  return qty > 0 ? qty : null;
+}
+
+/** Testo incollato → `rows` [{ key, cells, qty }] (`key` = nome o SKU, `cells` =
+ *  le colonne prima della quantità) e `bad`, le righe che non si leggono com'erano
+ *  scritte: si correggono, invece di sparire senza dirlo. */
 export function parseRestockCsv(text) {
-  const rows = String(text || '').split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
-  const out = [];
-  rows.forEach((row, i) => {
-    if (i === 0 && /nome|name|prodotto|product|sku|quant|qty/i.test(row) && !/\d/.test(row)) return;
-    const cols = row.split(/[,;\t]/).map((c) => c.trim().replace(/^"(.*)"$/, '$1'));
-    if (cols.length < 2) return;
-    const key = cols[0];
-    const qty = parseInt(cols[cols.length - 1], 10);
-    if (!key || !Number.isFinite(qty) || qty <= 0) return;
-    out.push({ key, qty });
+  const src = String(text || '');
+  const delim = src.includes('\t') ? '\t' : src.includes(';') ? ';' : ',';
+  const rows = [], bad = [];
+  src.split(/\r\n|\r|\n/).filter((r) => r.trim()).forEach((line, i) => {
+    if (i === 0 && /nome|name|prodotto|product|sku|quant|qty/i.test(line) && !/\d/.test(line)) return;
+    const cells = [...(parseCsvLines(line, delim)[0]?.cells || [])];
+    while (cells.length && !cells[cells.length - 1]) cells.pop();   // «Lacca;3;;»
+    const qty = cells.length > 1 ? restockQty(cells, delim) : null;
+    const texts = cells.slice(0, -1).filter(Boolean);
+    // separate con le virgole, le colonne in più sono un nome con la virgola
+    if (qty && texts.length) rows.push({ key: delim === ',' ? texts.join(', ') : texts[0], cells: texts, qty });
+    else bad.push(line.trim());
   });
-  return out;
+  return { rows, bad };
 }
 
 /* ---- carico merce: a quale prodotto va ogni riga ----
@@ -110,12 +131,19 @@ export function matchRestockKey(key, activeProds) {
   return { product: pool.length === 1 ? pool[0] : null, candidates: pool };
 }
 
+/** Riga incollata → prodotto: il testo intero, poi le colonne una per una («nome;
+ *  SKU; quantità»). Prima chi ne indica uno solo, poi chi ne indica più d'uno. */
+export function matchRestockRow({ key, cells }, activeProds) {
+  const tries = [key, ...cells].map((k) => matchRestockKey(k, activeProds));
+  return tries.find((m) => m.product) || tries.find((m) => m.candidates.length) || tries[0];
+}
+
 /** Righe del modale → `rows` di POST /api/inventory/load-csv. Con un prodotto
  *  noto: `product_id` più nome e SKU (il nome sempre, anche con lo SKU: 17-16);
  *  una riga nuova porta il nome con cui creare il prodotto. */
 export function restockRowsBody(lines) {
   return (lines || []).map((l) => {
-    const qty = parseInt(l.qty, 10) || 0;
+    const qty = round2(l.qty);
     if (l.product) {
       return { product_id: l.product.id, name: String(l.product.name || l.name || '').trim(), sku: l.product.sku || '', qty };
     }
@@ -124,16 +152,15 @@ export function restockRowsBody(lines) {
 }
 
 /* ---- Order PDF export ----
- * Reimplemented WITHOUT dependencies: opens a print-friendly HTML window
- * (window.open + @page print CSS) — the browser's print dialog saves it as PDF.
- * Returns false when the popup was blocked. */
+ * Without dependencies: a print-friendly HTML window (ui/print.js), and the
+ * browser's print dialog saves it as PDF. Returns false when the popup was
+ * blocked. */
 export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
   const tt = (it, en) => (lang === 'en' ? en : it);
   const loc = lang === 'en' ? 'en-GB' : 'it-IT';
   const eur = (n) => '€' + fmtNumber(num(n), lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // la data del buono è quella del salone, non del dispositivo che stampa
   const today = new Date().toLocaleDateString(loc, salonTzOpts({ day: '2-digit', month: 'long', year: 'numeric' }));
-  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let net = 0;
   let vat = 0;
   let unknown = 0;
@@ -159,7 +186,7 @@ export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
   const contact = supplier
     ? (supplier.order_method === 'whatsapp' ? (supplier.phone || supplier.email) : (supplier.email || supplier.phone))
     : '';
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${tt('Ordine', 'Order')} — ${esc(order.supplier_name)}</title><style>
+  const css = `
     @page { size: A4; margin: 22mm; }
     body { font-family: Inter, -apple-system, system-ui, sans-serif; color: #2C2C2F; font-size: 13px; }
     h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: .04em; text-transform: uppercase; }
@@ -176,18 +203,12 @@ export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
     .tot { margin-top: 18px; margin-left: auto; width: 240px; }
     .tot .row { display: flex; justify-content: space-between; padding: 5px 0; }
     .tot .grand { border-top: 2px solid #1F1F21; margin-top: 4px; padding-top: 8px; font-size: 17px; font-weight: 800; }
-  </style></head><body>
+  `;
+  const body = `
     <div class="head"><div><h1>${esc(salonName || '')}</h1><div class="muted">${tt("Buono d'ordine", 'Purchase order')} · ${today}</div></div><div class="muted r">${tt('Rif.', 'Ref.')} PO-${order.id}</div></div>
     <div class="to"><div class="lbl">${tt('Fornitore', 'Supplier')}</div><div class="name">${esc(order.supplier_name)}</div>${contact ? '<div class="muted">' + esc(contact) + '</div>' : ''}</div>
     <table><thead><tr><th>${tt('Prodotto', 'Product')}</th><th class="r">${tt('Quantità', 'Qty')}</th><th class="r">${tt('Prezzo un.', 'Unit price')}</th><th class="r">IVA</th><th class="r">${tt('Totale', 'Total')}</th></tr></thead><tbody>${rows}</tbody></table>
     ${unknown ? '<div class="muted" style="margin-top:10px">' + esc(tt(`${unknown} righe senza prezzo a catalogo: da concordare con il fornitore, non incluse nei totali.`, `${unknown} lines with no catalogue price: to be agreed with the supplier, not included in the totals.`)) + '</div>' : ''}
-    <div class="tot"><div class="row"><span class="muted">${tt('Imponibile', 'Net')}</span><span>${eur(net)}</span></div><div class="row"><span class="muted">IVA</span><span>${eur(vat)}</span></div><div class="row grand"><span>${tt('Totale', 'Total')}</span><span>${eur(round2(net + vat))}</span></div></div>
-    <script>window.onload = function () { setTimeout(function () { window.print(); }, 250); };</script>
-  </body></html>`;
-  const w = window.open('', '_blank');
-  if (w) {
-    w.document.write(html);
-    w.document.close();
-  }
-  return !!w;
+    <div class="tot"><div class="row"><span class="muted">${tt('Imponibile', 'Net')}</span><span>${eur(net)}</span></div><div class="row"><span class="muted">IVA</span><span>${eur(vat)}</span></div><div class="row grand"><span>${tt('Totale', 'Total')}</span><span>${eur(round2(net + vat))}</span></div></div>`;
+  return openPrint({ title: `${tt('Ordine', 'Order')} — ${order.supplier_name}`, css, body });
 }

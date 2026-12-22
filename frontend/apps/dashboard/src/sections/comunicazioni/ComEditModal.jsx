@@ -3,10 +3,10 @@
 // index.jsx as a plain <DkModal>. Owns its own save/delete API calls; the parent just
 // refetches the list on success.
 import React, { useEffect, useMemo, useState } from 'react';
-import { ApiError, Icon, toastApiError } from '@youty/shared';
-import { DkModal, DkSeg } from '../../ui/index.js';
+import { Icon, toastApiError } from '@youty/shared';
+import { DkConfirm, DkModal, DkSeg } from '../../ui/index.js';
 import { useDash } from '../../ctx.jsx';
-import { comStatusMeta, comWhenLabel, dtLocalToIso, isPastSchedule, isoToDtLocal, nowDtLocal } from './helpers.js';
+import { comStatusMeta, comWhenLabel, dtLocalToIso, isPastSchedule, isoToDtLocal, nowDtLocal, sentMessage } from './helpers.js';
 import { clientsApi } from '../../api/clients.js';
 import { communicationsApi } from '../../api/marketing.js';
 
@@ -23,8 +23,10 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
   const sent = !isNew && comm.status === 'sent';
   const locked = !canWrite || sent;
   // Una campagna programmata che si modifica torna in bozza sul server (che
-  // annulla l'invio in coda o presso Yourang): «Salva» la riprogramma subito
-  // alla data del campo, invece di lasciarla in bozza senza dirlo (14-09).
+  // annulla l'invio in coda o presso Yourang): «Salva» e «Invia…» mandano le
+  // modifiche INSIEME alla nuova programmazione, in una richiesta sola, così se
+  // va male resta programmata com'era (14-09; 11-03 della revisione del
+  // 22/12/2026).
   const wasScheduled = !isNew && comm.status === 'scheduled';
 
   const [title, setTitle] = useState(comm?.title || '');
@@ -37,6 +39,7 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
   const [scheduledAt, setScheduledAt] = useState(isoToDtLocal(comm?.scheduled_at));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
 
   /* ---- client picker (audience_type === 'clients') ---- */
   const [cq, setCq] = useState('');
@@ -104,47 +107,36 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
       ? selectedTagNames.join(' · ')
       : audience.length + ' ' + t('clienti selezionate', 'clients selected');
 
-  const persist = () => {
-    const payload = {
-      title: title.trim(),
-      body: body.trim(),
-      cta_label: ctaOn ? ctaLabel.trim() : '',
-      cta_url: ctaOn ? ctaUrl.trim() : '',
-      audience_type: audienceType,
-      audience,
-      scheduled_at: dtLocalToIso(scheduledAt),
-    };
-    return isNew
-      ? communicationsApi.create(payload)
-      : communicationsApi.update(comm.id, payload);
-  };
+  const written = () => ({
+    title: title.trim(),
+    body: body.trim(),
+    cta_label: ctaOn ? ctaLabel.trim() : '',
+    cta_url: ctaOn ? ctaUrl.trim() : '',
+    audience_type: audienceType,
+    audience,
+    scheduled_at: dtLocalToIso(scheduledAt),
+  });
+  const persist = () => (isNew
+    ? communicationsApi.create(written())
+    : communicationsApi.update(comm.id, written()));
 
   const save = async () => {
     if (!canSave || saving) return;
     setSaving(true);
     try {
-      const saved = await persist();
-      if (!wasScheduled) {
-        fireToast({ msg: t('Comunicazione salvata', 'Communication saved'), icon: 'check' });
-        onSaved(saved);
-        return;
-      }
-      const when = dtLocalToIso(scheduledAt);
-      if (!when) {
-        // campo svuotato: resta in bozza, e lo si dice
-        fireToast({ msg: t('Salvata come bozza: l’invio programmato è annullato. Per programmarla di nuovo usa «Invia…».', 'Saved as a draft: the scheduled send is cancelled. Use “Send…” to schedule it again.'), icon: 'alert' });
-        onSaved(saved);
-        return;
-      }
-      try {
-        const rescheduled = await communicationsApi.send(saved.id, { scheduled_at: when });
-        fireToast({ msg: t(`Comunicazione salvata · invio programmato per ${comWhenLabel(when, 'it')}`, `Communication saved · send scheduled for ${comWhenLabel(when, 'en')}`), icon: 'check' });
+      const edits = written();
+      if (wasScheduled && edits.scheduled_at) {
+        const rescheduled = await communicationsApi.send(comm.id, { scheduled_at: edits.scheduled_at, edits });
+        fireToast({ msg: t('Salvata', 'Saved') + ' · ' + sentMessage(rescheduled, t), icon: 'check' });
         onSaved(rescheduled);
-      } catch (err) {
-        const why = err instanceof ApiError ? err.message : t('errore di rete', 'network error');
-        fireToast({ msg: t(`Salvata come bozza, ma non riprogrammata (${why}): usa «Invia…» per programmarla.`, `Saved as a draft but not rescheduled (${why}): use “Send…” to schedule it.`), icon: 'alert' });
-        onSaved(saved);
+        return;
       }
+      const saved = await persist();
+      fireToast(wasScheduled
+        // campo svuotato: resta in bozza, e lo si dice
+        ? { msg: t('Salvata come bozza: l’invio programmato è annullato. Per programmarla di nuovo usa «Invia…».', 'Saved as a draft: the scheduled send is cancelled. Use “Send…” to schedule it again.'), icon: 'alert' }
+        : { msg: t('Comunicazione salvata', 'Communication saved'), icon: 'check' });
+      onSaved(saved);
     } catch (err) {
       toastApiError(err, fireToast, t);
     } finally {
@@ -152,9 +144,12 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
     }
   };
 
-  // "Invia…" — persist current edits first, then hand the fresh record to the send dialog.
+  // «Invia…»: la bozza si salva e passa alla finestra d'invio. Una programmata
+  // no: salvarla la toglieva dalla programmazione, e chi in quella finestra
+  // premeva «Annulla» non sapeva che alla data non sarebbe partito più niente.
   const saveThenSend = async () => {
     if (!canSave || saving) return;
+    if (wasScheduled) { onSend({ ...comm, ...written() }, written()); return; }
     setSaving(true);
     try {
       const saved = await persist();
@@ -166,6 +161,8 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
     }
   };
 
+  /* Si chiede prima: al primo clic spariva anche una campagna programmata, e
+   * alla sua data non partiva niente (come 11-20 della revisione del 22/12/2026). */
   const del = async () => {
     if (isNew || deleting) return;
     setDeleting(true);
@@ -176,12 +173,14 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
     } catch (err) {
       toastApiError(err, fireToast, t);
       setDeleting(false);
+      setConfirmDel(false);
     }
   };
 
   const statusMeta = !isNew ? comStatusMeta(comm.status, t) : null;
 
   return (
+    <React.Fragment>
     <DkModal
       open
       onClose={onClose}
@@ -191,7 +190,7 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
       foot={
         <React.Fragment>
           {!isNew && canWrite && (
-            <button className="dk-btn dk-btn--ghost" style={{ marginRight: 'auto', color: 'var(--danger)' }} onClick={del} disabled={deleting}>
+            <button className="dk-btn dk-btn--ghost" style={{ marginRight: 'auto', color: 'var(--danger)' }} onClick={() => setConfirmDel(true)} disabled={deleting}>
               <Icon name="x" size={16} color="var(--danger)" />{t('Elimina', 'Delete')}
             </button>
           )}
@@ -354,5 +353,15 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
         </div>
       </div>
     </DkModal>
+    <DkConfirm open={confirmDel} busy={deleting} onClose={() => setConfirmDel(false)} onConfirm={del}
+      title={t('Eliminare la comunicazione?', 'Delete this communication?')}
+      message={`«${comm?.title || ''}»`}
+      detail={wasScheduled
+        ? t(`È programmata per ${comWhenLabel(comm.scheduled_at, 'it')}: non partirà più, e il testo non si recupera.`, `It is scheduled for ${comWhenLabel(comm.scheduled_at, 'en')}: it will not go out, and the text cannot be recovered.`)
+        : sent
+          ? t('Chi l’ha già ricevuta la tiene: sparisce solo da questo elenco.', 'Whoever already received it keeps it: it only leaves this list.')
+          : t('La bozza non si recupera.', 'The draft cannot be recovered.')}
+      confirmLabel={t('Elimina', 'Delete')} cancelLabel={t('Indietro', 'Back')} />
+    </React.Fragment>
   );
 }

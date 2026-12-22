@@ -18,8 +18,10 @@ import { API_URL, Icon, Toggle, fmtDate, fmtTime, toastApiError } from '@youty/s
 import DkDrawer from '../../ui/DkDrawer.jsx';
 import DrawerHead from '../../ui/DrawerHead.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
+import UnsavedDialog from '../../ui/UnsavedDialog.jsx';
 import DkDrop from '../../ui/DkDrop.jsx';
 import { useDash } from '../../ctx.jsx';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard.js';
 import { treatwellApi } from '../../api/integrations.js';
 import { CopyField } from './lib.jsx';
 import {
@@ -120,12 +122,14 @@ export default function TreatwellDrawer({ onClose, onChange }) {
     return () => { clearInterval(slow); clearInterval(fast); };
   }, []);
 
+  // Torna true se è andata: la domanda sull'abbinamento non salvato ne ha bisogno.
   const act = async (fn, okMsg) => {
     setBusy(true);
     try {
       await fn();
       if (okMsg) fireToast({ msg: okMsg, icon: 'check' });
-    } catch (err) { toastApiError(err, fireToast, t); }
+      return true;
+    } catch (err) { toastApiError(err, fireToast, t); return false; }
     finally { setBusy(false); }
   };
 
@@ -169,6 +173,10 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   const folder = latest?.folder || 'yourang-collegamento-agenda';
   const changes = mappingChanges(mapping, draft);
   const dirty = changes.staff.length + changes.services.length > 0;
+  /* L'abbinamento è di un collegamento: passando a un'altra sede (o chiudendo)
+   * quello non salvato spariva senza dirlo (11-08 della revisione del 22/12/2026). */
+  const { asking, stay, discard, leave } = useLeaveGuard(() => dirty, { page: true, about: connId });
+  const close = () => leave(onClose);
   const missing = unmappedCount(draft);
   const opNone = { value: null, label: t('— non abbinata —', '— not mapped —') };
   const svcNone = { value: null, label: t('— non abbinato —', '— not mapped —') };
@@ -180,8 +188,8 @@ export default function TreatwellDrawer({ onClose, onChange }) {
   const selected = rows.find((r) => r.selected);
 
   return (
-    <DkDrawer open onClose={onClose}>
-      <DrawerHead onClose={onClose} title={t('Collegamento agenda esterna', 'External calendar link')}
+    <DkDrawer open onClose={close}>
+      <DrawerHead onClose={close} title={t('Collegamento agenda esterna', 'External calendar link')}
         sub={t('L’agenda allineata con il gestionale della reception, in tempo reale', 'The calendar kept in sync with the front-desk software, in real time')} />
 
       <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '18px 22px 30px' }}>
@@ -193,7 +201,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {rows.map((r) => (
                 <button key={r.id} className={'dk-btn ' + (r.selected ? 'dk-btn--soft' : 'dk-btn--ghost')} disabled={busy}
-                  onClick={() => setConnId(r.id)} style={{ fontWeight: r.selected ? 800 : 600 }}>
+                  onClick={() => { if (!r.selected) leave(() => setConnId(r.id)); }} style={{ fontWeight: r.selected ? 800 : 600 }}>
                   <span style={{ width: 8, height: 8, borderRadius: 99, background: TONE_COLOR[r.tone] }} />
                   {r.label}{r.problems ? ` · ${r.problems}` : ''}
                 </button>
@@ -214,7 +222,7 @@ export default function TreatwellDrawer({ onClose, onChange }) {
                 <div className="t-sm" style={{ fontWeight: 700, marginBottom: 8 }}>{t('Quale sede colleghi?', 'Which location do you link?')}</div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <DkDrop value={adding} options={more.free.map((l) => ({ value: l.id, label: l.name }))} onChange={setAdding} />
-                  <button className="dk-btn dk-btn--clay" disabled={busy} onClick={addConnection}>{t('Collega', 'Link')}</button>
+                  <button className="dk-btn dk-btn--clay" disabled={busy} onClick={() => leave(addConnection)}>{t('Collega', 'Link')}</button>
                   <button className="dk-btn dk-btn--ghost" disabled={busy} onClick={() => setAdding(null)}>{t('Annulla', 'Cancel')}</button>
                 </div>
               </div>
@@ -437,6 +445,10 @@ export default function TreatwellDrawer({ onClose, onChange }) {
           </>
         )}
       </div>
+
+      <UnsavedDialog open={asking} busy={busy} t={t} onStay={stay} onDiscard={discard}
+        message={t('L’abbinamento di operatrici e servizi non è ancora salvato.', 'The staff and service mapping is not saved yet.')}
+        onSave={async () => { if (await saveMapping()) discard(); else stay(); }} />
 
       <DkConfirm
         open={!!confirm}

@@ -6,9 +6,12 @@
 // Ferie e permessi residui si contavano a mano sul calendario e i contratti
 // stavano in un cassetto. Tutto facoltativo: senza monte non si mostrano
 // residui, senza contratti la sezione dice solo che non ce ne sono.
+// Un contratto o un monte in scrittura si dicono alla scheda (`onDraft`), che
+// prima di andare altrove chiede e li salva con `saveRef`.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { amountText, cleanAmount, Icon, mediaUrl, numberField, toastApiError, todayStr } from '@youty/shared';
 import { hrApi } from '../../api/staff.js';
+import { sameValue } from '../../ui/rebase.js';
 import { AVAIL_META, CONTRACT_KINDS, absenceHours, contractBody, countedThen, dayShort, eur, hrNum, inputCss, residualOf } from './lib.js';
 
 const card = { padding: 16, boxShadow: 'none', border: '1px solid var(--hair)' };
@@ -19,12 +22,20 @@ const formOf = (c, lang) => ({
 });
 const NUMBERS = ['weekly_hours', 'gross_monthly_salary'];   // campi del contratto in cui si scrive un numero
 
-export default function HrTab({ operatorId, t, lang, fireToast }) {
+/** Un modulo che si apre su un valore (`open`) e sa se ci si è scritto (`dirty`). */
+function useForm() {
+  const [form, setForm] = useState(null);
+  const opened = useRef(null);
+  const open = (v) => { opened.current = v; setForm(v); };
+  return { form, setForm, open, dirty: !!form && !sameValue(form, opened.current) };
+}
+
+export default function HrTab({ operatorId, onDraft = null, saveRef = null, t, lang, fireToast }) {
   const [year, setYear] = useState(() => Number(todayStr().slice(0, 4)));
   const [summary, setSummary] = useState(null);
   const [contracts, setContracts] = useState(null);
-  const [allowance, setAllowance] = useState(null);   // { vacation_days, permit_hours } in modifica
-  const [edit, setEdit] = useState(null);             // modulo del contratto aperto
+  const { form: allowance, setForm: setAllowance, open: openAllowance, dirty: allowanceDirty } = useForm();   // { vacation_days, permit_hours }
+  const { form: edit, setForm: setEdit, open: openContract, dirty: contractDirty } = useForm();               // il contratto aperto
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
   const uploadFor = useRef(null);
@@ -36,13 +47,16 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
   useEffect(() => { loadContracts().catch(toastErr); }, [loadContracts, toastErr]);
 
   const saveAllowance = async () => {
+    if (busy) return false;
     setBusy(true);
     try {
       await hrApi.setAllowance(operatorId, year, { vacation_days: amountText(allowance.vacation_days) || null, permit_hours: amountText(allowance.permit_hours) || null });
       setAllowance(null);
       fireToast({ msg: t('Monte salvato', 'Allowance saved'), icon: 'check' });
-      await loadSummary();
-    } catch (err) { toastErr(err); } finally { setBusy(false); }
+    } catch (err) { toastErr(err); setBusy(false); return false; }
+    await loadSummary().catch(toastErr);
+    setBusy(false);
+    return true;
   };
 
   const recount = async (a, { then, now }) => {
@@ -60,23 +74,38 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
   };
 
   const saveContract = async () => {
+    if (busy) return false;
     let body;
-    try { body = contractBody(edit, t); } catch (err) { fireToast({ msg: err.message, icon: 'alert' }); return; }
+    try { body = contractBody(edit, t); } catch (err) { fireToast({ msg: err.message, icon: 'alert' }); return false; }
     setBusy(true);
     try {
       if (edit.id) await hrApi.updateContract(operatorId, edit.id, body);
       else await hrApi.createContract(operatorId, body);
       setEdit(null);
       fireToast({ msg: t('Contratto salvato', 'Contract saved'), icon: 'check' });
-      await loadContracts();
-    } catch (err) { toastErr(err); } finally { setBusy(false); }
+    } catch (err) { toastErr(err); setBusy(false); return false; }
+    await loadContracts().catch(toastErr);
+    setBusy(false);
+    return true;
   };
+
+  /* La scheda lo sa e, prima di portare via un contratto a metà, chiede. */
+  const writing = allowanceDirty || contractDirty;
+  useEffect(() => {
+    onDraft?.(writing);
+    return () => onDraft?.(false);
+  }, [writing, onDraft]);
+  if (saveRef) saveRef.current = async () => (!allowanceDirty || await saveAllowance()) && (!contractDirty || await saveContract());
 
   const removeContract = async (c) => {
     if (busy) return;
     if (!window.confirm(t('Eliminare questo contratto e il suo documento?', 'Delete this contract and its document?'))) return;
     setBusy(true);
-    try { await hrApi.removeContract(operatorId, c.id); await loadContracts(); } catch (err) { toastErr(err); } finally { setBusy(false); }
+    try {
+      await hrApi.removeContract(operatorId, c.id);
+      if (edit?.id === c.id) setEdit(null);
+      await loadContracts();
+    } catch (err) { toastErr(err); } finally { setBusy(false); }
   };
 
   const pickDocument = (c) => { uploadFor.current = c.id; fileRef.current?.click(); };
@@ -179,7 +208,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
                 <button type="button" className="dk-btn dk-btn--clay" onClick={saveAllowance} disabled={busy}>{t('Salva dal', 'Save from')} {year}</button>
               </div>
             ) : (
-              <button type="button" className="dk-btn dk-btn--ghost" onClick={() => setAllowance({ vacation_days: numberField(summary.allowance.vacation_days, lang), permit_hours: numberField(summary.allowance.permit_hours, lang) })}>
+              <button type="button" className="dk-btn dk-btn--ghost" onClick={() => openAllowance({ vacation_days: numberField(summary.allowance.vacation_days, lang), permit_hours: numberField(summary.allowance.permit_hours, lang) })}>
                 <Icon name="edit" size={14} />{summary.allowance.year == null ? t('Imposta', 'Set') : t('Modifica', 'Edit')}
               </button>
             )}
@@ -220,7 +249,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
       <div className="dk-card" style={card}>
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
           <div className="t-meta" style={{ flex: 1 }}>{t('Contratti', 'Contracts')}</div>
-          {!edit && <button type="button" className="dk-btn dk-btn--ghost" onClick={() => setEdit(blankContract())}><Icon name="plus" size={14} />{t('Nuovo contratto', 'New contract')}</button>}
+          {!edit && <button type="button" className="dk-btn dk-btn--ghost" onClick={() => openContract(blankContract())}><Icon name="plus" size={14} />{t('Nuovo contratto', 'New contract')}</button>}
         </div>
         {edit && (
           <div style={{ border: '1px solid var(--clay)', borderRadius: 12, padding: 12, marginBottom: 12 }}>
@@ -270,7 +299,7 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
                     )}
                   </div>
                 </div>
-                <button type="button" className="dk-iconbtn" onClick={() => setEdit(formOf(c, lang))} aria-label={t('Modifica', 'Edit')}><Icon name="edit" size={15} /></button>
+                <button type="button" className="dk-iconbtn" disabled={contractDirty} onClick={() => openContract(formOf(c, lang))} aria-label={t('Modifica', 'Edit')}><Icon name="edit" size={15} /></button>
                 <button type="button" className="dk-iconbtn" onClick={() => removeContract(c)} disabled={busy} aria-label={t('Elimina', 'Delete')}><Icon name="x" size={15} /></button>
               </div>
             ))}

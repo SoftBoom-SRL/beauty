@@ -18,6 +18,7 @@ const { default: ImpostazioniSection } = await loadComponent('apps/dashboard/src
     'RolesDrawer.jsx', 'PasswordDrawer.jsx', 'PaymentsDrawer.jsx', 'ReasonsDrawer.jsx'],
 });
 const { default: PaymentsDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/PaymentsDrawer.jsx');
+const { default: DepositRules } = await loadComponent('apps/dashboard/src/sections/impostazioni/DepositRules.jsx');
 const { CopyField } = await loadComponent('apps/dashboard/src/sections/impostazioni/lib.jsx');
 
 const t = (it) => it;
@@ -230,4 +231,61 @@ test('11-01: bonus carta VIP da «1.000» €: la soglia salvata è mille, non u
   assert.equal(inputs()[0].props.value, '1.000');
   await findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b).includes('Salva')).props.onClick();
   assert.deepEqual(sent, [{ gift_card_bonus_rules: [{ min_amount: '1000.00', bonus: '200.00' }] }]);
+});
+
+test('11-09: la quota a zero scelta dal titolare resta zero; 30, 25 e 10 si propongono solo a chi non ha mai configurato la carta', async () => {
+  const { default: ExclusiveDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/ExclusiveDrawer.jsx');
+  const open = (exclusive_card) => {
+    const sent = [];
+    globalThis.__dash = { t, lang: 'it', session: { is_owner: true }, settings: { exclusive_card }, reload: { salon: () => Promise.resolve() }, fireToast: () => {} };
+    globalThis.__api = { put: (url, body) => { sent.push(body.exclusive_card); return Promise.resolve({}); } };
+    const m = mount(ExclusiveDrawer, { onClose: () => {} });
+    const inputs = () => findAll(m.tree, (el) => el.type === 'input' && el.props.type !== 'checkbox').map((el) => el.props);
+    return { m, sent, inputs, save: () => findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b).includes('Salva')).props.onClick() };
+  };
+  const free = open({ enabled: true, price: '30.00', renewal_price: '0.00', product_discount_pct: 15 });
+  assert.deepEqual(free.inputs().map((i) => i.value), ['30', '0', '15']);
+  free.inputs()[2].onChange({ target: { value: '20' } });
+  free.m.render();
+  await free.save();
+  assert.deepEqual(free.sent, [{ enabled: true, price: '30.00', renewal_price: '0.00', product_discount_pct: 20 }]);
+  assert.deepEqual(open({ enabled: true, price: '0', renewal_price: '0', product_discount_pct: 0 }).inputs().map((i) => i.value), ['0', '0', '0']);
+  assert.deepEqual(open({ enabled: false, price: '0', renewal_price: '0', product_discount_pct: 0 }).inputs().map((i) => i.value), ['30', '25', '10']);
+  // lo stesso per il coupon di chi accetta di spostarsi: «0» si può scegliere
+  const { default: BookingsOptimPage } = await loadComponent('apps/dashboard/src/sections/impostazioni/BookingsOptimPage.jsx');
+  globalThis.__dash.settings = { flexible_enabled: true, flexible_reward_pct: 0, flexible_window_min: 30 };
+  const page = mount(BookingsOptimPage, { onBack: () => {} });
+  assert.deepEqual(findAll(page.tree, (el) => el.type?.name === 'AoStepper').map((el) => el.props.value), [30, 0]);
+});
+
+test('regole deposito: la «x» chiede prima di eliminare (11-20 della revisione del 22/12/2026)', async () => {
+  installDom();
+  const rule = { id: 4, name: 'A rischio', conditions: { op: 'and', rules: [{ field: 'reliability', cmp: 'lt', value: 60 }] }, amount_type: 'pct', amount: '30.00', priority: 0, active: true };
+  const deleted = [];
+  let list = () => Promise.resolve([rule]);
+  globalThis.__api = { get: () => list(), del: async (url) => { deleted.push(url); } };
+  const fireToast = spy();
+  globalThis.__dash = { t, lang: 'it', session: { is_owner: true }, clientCategories: cats, fireToast };
+  const m = mount(DepositRules, {});
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); m.render(); };
+  const named = (name) => findAll(m.tree, (el) => el.type?.name === name).map((el) => el.props);
+  await settle();
+  named('RuleCard')[0].onDelete();
+  m.render();
+  const [ask] = named('DkConfirm');
+  assert.deepEqual([ask.open, ask.message, deleted], [true, '«A rischio» · Affidabilità < 60', []]);
+  ask.onClose();
+  m.render();
+  assert.deepEqual([named('DkConfirm')[0].open, named('RuleCard').length], [false, 1]);
+  // un'etichetta rinominata altrove fa rileggere: se la richiesta cade le regole restano
+  list = () => Promise.reject(new globalThis.__ApiError(0, 'Errore di rete'));
+  globalThis.__useLive([{ type: 'client_category.updated' }]);
+  await settle();
+  assert.equal(named('RuleCard').length, 1);
+  named('RuleCard')[0].onDelete();
+  m.render();
+  await named('DkConfirm')[0].onConfirm();
+  m.render();
+  assert.deepEqual([deleted, named('RuleCard').length, named('DkConfirm')[0].open], [['/api/core/deposit-rules/4'], 0, false]);
+  m.unmount();
 });

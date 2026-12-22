@@ -5,9 +5,12 @@ colonne che il codice di prima del deploy deve poter scrivere.
 """
 
 import datetime as dt
+from io import StringIO
+from unittest.mock import patch
 
-from django.db import connection
-from django.test import TestCase, override_settings
+from django.conf import settings
+from django.db import OperationalError, connection
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from common.testing import bearer
@@ -610,6 +613,65 @@ class HousekeepingWithoutDeliveryUrlTests(TestCase):
         self.assertEqual(otp.status, OutboxEvent.Status.EXPIRED)
         self.assertFalse(RateLimitCounter.objects.exists())
         self.assertFalse(UndoEntry.objects.exists())
+
+
+class WorkerSurvivesTheDatabaseTests(SimpleTestCase):
+    """08-03 della revisione del 22/12/2026: riavviato PostgreSQL, il worker acceso
+    con `--loop` riprende a consegnare, invece di restare scollegato e poi uscire."""
+
+    CMD = "apps.core.management.commands.flush_outbox"
+
+    @override_settings(YOURANG_API_URL="https://yourang.example/events")
+    def test_a_lost_connection_does_not_stop_the_loop(self):
+        from ..management.commands.flush_outbox import Command
+
+        lost = OperationalError("the connection is closed")
+        outcomes = iter([lost, (2, 0), (0, 0)])
+        order = []
+
+        def deliver(limit):
+            order.append("consegna")
+            outcome = next(outcomes)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        command = Command()
+        command.stdout = StringIO()
+        with (
+            patch(f"{self.CMD}.close_old_connections", side_effect=lambda: order.append("connessione")),
+            patch(f"{self.CMD}.flush_pending", side_effect=deliver),
+            patch.object(Command, "_housekeeping", side_effect=lost) as clean,
+            # il terzo giro finisce spegnendo il worker a mano
+            patch(f"{self.CMD}.time.sleep", side_effect=[None, None, KeyboardInterrupt]),
+            self.assertLogs("youty.outbox", level="ERROR") as logs,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            command.handle(limit=200, loop=True, interval=5, purge_days=30)
+        self.assertEqual(order, ["connessione", "consegna"] * 3, "la connessione si controlla a ogni giro")
+        self.assertIn("consegnati 2, falliti 0", command.stdout.getvalue())
+        self.assertEqual(clean.call_count, 1, "la pulizia non riuscita non si riprova a ogni giro")
+        self.assertEqual(len(logs.records), 2)
+
+    @override_settings(YOURANG_API_URL="https://yourang.example/events")
+    def test_a_single_run_still_reports_the_error(self):
+        from ..management.commands.flush_outbox import Command
+
+        command = Command()
+        command.stdout = StringIO()
+        with (
+            patch(f"{self.CMD}.close_old_connections") as fresh,
+            patch(f"{self.CMD}.flush_pending", return_value=(0, 0)) as flush,
+            patch.object(Command, "_housekeeping", side_effect=OperationalError("x")),
+            self.assertLogs("youty.outbox", level="ERROR"),
+            self.assertRaises(OperationalError),
+        ):
+            command.handle(limit=200, loop=False, interval=5, purge_days=30)
+        flush.assert_called_once()
+        fresh.assert_not_called()
+
+    def test_every_request_checks_its_connection(self):
+        self.assertTrue(settings.DATABASES["default"]["CONN_HEALTH_CHECKS"])
 
 
 class LastDeliveredMessageSurvivesThePurgeTests(TestCase):

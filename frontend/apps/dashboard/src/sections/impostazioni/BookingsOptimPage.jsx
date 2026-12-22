@@ -7,7 +7,9 @@
 import React, { useRef, useState } from 'react';
 import { Icon, Toggle, NumInput, toastApiError } from '@youty/shared';
 import DkSeg from '../../ui/DkSeg.jsx';
+import UnsavedDialog from '../../ui/UnsavedDialog.jsx';
 import { useDash } from '../../ctx.jsx';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard.js';
 import DepositRules from './DepositRules.jsx';
 import { LockNote } from './lib.jsx';
 import { settingsApi } from '../../api/core.js';
@@ -67,44 +69,54 @@ export default function BookingsOptimPage({ onBack }) {
   const [budget, setBudget] = useState(Math.round(Number(s.lastminute_monthly_budget) || 0));
   const [flexOn, setFlexOn] = useState(!!s.flexible_enabled);
   const [flexWindow, setFlexWindow] = useState(s.flexible_window_min || 30);
-  const [flexReward, setFlexReward] = useState(s.flexible_reward_pct || 10);
+  const [flexReward, setFlexReward] = useState(s.flexible_reward_pct ?? 10);   // 0: ci si sposta senza coupon
   const [saving, setSaving] = useState(false);
   const ro = !isOwner; // read-only for non-owners
   // bozze delle regole deposito qui sotto (id → { dirty, save })
   const ruleDrafts = useRef(new Map());
 
+  const values = {
+    slot_interval_min: slotInterval,
+    checkin_starts_treatment: oneStep,
+    new_client_badge: newBadge,
+    agenda_fill: fill,
+    slot_recovery: recovery,
+    lastminute_discount_cap: cap,
+    lastminute_monthly_budget: Number(budget).toFixed(2),
+    flexible_enabled: flexOn,
+    flexible_window_min: flexWindow,
+    flexible_reward_pct: flexReward,
+  };
+  const [saved, setSaved] = useState(values);   // com'erano aprendo la pagina
+  const openRules = () => [...ruleDrafts.current.values()].filter((r) => r.dirty);
+  /* La freccia in alto (o un'altra sezione) portava via tutto senza chiedere:
+   * vale per le impostazioni e per le bozze delle regole deposito. */
+  const { asking, stay, discard, leave, leaveNow } = useLeaveGuard(
+    () => Object.keys(values).some((k) => values[k] !== saved[k]) || openRules().length > 0, { page: true },
+  );
+
   /* Un solo «Salva» per la pagina. Le regole caparra stanno subito sopra il
    * grande pulsante, che salvava solo le impostazioni e tornava indietro: la
    * bozza di una regola (acconto portato dal 30 al 50 %) spariva con la pagina
    * e il toast diceva «Impostazioni salvate» (15-03). Ora salva anche le regole
-   * con modifiche in sospeso, e se una non passa si resta sulla pagina. */
+   * con modifiche in sospeso, e se una non passa si resta sulla pagina (false). */
   const save = async () => {
-    if (saving) return;
+    if (saving) return false;
     setSaving(true);
     try {
-      await settingsApi.update({
-        slot_interval_min: slotInterval,
-        checkin_starts_treatment: oneStep,
-        new_client_badge: newBadge,
-        agenda_fill: fill,
-        slot_recovery: recovery,
-        lastminute_discount_cap: cap,
-        lastminute_monthly_budget: Number(budget).toFixed(2),
-        flexible_enabled: flexOn,
-        flexible_window_min: flexWindow,
-        flexible_reward_pct: flexReward,
-      });
+      await settingsApi.update(values);
+      setSaved(values);
       reload.salon().catch(() => {});
-      const pending = [...ruleDrafts.current.values()].filter((r) => r.dirty);
+      const pending = openRules();
       let failed = 0;
       for (const r of pending) {
         if (!(await r.save())) failed += 1;
       }
       // la regola che non passa ha già mostrato il motivo del server: si resta qui
-      if (failed) return;
+      if (failed) return false;
       fireToast({ msg: pending.length ? t('Impostazioni e regole deposito salvate', 'Settings and deposit rules saved') : t('Impostazioni salvate', 'Settings saved'), icon: 'check' });
-      onBack();
-    } catch (err) { toastApiError(err, fireToast, t); }
+      return true;
+    } catch (err) { toastApiError(err, fireToast, t); return false; }
     finally { setSaving(false); }
   };
 
@@ -126,7 +138,7 @@ export default function BookingsOptimPage({ onBack }) {
     <div className="dk-page" style={{ maxWidth: 820 }}>
       {/* header with back */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-        <button className="dk-iconbtn" onClick={onBack} style={{ width: 38, height: 38, borderRadius: 10, display: 'grid', placeItems: 'center', border: '1px solid var(--hair)', background: 'var(--surface)' }}><Icon name="chevL" size={18} /></button>
+        <button className="dk-iconbtn" onClick={() => leave(onBack)} aria-label={t('Torna alle impostazioni', 'Back to settings')} style={{ width: 38, height: 38, borderRadius: 10, display: 'grid', placeItems: 'center', border: '1px solid var(--hair)', background: 'var(--surface)' }}><Icon name="chevL" size={18} /></button>
         <div>
           <div style={{ fontFamily: 'var(--serif)', fontSize: 26, fontWeight: 500 }}>{t('Prenotazioni & ottimizzazione', 'Bookings & optimization')}</div>
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{t('Come il sistema riempie l’agenda, recupera i buchi e protegge dai no-show.', 'How the system fills the agenda, recovers gaps and protects against no-shows.')}</div>
@@ -260,10 +272,14 @@ export default function BookingsOptimPage({ onBack }) {
       </div>
 
       {isOwner && (
-        <button className="dk-btn dk-btn--clay" disabled={saving} style={{ width: '100%', marginTop: 24, marginBottom: 12, opacity: saving ? 0.6 : 1 }} onClick={save}>
+        <button className="dk-btn dk-btn--clay" disabled={saving} style={{ width: '100%', marginTop: 24, marginBottom: 12, opacity: saving ? 0.6 : 1 }} onClick={async () => { if (await save()) leaveNow(onBack); }}>
           <Icon name="check" size={17} color="#fff" />{saving ? t('Salvataggio…', 'Saving…') : t('Salva', 'Save')}
         </button>
       )}
+
+      <UnsavedDialog open={asking} busy={saving} t={t} onStay={stay} onDiscard={discard}
+        message={t('Le impostazioni cambiate in questa pagina non sono ancora salvate.', 'The settings changed on this page are not saved yet.')}
+        onSave={async () => { if (await save()) discard(); else stay(); }} />
     </div>
   );
 }
