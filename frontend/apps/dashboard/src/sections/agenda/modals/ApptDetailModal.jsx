@@ -18,11 +18,11 @@ import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
 import { placeName } from '../../../app/locationAccess.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
-  isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
+  addonMinutes, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
   apptOperatorIds, teamFor,
 } from '../lib.js';
 import {
-  itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, gapNotes, TERMINAL,
+  itemsSig, joinReason, MAX_ITEM_MIN, handoverOps, otherOpNames, itemSpans, minutesBetween, gapNotes, TERMINAL,
 } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';
 import * as agendaApi from '../agendaApi.js';
@@ -228,13 +228,15 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   };
   /* Un aggiuntivo (nail art) va sotto il servizio `parentKey`, dopo quelli
    * che ha già: senza tempo, col suo prezzo, a chi fa quel servizio se lo sa
-   * fare (altrimenti decide il server: la prima abilitata). */
+   * fare (altrimenti decide il server: la prima abilitata). Se allunga la
+   * visita, i suoi minuti li scrive il server salvando: `extra_min` serve
+   * agli orari a video (itemSpans) e non parte col salvataggio. */
   const addAddonItem = (parentKey, sid) => {
     const s = svcOf(sid);
     const parent = editItems.find((x) => x.key === parentKey);
     const who = parent && eligibleOps(sid).some((op) => op.id === parent.operator_id) ? parent.operator_id : null;
     const key = 'e' + (itemSeq.current++);
-    setEditItems((l) => insertAddonRow(l, parentKey, { key, id: undefined, service_id: sid, operator_id: who, duration_min: 0, soak_min: 0, price: Number(s?.price) || 0, name: s ? nameIn(s, lang) : '' }));
+    setEditItems((l) => insertAddonRow(l, parentKey, { key, id: undefined, service_id: sid, operator_id: who, duration_min: 0, soak_min: 0, extra_min: addonMinutes(s), price: Number(s?.price) || 0, name: s ? nameIn(s, lang) : '' }));
     setJustAdded(key);
   };
   // togliendo un servizio se ne vanno anche i suoi aggiuntivi: si fanno durante lui
@@ -275,11 +277,13 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     if (active === span.to - span.from) return;
     setItemDuration(it.key, String(active));
     // il servizio dopo: gli aggiuntivi in mezzo non hanno un orario loro
-    const next = editItems[nextTimedIndex(editItems, index)];
+    const nextIndex = nextTimedIndex(editItems, index);
+    const next = editItems[nextIndex];
     if (next && span.gap > 0) {
+      const at = timeLabel(span.from + active + span.gap + minutesBetween(editItems, index, nextIndex));
       fireToast({
-        msg: t(`${svcDisplayName(next)} slitta alle ${timeLabel(span.from + active + span.gap)}: fra i due restano ${span.gap} minuti di attesa`,
-          `${svcDisplayName(next)} shifts to ${timeLabel(span.from + active + span.gap)}: ${span.gap} minutes of waiting remain between them`),
+        msg: t(`${svcDisplayName(next)} slitta alle ${at}: fra i due restano ${span.gap} minuti di attesa`,
+          `${svcDisplayName(next)} shifts to ${at}: ${span.gap} minutes of waiting remain between them`),
         icon: 'clock',
       });
     }
@@ -302,16 +306,18 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     // la ignorerebbe.
     const prevIndex = prevTimedIndex(editItems, index);
     if (prevIndex < 0) return;
-    const prev = editItems[prevIndex], prevSpan = spans[prevIndex];
-    const gap = wanted - prevSpan.to;
+    const prev = editItems[prevIndex];
+    // prima di lui finiscono il servizio e gli aggiuntivi che lo allungano
+    const freeAt = spans[prevIndex].to + minutesBetween(editItems, prevIndex, index);
+    const gap = wanted - freeAt;
     if (gap > MAX_ITEM_MIN) {
       fireToast({ msg: t('Fra un servizio e l’altro l’attesa può essere al massimo di 12 ore', 'The wait between two services can be at most 12 hours'), icon: 'alert' });
       return;
     }
     if (gap < 0) {
       fireToast({
-        msg: t(`${svcDisplayName(it)} non può cominciare prima che finisca ${svcDisplayName(prev)} (${timeLabel(prevSpan.to)}): per farli insieme trascinalo nella colonna di una collega`,
-          `${svcDisplayName(it)} cannot start before ${svcDisplayName(prev)} ends (${timeLabel(prevSpan.to)}): to run them together drag it into a colleague's column`),
+        msg: t(`${svcDisplayName(it)} non può cominciare prima che finisca ${svcDisplayName(prev)} (${timeLabel(freeAt)}): per farli insieme trascinalo nella colonna di una collega`,
+          `${svcDisplayName(it)} cannot start before ${svcDisplayName(prev)} ends (${timeLabel(freeAt)}): to run them together drag it into a colleague's column`),
         icon: 'alert',
       });
       return;

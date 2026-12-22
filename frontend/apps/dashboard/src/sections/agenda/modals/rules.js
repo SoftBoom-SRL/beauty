@@ -174,17 +174,24 @@ export function otherOpNames(appt, operators) {
  *  la posa di un colore o il buco che il salone vuole lasciare — e il
  *  servizio successivo comincia di là (`next`). Tenerli separati è ciò che
  *  permette di scrivere un'ora di fine senza trascinarsi dietro il
- *  trattamento dopo. */
+ *  trattamento dopo. Un aggiuntivo che allunga («Capelli lunghi +15'») appena
+ *  aggiunto porta i suoi minuti in `extra_min` fino al salvataggio, quando il
+ *  server gli dà il suo tempo: senza contarli, il servizio dopo si leggeva
+ *  alle 10:30 e dopo «Salva» era alle 10:45. */
 export function itemSpans(rows, startMin) {
   let cursor = startMin;
   return rows.map((it) => {
     const from = cursor;
-    const to = from + Math.max(0, parseInt(it.duration_min, 10) || 0);
+    const to = from + Math.max(0, parseInt(it.duration_min, 10) || 0) + (it.extra_min || 0);
     const gap = Math.max(0, parseInt(it.soak_min, 10) || 0);
     cursor = to + gap;
     return { from, to, gap, next: cursor };
   });
 }
+
+/** I minuti degli aggiuntivi che allungano fra il servizio `from` e il
+ *  successivo `to` (indici delle righe), finché non sono salvati. */
+export const minutesBetween = (rows, from, to) => rows.slice(from + 1, to).reduce((s, r) => s + (r.extra_min || 0), 0);
 
 /** Attesa fra un servizio e l'altro oltre la posa del listino
  *  (`catalogSoak(row)`): è un avviso, non un divieto — il colore ne ha 30,

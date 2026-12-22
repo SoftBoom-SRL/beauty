@@ -431,6 +431,51 @@ test('dettaglio: l\'aggiuntivo che allunga dice «+15 min» anche nel suggerimen
   ]);
 });
 
+test('dettaglio: l\'aggiuntivo che allunga conta negli orari dei servizi dopo, già prima di salvare', async () => {
+  // Taglio 10:00-10:30, poi il colore. Aggiunti i «Capelli lunghi +15'» sotto il
+  // taglio, il colore restava scritto alle 10:30 e dopo «Salva» era alle 10:45.
+  const appt = {
+    id: 41, status: 'confirmed', operator_id: 1, start: at(600), total_duration_min: 90, total_price: '95.00',
+    client: { id: 7, full_name: 'Maria Russo' }, note: '', deposit_status: 'none', deposit_amount: '0.00',
+    items: [
+      { id: 411, service_id: 3, service_name: 'Taglio', operator_id: 1, operator_name: 'Anna', duration_min: 30, soak_min: 0, price: '35.00', order: 0 },
+      { id: 413, service_id: 4, service_name: 'Colore', operator_id: 1, operator_name: 'Anna', duration_min: 60, soak_min: 0, price: '60.00', order: 1 },
+    ],
+    updated_at: '2026-09-20T08:00:00.000000+00:00',
+  };
+  const g = detail(appt, [LONG]);
+  await flush(); g.m.render();
+  const starts = () => findAll(g.m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Ora di inizio del servizio');
+  const times = () => starts().map((el) => el.props.value);
+  assert.deepEqual(times(), ['10:00', '10:30']);
+  g.button('Aggiuntivo').props.onClick();
+  g.m.render();
+  g.button('+ Capelli lunghi').props.onClick();
+  g.m.render();
+  assert.deepEqual(times(), ['10:00', '10:45']);
+  // il colore alle 10:40 cadrebbe nei capelli lunghi; alle 11 lascia un quarto d'ora di attesa
+  starts()[1].props.onBlur({ target: { value: '10:40' } });
+  g.m.render();
+  assert.match(globalThis.__dash.fireToast.calls.at(-1)[0].msg, /^Colore non può cominciare prima che finisca Taglio \(10:45\)/);
+  assert.deepEqual(times(), ['10:00', '10:45']);
+  starts()[1].props.onBlur({ target: { value: '11:00' } });
+  g.m.render();
+  assert.deepEqual(times(), ['10:00', '11:00']);
+  // il taglio finisce alle 10:40: il colore slitta di dieci minuti, attesa compresa
+  find(g.m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Ora di fine del servizio').props.onBlur({ target: { value: '10:40' } });
+  g.m.render();
+  assert.equal(globalThis.__dash.fireToast.calls.at(-1)[0].msg, 'Colore slitta alle 11:10: fra i due restano 15 minuti di attesa');
+  assert.deepEqual(times(), ['10:00', '11:10']);
+  // i minuti in più li scrive il server: nel salvataggio la riga è senza tempo
+  find(g.panelFoot(), (el) => el.type === 'button' && textOf(el).includes('Salva')).props.onClick();
+  await flush(); g.m.render();
+  assert.deepEqual(g.calls.put.at(-1).body.items, [
+    { id: 411, service_id: 3, operator_id: 1, duration_min: 40, soak_min: 15 },
+    { service_id: 11, operator_id: null, duration_min: 0, soak_min: 0 },
+    { id: 413, service_id: 4, operator_id: 1, duration_min: 60, soak_min: 0 },
+  ]);
+});
+
 test('nuova prenotazione in una sede col suo listino: il prezzo della sede, e niente servizi che lì non si fanno', async () => {
   const local = SERVICES.map((s) => (
     s.id === 3 ? { ...s, location_prices: [{ location_id: 2, price: '30.00', duration_min: null, available: true }] }
