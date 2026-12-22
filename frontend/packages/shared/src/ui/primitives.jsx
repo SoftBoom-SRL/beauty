@@ -79,6 +79,10 @@ export function EmptyState({ icon, title, sub, action, onAction }) {
  *    const { fireToast, toastProps } = useToastHost();
  *    ... <Toast {...toastProps} />
  *  fireToast({ msg, icon?, undo?: 'Annulla', undoFn?: () => {} })
+ *  Il contenitore c'è sempre e l'avviso gli cambia dentro: un lettore di schermo legge
+ *  quello che cambia in una zona già presente. Col riquadro che compariva insieme al
+ *  testo gli errori, che spesso stanno solo qui, non si sentivano (12-09 della
+ *  revisione del 22/12/2026).
  */
 export function Toast({ toast, onUndo, onDone }) {
   useEffect(() => {
@@ -86,18 +90,21 @@ export function Toast({ toast, onUndo, onDone }) {
     const tm = setTimeout(onDone, toast.undo ? 4200 : 2600);
     return () => clearTimeout(tm);
   }, [toast, onDone]);
-  if (!toast) return null;
   return (
-    <div style={{
-      position: 'absolute', left: 16, right: 16, bottom: 'calc(var(--safe-bottom) + 86px)', zIndex: 300,
-      background: 'var(--ink)', color: '#fff', borderRadius: 'var(--r-md)', padding: '13px 16px',
-      display: 'flex', alignItems: 'center', gap: 12, boxShadow: 'var(--sh-pop)',
-      animation: 'slideUp 280ms var(--ease-emph)',
-    }}>
-      {toast.icon && <Icon name={toast.icon} size={19} color="#fff" />}
-      <div style={{ flex: 1, fontSize: 14, fontWeight: 500, lineHeight: 1.35 }}>{toast.msg}</div>
-      {toast.undo && (
-        <button className="press" onClick={onUndo} style={{ color: 'var(--clay-tint)', fontWeight: 700, fontSize: 14, letterSpacing: '0.02em' }}>{toast.undo}</button>
+    <div role="status">
+      {toast && (
+        <div style={{
+          position: 'absolute', left: 16, right: 16, bottom: 'calc(var(--safe-bottom) + 86px)', zIndex: 300,
+          background: 'var(--ink)', color: '#fff', borderRadius: 'var(--r-md)', padding: '13px 16px',
+          display: 'flex', alignItems: 'center', gap: 12, boxShadow: 'var(--sh-pop)',
+          animation: 'slideUp 280ms var(--ease-emph)',
+        }}>
+          {toast.icon && <Icon name={toast.icon} size={19} color="#fff" />}
+          <div style={{ flex: 1, fontSize: 14, fontWeight: 500, lineHeight: 1.35 }}>{toast.msg}</div>
+          {toast.undo && (
+            <button className="press" onClick={onUndo} style={{ color: 'var(--clay-tint)', fontWeight: 700, fontSize: 14, letterSpacing: '0.02em' }}>{toast.undo}</button>
+          )}
+        </div>
       )}
     </div>
   );

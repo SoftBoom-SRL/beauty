@@ -25,7 +25,7 @@ import {
 
 const fieldCss = {
   width: '100%', boxSizing: 'border-box', border: '1px solid var(--hair)', borderRadius: 12, padding: '10px 12px',
-  fontSize: 15, fontFamily: 'inherit', background: 'var(--surface, #fff)', color: 'var(--ink)', resize: 'vertical',
+  fontSize: 16, fontFamily: 'inherit', background: 'var(--surface, #fff)', color: 'var(--ink)', resize: 'vertical',
 };
 
 const HEALTH_LABELS = (t) => ({

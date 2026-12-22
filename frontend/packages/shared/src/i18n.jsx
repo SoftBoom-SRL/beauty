@@ -25,6 +25,9 @@ export function LangProvider({ initial = 'it', children }) {
   });
   useEffect(() => {
     try { localStorage.setItem(LS_KEY, lang); } catch { /* ignore */ }
+    // La pagina dice in che lingua è: con `it` fisso un lettore di schermo legge
+    // l'inglese con la pronuncia italiana (12-09 della revisione del 22/12/2026).
+    document.documentElement.lang = lang;
   }, [lang]);
   const value = useMemo(() => ({ lang, setLang }), [lang]);
   return <LangCtx.Provider value={value}>{children}</LangCtx.Provider>;

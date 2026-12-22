@@ -57,6 +57,7 @@ test('Profilo: promemoria e consenso subito a video, indietro se il server rifiu
     await reply(pending('get', '/api/auth/client/me')[0], ME);
     s.render();
     const [wa] = stubs(s, 'Toggle');
+    assert.deepEqual(stubs(s, 'Toggle').map((x) => x.props.label), ['Promemoria WhatsApp', 'Offerte e promozioni']);   // per il lettore di schermo (12-09)
     wa.props.onChange(false);
     s.render();
     assert.equal(stubs(s, 'Toggle')[0].props.on, false);          // ottimistico

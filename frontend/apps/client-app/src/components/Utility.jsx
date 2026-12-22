@@ -11,7 +11,7 @@ export default function Utility() {
   };
   return (
     <div style={{ position: 'absolute', top: 'calc(var(--safe-top) - 4px)', right: 14, zIndex: 65, display: 'flex', gap: 8 }}>
-      <button className="press" onClick={() => setLang(lang === 'it' ? 'en' : 'it')} style={btnCss}>
+      <button className="press" aria-label={t('Lingua: IT. Passa a EN', 'Language: EN. Switch to IT')} onClick={() => setLang(lang === 'it' ? 'en' : 'it')} style={btnCss}>
         <Icon name="globe" size={14} />{lang.toUpperCase()}
       </button>
       {/* uscita: prima la home, poi il logout (vedi logout in ctx.jsx) */}

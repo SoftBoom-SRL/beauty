@@ -25,14 +25,14 @@ export default function NavBar() {
           if (it.center) {
             return (
               <div key={it.key} style={{ flex: 1, display: 'flex', justifyContent: 'center' }}>
-                <button className="press" onClick={() => setView('prenota')} style={{ width: 54, height: 54, marginTop: -22, borderRadius: 18, background: 'var(--brand)', boxShadow: '0 8px 20px color-mix(in srgb, var(--brand) 45%, transparent)', display: 'grid', placeItems: 'center' }}>
+                <button className="press" aria-label={it.label} onClick={() => setView('prenota')} style={{ width: 54, height: 54, marginTop: -22, borderRadius: 18, background: 'var(--brand)', boxShadow: '0 8px 20px color-mix(in srgb, var(--brand) 45%, transparent)', display: 'grid', placeItems: 'center' }}>
                   <Icon name="plus" size={26} color="var(--brand-on)" stroke={2.4} />
                 </button>
               </div>
             );
           }
           return (
-            <button key={it.key} className="press" onClick={() => setView(it.key)} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '4px 0', background: 'transparent', border: 'none', cursor: 'pointer' }}>
+            <button key={it.key} className="press" aria-current={on ? 'page' : undefined} onClick={() => setView(it.key)} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '4px 0', background: 'transparent', border: 'none', cursor: 'pointer' }}>
               <Icon name={it.icon} size={22} color={on ? 'var(--brand-ink)' : 'var(--muted-2)'} stroke={on ? 2 : 1.7} />
               <span style={{ fontSize: 10.5, fontWeight: on ? 700 : 600, color: on ? 'var(--brand-ink)' : 'var(--muted-2)' }}>{it.label}</span>
             </button>

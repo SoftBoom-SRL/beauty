@@ -191,7 +191,7 @@ export default function Profilo() {
             </div>
             <div style={{ display: 'flex', gap: 4, background: 'var(--paper-2)', borderRadius: 99, padding: 3 }}>
               {['it', 'en'].map((l) => (
-                <button key={l} className="press"
+                <button key={l} className="press" aria-pressed={lang === l}
                   onClick={() => chooseLang(l)}
                   style={{ padding: '5px 12px', borderRadius: 99, fontSize: 12, fontWeight: 700, background: lang === l ? 'var(--brand)' : 'transparent', color: lang === l ? 'var(--brand-on)' : 'var(--muted)' }}>
                   {l.toUpperCase()}
@@ -204,7 +204,7 @@ export default function Profilo() {
               <Icon name="whatsapp" size={18} color="#3F9D58" />
               <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Promemoria WhatsApp', 'WhatsApp reminders')}</span>
               {me
-                ? <Toggle on={waOn} onChange={(v) => saveMe({ whatsapp_reminders: v }, () => fireToast({ msg: v ? t('Promemoria WhatsApp attivi', 'WhatsApp reminders on') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders off'), icon: 'check' }))} />
+                ? <Toggle on={waOn} label={t('Promemoria WhatsApp', 'WhatsApp reminders')} onChange={(v) => saveMe({ whatsapp_reminders: v }, () => fireToast({ msg: v ? t('Promemoria WhatsApp attivi', 'WhatsApp reminders on') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders off'), icon: 'check' }))} />
                 : <span className="skel" style={{ height: 28, width: 46, borderRadius: 99, display: 'inline-block' }} />}
             </div>
           )}
@@ -212,7 +212,7 @@ export default function Profilo() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
               <Icon name="gift" size={18} color="var(--brand)" />
               <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Offerte e promozioni', 'Offers and promotions')}</span>
-              <Toggle on={me.marketing_consent} onChange={setConsent} />
+              <Toggle on={me.marketing_consent} label={t('Offerte e promozioni', 'Offers and promotions')} onChange={setConsent} />
             </div>
           )}
         </div>

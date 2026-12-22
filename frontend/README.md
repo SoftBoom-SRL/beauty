@@ -10,6 +10,7 @@ frontend/
   apps/client-app/     web app delle clienti, su /<slug-del-salone> (porta 5174)
   packages/shared/     @youty/shared: client API, sessioni, date, soldi, telefoni, UI di base (ESM senza build)
   test/                caricatore dei test e sostituto di @youty/shared per node --test
+  lint/                regole di ESLint di questo progetto
 ```
 
 Il backend è l'API Django su `VITE_API_URL` (in sviluppo `http://localhost:8000`,
@@ -22,7 +23,7 @@ sono scritte nel bundle al build: cambiarle richiede un build nuovo.
 npm ci                   # la prima volta
 npm run dev:dashboard    # http://localhost:5173 (anteprima dell'agenda con dati finti: /preview.html)
 npm run dev:client       # http://localhost:5174/the-parlour
-npm run lint             # ESLint: identificatori non definiti anche nel JSX, import inutilizzati, regole degli hook
+npm run lint             # ESLint: identificatori non definiti anche nel JSX, import inutilizzati, regole degli hook, pulsanti senza nome
 npm test                 # node --test
 npm run build            # entrambe le app
 ```
@@ -228,6 +229,10 @@ openModal('newappt', { prefill: { start, operatorId } });
 - Chip selezionabili: `.dk-pill` (`--on`, `--tint` con `--pill-c`, `--muted`);
   orari: `.dk-slot` / `.dk-slot--on`. Lo stato «scelto» deve essere
   inequivocabile (bordo scuro, grassetto, spunta), mai solo una tinta.
+- Un pulsante con la sola icona ha `aria-label={t('…', '…')}` (o `title`): senza, un
+  lettore di schermo dice solo «pulsante». Nella web app lo controlla il lint
+  (`lint/button-name.mjs`); i campi hanno il testo di almeno 16px, sotto Safari su
+  iPhone ingrandisce la pagina.
 - Il pulsante principale non si spegne in silenzio: `aria-disabled` e, al clic,
   un toast che dice cosa manca (vedi la lista di controllo di `NewApptModal`).
 - Colori solo da variabili CSS (`var(--clay)`, `var(--ok-tint)`, …): il

@@ -69,7 +69,7 @@ export const SALON_SLUG = 'the-parlour';
 `;
 
 // useTodayKey e gli altri ascoltano documento e finestra
-globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
+globalThis.document = { visibilityState: 'visible', documentElement: {}, addEventListener() {}, removeEventListener() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 
 /** Uno schermo (percorso da apps/client-app/) col mondo finto; `stubs`: i

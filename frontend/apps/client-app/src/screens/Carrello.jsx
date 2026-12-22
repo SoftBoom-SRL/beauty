@@ -21,7 +21,7 @@ import {
 
 const inputCss = {
   width: '100%', boxSizing: 'border-box', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--hair)',
-  fontSize: 15, fontFamily: 'var(--sans)', background: 'var(--paper-0)',
+  fontSize: 16, fontFamily: 'var(--sans)', background: 'var(--paper-0)',
 };
 
 export default function Carrello() {

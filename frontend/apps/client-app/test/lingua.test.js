@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import {
   boot, fail, fakeCtx, loadProvider, loadScreen, lost, net, pending, reply, setSession, text,
 } from './fake-app.mjs';
-import { mount, renderHook } from './load.mjs';
+import { loadModule, mount, renderHook } from './load.mjs';
 
 const { AppProvider } = await loadProvider();
 const GIADA = { access: 'x', client: { id: 1, first_name: 'Giada', last_name: 'Neri', lang: 'it' } };
@@ -24,6 +24,17 @@ async function withApp(session, body) {
     await body({ ctx, tap: (l) => ctx().setLang(l), now: () => { const c = ctx(); return [c.lang, c.cardLang]; } });
   } finally { h.unmount(); }
 }
+
+test('la pagina dice in che lingua è, per i lettori di schermo (12-09)', async () => {
+  const { LangProvider } = await loadModule('../../packages/shared/src/i18n.jsx', { react: true, jsx: true });
+  const h = renderHook(LangProvider, { children: null });
+  try {
+    assert.equal(document.documentElement.lang, 'it');
+    h.result.props.value.setLang('en');
+    h.render();
+    assert.equal(document.documentElement.lang, 'en');
+  } finally { h.unmount(); }
+});
 
 test('dal pulsante in alto la lingua si salva anche sulla scheda (12-07)', () => withApp(GIADA, async ({ tap, now }) => {
   // Cambiava solo lo schermo: l'app in inglese, conferme e promemoria in italiano.
