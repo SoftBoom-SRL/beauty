@@ -490,9 +490,13 @@ def get_performance(request, operator_id: int, months: int = 6, location_id: int
 
 @router.get("/{int:operator_id}/clients", auth=staff_auth, response=list[ServedClientOut])
 def get_served_clients(request, operator_id: int, q: str = ""):
+    """Le clienti che l'operatrice ha servito, dall'ultima venuta: visite (i giorni),
+    ultima visita e quanto hanno speso con lei (null, con `cash_hidden`, senza il
+    permesso vendite). Chi vede solo alcune sedi: visite e speso di quelle e
+    quelli senza sede."""
     ctx = request.auth
     operator = _operator(ctx, operator_id)
-    rows = served_clients(operator, q=q)
+    rows = served_clients(operator, q=q, location_ids=allowed_location_ids(ctx))
     if not _sees_cash(ctx):
         # Spesa, visite e ultima visita: gli stessi dati che la scheda cliente
         # nasconde a chi non ha il permesso vendite (`stats_hidden`), che qui

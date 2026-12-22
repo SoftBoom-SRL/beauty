@@ -363,6 +363,16 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
 - Note: GET/POST/DELETE `/{id}/notes` (scope clients).
 - Schede tecniche: GET `/{id}/sheets`, POST `/{id}/sheets` (scope clients, log).
   NESSUN endpoint update/delete (read-only dopo il salvataggio).
+- GET `/{id}/history` (scope clients) → la timeline della scheda (visite con incasso,
+  caparra, note e schede; vendite al banco; note e schede senza visita) e i conteggi.
+  Chi vede solo alcune sedi trova anche le visite delle altre, perché la cliente è di tutto
+  il salone (domani ha un appuntamento ad Africano), ma ridotte: `elsewhere: true` e un
+  `appointment` con {id, location_id, location_name, start, end, status, total_duration_min,
+  items: [{id, service_name, operator_name, duration_min}]}, senza prezzi, note interne,
+  caparra né incasso; le vendite al banco di quelle sedi non ci sono. Note e schede sono della
+  cliente e si leggono tutte, ma una nuova non si aggancia a una visita di quelle sedi (404).
+  GET `/{id}/appointments` (scope clients), in forma d'agenda, ha solo le visite delle sue
+  sedi e quelle senza sede.
 
 **Tests**: import upsert, client_facts con dati minimi, immutabilità scheda
 (nessuna rotta update), schede senza telefono e contatto (`test_no_phone`),
@@ -497,6 +507,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   (403; resta libero il solo `cycle_weeks`, che va con i turni). Spostarle fuori dalle sue sedi,
   anche in «tutte», → 403.
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
+  Di un'operatrice che gira, chi vede solo alcune sedi conta visite e speso di quelle (e quelli senza sede).
 - Pubblico (no auth, tetto per IP): GET `/public/operators?salon=slug&location_id=` →
   operatrici prenotabili dall'app nella sede (`location_id` facoltativo: senza, la
   predefinita) e quelle senza sede.

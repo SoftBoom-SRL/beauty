@@ -3,12 +3,15 @@
 // incasso, nota appuntamento, note di trattamento con foto/documenti e schede
 // tecniche; più vendite al banco, note e schede non legate a una visita.
 // Da ogni visita si aggiunge una nota di trattamento (con allegati) o si apre
-// la scheda tecnica, senza uscire dal profilo.
+// la scheda tecnica, senza uscire dal profilo. Le visite di una sede che chi
+// guarda non vede (`elsewhere`) arrivano ridotte: quando, che cosa, con chi e
+// dove, senza importi né note, e lì non si aggiunge niente.
 import React, { useCallback, useEffect, useState } from 'react';
 import { EmptyState, Icon, fmtEur, fmtEurNoFree, fmtDur, timeLabel, minutesOfDay, statusMeta, toastApiError } from '@youty/shared';
 import { useDash, useLive } from '../../../ctx.jsx';
 import { NoteCard, NoteComposer } from '../NoteBits.jsx';
 import { dateLabel, depositBadge, sheetVal, timelineDate, visitPaidState } from '../helpers.js';
+import { placeName } from '../../../app/locationAccess.js';
 import { clientsApi } from '../../../api/clients.js';
 import { useOnModalClosed } from '../../../hooks/useOnModalClosed.js';
 import { methodLabel } from '../../pos/lib.js';
@@ -16,7 +19,7 @@ import { saleLineIcon, saleLineLabel } from '../../pos/history.js';
 import NoReceiptBadge from '../../pos/NoReceiptBadge.jsx';
 
 export default function StoricoTab({ c }) {
-  const { t, lang, fireToast, hasScope, openModal, modal } = useDash();
+  const { t, lang, salon, fireToast, hasScope, openModal, modal } = useDash();
   const canWrite = hasScope('clients');
   const [hist, setHist] = useState(null);
   const [filter, setFilter] = useState('all'); // all | visits | notes | sheets
@@ -87,7 +90,7 @@ export default function StoricoTab({ c }) {
             <span className="t-meta" style={{ color: 'var(--clay-ink)' }}>{t('Prossimi appuntamenti', 'Upcoming appointments')} · {upcoming.length}</span>
             <Icon name="chevD" size={13} color="var(--muted-2)" style={{ transform: showUpcoming ? 'none' : 'rotate(-90deg)', transition: 'transform 140ms' }} />
           </button>
-          {showUpcoming && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{upcoming.slice().reverse().map((e) => <VisitCard key={'u' + e.appointment.id} e={e} lang={lang} t={t} upcoming salesHidden={salesHidden} />)}</div>}
+          {showUpcoming && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{upcoming.slice().reverse().map((e) => <VisitCard key={'u' + e.appointment.id} e={e} lang={lang} t={t} upcoming salesHidden={salesHidden} place={e.appointment.location_name || placeName(salon, e.appointment.location_id)} />)}</div>}
         </div>
       )}
 
@@ -111,10 +114,11 @@ export default function StoricoTab({ c }) {
                   </div>
                   <span style={{ position: 'absolute', left: -22, top: 8, width: 12, height: 12, borderRadius: 99, background: dot, border: '2px solid var(--surface)', boxShadow: '0 0 0 1px var(--hair)' }} />
                   {e.kind === 'visit' && (
-                    <VisitCard e={e} lang={lang} t={t} canWrite={canWrite} salesHidden={salesHidden}
+                    <VisitCard e={e} lang={lang} t={t} canWrite={canWrite && !e.elsewhere} salesHidden={salesHidden}
+                      place={e.appointment.location_name || placeName(salon, e.appointment.location_id)}
                       composerOpen={composer === e.appointment.id}
                       onCompose={() => setComposer(composer === e.appointment.id ? null : e.appointment.id)}
-                      onSheet={() => openModal('techsheet', { clientId: c.id, apptId: e.appointment.id, apptLabel: `${dateLabel(e.date, lang)} · ${(e.appointment.items || []).map((x) => x.service_name).join(' + ')}`, viewSheetId: e.sheets[0]?.id || null })}
+                      onSheet={() => openModal('techsheet', { clientId: c.id, apptId: e.elsewhere ? null : e.appointment.id, apptLabel: `${dateLabel(e.date, lang)} · ${(e.appointment.items || []).map((x) => x.service_name).join(' + ')}`, viewSheetId: e.sheets[0]?.id || null })}
                       composer={composer === e.appointment.id && (
                         <NoteComposer clientId={c.id} appointmentId={e.appointment.id} autoFocus compact onCancel={() => setComposer(null)}
                           onSaved={(n) => { setComposer(null); patchNote(e.appointment.id, n); }} />
@@ -152,14 +156,15 @@ export default function StoricoTab({ c }) {
 }
 
 /* ---- una visita: servizi, operatrici, stato, incasso, note, schede ---- */
-function VisitCard({ e, lang, t, upcoming, canWrite, salesHidden, composerOpen, onCompose, onSheet, composer, noteCards }) {
+function VisitCard({ e, lang, t, upcoming, canWrite, salesHidden, place, composerOpen, onCompose, onSheet, composer, noteCards }) {
   const a = e.appointment;
   const sm = statusMeta(a.status, t);
   const start = minutesOfDay(a.start), end = minutesOfDay(a.end);
   const cancelled = a.status === 'cancelled' || a.status === 'no_show';
   // l'incasso di una visita passata è nascosto a chi non ha «vendite» (C5);
-  // il prezzo «previsto» di una visita futura è dell'agenda e resta
-  const saleHidden = salesHidden && !upcoming;
+  // il prezzo «previsto» di una visita futura è dell'agenda e resta. In una
+  // sede che chi guarda non vede non ci sono né l'uno né l'altro (04-04)
+  const saleHidden = e.elsewhere || (salesHidden && !upcoming);
   const dep = depositBadge(a);
   const paidState = visitPaidState(e, upcoming);
   const depLook = dep && {
@@ -183,6 +188,7 @@ function VisitCard({ e, lang, t, upcoming, canWrite, salesHidden, composerOpen, 
             <span style={{ fontSize: 11, fontWeight: 700, color: sm.color, background: sm.tint, padding: '2px 8px', borderRadius: 99 }}>{sm.label}</span>
             {depLook && <span title={depLook.title} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: depLook.color }}><Icon name="wallet" size={11} color={depLook.color} />{depLook.label}</span>}
             {a.created_via === 'app' && <span className="t-sm" style={{ fontSize: 11, color: 'var(--muted-2)' }}>· {t('dall’app', 'from the app')}</span>}
+            {place && <span className="t-sm" style={{ fontSize: 11.5, color: 'var(--muted)' }}>· {place}</span>}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 6 }}>
             {(a.items || []).map((it) => (
@@ -190,7 +196,7 @@ function VisitCard({ e, lang, t, upcoming, canWrite, salesHidden, composerOpen, 
                 <Icon name="scissors" size={13} color="var(--muted-2)" />
                 <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{it.service_name}</span>
                 <span className="t-sm" style={{ color: 'var(--muted)' }}>· {it.operator_name.split(' ')[0]} · {fmtDur(it.duration_min, lang)}</span>
-                <span className="t-num" style={{ marginLeft: 'auto', fontSize: 13.5 }}>{fmtEur(Number(it.price), lang)}</span>
+                {!e.elsewhere && <span className="t-num" style={{ marginLeft: 'auto', fontSize: 13.5 }}>{fmtEur(Number(it.price), lang)}</span>}
               </div>
             ))}
           </div>
@@ -200,7 +206,7 @@ function VisitCard({ e, lang, t, upcoming, canWrite, salesHidden, composerOpen, 
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           {saleHidden ? (
-            <div className="t-sm" title={t('Richiede il permesso vendite', 'Requires the sales permission')} style={{ color: 'var(--muted-2)', fontSize: 11.5, fontWeight: 600 }}>{t('importo riservato', 'amount restricted')}</div>
+            <div className="t-sm" title={e.elsewhere ? t('Visita di una sede che non vedi: importi e note li legge chi ci lavora', 'Visit at a location you can’t see: amounts and notes are for its staff') : t('Richiede il permesso vendite', 'Requires the sales permission')} style={{ color: 'var(--muted-2)', fontSize: 11.5, fontWeight: 600 }}>{t('importo riservato', 'amount restricted')}</div>
           ) : (
             <React.Fragment>
               <div className="t-num" style={{ fontSize: 17, fontWeight: 700 }}>{fmtEur(Number(e.sale ? e.sale.total : a.total_price), lang)}</div>

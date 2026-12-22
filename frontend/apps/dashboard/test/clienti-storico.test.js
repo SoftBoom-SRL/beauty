@@ -9,9 +9,9 @@ import { test } from 'node:test';
 
 import { setSalonTz } from '../../../packages/shared/src/format.js';
 import { dateLabel, daysToBirthday, depositBadge, timelineDate, visitPaidState } from '../src/sections/clienti/helpers.js';
-import { findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
-const { default: StoricoTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/StoricoTab.jsx', { expand: ['SaleMeta'] });
+const { default: StoricoTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/StoricoTab.jsx', { expand: ['SaleMeta', 'VisitCard', 'SheetRow'] });
 
 test('visita serale: nella timeline vale il giorno del salone, non quello del dispositivo', () => {
   setSalonTz('Europe/Rome');
@@ -86,5 +86,36 @@ test('le vendite della cliente: ogni riga ha il suo nome, anche la quota dell’
   m.render();
   const names = findAll(m.tree, (x) => x.type === 'span' && x.props.style?.fontWeight === 600 && x.props.style?.color === 'var(--ink)').map(textOf);
   assert.deepEqual(names, ['Exclusive Card', 'Shampoo', 'Spedizione']);
+  m.unmount();
+});
+
+test('visita di una sede che chi guarda non vede: quando, che cosa e dove, senza importi né gesti (04-04)', async () => {
+  // dalla scheda della cliente uscivano importo, metodo e nota interna di una visita che aperta per id dà 404
+  const items = [{ id: 1, service_name: 'Gel', operator_name: 'Marta Neri', duration_min: 60 }];
+  const there = { id: 21, location_id: 2, location_name: 'Africano', start: '2026-12-20T10:00:00+01:00', end: '2026-12-20T11:00:00+01:00', status: 'closed', total_duration_min: 60, items };
+  const here = { ...there, id: 20, location_id: 1, location_name: undefined, start: '2026-12-18T10:00:00+01:00', end: '2026-12-18T11:00:00+01:00', total_price: '70.00', note: 'unghie corte', items: [{ ...items[0], price: '70.00' }] };
+  const visit = (appointment, patch) => ({ kind: 'visit', date: appointment.start, upcoming: false, elsewhere: false, appointment, sale: null, deposit_sale: null, covered_by_sale: null, notes: [], sheets: [], ...patch });
+  const entries = [visit(there, { elsewhere: true, sheets: [{ id: 5, treatment: 'Gel', category: 'nail' }] }), visit(here)];
+  installDom();
+  globalThis.__api = { get: () => Promise.resolve({ entries, counts: {}, sales_hidden: false }) };
+  const openModal = spy();
+  globalThis.__dash = { t: (it) => it, lang: 'it', salon: { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }] }, services: [], fireToast: spy(), hasScope: () => true, openModal, modal: null };
+  const m = mount(StoricoTab, { c: { id: 7 } });
+  await new Promise((r) => setImmediate(r));
+  m.render();
+  const [first, second] = findAll(m.tree, (x) => x.props?.className === 'dk-card').map((card) => ({ card, text: textOf(card) }));
+  assert.match(first.text, /Gel/);
+  assert.match(first.text, /Marta/);
+  assert.match(first.text, /· Africano/);
+  assert.match(first.text, /importo riservato/);
+  assert.doesNotMatch(first.text, /€|NaN|non incassato|Nota \/ foto/);
+  // la scheda tecnica si apre, ma una nuova da lì non si aggancia a quella visita (il server risponde 404)
+  find(first.card, (x) => x.props?.className === 'dk-row').props.onClick();
+  assert.deepEqual([openModal.calls[0][1].apptId, openModal.calls[0][1].viewSheetId], [null, 5]);
+  // quella della sua sede è com'era, con la sede accanto
+  assert.match(second.text, /· Prati/);
+  assert.match(second.text, /70,00/);
+  assert.match(second.text, /unghie corte/);
+  assert.match(second.text, /Nota \/ foto trattamento/);
   m.unmount();
 });

@@ -217,8 +217,14 @@ def performance_series(operator, months: int = 6, location_ids=None) -> list[dic
     return series
 
 
-def served_clients(operator, q: str = "") -> list[dict]:
-    """Clienti serviti dall'operatrice (da appuntamenti passati) + storico vendite."""
+def served_clients(operator, q: str = "", location_ids=None) -> list[dict]:
+    """Clienti serviti dall'operatrice (da appuntamenti passati) + storico vendite.
+
+    `location_ids` (None = tutte): visite e speso di quelle sedi e quelli senza
+    sede, come `performance_series`. Di un'operatrice che gira, chi vede solo
+    Centro leggeva le clienti e gli incassi anche di Nord (04-04 della revisione
+    del 22/12/2026).
+    """
     now = timezone.now()
     # Le visite in cui l'operatrice ha fatto almeno un servizio, non solo
     # quelle in cui è la principale: chi fa i servizi secondari perdeva le sue
@@ -227,7 +233,7 @@ def served_clients(operator, q: str = "") -> list[dict]:
     involved = Q(operator=operator) | Q(
         pk__in=AppointmentService.objects.filter(operator=operator).values("appointment_id")
     )
-    qs = Appointment.objects.filter(involved, start__lt=now).exclude(
+    qs = Appointment.objects.filter(involved, location_q(location_ids), start__lt=now).exclude(
         status__in=["cancelled", "no_show"]
     )
     if q:
@@ -251,7 +257,8 @@ def served_clients(operator, q: str = "") -> list[dict]:
         spent_by_client = {
             item["sale__client_id"]: item["total"] or Decimal("0")
             for item in SaleLine.objects.filter(
-                operator=operator, sale__client_id__in=[r["client_id"] for r in rows]
+                location_q(location_ids, "sale__location"),
+                operator=operator, sale__client_id__in=[r["client_id"] for r in rows],
             )
             .values("sale__client_id")
             .annotate(total=Sum("amount"))
