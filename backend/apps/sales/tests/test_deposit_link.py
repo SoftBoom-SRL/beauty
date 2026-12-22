@@ -106,6 +106,23 @@ class DepositLinkAndConnectTests(TestCase):
         self.assertFalse(res.json()["payments_enabled"])
 
     @override_settings(STRIPE_SECRET_KEY="sk_test_x", CLIENT_APP_ORIGIN="https://app.example.com")
+    def test_a_long_link_is_stored_whole(self):
+        """Il campo si fermava a 500 caratteri e PostgreSQL rifiutava il salvataggio (SQLite
+        no): il link non partiva, e passata la scadenza lo slot si liberava da solo
+        («da verificare» della revisione del 22/12/2026)."""
+        SalonSettings.objects.filter(salon=self.salon).update(
+            stripe_account_id="acct_salon", stripe_details_submitted=True, stripe_charges_enabled=True,
+        )
+        url = "https://checkout.stripe.com/c/pay/cs_live_1#" + "a" * 900
+        with patch("stripe.checkout.Session.create", return_value=_session("cs_live_1", url=url)) as create:
+            res = self.client.post(f"/api/sales/appointments/{self.appointment.id}/deposit-link", data="{}", content_type="application/json", **self.staff_auth)
+        create.assert_called_once()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.appointment.refresh_from_db()
+        self.assertEqual(self.appointment.deposit_payment_link, url)
+        self.assertEqual(OutboxEvent.objects.get(event_type="deposit.payment_link").payload["url"], url)
+
+    @override_settings(STRIPE_SECRET_KEY="sk_test_x", CLIENT_APP_ORIGIN="https://app.example.com")
     def test_link_is_created_stored_and_queued_for_the_client(self):
         SalonSettings.objects.filter(salon=self.salon).update(
             stripe_account_id="acct_salon", stripe_details_submitted=True, stripe_charges_enabled=True,

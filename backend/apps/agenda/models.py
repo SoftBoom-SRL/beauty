@@ -121,7 +121,8 @@ class Appointment(TimeStampedModel):
     # pagata, quando è partito il sollecito, il link di pagamento inviato.
     deposit_due_at = models.DateTimeField(null=True, blank=True)
     deposit_reminder_sent_at = models.DateTimeField(null=True, blank=True)
-    deposit_payment_link = models.URLField(max_length=500, blank=True, default="")
+    # Il link è un indirizzo di Stripe, che non ne dichiara la lunghezza: senza limite.
+    deposit_payment_link = models.TextField(blank=True, default="")
     # Sessione Checkout dietro al link. Serve a chiuderla quando se ne crea una
     # nuova: due link aperti sulla stessa caparra significano due pagamenti
     # possibili, e il secondo arrivava senza che nessuno lo riconciliasse.
