@@ -385,3 +385,31 @@ test('la firma: parte la dichiarazione che si ha davanti; se è cambiata si rico
   assert.deepEqual([second.health, second.signature_png], [{ expected_updated_at: LATEX.updated_at }, 'data:image/png;base64,AA']);
   assert.equal(signed, 1);
 });
+
+test('11-11: passando al cartaceo e ritorno il riquadro è vuoto, e senza una firma nuova non si firma', async () => {
+  const { default: SignModal } = await loadComponent('apps/dashboard/src/sections/clienti/SignModal.jsx');
+  installDom();
+  const doc = { id: 9, kind: 'privacy', title_it: 'Privacy', body_it: 'Testo', warnings_it: '', requires_signature: true };
+  globalThis.__api = { get: spy(() => Promise.resolve(doc)), post: spy(() => Promise.resolve({ id: 1 })) };
+  const toasts = [];
+  globalThis.__dash = { t, lang: 'it', fireToast: (x) => toasts.push(x.msg) };
+  const m = mount(SignModal, { client: { id: 7, full_name: 'Maria Russo', lang: 'it' }, documents: [], documentId: 9, health: null, onClose() {} });
+  mounted.push(m);
+  await flush(); m.render(); m.render();
+  const mode = () => find(m.tree, (el) => el.type?.name === 'DkSeg' && el.props.options.some((o) => o.value === 'paper'));
+  const draw = () => { find(m.tree, (el) => el.type?.name === 'SignaturePad').props.onChange({ valid: true, png: 'data:image/png;base64,AA' }); m.render(); };
+  const ready = () => !find(m.tree, (el) => el.type === 'button' && textOf(el) === 'Firma').props['aria-disabled'];
+  draw();
+  assert.equal(ready(), true);
+  mode().props.onChange('tablet'); m.render();       // la scelta che c'è già: il disegno resta
+  assert.equal(ready(), true);
+  mode().props.onChange('paper'); m.render();
+  mode().props.onChange('tablet'); m.render();
+  assert.equal(ready(), false);
+  click(m, 'Firma');
+  await flush();
+  assert.equal(globalThis.__api.post.calls.length, 0);
+  assert.deepEqual(toasts, ['Manca la firma: firma nel riquadro']);
+  draw();
+  assert.equal(ready(), true);
+});

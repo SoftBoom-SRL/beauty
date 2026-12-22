@@ -19,6 +19,8 @@ const fieldCss = {
   fontSize: 14, fontFamily: 'var(--sans)', background: 'var(--surface)', color: 'var(--ink)', resize: 'vertical',
 };
 
+const NO_DRAWING = { valid: false, png: null }; // il riquadro della firma ancora vuoto
+
 /**
  * `client`: { id, full_name, lang }; `documents`: righe di stato del server
  * ({ document_id, title_it, status, … }); `documentId` per partire da un
@@ -32,7 +34,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
   const [readLang, setReadLang] = useState(client?.lang === 'en' ? 'en' : 'it');
   const [channel, setChannel] = useState('tablet');
   const [signerName, setSignerName] = useState(client?.full_name || '');
-  const [pad, setPad] = useState({ valid: false, png: null });
+  const [pad, setPad] = useState(NO_DRAWING);
   const [accepted, setAccepted] = useState(false);
   const [draft, setDraft] = useState(() => healthDraft(health));
   const [busy, setBusy] = useState(false);
@@ -45,10 +47,19 @@ export default function SignModal({ client, documents, documentId, health, appoi
       const full = await consentDocsApi.get(id);
       setDoc(full);
       setChannel(full.requires_signature ? 'tablet' : 'staff');
-      setPad({ valid: false, png: null });
+      setPad(NO_DRAWING);
       setAccepted(false);
     } catch (err) { toastApiError(err, fireToast, t); }
     finally { setLoadingDoc(false); }
+  };
+  const pickChannel = (v) => {
+    if (v === channel) return;
+    setChannel(v);
+    setAccepted(false);
+    // Tornando da «Modulo cartaceo» il riquadro è nuovo e bianco, ma «Firma»
+    // restava accesa e registrava il disegno di prima, che nessuno vedeva più
+    // (11-11 della revisione del 22/12/2026).
+    setPad(NO_DRAWING);
   };
   // Il modulo indicato da chi apre: lo si carica all'apertura.
   useEffect(() => { if (documentId) pick(documentId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -170,7 +181,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
               )}
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                <DkSeg value={channel} onChange={(v) => { setChannel(v); setAccepted(false); }} options={channelOptions} />
+                <DkSeg value={channel} onChange={pickChannel} options={channelOptions} />
                 <input value={signerName} onChange={(e) => setSignerName(e.target.value)} maxLength={160}
                   placeholder={tc('Nome e cognome', 'Full name')} aria-label={tc('Nome e cognome', 'Full name')}
                   style={{ ...fieldCss, width: 'auto', flex: 1, minWidth: 180 }} />
