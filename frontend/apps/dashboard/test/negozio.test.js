@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import {
   cancelReasonLabel, linesSummary, listingCandidates, listingProblem, onlinePriceBody, orderActions, orderBadge,
-  orderFilters, orderStatusMeta, partlyRefunded, refundLeft, settingsBody, showcaseBadge,
+  orderFilters, orderStatusMeta, partlyRefunded, refundDetail, refundLeft, settingsBody, showcaseBadge,
 } from '../src/sections/negozio/lib.js';
 import { needsShopState, shopNavVisible } from '../src/app/shopNav.js';
 
@@ -51,6 +51,18 @@ test('stati, motivi e filtri hanno sempre un testo', () => {
   assert.equal(cancelReasonLabel('stripe_disconnected', t), 'Stripe scollegato prima del pagamento');
   assert.equal(cancelReasonLabel('', t), '');
   assert.deepEqual(orderFilters(t).map(([k]) => k), ['open', 'pending', 'done', 'closed', '']);
+});
+
+test('conferma del rimborso: dice che cosa cambia in cassa, che dipende dal giorno del pagamento', () => {
+  // 02-16 della revisione del 22/12/2026: annunciava sempre l'annullo della vendita.
+  const order = { status: 'paid', sale_id: 7, refund_due: false };
+  assert.match(refundDetail(order, true, t), /la vendita si annulla in cassa/);
+  assert.match(refundDetail(order, false, t), /esce dalla cassa di oggi/);
+  assert.doesNotMatch(refundDetail(order, false, t), /annulla/);
+  // già annullato, o senza una vendita registrata: tornano solo i soldi
+  for (const only of [{ ...order, status: 'cancelled', refund_due: true }, { ...order, sale_id: null }]) {
+    for (const today of [true, false]) assert.match(refundDetail(only, today, t), /non cambia niente/);
+  }
 });
 
 test('rimborso parziale fatto da Stripe: si rimborsa solo quello che resta', () => {
