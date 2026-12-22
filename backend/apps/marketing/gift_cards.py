@@ -351,6 +351,27 @@ def has_remaining(card) -> bool:
     return card.balance > 0 or bool(card.gift_service_id and card.sessions_left > 0)
 
 
+def covers_line(card) -> bool:
+    """Vero se la carta paga per intero una riga del suo trattamento, anche dove costa di più.
+
+    Le sedute (pacchetto, trattamento già pagato, carta a più sedute) e una carta
+    in omaggio, a saldo zero: la seduta è già pagata, quale che sia il prezzo
+    della riga. E il «servizio omaggio» della fedeltà: vinta la manicure da 40 €
+    del Centro, a Mare, dove ne costa 50, la cliente ne doveva 10 (07-09 della
+    revisione del 22/12/2026). Un regalo comprato copre quanto è costato, e una
+    carta da una seduta già usata in parte il saldo che le resta. Lo usano la
+    caparra (`deposits.gift_covered_amount`) e il conto (`covers_line` dei regali
+    della visita).
+    """
+    if not card.gift_service_id or card.sessions_left <= 0:
+        return False
+    if card.sessions_total > 1:
+        return True
+    return card.balance == card.initial_value and (
+        card.kind != GiftCard.Kind.GIFT or card.balance == 0 or card.paid_method == LOYALTY_PAID_METHOD
+    )
+
+
 def _counts_sessions(card) -> bool:
     """Vero per le carte a trattamento con più sedute: lì il riscatto conta le sedute."""
     return bool(card.gift_service_id) and (card.sessions_total or 1) > 1

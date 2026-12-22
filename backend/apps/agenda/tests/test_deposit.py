@@ -813,6 +813,36 @@ class DepositNetOfGiftCardsTests(RealShiftsTestBase):
         body = self._book([self.cut30, self.cut30, self.cut30])  # due coperte, una da pagare
         self.assertEqual(Decimal(body["deposit_amount"]), Decimal("9.00"))
 
+    def test_a_loyalty_reward_covers_the_treatment_where_it_costs_more(self):
+        # 07-09 della revisione del 22/12/2026: vinto il taglio a 20 €, dove ne
+        # costa 30 la cliente ne pagava 10 (e la caparra si chiedeva su quelli).
+        self.gift(self.cut30, Decimal("20.00"), buyer_client=None, paid_method="loyalty")
+        body = self._book([self.cut30, self.cut30])  # uno solo è omaggio
+        self.assertEqual(Decimal(body["deposit_amount"]), Decimal("9.00"))
+        self.assertEqual([gift["covers_line"] for gift in body["gifts"]], [True])
+        # usato in parte non è più «un taglio»: vale il saldo che gli resta
+        Appointment.objects.all().delete()
+        from apps.marketing.models import GiftCard
+
+        GiftCard.objects.update(balance=Decimal("10.00"))
+        body = self._book([self.cut30])
+        self.assertEqual(Decimal(body["deposit_amount"]), Decimal("6.00"))
+        self.assertEqual([gift["covers_line"] for gift in body["gifts"]], [False])
+
+    def test_a_treatment_paid_in_advance_covers_it_at_the_new_price(self):
+        # pagato 20 € quando il listino era 20: al conto è una seduta, qui era
+        # denaro e la caparra si chiedeva sui 10 € di aumento
+        self.gift(self.cut30, Decimal("20.00"), kind="prepaid", buyer_client=self.anna)
+        body = self._book([self.cut30])
+        self.assertEqual(body["deposit_status"], Appointment.DepositStatus.NONE)
+        # un regalo comprato copre quanto è costato
+        Appointment.objects.all().delete()
+        from apps.marketing.models import GiftCard
+
+        GiftCard.objects.update(kind="gift", buyer_client=self.bea)
+        body = self._book([self.cut30])
+        self.assertEqual(Decimal(body["deposit_amount"]), Decimal("3.00"))
+
     def test_used_up_or_expired_sessions_do_not_count(self):
         self.gift(self.cut30, Decimal("0.00"), kind="package", sessions_total=3, sessions_left=0,
                   status="redeemed")

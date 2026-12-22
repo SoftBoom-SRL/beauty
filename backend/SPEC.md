@@ -1405,9 +1405,12 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   chi incassa: se intanto sono cambiate (l'ha iscritta un'altra postazione) risponde 409.
 - In agenda (`appt.gifts`, `agenda.presenters._gifts_out`) ogni trattamento già pagato
   che copre un servizio della visita: {gift_card_id, code, service_id, service_name,
-  balance, from_name, kind, sessions_total, sessions_left, session_value, package_name,
-  expires_at}. La caparra si calcola al netto: una carta a sedute copre una riga per
-  seduta rimasta, per intero; una carta a una seduta fino al suo saldo.
+  balance, from_name, kind, sessions_total, sessions_left, session_value, covers_line,
+  package_name, expires_at}. La caparra si calcola al netto: una carta a sedute copre una
+  riga per seduta rimasta, per intero; una carta a una seduta fino al suo saldo. Fanno
+  eccezione (`gift_cards.covers_line`, vero anche nell'uscita: il check-out dà alla riga il
+  valore della carta) il trattamento già pagato, quello in omaggio e il «servizio omaggio»
+  della fedeltà non ancora toccati: la riga è pagata anche dove il listino è più alto.
 - CRUD `/loyalty-programs`; GET `/loyalty-programs/{id}/accounts` (paginate).
 - CRUD `/communications`; POST `/communications/{id}/send` → risolve audience in
   client ids (labels → clienti con quelle categorie; consents.marketing True) →
