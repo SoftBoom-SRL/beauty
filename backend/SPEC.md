@@ -797,6 +797,11 @@ risposte in `presenters.py`.
   POST `/waitlist/{id}/contacted` → status contacted, log (404 per
   un'iscrizione di una sede che non è sua).
 - GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
+  `exclude_appointment_id` (facoltativo): gli orari per spostare quella visita, con le sue
+  righe al posto di `items`. Con `with_stay=true` solo quelli in cui ci sta tutta la
+  permanenza: gli altri appuntamenti della cliente che POST
+  `/appointments/{id}/move-stay` sposta con lei, alla stessa distanza e con le stesse
+  operatrici (403 se la permanenza passa da una sede che chi chiama non vede).
 
 **Endpoint cliente** (client_auth)
 - GET `/client/appointments` → futuri e passati (compatti).

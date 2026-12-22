@@ -5,7 +5,6 @@ stesso percorso risponderebbero 405 al secondo metodo.
 """
 
 from ninja import Router
-from ninja.errors import HttpError
 
 from apps.core.services import log_activity
 from common.auth import staff_auth
@@ -37,7 +36,7 @@ from ..schemas import (
 # col suffisso, come negli altri moduli delle rotte.
 from ..services import appointments as appointment_services
 from ..services import deposit_holds, deposits, history, importer, margin, refunds, search, stay, transitions
-from .params import _get_appointment, _get_operator, _get_visit_location
+from .params import _get_appointment, _get_operator, _get_visit_location, _require_whole_stay
 
 router = Router()
 
@@ -158,13 +157,7 @@ def move_appointment_stay(request, appointment_id: int, data: MoveStayIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
     appointment = _get_appointment(ctx, appointment_id)
-    # La permanenza può passare da una sede all'altra (la cliente fa il colore
-    # in centro e il taglio a Nord): chi vede una sede sola non sposta le
-    # visite dell'altra.
-    if allowed_location_ids(ctx) is not None and any(
-        not can_see_location(ctx, mate.location_id) for mate in stay.stay_of(appointment)
-    ):
-        raise HttpError(403, "La permanenza comprende visite di una sede a cui non hai accesso")
+    _require_whole_stay(ctx, appointment)
     operator, from_operator = _move_operators(ctx, appointment, data)
     appointment, mates = stay.move_stay(
         appointment, data.start, operator=operator, from_operator=from_operator,

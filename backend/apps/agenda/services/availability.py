@@ -25,6 +25,7 @@ from .occupancy import (
     _chain_deadline,
     _opening_bands,
     _operators_qs,
+    _shift_windows_memo,
     bookable_operator_ids,
     soak_in_cabin,
 )
@@ -54,6 +55,20 @@ class PlanStep(NamedTuple):
     extends: bool = False
     cabin_id: int | None = None
     cabin_soak: int = 0
+
+
+class Companion(NamedTuple):
+    """Una visita che si sposta insieme a quella che si cerca (vedi `_companion`).
+
+    `offset`: a quanti minuti dal suo inizio comincia, anche prima; il resto è
+    quello con cui `_chain_at` controlla che ci stia, nella sede di lei.
+    """
+
+    offset: int
+    plan: list
+    windows: dict
+    bands: list | None
+    cabins: object
 
 
 def _slot_plan(
@@ -228,7 +243,7 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
 
 def _search_context(
     salon, day: dt.date, items: list[dict], location, *, exclude_appointment_id, keep_service_ids,
-    any_operator: bool = False,
+    any_operator: bool = False, also_exclude=(),
 ):
     """(piano, finestre di turno, impegni, cabine) per cercare in quel giorno; None se una voce non ha operatrici.
 
@@ -252,9 +267,33 @@ def _search_context(
         windows = {op.id: shift_windows(op, day) for op in operators}
     else:
         windows = {op.id: shift_windows(op, day, location) for op in operators}
-    busy = _busy_map(salon, day, exclude_appointment_id=exclude_appointment_id)
-    cabins = _cabin_load(salon, day, exclude_appointment_id=exclude_appointment_id, location=location)
+    busy = _busy_map(salon, day, exclude_appointment_id=exclude_appointment_id, also_exclude=also_exclude)
+    cabins = _cabin_load(
+        salon, day, exclude_appointment_id=exclude_appointment_id, location=location, also_exclude=also_exclude,
+    )
     return plan, windows, busy, cabins
+
+
+def _companion(appointment, offset: int, day: dt.date, moving_ids) -> Companion:
+    """La visita che si sposta insieme, per controllare che ci stia in quel giorno.
+
+    Si cerca con le SUE operatrici, anche una che nel frattempo non si prenota
+    più: lo spostamento della permanenza (`stay.move_stay`) non gliele cambia.
+    """
+    items, keep_service_ids = _visit_plan(appointment)
+    operators = {item.operator_id: item.operator for item in appointment.items.select_related("operator")}
+    location = appointment.location
+    windows_of = _shift_windows_memo(day, location)
+    return Companion(
+        offset,
+        _slot_plan(
+            appointment.salon, items, list(operators.values()), moving=True, keep_service_ids=keep_service_ids,
+            location=location,
+        ),
+        {operator_id: windows_of(operator) for operator_id, operator in operators.items()},
+        _opening_bands(appointment.salon, day, location),
+        _cabin_load(appointment.salon, day, location=location, also_exclude=moving_ids),
+    )
 
 
 def get_free_slots(
@@ -266,6 +305,7 @@ def get_free_slots(
     exclude_appointment_id: int | None = None,
     keep_service_ids=(),
     any_operator: bool = False,
+    together=(),
 ) -> list[dict]:
     """Slot liberi per una sequenza di servizi.
 
@@ -283,6 +323,11 @@ def get_free_slots(
     trattano come in `_slot_plan`.
     keep_service_ids: servizi già sulla visita, ammessi anche se disattivati.
     any_operator: ricerca del banco, vedi `_slot_plan`.
+    together: le altre visite che si spostano con quella, [(visita, minuti dal
+    suo inizio)] (`stay.moving_together`). Nemmeno loro contano come occupate, e
+    un orario vale solo se alla stessa distanza ci stanno tutte: si proponevano
+    le 10:00 in cui i piedi delle 11:00 finivano sopra un'altra cliente, e non le
+    10:30 occupate solo da loro (09-07 della revisione del 22/12/2026).
 
     Griglia dall'intervallo fasce orarie del salone (SalonSettings.slot_interval_min,
     default settings.AGENDA_SLOT_STEP_MIN). Un orario t è valido se i servizi
@@ -302,11 +347,15 @@ def get_free_slots(
     context = _search_context(
         salon, date, items, location,
         exclude_appointment_id=exclude_appointment_id, keep_service_ids=keep_service_ids,
-        any_operator=any_operator,
+        any_operator=any_operator, also_exclude=[visit.pk for visit, _offset in together],
     )
     if context is None:
         return []
     plan, windows, busy, cabins = context
+    moving_ids = [exclude_appointment_id, *(visit.pk for visit, _offset in together)]
+    companions = [_companion(visit, offset, date, moving_ids) for visit, offset in together]
+    # anche i turni di chi fa le altre visite: i buchi si contano nella loro agenda
+    shifts = {op_id: own for c in companions for op_id, own in c.windows.items()} | windows
     min_useful = _min_useful_minutes(salon, step)
 
     # Le finestre di chi lavora davvero: quelle di chi può fare un aggiuntivo
@@ -328,6 +377,10 @@ def get_free_slots(
         if chain is None:
             continue
         assignment, segments = chain
+        others = [_chain_at(c.plan, c.windows, busy, tick + c.offset, c.bands, c.cabins) for c in companions]
+        if any(other is None for other in others):
+            continue
+        segments = segments + [segment for _who, more in others for segment in more]
         start_dt = _slot_datetime(date, tick)
         if start_dt is None:  # ora inesistente (passaggio all'ora legale)
             continue
@@ -336,7 +389,7 @@ def get_free_slots(
         slots.append({
             "start": start_dt.isoformat(),
             "assignment": assignment,
-            "recommended": _slot_is_recommended(segments, windows, busy, min_useful),
+            "recommended": _slot_is_recommended(segments, shifts, busy, min_useful),
         })
     return slots
 

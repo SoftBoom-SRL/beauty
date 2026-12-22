@@ -86,6 +86,15 @@ def movable_mates(appointment) -> list[Appointment]:
     ]
 
 
+def moving_together(appointment) -> list[tuple[Appointment, int]]:
+    """Le visite che si spostano con lei (`movable_mates`), ognuna con quanti minuti
+    dopo il suo inizio comincia (negativi: prima). Per cercare gli orari in cui
+    ci stanno tutte (`availability.get_free_slots`, `together`)."""
+    return [
+        (mate, int((mate.start - appointment.start).total_seconds() // 60)) for mate in movable_mates(appointment)
+    ]
+
+
 @transaction.atomic
 def move_stay(appointment, new_start, *, operator=None, from_operator=None, actor=None, force=False):
     """Sposta la visita e, dello stesso scarto, gli altri appuntamenti della sua permanenza.

@@ -5,7 +5,8 @@
 // forza); un orario a mano fuori dagli slot si forza subito, se serve.
 // Con altri appuntamenti della stessa permanenza (`stay`, GET …/stay) si
 // spostano anche loro, dello stesso scarto (POST /move-stay): prima si
-// riprogrammava un appuntamento per volta (Beauty Boutique, 11/2026).
+// riprogrammava un appuntamento per volta (Beauty Boutique, 11/2026). Allora
+// gli orari liberi sono quelli in cui ci stanno tutti (`with_stay`).
 // `busy`/`setBusy` sono del pannello, che resta aperto sotto; `place` la sede
 // della visita, nei saloni con più d'una: gli orari sono i suoi.
 import React, { useEffect, useRef, useState } from 'react';
@@ -45,27 +46,42 @@ export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireTo
    * mezz'ora non era mai possibile e gli orari proposti a una visita allungata
    * finivano in un 409 (01-05, 02-24, 13-17). `items` resta per un server che
    * non conosce ancora il parametro. Si ricarica anche quando la visita cambia
-   * (il pannello la segue) o dopo un 409. */
+   * (il pannello la segue) o dopo un 409.
+   *
+   * Con «Sposta tutta la seduta» (`with_stay`) gli orari in cui ci stanno anche
+   * gli altri appuntamenti: si proponevano le 10:00 in cui i piedi delle 11:00
+   * finivano sopra un'altra cliente, con un falso «appena occupate», e non le
+   * 10:30 occupate solo da loro (09-07 della revisione del 22/12/2026). */
   const version = apptVersion(appt);
-  const lastDay = useRef(null);
+  const last = useRef({ date: null, withMates: null });
   useEffect(() => {
     let on = true;
-    const sameDay = lastDay.current === date;
-    lastDay.current = date;
-    if (!sameDay) { setSlots(null); setSelStart(null); setNeedForce(false); }
-    agendaApi.getAvailability({ date, items, location_id: appt.location_id, exclude_appointment_id: appt.id })
+    const sameDay = last.current.date === date;
+    const switched = sameDay && last.current.withMates !== withMates;   // messa o tolta la spunta
+    last.current = { date, withMates };
+    if (!sameDay || switched) setSlots(null);
+    if (!sameDay) { setSelStart(null); setNeedForce(false); }
+    agendaApi.getAvailability({
+      date, items, location_id: appt.location_id, exclude_appointment_id: appt.id, ...(withMates ? { with_stay: true } : {}),
+    })
       .then((res) => {
         if (!on) return;
         setSlots(res);
         const cur = selRef.current;
         if (sameDay && cur && !needForceRef.current && !res.some((x) => x.start === cur)) {
           setSelStart(null);
-          fireToast({ msg: t(`Le ${timeLabel(minutesOfDay(cur))} non sono più libere: scegli un altro orario`, `${timeLabel(minutesOfDay(cur))} is no longer free: pick another time`), icon: 'alert' });
+          const hh = timeLabel(minutesOfDay(cur));
+          fireToast({
+            msg: !switched ? t(`Le ${hh} non sono più libere: scegli un altro orario`, `${hh} is no longer free: pick another time`)
+              : withMates ? t(`Alle ${hh} non ci sta tutta la seduta: scegli un altro orario`, `The whole visit doesn't fit at ${hh}: pick another time`)
+                : t(`Alle ${hh} questa visita da sola non ci sta: scegli un altro orario`, `This appointment alone doesn't fit at ${hh}: pick another time`),
+            icon: 'alert',
+          });
         }
       })
       .catch((err) => { if (on) { setSlots([]); toastApiError(err, fireToast, t); } });
     return () => { on = false; };
-  }, [date, version, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [date, version, reloadKey, withMates]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function move() {
     if (!selStart || busy) return;
@@ -167,7 +183,11 @@ export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireTo
           })}
         </div>
       ) : (
-        <div className="t-sm" style={{ color: 'var(--danger)', fontWeight: 600 }}>{t('Nessuno slot libero in questa data', 'No free slot on this date')}</div>
+        <div className="t-sm" style={{ color: 'var(--danger)', fontWeight: 600 }}>
+          {withMates
+            ? t('In questa data tutta la seduta non ci sta: prova un altro giorno, o togli la spunta per spostare solo questa visita', 'The whole visit doesn’t fit on this date: try another day, or clear the checkbox to move only this appointment')
+            : t('Nessuno slot libero in questa data', 'No free slot on this date')}
+        </div>
       )}
       {anyRecommended && <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5, marginTop: 8 }}>{t('Gli orari attenuati lascerebbero buchi invendibili.', 'Dimmed times would leave unsellable gaps.')}</div>}
       {/* orario a mano: anche fuori turno o sopra un'altra prenotazione (forzato) */}
