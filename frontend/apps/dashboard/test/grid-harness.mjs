@@ -186,7 +186,7 @@ export async function loadComponent(entry, { stubs = [], expand = [], realCtx = 
 
 /** Monta un componente: `render()` lo ridisegna (dopo un cambio di stato o di
  *  props), `attach(tree)` collega i nodi finti alle ref prima degli effetti. */
-export function mount(Comp, props, { attach } = {}) {
+export function mount(Comp, props = {}, { attach } = {}) {
   const R = globalThis.__mockReact || (globalThis.__mockReact = { inst: null });
   const inst = { slots: [], cursor: 0, effects: [], dirty: false, props };
   const m = {

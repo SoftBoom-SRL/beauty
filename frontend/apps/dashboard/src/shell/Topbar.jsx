@@ -24,7 +24,8 @@ import { apptLink } from './apptSearch.js';
  * livelli (ui/layers.js) di non chiudere anche la finestra sotto. */
 const POPOVER_AWAY = { event: 'pointerdown', capture: true, escape: true };
 
-export default function Topbar() {
+/* `onAsk`: apre l'assistente, per chi può usarlo (Shell). */
+export default function Topbar({ onAsk }) {
   const { t, lang, salon, tab, setTab, search, setSearch, openModal, modal, session, live, agendaDate, setDeepLink, hasScope } = useDash();
   /* In agenda si prenota sul giorno che si ha davanti; altrove il drawer decide
    * da sé (oggi). */
@@ -106,6 +107,12 @@ export default function Topbar() {
         </button>
         {notifOpen && <NotifPanel onClose={() => setNotifOpen(false)} t={t} lang={lang} events={live?.events || []} myId={session?.user?.id} streamOk={!!live?.streamOk} />}
       </div>
+
+      {onAsk && (
+        <button className="dk-iconbtn" style={{ flexShrink: 0 }} aria-label={t('Chiedi a Youty', 'Ask Youty')} title={t('Chiedi a Youty', 'Ask Youty')} onClick={onAsk}>
+          <Icon name="sparkle" size={19} color="var(--clay-ink)" />
+        </button>
+      )}
 
       {/* creazione: azione diretta + freccetta per il resto */}
       <div ref={newRef} style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>

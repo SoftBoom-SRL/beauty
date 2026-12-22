@@ -1,9 +1,9 @@
-/* yourang-return.css — il ritorno a yourang: il pill e il telo a bolla
+/* yourang-return.css — il ritorno a yourang: il pulsante e il telo a bolla
    (vedi shell/YourangReturn.jsx), e .sr-only per l'annuncio a chi usa un
    lettore di schermo. */
 
 /* ============================================================
-   Passaggio yourang ↔ portale: pill di ritorno + telo a bolla.
+   Passaggio yourang ↔ portale: pulsante di ritorno + telo a bolla.
 
    L'ancora del cerchio è `calc(100% - 2.5rem)` su entrambi gli assi, la STESSA
    che usano yourang (web/src/app/globals.css) e il portale food. Andata e
@@ -14,21 +14,27 @@
 
 /* L'indigo è il brand di UN ALTRO prodotto: sta qui come letterale e NON deve
    seguire i token del salone — `var(--clay)` qui sarebbe il bug, non la
-   soluzione. Un solo valore per pill e telo, di proposito: sono la stessa cosa
-   vista prima e durante il viaggio. */
+   soluzione. Un solo valore per pulsante e telo, di proposito: sono la stessa
+   cosa vista prima e durante il viaggio. */
 :root { --yourang-brand: 79 70 229; }
 
-.yr-return-pill {
-  position: fixed; right: 22px; bottom: 22px; z-index: 40;
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 16px; border-radius: 999px;
-  background: rgb(var(--yourang-brand)); color: #fff;
-  font-size: 13px; font-weight: 500; text-decoration: none;
-  box-shadow: var(--shadow-lg, 0 10px 28px rgba(0, 0, 0, .22));
-  transition: opacity 120ms var(--ease);
+.yr-return {
+  flex-shrink: 0; margin-top: 10px;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: 12px;
+  background: rgb(var(--yourang-brand) / .09); color: rgb(var(--yourang-brand));
+  font-size: 13.5px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  transition: background 120ms var(--ease);
 }
-.yr-return-pill:hover { opacity: .9; }
-.yr-return-pill:focus-visible { outline: 2px solid rgb(var(--yourang-brand)); outline-offset: 2px; }
+.yr-return:hover { background: rgb(var(--yourang-brand) / .16); }
+.yr-return:focus-visible { outline: 2px solid rgb(var(--yourang-brand)); outline-offset: 2px; }
+/* barra laterale compressa: solo l'icona, come le voci del menu */
+.dk-side-collapsed .yr-return { justify-content: center; padding-left: 0; padding-right: 0; }
+.dk-side-collapsed .yr-return span { display: none; }
+@media (max-width: 920px) {
+  .yr-return { justify-content: center; padding-left: 0; padding-right: 0; }
+  .yr-return span { display: none; }
+}
 
 .yr-sweep {
   position: fixed; inset: 0; z-index: 60;
@@ -65,7 +71,7 @@
   clip-path: circle(150% at calc(100% - 2.5rem) calc(100% - 2.5rem));
 }
 
-/* Arrivo da yourang: il cerchio si richiude sull'ancora dove sta il pill.
+/* Arrivo da yourang: il cerchio si richiude sull'ancora.
 
    `pointer-events: none` per la coda: una regione completamente ritagliata non
    dovrebbe ricevere hit-test per specifica, ma una dichiarazione costa meno che
@@ -90,7 +96,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .yr-return-pill { transition: none; }
+  .yr-return { transition: none; }
 
   /* Ridotto a un tick impercettibile invece di `animation: none`, e la
      differenza è portante: la sequenza avanza sull'`animationend` del telo,

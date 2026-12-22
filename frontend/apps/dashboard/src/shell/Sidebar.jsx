@@ -1,5 +1,6 @@
-// Sidebar.jsx — logo, main/manage nav with inline sub-tabs, location switcher
-// (e, per chi entra in più saloni, il passaggio da un salone all'altro).
+// Sidebar.jsx — logo, main/manage nav with inline sub-tabs, ritorno a yourang,
+// location switcher (e, per chi entra in più saloni, il passaggio da un salone
+// all'altro).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, staffAuth, toastApiError } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
@@ -9,6 +10,7 @@ import { hasManySalons, switchSalonBody } from '../app/locationAccess.js';
 import { needsShopState, shopNavVisible } from '../app/shopNav.js';
 import { sectionTabs, sectionTitle } from '../app/sections.js';
 import { shopApi } from '../api/shop.js';
+import YourangReturn from './YourangReturn.jsx';
 
 /** Il negozio è acceso? null finché non si sa, o quando non serve saperlo
  *  (vedi app/shopNav.js). Un errore vale «spento»: la voce non compare. */
@@ -69,6 +71,7 @@ export default function Sidebar({ collapsed, onToggleCollapse }) {
         <div className="dk-navsection">{t('Gestione', 'Manage')}</div>
         {NAV_MANAGE.map(navItem)}
       </nav>
+      <YourangReturn />
       <LocationSwitcher />
     </aside>
   );
