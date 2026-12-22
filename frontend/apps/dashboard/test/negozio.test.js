@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  cancelReasonLabel, linesSummary, listingCandidates, onlinePriceBody, orderActions, orderBadge,
+  cancelReasonLabel, linesSummary, listingCandidates, listingProblem, onlinePriceBody, orderActions, orderBadge,
   orderFilters, orderStatusMeta, partlyRefunded, refundLeft, settingsBody, showcaseBadge,
 } from '../src/sections/negozio/lib.js';
 import { needsShopState, shopNavVisible } from '../src/app/shopNav.js';
@@ -110,6 +110,15 @@ test('impostazioni: importi in centesimi con due decimali, soglia vuota = mai gr
   assert.equal(settingsBody({ shipping_cost: '', free_shipping_over: '49.995' }).free_shipping_over, '50.00');
   // nessun campo «enabled»: l'interruttore ha la sua chiamata
   assert.ok(!('enabled' in body));
+});
+
+test('vetrina: un prodotto che le clienti non vedono dice perché', () => {
+  // 02-14 della revisione del 22/12/2026: senza prezzo compariva a € 0,00 e non si poteva ordinare.
+  const listing = { product_active: true, usage: 'retail', price: '18.50' };
+  assert.equal(listingProblem(listing, t), '');
+  assert.equal(listingProblem({ ...listing, price: '0.00' }, t), 'senza prezzo: le clienti non lo vedono');
+  assert.equal(listingProblem({ ...listing, usage: 'internal' }, t), 'non vendibile in magazzino');
+  assert.equal(listingProblem({ ...listing, product_active: false, price: '0.00' }, t), 'non vendibile in magazzino');
 });
 
 test('prezzo online: vuoto = prezzo del magazzino, zero o testo = non valido', () => {

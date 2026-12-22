@@ -277,13 +277,23 @@ def available_qty(product: Product, reserved: dict[int, int]) -> int:
 
 
 def public_listings(salon) -> list[ShopListing]:
-    """I prodotti in vetrina che una cliente può vedere: attivi, del magazzino attivo, non a uso interno."""
-    listings = list(
-        ShopListing.objects.filter(salon=salon, active=True, product__active=True)
-        .exclude(product__usage=Product.Usage.INTERNAL)
-        .select_related("product")
-        .order_by("order", "id")
-    )
+    """I prodotti in vetrina che una cliente può vedere: attivi, del magazzino
+    attivo, non a uso interno e con un prezzo.
+
+    Senza prezzo (0) comparivano a € 0,00 e disponibili: la cliente li metteva
+    nel carrello e solo al pagamento leggeva che non si potevano ordinare (02-14
+    della revisione del 22/12/2026). Metterli in vetrina resta possibile, il
+    prezzo si può dare dopo: la dashboard segna quelli che ancora non si vedono.
+    """
+    listings = [
+        listing for listing in (
+            ShopListing.objects.filter(salon=salon, active=True, product__active=True)
+            .exclude(product__usage=Product.Usage.INTERNAL)
+            .select_related("product")
+            .order_by("order", "id")
+        )
+        if listing.price > 0
+    ]
     return with_shop_stock(salon, listings)
 
 

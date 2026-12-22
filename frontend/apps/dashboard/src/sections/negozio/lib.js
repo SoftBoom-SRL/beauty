@@ -113,6 +113,14 @@ export function listingCandidates(products, listings, q = '') {
     .sort((a, b) => String(a.name).localeCompare(String(b.name), 'it'));
 }
 
+/** Perché le clienti non vedono un prodotto che è in vetrina ("" se lo vedono, o se
+ *  l'ha spento il salone con l'interruttore). Senza prezzo non si può ordinare. */
+export function listingProblem(listing, t) {
+  if (!listing.product_active || listing.usage === 'internal') return t('non vendibile in magazzino', 'not for sale in inventory');
+  if (!(toCents(listing.price) > 0)) return t('senza prezzo: le clienti non lo vedono', 'no price: clients do not see it');
+  return '';
+}
+
 /** Il segno «in vetrina online» di un prodotto del Magazzino, o null se non c'è.
  *  `showcase` è la risposta di GET /api/shop/showcase ({ enabled, product_ids }):
  *  con il negozio spento il segno resta, ma spento, e dice perché. */

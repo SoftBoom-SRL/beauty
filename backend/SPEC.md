@@ -1838,7 +1838,8 @@ acceso ma per le clienti è chiuso.
 **Endpoint pubblici** (rate limit per IP; 404 se il negozio è chiuso)
 - GET `/public/shop?salon=` → consegne, spedizione, condizioni, indirizzo del ritiro.
 - GET `/public/products?salon=` → vetrina con `price`, `in_stock`, `max_qty`
-  (disponibilità con il tetto per riga, non la giacenza). Con le giacenze per sede del
+  (disponibilità con il tetto per riga, non la giacenza). Un prodotto senza prezzo non
+  c'è: non si potrebbe ordinare (in dashboard resta, segnato). Con le giacenze per sede del
   magazzino (§9) la giacenza che vende il negozio è quella della sede dell'ordine, la
   predefinita (`inventory.locations.shop_stock_qty`): nella vetrina, nel carrello e nel
   controllo al pagamento (merce spostata intanto → esaurito, rimborso).

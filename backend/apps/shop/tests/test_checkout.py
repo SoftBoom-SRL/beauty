@@ -83,6 +83,30 @@ class PublicShowcaseTests(ShopTestBase):
         self.assertNotIn("stock_qty", items["Shampoo"])
         self.assertNotIn("purchase_price", items["Shampoo"])
 
+    def test_a_product_without_a_price_is_not_shown(self):
+        """02-14 della revisione del 22/12/2026: compariva a € 0,00, disponibile, e
+        solo al pagamento si scopriva che non si poteva ordinare."""
+        free = self.make_product("Senza prezzo", "0.00", stock=3)
+        listing = self.list_product(free)
+        self.list_product(self.shampoo, online_price=Decimal("0.00"))  # azzerato solo online
+        self.list_product(self.make_product("Solo online", "0.00", stock=3), online_price=Decimal("9.90"))
+
+        def shown():
+            res = self.client.get("/api/shop/public/products?salon=the-parlour")
+            return [(item["title_it"], Decimal(item["price"])) for item in res.json()]
+
+        self.assertEqual(shown(), [("Solo online", Decimal("9.90"))])
+        # Chi ce l'aveva già nel carrello non lo paga: il server lo rifiuta come prima.
+        res = self.checkout([{"listing_id": listing.id, "qty": 1}])
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("non ha un prezzo", res.json()["detail"])
+        # In dashboard c'è ancora, e con un prezzo le clienti lo vedono.
+        dashboard = self.client.get("/api/shop/listings", **self.cashier_auth).json()
+        self.assertIn("Senza prezzo", [item["product_name"] for item in dashboard])
+        free.sale_price = Decimal("12.00")
+        free.save(update_fields=["sale_price"])
+        self.assertIn(("Senza prezzo", Decimal("12.00")), shown())
+
 
 class CheckoutTests(ShopTestBase):
     def setUp(self):

@@ -259,7 +259,8 @@ def public_shop(request, salon: str):
 
 @router.get("/public/products", response=list[PublicListingOut])
 def public_products(request, salon: str):
-    """La vetrina: prodotti attivi con prezzo e disponibilità; 404 se il negozio è chiuso."""
+    """La vetrina: prodotti attivi con prezzo e disponibilità (quelli senza un prezzo
+    non ci sono: non si possono ordinare); 404 se il negozio è chiuso."""
     s = get_salon_by_slug(salon)
     ratelimit.enforce_public(request, s, "shop-products", PUBLIC_MAX_PER_WINDOW, PUBLIC_WINDOW_SECONDS)
     services.require_open(s)
