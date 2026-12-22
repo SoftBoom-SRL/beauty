@@ -10,6 +10,9 @@ pattern.
 Le visite già prenotate fuori dal nuovo orario non si toccano mai: chi salva
 riceve un 409 che le elenca, e decide se confermare comunque (`force`) e
 spostarle a mano. Cancellarle o spostarle da sola sarebbe un danno alle clienti.
+Lo stesso avviso vale per i gesti della scheda Staff, che toccano più giorni:
+un periodo di assenza (`confirm_absence`) e il pattern dei turni
+(`visits_off_shift`).
 
 Sedi: l'orario del giorno può valere in una sede sola (`ShiftOverride.location`),
 come le righe del pattern. Ogni visita si controlla sulle finestre della SUA
@@ -19,15 +22,19 @@ sede: una visita al Centro non sta nell'orario di Mare.
 from datetime import date as date_cls
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 from ninja.errors import HttpError
 
-from apps.agenda.models import Appointment
-from common.days import in_days
+from apps.agenda.models import Appointment, AppointmentService
+from common.days import day_bounds, in_days
 from common.permissions import can_see_location, location_q, open_location, require_location
 
+from .hr import forget_past_day
 from .models import Absence, Operator, ShiftOverride
 from .services import (
     _current_absence,
+    _time_to_min,
     _week_index,
     _working_windows,
     location_key,
@@ -84,8 +91,9 @@ def _hm_pairs(windows) -> list[tuple[str, str]]:
     return [(min_to_hm(int(start)), min_to_hm(int(end))) for start, end in windows]
 
 
-def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[dict]:
-    """I servizi dell'operatrice in quel giorno ancora da fare, con i loro minuti.
+def visits_from(operator: Operator, first: date_cls, last: date_cls | None = None, location_ids=None) -> list[dict]:
+    """I servizi dell'operatrice ancora da fare dal giorno `first` a `last` compreso
+    (None = senza fine), con il giorno e i minuti.
 
     Ogni voce è un servizio che esegue LEI (anche dentro la visita di una
     collega), con l'inizio concatenato dall'orario della visita come in agenda.
@@ -97,7 +105,8 @@ def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[
 
     appointments = (
         Appointment.objects.filter(
-            in_days("start", day),
+            in_days("start", first, last) if last else Q(start__gte=day_bounds(first)[0]),
+            Exists(AppointmentService.objects.filter(appointment=OuterRef("pk"), operator_id=operator.id)),
             salon_id=operator.salon_id,
             status__in=_PENDING_STATUSES,
             removed_from_agenda_at__isnull=True,
@@ -109,7 +118,7 @@ def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[
     )
     out = []
     for appointment in appointments:
-        _day, offset = day_and_minute(appointment.start)
+        day, offset = day_and_minute(appointment.start)
         for item in appointment.items.all():
             start, end = offset, offset + item.duration_min
             offset = end + item.soak_min
@@ -118,6 +127,7 @@ def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[
             out.append(
                 {
                     "appointment_id": appointment.id,
+                    "date": day,
                     "start_min": start,
                     "end_min": end,
                     "client_name": appointment.client.full_name if appointment.client_id else "",
@@ -125,6 +135,11 @@ def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[
                 }
             )
     return out
+
+
+def visits_of_day(operator: Operator, day: date_cls, location_ids=None) -> list[dict]:
+    """`visits_from` per quel giorno solo."""
+    return visits_from(operator, day, day, location_ids)
 
 
 def visits_outside(visits: list[dict], windows, windows_at=None) -> list[dict]:
@@ -144,26 +159,32 @@ def visits_outside(visits: list[dict], windows, windows_at=None) -> list[dict]:
     return out
 
 
-def conflict_message(outside: list[dict], location_ids=None) -> str:
+def conflict_message(outside: list[dict], location_ids=None, *, absence: bool = False, dates: bool = False) -> str:
     """Il testo del 409: quante visite restano fuori e le prime, con l'ora.
 
     `location_ids` (le sedi di chi salva, None = tutte): di una visita di
     un'altra sede si dice l'ora e non il nome della cliente. Il conflitto c'è
     lo stesso (salvando, quella visita resta fuori), ma la responsabile del
-    Centro leggeva nel 409 il nome della cliente di Nord.
+    Centro leggeva nel 409 il nome della cliente di Nord. `absence`: è
+    un'assenza, non un orario nuovo. `dates`: il gesto tocca più giorni, e di
+    ogni visita si dice anche quale.
     """
     def label(visit):
         place = visit.get("location_id")
         hidden = location_ids is not None and place is not None and place not in location_ids
-        return f"{min_to_hm(visit['start_min'])} {'(altra sede)' if hidden else visit['client_name']}".strip()
+        day = f"{visit['date'].day}/{visit['date'].month} " if dates else ""
+        return f"{day}{min_to_hm(visit['start_min'])} {'(altra sede)' if hidden else visit['client_name']}".strip()
 
     names = ", ".join(label(v) for v in outside[:3])
-    more = f" e altre {len(outside) - 3}" if len(outside) > 3 else ""
-    count = "1 visita resta" if len(outside) == 1 else f"{len(outside)} visite restano"
-    return (
-        f"{count} fuori dal nuovo orario ({names}{more}): non vengono spostate né "
-        "cancellate. Conferma per salvare comunque e spostale tu."
-    )
+    rest = len(outside) - 3
+    more = "" if rest <= 0 else " e un'altra" if rest == 1 else f" e altre {rest}"
+    if len(outside) == 1:
+        what = "1 visita " + ("cade nell'assenza" if absence else "resta fuori dal nuovo orario")
+        fate = "non viene spostata né cancellata. Conferma per salvare comunque e spostala tu."
+    else:
+        what = f"{len(outside)} visite " + ("cadono nell'assenza" if absence else "restano fuori dal nuovo orario")
+        fate = "non vengono spostate né cancellate. Conferma per salvare comunque e spostale tu."
+    return f"{what} ({names}{more}): {fate}"
 
 
 def _windows_by_location(operator: Operator, day: date_cls):
@@ -176,6 +197,61 @@ def _windows_by_location(operator: Operator, day: date_cls):
         return cache[location_id]
 
     return windows_at
+
+
+def _covers(absence: Absence, visit: dict) -> bool:
+    """Vero se il servizio cade nell'assenza: per intero quei giorni, a ore se tocca la fascia."""
+    if not absence.date_from <= visit["date"] <= absence.date_to:
+        return False
+    if not absence.is_partial:
+        return True
+    return visit["start_min"] < _time_to_min(absence.end_time) and _time_to_min(absence.start_time) < visit["end_min"]
+
+
+def confirm_absence(
+    operator: Operator, absence: Absence, *, before: Absence | None = None, force: bool = False, location_ids=None,
+) -> list[dict]:
+    """Le visite ancora da fare, da oggi in poi, che l'assenza lascia scoperte; senza
+    `force`, se ce ne sono risponde 409 e chi salva non deve scrivere niente.
+
+    Segnando dalla scheda Staff due settimane di ferie che comprendevano il
+    martedì di una cliente già prenotata si leggeva «Assenza aggiunta» e basta:
+    lo stesso gesto fatto dall'agenda invece chiedeva conferma (07-06 della
+    revisione del 22/12/2026). `before`: in una modifica, l'assenza com'era. Le
+    visite che copriva già sono state dette allora, e chi cambia la nota o
+    accorcia il periodo non le deve confermare un'altra volta.
+    """
+    first = max(absence.date_from, timezone.localdate())
+    if first > absence.date_to:
+        return []
+    left = visits_outside(
+        [
+            visit
+            for visit in visits_from(operator, first, absence.date_to)
+            if _covers(absence, visit) and not (before is not None and _covers(before, visit))
+        ],
+        [],
+    )
+    if left and not force:
+        raise HttpError(409, conflict_message(left, location_ids, absence=True, dates=True))
+    return left
+
+
+def visits_off_shift(before: Operator, after: Operator) -> list[dict]:
+    """Le visite ancora da fare, da oggi in poi, che stavano nel turno di `before` e
+    restano fuori da quello di `after` (la stessa operatrice, riletta con `reloaded`
+    prima e dopo la scrittura). Quelle già fuori turno, messe lì apposta, non contano."""
+    by_day: dict[date_cls, list[dict]] = {}
+    for visit in visits_from(after, timezone.localdate()):
+        by_day.setdefault(visit["date"], []).append(visit)
+    left = []
+    for day, visits in by_day.items():
+        outside = visits_outside(visits, [], _windows_by_location(after, day))
+        if not outside:
+            continue
+        already = {v["appointment_id"] for v in visits_outside(visits, [], _windows_by_location(before, day))}
+        left += [visit for visit in outside if visit["appointment_id"] not in already]
+    return left
 
 
 def uses_locations(operator: Operator) -> bool:
@@ -250,7 +326,7 @@ def day_schedule(operator: Operator, day: date_cls, location=None, location_ids=
     }
 
 
-def _reloaded(operator: Operator) -> Operator:
+def reloaded(operator: Operator) -> Operator:
     """L'operatrice riletta con turni, assenze e orari del giorno: dopo una
     scrittura il riepilogo deve vedere lo stato nuovo, non la cache del prefetch."""
     return (
@@ -338,7 +414,8 @@ def set_day_override(
             override.note = note or ""
             override.location_id = location_id
             override.save(update_fields=["windows", "note", "location", "updated_at"])
-        fresh = _reloaded(operator)
+        forget_past_day(operator, day)
+        fresh = reloaded(operator)
         outside = visits_outside(visits_of_day(fresh, day), [], _windows_by_location(fresh, day))
         if outside and not force:
             # L'eccezione dentro `atomic` annulla anche la riga appena scritta.
@@ -349,6 +426,8 @@ def set_day_override(
 def clear_day_override(operator: Operator, day: date_cls) -> bool:
     """Toglie l'orario del giorno: torna a valere il pattern. True se c'era."""
     deleted, _ = ShiftOverride.objects.filter(operator=operator, date=day).delete()
+    if deleted:
+        forget_past_day(operator, day)
     return bool(deleted)
 
 
@@ -366,7 +445,7 @@ def mark_day_absent(
         raise HttpError(400, "Tipo di assenza non valido")
     outside = visits_outside(visits_of_day(operator, day), [])
     if outside and not force:
-        raise HttpError(409, conflict_message(outside, location_ids))
+        raise HttpError(409, conflict_message(outside, location_ids, absence=True))
     absence = Absence.objects.create(
         operator=operator, date_from=day, date_to=day, type=absence_type, note=note or ""
     )

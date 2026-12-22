@@ -167,6 +167,26 @@ test('un modulo da firmare compare in cima', async () => {
   } finally { s.unmount(); }
 });
 
+test('chi ha firmato il modulo marketing e poi ha spento le promozioni lo legge accanto alla firma', async () => {
+  // 07-08 della revisione del 22/12/2026: «Firmato» da solo diceva il contrario
+  fakeCtx({ client: { first_name: 'Giada' } });
+  const s = mount(Consensi, { onBack: () => {} });
+  const signature = (id, kind) => ({ id, document_kind: kind, document_title_it: `Modulo ${kind}`, valid: true, signed_at: '2026-03-01T10:00:00+01:00' });
+  try {
+    await reply(pending('get', '/api/consents/client/overview')[0], {
+      documents: [], signatures: [signature(1, 'marketing'), signature(2, 'privacy')], health: null, preferences: { ...PREFS, marketing: false },
+    });
+    s.render();
+    assert.equal(text(s).match(/Poi hai spento offerte e promozioni/g).length, 1);
+    assert.match(text(s), /Modulo marketing[^M]*Poi hai spento offerte e promozioniModulo privacy/);
+    // riaccese dall'interruttore qui sopra, la riga sparisce
+    byName(s, 'Toggle')[0].props.onChange(true);
+    await reply(pending('put', '/api/consents/client/preferences')[0], PREFS);
+    s.render();
+    assert.doesNotMatch(text(s), /Poi hai spento/);
+  } finally { s.unmount(); }
+});
+
 test('senza la dichiarazione di salute dall\'app la pagina non la chiede', async () => {
   fakeCtx({ client: { first_name: 'Giada' } });
   const s = mount(Consensi, { onBack: () => {} });

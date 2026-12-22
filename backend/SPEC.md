@@ -276,6 +276,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   deposit_always bool default False, is_active bool default True.
   Lista nera: blacklisted_at datetime null (null = no), blacklist_reason
   char(255) blank db_default "", blacklisted_by FK user SET_NULL null.
+  erased_at datetime null: quando i suoi dati personali sono stati cancellati
+  (sotto, «Cancella i dati personali»).
   property `full_name`; property `contact_phone` (il numero a cui scrivere: il
   suo, altrimenti quello di `contact_client`, un livello solo, altrimenti "").
   Regole del contatto (`profiles.resolve_contact`): stesso salone, non sé
@@ -294,7 +296,9 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   sono una visita. Le vendite fatte solo di gift card o pacchetti
   (`line_type` gift_card/package) non sono visite, e nemmeno gli ordini del
   negozio online (vendita con `shop_order`, §13d), che però contano nella
-  spesa; spesa senza caparre né penali no-show. `client_stats(client)` →
+  spesa. Spesa = denaro dato al salone: senza caparre né penali no-show, e senza
+  gli abbuoni e quanto pagato con una carta (il pacchetto conta quando si compra,
+  non di nuovo a ogni seduta). `client_stats(client)` →
   {visits, total_spent, last_visit}.
   Contano allo stesso modo lo storico (`counts.visits`) e le statistiche
   dell'operatrice (clienti di oggi, visite delle clienti servite).
@@ -325,6 +329,24 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   prenotare (la dashboard chiede conferma). Treatwell: solo una scheda NATA
   dall'import con `blacklisted_at` su Treatwell entra in lista nera.
 
+- «Cancella i dati personali» (`clients.erasure`, diritto all'oblio): una cliente
+  venuta almeno una volta non si elimina (`Appointment.client` è PROTECT), si svuota.
+  In una transazione, col lock del salone: via note, allegati, schede tecniche, foto,
+  firme e moduli, dichiarazione di salute con le revisioni, preferenze e registro dei
+  consensi, codici d'accesso, lista d'attesa, gli eventi in uscita già scritti su di
+  lei, l'abbinamento con Treatwell; svuotati nome, numero, email, compleanno,
+  etichette, lista nera, note degli appuntamenti, indirizzo degli ordini online,
+  nome sulle gift card, «torna indietro» delle sue visite; tolti nome e numero dal
+  registro attività. Restano visite, vendite, carte, fedeltà e statistiche su una
+  scheda archiviata di nome «Dati cancellati», con `erased_at`. Le tabelle legate
+  alla cliente stanno in uno di due elenchi, `DELETED` o `KEPT`: un test lo pretende
+  anche per quelle nuove. Il consenso marketing è tolto prima del numero, così
+  Yourang riceve la revoca; il contatto su Yourang va eliminato là a mano, e finché
+  c'è la sincronizzazione lo riconosce dall'id e non lo riporta in rubrica. La carta
+  salvata si toglie da Stripe (`Customer.delete`) dopo la transazione: se Stripe non
+  risponde resta `stripe_customer_id`, e ripetendo la chiamata si riprova.
+  Chi torna in salone ha una scheda nuova.
+
 **Comando** `python manage.py recompute_reliability [--salon ID]`: ricalcola
 l'affidabilità di tutte le schede (una query per salone, un UPDATE per
 punteggio; log `client.reliability_recomputed` con `{changed}`). Da lanciare
@@ -341,7 +363,9 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
 - GET `/` accetta anche blacklisted (true/false: in lista nera o no) e is_new
   (true/false: mai venuta in salone, o già venuta); ogni riga ha `is_new`.
   Senza questi parametri l'elenco è quello di sempre.
-- Ogni `ClientOut` ha anche `blacklisted`, `blacklisted_at`, `blacklist_reason`.
+- Ogni `ClientOut` ha anche `blacklisted`, `blacklisted_at`, `blacklist_reason`,
+  `erased_at`. Le schede con i dati cancellati non sono mai nell'elenco; si aprono per
+  id (dalle loro visite) e ogni scrittura risponde 409.
 - POST `/{id}/blacklist` {reason?} (scope clients) → `ClientOut`: mette in lista
   nera (di nuovo: cambia solo il motivo, la data resta). DELETE `/{id}/blacklist`
   (scope clients) → `ClientOut`: la toglie.
@@ -353,7 +377,8 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
   un'etichetta (o una regola, o un'automazione) sparita nel frattempo è un 404.
 - GET `/categories` + CRUD (scope clients). GET `/{id}` → dettaglio + computed
   {visits (giorni), total_spent, last_visit, amount_due (`sales.dues`); a
-  zero/null con `stats_hidden` senza «vendite»}, `dependents` (le schede attive
+  zero/null con `stats_hidden` senza «vendite»}, `upcoming_visits` (gli appuntamenti
+  ancora da fare, da oggi in poi), `dependents` (le schede attive
   che si contattano tramite lei), `reliability_basis` {no_shows,
   late_cancellations, since}. Ogni `ClientOut` ha `contact` {id, full_name,
   phone} o null. POST/PUT (scope clients, log): telefono facoltativo,
@@ -364,6 +389,12 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
   DELETE (scope clients) → soft: is_active=False + log `client.deleted`; chi si
   contattava tramite lei perde il collegamento → {ok, unlinked_dependents:
   [{id, full_name, phone}]} (e un `client.updated` per ognuna).
+- GET `/{id}/erasure` (solo il titolare) → {erased_at, blockers: [{code: visits | due |
+  refunds | orders, count, amount}], visits, sales, credit, card_saved, on_yourang}: che
+  cosa succederebbe cancellando i dati personali, e che cosa lo impedisce (appuntamenti
+  aperti da oggi in poi, conti da saldare, caparre da rimborsare, ordini non conclusi).
+  POST `/{id}/erasure` (solo il titolare, log `client.erased` senza nome) → {client,
+  unlinked_dependents, card_left}; 409 con dei `blockers`. Non si torna indietro.
 - POST `/import` {rows:[{first_name,last_name,email,phone,…,name_index}]} (scope
   clients) → upsert per telefono (poi email, poi per nome fra le schede senza
   numero, la n-esima omonima con `name_index`); le righe senza telefono entrano
@@ -407,7 +438,8 @@ visite per giorno (`test_history_stats`), affidabilità e comando
   type vacation/holiday/other/sick/training/permit, note blank, start_time/end_time null
   (assenza a ore). `sick`, `training` e `permit` sono in coda: i valori di prima non
   cambiano. `holiday` è «Festività» (come l'ha sempre mostrata la dashboard: festività
-  e chiusure), `permit` è «Permesso».
+  e chiusure), `permit` è «Permesso». `past_shifts` JSON null: il turno dei giorni già
+  passati com'era prima dell'ultimo cambio, `{"2026-03-02": [[540, 780], …]}` (area HR).
 - `ShiftOverride`: operator FK related_name="shift_overrides", date, windows JSON
   `[[start_min, end_min], …]` (vuoto = riposo), note; unico per (operator, date).
   L'orario di quel giorno al posto del pattern; senza righe vale il pattern.
@@ -462,7 +494,14 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   le righe legate a una sede che non vede devono restare con lo stesso orario (pause
   tolte: 9–13 + 14–19 = 9–19 con pausa 13–14) e nella stessa sede: cambiate, spostate
   in un'altra sede o tolte → 403 (`operators.keep_shifts_elsewhere`).
-- CRUD `/{id}/absences` (scope team). Chi non ha lo scope team vede una
+  `cycle_weeks?`: la lunghezza del ciclo, quando cambia insieme ai turni (scritti
+  insieme o niente). Se coi turni nuovi restano fuori visite ancora da fare che
+  stavano in quelli di prima → 409 con le visite, niente salvato; `force: true`
+  salva lo stesso (`days.visits_off_shift`).
+- CRUD `/{id}/absences` (scope team). Se nell'assenza cadono visite ancora da fare,
+  da oggi in poi, POST e PUT rispondono 409 con le visite e non salvano; con
+  `force: true` salvano, e le visite restano dove sono (`days.confirm_absence`; in
+  modifica contano solo quelle che non copriva già). Chi non ha lo scope team vede una
   malattia come `other` e senza nota (anche in `/`, `/roster` e in
   `/api/agenda/week`): è un dato sanitario.
 - GET `/{id}/performance?months=6` → serie mensile {month, revenue, sales_count} da SaleLine (`stats.performance_series`),
@@ -502,8 +541,13 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   `/{id}/hr-summary?year=` → {allowance, vacation {used_days, residual_days|null,
   partial_hours}, permits {used_hours, residual_hours|null: solo le assenze `permit`,
   a ore o a giornata; le festività non scalano il monte}, sick {days,
-  work_days, episodes}, by_type, history, counted_on_shifts}; PUT
-  `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
+  work_days, episodes}, by_type, history, counted_on_shifts}. Ogni assenza di `history`
+  dice quanto conta (`work_days`, `hours`): i giorni già passati col turno di allora
+  (`Absence.past_shifts`, scritto da `hr.keep_past_shifts` prima di cambiare turni,
+  ciclo, sede o orari del centro), quelli da fare col turno di adesso. `with_shifts_now`
+  {work_days, hours} = quanto conterebbe col turno di adesso, null se è lo stesso; POST
+  `/{id}/absences/{aid}/recount` la riconta così (turno sbagliato, o aggiornato tardi).
+  PUT `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
   `/{id}/contracts` (PUT parziale), POST/DELETE `/{id}/contracts/{cid}/document`
   (multipart `file`: PDF, Word, JPEG/PNG).
 - GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern) e
@@ -585,6 +629,10 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
 - GET `/packages` + CRUD (scope pricing) — items nested nel payload
   {items:[{service_id, qty}]}, ricreati a ogni update; `validity_days` 1–3650 o null.
   Nel PUT `items` e `validity_days` assenti = invariati (null = senza scadenza).
+  `on_sale` in uscita: attivo e senza servizi in archivio (`services.packages_on_sale`).
+  Archiviato un servizio, i pacchetti che lo contengono non si vendono più (422 in cassa,
+  fuori dal listino pubblico e dal catalogo Yourang) finché non lo si toglie o ripristina; un
+  servizio solo in pausa non li ferma. Le sedute già vendute si prenotano dal banco (§7).
 - Pubblici (no auth, per la web app prima del login): GET `/public/services?salon=slug&location_id=`
   → categorie ordinate con servizi attivi {id, name_it, name_en, duration_min, soak_min,
   price, is_addon, addon_adds_time, addon_for}. Prezzo e durata della sede `location_id` (facoltativo; 404
@@ -826,7 +874,10 @@ risposte in `presenters.py`.
   POST `/waitlist/{id}/contacted` → status contacted, log; POST `/waitlist/{id}/waiting`
   → di nuovo active, e fra chi riceve `slot.freed` (404 per
   un'iscrizione di una sede che non è sua).
-- GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
+- GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots. Un servizio uscito
+  dal listino è un 404, salvo che la cliente l'abbia già pagato (una carta «a trattamento»
+  che può spendere, `deposits.prepaid_off_list`): con `client_id` si cerca lo stesso, e POST e
+  PUT `/appointments` dello staff glielo prenotano. Dall'app e dall'assistente vocale no.
   `exclude_appointment_id` (facoltativo): gli orari per spostare quella visita, con le sue
   righe al posto di `items`. Con `with_stay=true` solo quelli in cui ci sta tutta la
   permanenza: gli altri appuntamenti della cliente che POST
@@ -933,8 +984,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   righe gift_card vendute → `marketing.gift_cards.create_gift_card(...)` (con
   `gift_service_id` e `sessions` è una carta «a trattamento»; `kind` gift | prepaid,
   con prepaid la destinataria è la cliente stessa e serve la cliente);
-  righe package (`package_id`, del salone e attivo, prezzo di default quello del
-  pacchetto, sconto e omaggio ammessi, qty spezzata in righe da 1, serve la cliente) →
+  righe package (`package_id`, del salone e in vendita: 422 se disattivato o con un
+  servizio in archivio, che si nomina; prezzo di default quello del pacchetto, sconto e
+  omaggio ammessi, qty spezzata in righe da 1, serve la cliente) →
   `marketing.credits.create_package_credits(salon, package, client, amount=line.amount,
   sale, line, paid_method=<primo metodo>, actor)`: le sedute della cliente;
   `marketing.loyalty.accrue_loyalty(sale)`; log `sale.created`.
@@ -1353,9 +1405,12 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   chi incassa: se intanto sono cambiate (l'ha iscritta un'altra postazione) risponde 409.
 - In agenda (`appt.gifts`, `agenda.presenters._gifts_out`) ogni trattamento già pagato
   che copre un servizio della visita: {gift_card_id, code, service_id, service_name,
-  balance, from_name, kind, sessions_total, sessions_left, session_value, package_name,
-  expires_at}. La caparra si calcola al netto: una carta a sedute copre una riga per
-  seduta rimasta, per intero; una carta a una seduta fino al suo saldo.
+  balance, from_name, kind, sessions_total, sessions_left, session_value, covers_line,
+  package_name, expires_at}. La caparra si calcola al netto: una carta a sedute copre una
+  riga per seduta rimasta, per intero; una carta a una seduta fino al suo saldo. Fanno
+  eccezione (`gift_cards.covers_line`, vero anche nell'uscita: il check-out dà alla riga il
+  valore della carta) il trattamento già pagato, quello in omaggio e il «servizio omaggio»
+  della fedeltà non ancora toccati: la riga è pagata anche dove il listino è più alto.
 - CRUD `/loyalty-programs`; GET `/loyalty-programs/{id}/accounts` (paginate).
 - CRUD `/communications`; POST `/communications/{id}/send` → risolve audience in
   client ids (labels → clienti con quelle categorie; consents.marketing True) →
@@ -1751,8 +1806,9 @@ quello. Il lato staff non dipende dagli interruttori.
   user_agent, content_hash (copia di quello del modulo), actor, appointment,
   health_snapshot, revoked_at/revoked_reason/revoked_by. Non si cancella: si
   revoca. Nell'admin firme, dichiarazioni, revisioni, preferenze e registro sono
-  in sola lettura e non si cancellano una per una; eliminare la cliente (diritto
-  all'oblio) o il salone le porta via a cascata. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
+  in sola lettura e non si cancellano una per una; le portano via la cancellazione
+  dei dati personali (§4) e, a cascata, l'eliminazione dall'admin del salone o di una
+  cliente senza visite. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
   digitale qualificata richiede un fornitore certificato e non c'è.
 - `HealthProfile` (OneToOne cliente): allergies, sensitivities,
   contraindications, medications, pregnancy ""|no|pregnant|breastfeeding,
@@ -1773,9 +1829,10 @@ quello. Il lato staff non dipende dagli interruttori.
 - Firmare un modulo privacy accende `consents.privacy` (con `privacy_at`); uno
   marketing dà il consenso principale passando da `marketing.consent`
   (registro, evento a Yourang). Revocare un modulo marketing revoca il consenso
-  principale (la cliente esce dagli invii in coda), a meno che resti una firma
-  valida su un modulo marketing in uso (revocare il doppione di una versione
-  vecchia non lo tocca); revocare l'ultimo modulo privacy valido spegne il flag.
+  principale (la cliente esce dagli invii in coda), e revocare quello privacy
+  spegne il flag, a meno che resti una firma valida su un modulo dello stesso
+  tipo in uso: versione corrente e non archiviato (revocare il doppione di una
+  versione vecchia non lo tocca).
 - Canali: ammesso = consenso principale E canale non spento. Revocare il
   principale li spegne tutti; ridato, i canali spenti prima restano spenti. Le
   automazioni WhatsApp di categoria MARKETING saltano chi ha spento WhatsApp
@@ -1804,9 +1861,12 @@ quello. Il lato staff non dipende dagli interruttori.
   (409 su una versione non più in uso), DELETE `/documents/{id}` → {ok,
   archived} (mai firmato: eliminato; firmato: archiviato).
 - GET `/clients/{id}` → {documents: [{document_id, kind, title_it/en, version,
-  status signed|outdated|missing, …}], signatures, health, preferences, events,
-  app_enabled, app_health} (gli ultimi due: se la cliente può firmare e dare la
-  dichiarazione anche dall'app).
+  status signed|outdated|missing, consent_withdrawn, consent_withdrawn_at, …}],
+  signatures, health, preferences, events, app_enabled, app_health} (gli ultimi
+  due: se la cliente può firmare e dare la dichiarazione anche dall'app).
+  `consent_withdrawn`: ha firmato, ma il consenso privacy o marketing della
+  scheda è spento (tolto dalla scheda o dall'app); la firma non si tocca, è una
+  prova, e la dashboard ripropone il modulo.
 - GET `/clients/{id}/signatures/{sid}` (testo della versione firmata, immagine con
   URL firmato, health_snapshot, ip, user_agent); POST `/clients/{id}/signatures`
   {document_id, channel tablet|paper|staff, lang, signer_name, signature_png

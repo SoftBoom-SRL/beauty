@@ -7,7 +7,7 @@ from common.permissions import require_scope
 from ..schemas import SlotOut
 # Il modulo dei servizi ha lo stesso nome della vista `availability`.
 from ..services import availability as availability_services
-from ..services import stay
+from ..services import deposits, stay
 from .params import (
     _get_appointment,
     _get_location,
@@ -23,12 +23,16 @@ router = Router()
 @router.get("/availability", auth=staff_auth, response=list[SlotOut])
 def availability(
     request, date: str, items: str = "", location_id: int = None,
-    exclude_appointment_id: int = None, with_stay: bool = False,
+    exclude_appointment_id: int = None, with_stay: bool = False, client_id: int = None,
 ):
     """Orari liberi per una nuova prenotazione o, con `exclude_appointment_id`,
     per spostare quella visita («Riprogramma»).
 
-    Nel secondo caso la visita non conta come occupata e il piano viene da lei
+    `client_id` è la cliente per cui si prenota: serve solo per un servizio
+    uscito dal listino che lei ha già pagato (le sedute di un pacchetto), che
+    così si cerca lo stesso.
+
+    Con `exclude_appointment_id` la visita non conta come occupata e il piano viene da lei
     (righe in ordine, durate e pose scritte, operatrici, servizi usciti dal
     listino compresi): `items` si ignora. Cercando col listino di oggi e con la
     visita stessa in agenda, spostarla di mezz'ora non era mai possibile e gli
@@ -57,12 +61,15 @@ def availability(
             keep_service_ids=keep_service_ids,
             together=stay.moving_together(moving) if with_stay else (),
         )
+    # senza sede, chi è limitato cerca nella sua (rilievo 18)
+    location = _get_visit_location(ctx, location_id)
     return availability_services.get_free_slots(
         ctx.salon,
         day,
         _parse_items_param(items),
-        # senza sede, chi è limitato cerca nella sua (rilievo 18)
-        location=_get_visit_location(ctx, location_id),
-        # come la conferma: il banco può scegliere anche chi di solito non fa il servizio
+        location=location,
+        # come la conferma: il banco può scegliere anche chi di solito non fa il
+        # servizio, e prenotare a chi l'ha già pagato uno uscito dal listino
         any_operator=True,
+        keep_service_ids=deposits.prepaid_off_list(ctx.salon, client_id, location) if client_id else (),
     )

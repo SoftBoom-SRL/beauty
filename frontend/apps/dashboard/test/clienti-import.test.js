@@ -48,6 +48,14 @@ test('29 febbraio: vale solo negli anni bisestili (o senza anno)', () => {
   assert.equal(parseFlexibleDate('31/04/2020'), null);
 });
 
+test('le date come le riscrive Excel: «15-mar», «15-mar-90»', () => {
+  assert.equal(parseFlexibleDate('15-mar'), '--03-15');
+  assert.equal(parseFlexibleDate('15-mar-90'), '1990-03-15');
+  assert.equal(parseFlexibleDate('4-ott-2003'), '2003-10-04');
+  assert.equal(parseFlexibleDate('15 marzo 1990'), '1990-03-15');
+  assert.equal(parseFlexibleDate('31-apr'), null);
+});
+
 test('compleanno impossibile: la cliente entra lo stesso, senza compleanno e con l’avviso', () => {
   const [r] = buildRows([['Sofia', '3482210094', '29/02/1991']], ['full_name', 'phone', 'birthday'], opts);
   assert.equal(r._skip, false);

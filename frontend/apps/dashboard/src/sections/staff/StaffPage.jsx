@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
-import { HIDDEN, eur, opName } from './lib.js';
+import { HIDDEN, bookedNotice, eur, opName } from './lib.js';
 import { useOperatorEditor } from './useOperatorEditor.js';
 import { staffApi } from '../../api/staff.js';
 import { canEditOperator } from '../../app/locationAccess.js';
@@ -17,6 +17,7 @@ import PerformancePanel from './PerformancePanel.jsx';
 import ServedClients from './ServedClients.jsx';
 import HrTab from './HrTab.jsx';
 import SubTabs from '../../ui/SubTabs.jsx';
+import DkConfirm from '../../ui/DkConfirm.jsx';
 
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
  *  `onSwitch(id)`: passa a un'altra operatrice restando sulla stessa linguetta. */
@@ -30,7 +31,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
   const {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
-    canEditProfile,
+    canEditProfile, conflict, confirmShifts, dropConflict,
   } = useOperatorEditor({ id, onBack, canTeam });
   const [staffTab, setStaffTab] = useState(initialTab || 'anagrafica');
   /* Le operatrici attive in fila, per passare dall'una all'altra senza tornare
@@ -53,10 +54,15 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
 
   /* Elimina: senza storico la scheda sparisce; con appuntamenti o vendite
    * resta archiviata fra le non attive, perché incassi e visite passate
-   * restino a suo nome. */
+   * restino a suo nome. Le visite ancora da fare restano in agenda: prima la
+   * conferma diceva solo «Non comparirà più in agenda». */
   const removeOperator = async () => {
     const name = [form.first_name, form.last_name].filter(Boolean).join(' ');
-    if (!window.confirm(t(`Eliminare ${name}? Non comparirà più in agenda, nel team e nelle prenotazioni.`, `Delete ${name}? She will no longer appear in the calendar, team or bookings.`))) return;
+    const booked = bookedNotice(detail, t, lang);
+    const ask = booked
+      ? t(`Eliminare ${name}? Non comparirà più nel team e nelle prenotazioni.`, `Delete ${name}? She will no longer appear in the team or bookings.`) + '\n\n' + booked
+      : t(`Eliminare ${name}? Non comparirà più in agenda, nel team e nelle prenotazioni.`, `Delete ${name}? She will no longer appear in the calendar, team or bookings.`);
+    if (!window.confirm(ask)) return;
     try {
       const res = await staffApi.remove(id);
       fireToast({
@@ -187,6 +193,11 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
 
       {/* ── HR: ferie, permessi, malattia, contratti ── */}
       {staffTab === 'hr' && canTeam && <HrTab operatorId={id} t={t} lang={lang} fireToast={fireToast} />}
+
+      {/* i turni nuovi lasciano fuori visite già prenotate: si salva solo confermando */}
+      <DkConfirm open={!!conflict} onClose={dropConflict} onConfirm={confirmShifts} busy={!!saving} danger={false}
+        title={t('Visite fuori dai turni nuovi', 'Visits outside the new shifts')} message={conflict}
+        confirmLabel={t('Salva comunque', 'Save anyway')} cancelLabel={t('Annulla', 'Cancel')} />
     </div>
   );
 }

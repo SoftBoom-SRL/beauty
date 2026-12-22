@@ -103,6 +103,25 @@ const conflict = (g) => new g.ApiError(409, 'Orario non più disponibile', { det
 const mounted = [];
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); stayFixture = null; });
 
+test('«Aggiungi servizio» offre anche quello archiviato che la cliente ha già pagato (07-05)', async () => {
+  const PEDICURE = { id: 5, name_it: 'Pedicure', duration_min: 45, soak_min: 0, price: '45.00', category_id: 1, active: false };
+  const card = { id: 31, kind: 'package', gift_service_id: 5, balance: '90.00', sessions_left: 2, status: 'active', payment_status: 'paid', recipient_client_id: 7 };
+  const g = setup(visit(), { services: [...SERVICES, PEDICURE] });
+  const get = globalThis.__api.get;
+  globalThis.__api.get = (url, opts) => (url === '/api/marketing/gift-cards' ? (g.calls.get.push({ url, opts }), Promise.resolve({ items: [card] })) : get(url, opts));
+  await settle(g);
+  const cardCalls = () => g.calls.get.filter((x) => x.url === '/api/marketing/gift-cards').length;
+  assert.equal(cardCalls(), 0, 'le carte si leggono solo quando si aggiunge');
+  g.button('Aggiungi servizio').props.onClick();
+  await settle(g);
+  g.render();
+  assert.equal(cardCalls(), 1);
+  assert.ok(g.button('Pedicure'));
+  g.button('Pedicure').props.onClick();
+  g.render();
+  assert.deepEqual(find(g.m.tree, (el) => el.type?.name === 'ServicesEditor').props.editItems.map((r) => r.service_id), [3, 4, 5]);
+});
+
 test('«Passa a Bea»: rilegge la visita, sposta con from_operator_id e dice a chi è passata', async () => {
   const g = setup();
   await settle(g);

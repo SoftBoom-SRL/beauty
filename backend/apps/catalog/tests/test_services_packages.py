@@ -672,6 +672,41 @@ class ServiceArchiveTests(_CatalogSetup):
         self.assertIsNone(theirs.archived_at)
         self.assertTrue(theirs.active)
 
+    def _packages(self):
+        """{nome: in vendita} nella dashboard, e i nomi del listino pubblico."""
+        mine = self.client.get("/api/catalog/packages", **self.auth).json()
+        public = self.client.get("/api/catalog/public/packages", {"salon": self.salon.slug}).json()
+        return {p["name"]: p["on_sale"] for p in mine}, [p["name"] for p in public]
+
+    def test_a_package_with_an_archived_service_is_off_sale(self):
+        """07-05 della revisione del 22/12/2026: archiviata la pedicure, «Mani e
+        piedi» restava nel listino dell'app e in cassa."""
+        cut = Service.objects.create(
+            salon=self.salon, category=self.cat, name_it="Taglio", duration_min=30, price=Decimal("25"),
+        )
+        both = Package.objects.create(salon=self.salon, name="Taglio e colore", price=Decimal("80"))
+        PackageItem.objects.create(package=both, service=self.color, qty=1)
+        PackageItem.objects.create(package=both, service=cut, qty=2)
+        cuts = Package.objects.create(salon=self.salon, name="Dieci tagli", price=Decimal("200"))
+        PackageItem.objects.create(package=cuts, service=cut, qty=10)
+        Package.objects.create(salon=self.salon, name="Spento", price=Decimal("10"), active=False)
+        everything = ({"Taglio e colore": True, "Dieci tagli": True, "Spento": False}, ["Taglio e colore", "Dieci tagli"])
+        self.assertEqual(self._packages(), everything)
+
+        # in pausa torna: il pacchetto resta in vendita
+        Service.objects.filter(id=self.color.id).update(active=False)
+        self.assertEqual(self._packages(), everything)
+
+        self._post(self.color.id, "archive")
+        self.assertEqual(
+            self._packages(), ({"Taglio e colore": False, "Dieci tagli": True, "Spento": False}, ["Dieci tagli"])
+        )
+        # il pacchetto resta com'era: ripristinato il servizio, torna in vendita da solo
+        both.refresh_from_db()
+        self.assertTrue(both.active)
+        self._post(self.color.id, "restore")
+        self.assertEqual(self._packages(), everything)
+
     def test_a_category_with_only_archived_services_says_why_it_stays(self):
         self._post(self.color.id, "archive")
         res = self.client.delete(f"/api/catalog/categories/{self.cat.id}", **self.auth)

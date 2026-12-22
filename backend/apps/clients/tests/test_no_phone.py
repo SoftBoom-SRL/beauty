@@ -209,6 +209,15 @@ class ArchivingAContactTests(_Api):
             ActivityLog.objects.filter(type="client.updated", payload__client_id=giulia.id).exists()
         )
 
+    def test_switching_the_card_off_with_an_edit_unlinks_them_too(self):
+        """Note dell'area 07, revisione del 22/12/2026: `is_active: false` non è un'altra cosa."""
+        giulia = Client.objects.create(salon=self.salon, first_name="Giulia", last_name="Rossi", contact_client=self.laura)
+        res = put_json(self.client, f"/api/clients/{self.laura.id}", {"is_active": False}, **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        giulia.refresh_from_db()
+        self.assertIsNone(giulia.contact_client_id)
+        self.assertTrue(ActivityLog.objects.filter(type="client.updated", payload__client_id=giulia.id).exists())
+
     def test_archiving_someone_without_dependents_answers_as_before(self):
         res = self.client.delete(f"/api/clients/{self.laura.id}", **self.auth)
         self.assertEqual(res.json(), {"ok": True, "unlinked_dependents": []})

@@ -24,6 +24,8 @@ from common.permissions import allowed_location_ids, open_location, require_loca
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color
 
+from .days import conflict_message, reloaded, visits_off_shift
+from .hr import keep_past_shifts
 from .models import Absence, Operator, WeeklyShift
 from .services import _subtract
 
@@ -167,6 +169,10 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
             # Stesso lock di `replace_operator_shifts`: la pulizia dei turni
             # fuori ciclo e una sostituzione dei turni in corsa non si incrociano.
             Operator.objects.select_for_update().filter(pk=operator.pk).first()
+            if {"cycle_weeks", "location"}.intersection(fields):
+                # Ciclo e sede (con i suoi orari) decidono i giorni di turno:
+                # le assenze già passate restano contate com'erano.
+                keep_past_shifts(Operator.objects.filter(pk=operator.pk))
             if fields:
                 operator.save(update_fields=fields)
             if "cycle_weeks" in payload:
@@ -343,12 +349,26 @@ def reject_overlapping_shifts(rows) -> None:
                 raise HttpError(400, "Due righe di turno si sovrappongono nello stesso giorno")
 
 
-def replace_operator_shifts(operator: Operator, rows, ctx):
-    """Sostituisce tutto il pattern di turno. Ritorna (operatrice riletta sotto lock, righe create).
+def replace_operator_shifts(operator: Operator, rows, ctx, *, cycle_weeks: int | None = None, force: bool = False):
+    """Sostituisce tutto il pattern di turno. Ritorna (operatrice riletta sotto
+    lock, righe create, visite rimaste fuori).
 
     `ctx` (chi salva) serve alla sede delle righe (`shift_locations`) e ai
     turni delle sedi che non vede (`keep_shifts_elsewhere`).
+
+    `cycle_weeks`: la lunghezza del ciclo, quando cambia insieme ai turni. La
+    scheda la scriveva prima, con una richiesta a parte: se poi i turni venivano
+    rifiutati restava il ciclo nuovo col pattern vecchio, e nelle settimane
+    aggiunte l'operatrice non lavorava mai.
+
+    Senza `force`, se visite ancora da fare restano fuori dai turni nuovi
+    risponde 409 e non scrive niente, come per l'orario di un giorno
+    (`days.set_day_override`): togliendo il sabato dal pattern i sabati già
+    prenotati restavano in agenda, e chi salvava leggeva solo «Turni salvati»
+    (07-06 della revisione del 22/12/2026).
     """
+    if cycle_weeks is not None:
+        validate_operator_payload({"cycle_weeks": cycle_weeks})
     with transaction.atomic():
         # Cancella-e-ricrea sotto lock sulla riga dell'operatrice: su PostgreSQL
         # il DELETE del secondo di due salvataggi simultanei non vedeva le righe
@@ -357,11 +377,17 @@ def replace_operator_shifts(operator: Operator, rows, ctx):
         # validano sull'operatrice riletta sotto lock: il ciclo ridotto nel
         # frattempo non lascia turni fuori ciclo.
         operator = Operator.objects.select_for_update().get(pk=operator.pk)
+        before = reloaded(operator)
+        if cycle_weeks is not None:
+            operator.cycle_weeks = cycle_weeks
         for row in rows:
             validate_shift_row(operator, row)
         reject_overlapping_shifts(rows)
         locations = shift_locations(operator, rows, ctx)
         keep_shifts_elsewhere(operator, rows, locations, ctx)
+        keep_past_shifts(Operator.objects.filter(pk=operator.pk))
+        if cycle_weeks is not None:
+            operator.save(update_fields=["cycle_weeks"])
         operator.shifts.all().delete()
         shifts = WeeklyShift.objects.bulk_create(
             [
@@ -378,7 +404,11 @@ def replace_operator_shifts(operator: Operator, rows, ctx):
                 for row, location in zip(rows, locations)
             ]
         )
-    return operator, shifts
+        left = visits_off_shift(before, reloaded(operator))
+        if left and not force:
+            # L'eccezione dentro `atomic` annulla anche le righe appena scritte.
+            raise HttpError(409, conflict_message(left, allowed_location_ids(ctx), dates=True))
+    return operator, shifts, left
 
 
 def validate_absence(data) -> None:

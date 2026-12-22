@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Exists, OuterRef, Prefetch, prefetch_related_objects
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -22,13 +22,32 @@ from common.utils import salon_get
 from .models import Cabin, Package, PackageItem, Service, ServiceCategory, ServiceLocationOverride
 
 
+def packages_on_sale(salon):
+    """I pacchetti che si vendono adesso: attivi e senza servizi in archivio.
+
+    Archiviata la pedicure, «Mani e piedi» restava nel listino dell'app e in
+    cassa, e si incassavano sedute di un trattamento che il salone non fa più
+    (07-05 della revisione del 22/12/2026). Un servizio solo in pausa non ferma
+    la vendita: torna. Per un pacchetto già letto: `archived_services`.
+    """
+    archived = PackageItem.objects.filter(package=OuterRef("pk"), service__archived_at__isnull=False)
+    return Package.objects.filter(~Exists(archived), salon=salon, active=True)
+
+
+def archived_services(package: Package) -> list[Service]:
+    """I servizi del pacchetto finiti in archivio: finché ne ha, non si vende."""
+    return [item.service for item in package.items.all() if item.service.archived_at]
+
+
 def package_out(package: Package) -> dict:
+    prefetch_related_objects([package], "items__service")
     return {
         "id": package.id,
         "name": package.name,
         "description": package.description,
         "price": package.price,
         "active": package.active,
+        "on_sale": package.active and not archived_services(package),
         "validity_days": package.validity_days,
         "items": list(package.items.all()),
     }
@@ -333,8 +352,8 @@ def public_price_list(salon, location=None) -> list[dict]:
 
 
 def public_package_list(salon) -> list[dict]:
-    """Pacchetti pubblici attivi, con la validità e i servizi inclusi (nome, posa, quantità)."""
-    packages = Package.objects.filter(salon=salon, active=True).prefetch_related("items__service")
+    """Pacchetti in vendita, con la validità e i servizi inclusi (nome, posa, quantità)."""
+    packages = packages_on_sale(salon).prefetch_related("items__service")
     return [
         {
             "id": p.id,

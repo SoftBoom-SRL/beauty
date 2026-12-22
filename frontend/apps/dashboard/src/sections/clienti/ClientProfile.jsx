@@ -9,10 +9,11 @@ import { Fragment, useState } from 'react';
 import { Icon } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { ConfirmModal } from './components.jsx';
-import { dependentsNotice } from './helpers.js';
+import { dependentsNotice, upcomingNotice } from './helpers.js';
 import { useClientDetail } from './useClientDetail.js';
 import ProfileHeader from './ProfileHeader.jsx';
 import { BlacklistBanner, BlacklistModal } from './BlacklistBox.jsx';
+import { ErasedBanner, ErasureModal } from './ErasureBox.jsx';
 import ProfileLabels from './ProfileLabels.jsx';
 import { LanguageCard, ProfileDetails, ProfileKpis } from './ProfileCards.jsx';
 import StoricoTab from './tabs/StoricoTab.jsx';
@@ -25,13 +26,14 @@ import { formsTabVisible } from './consents.js';
 import { clientsApi } from '../../api/clients.js';
 
 export default function ClientProfile({ clientId, onChanged, onDeleted }) {
-  const { t, lang, fireToast, hasScope, clientCategories, openModal, live, setSelClient } = useDash();
+  const { t, lang, fireToast, hasScope, clientCategories, openModal, live, setSelClient, session } = useDash();
   const canWrite = hasScope('clients');
 
   const { c, setC, failed, onWaitlist, updateClient, toastErr } = useClientDetail(clientId, onChanged);
   const [tab, setTab] = useState('storico');
   const [confirmDel, setConfirmDel] = useState(false);
   const [askBlacklist, setAskBlacklist] = useState(false);
+  const [askErase, setAskErase] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const doDelete = async () => {
@@ -82,13 +84,16 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
   // Scheda archiviata: prima non c'era modo di riattivarla, benché la conferma
   // dell'archiviazione lo promettesse (06-02). PUT {is_active: true} da solo.
   const archived = c.is_active === false;
+  // dati personali cancellati (07-03): restano testata, numeri e storico
+  const erased = !!c.erased_at;
+  const erasedNow = (res) => { setC((prev) => ({ ...prev, ...res, dependents: [] })); onChanged && onChanged(); };
   // lista nera: la risposta è la scheda aggiornata (ClientOut), la lista si rilegge
   const blacklistChanged = (res) => { setC((prev) => ({ ...prev, ...res })); onChanged && onChanged(); };
   const reactivate = () => updateClient({ is_active: true }, { msg: t(`Scheda di ${c.full_name} riattivata`, `${c.full_name}'s profile reactivated`), icon: 'check' });
   // la cliente archiviata che ha provato a rientrare (app o modulo contatti)
   const asked = archived ? (live?.events || []).find((e) => e.type === 'client.reactivation_requested' && e.payload?.client_id === c.id) : null;
 
-  const tabs = [
+  const tabs = erased ? [['storico', t('Storico', 'History')]] : [
     ['storico', t('Storico', 'History')],
     ['scheda', t('Scheda tecnica', 'Tech sheet')],
     ['note', t('Note', 'Notes')],
@@ -96,6 +101,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
     ['consensi', t('Consensi', 'Consents')],
     ...(formsTabVisible(hasScope) ? [['moduli', t('Moduli e salute', 'Forms & health')]] : []),
   ];
+  const shown = erased ? 'storico' : tab;
 
   return (
     <div style={{ padding: '26px 30px 40px', maxWidth: 880 }}>
@@ -107,7 +113,10 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
       <BlacklistBanner c={c} canWrite={canWrite} onChanged={blacklistChanged} t={t} fireToast={fireToast} toastErr={toastErr} />
       <BlacklistModal c={c} open={askBlacklist} onClose={() => setAskBlacklist(false)} onChanged={blacklistChanged} t={t} fireToast={fireToast} toastErr={toastErr} />
 
-      {archived && (
+      <ErasureModal c={c} open={askErase} onClose={() => setAskErase(false)} onErased={erasedNow} t={t} lang={lang} fireToast={fireToast} toastErr={toastErr} />
+      {erased && <ErasedBanner c={c} canErase={!!session?.is_owner} onErased={erasedNow} t={t} lang={lang} fireToast={fireToast} toastErr={toastErr} />}
+
+      {archived && !erased && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px', background: 'var(--paper-2)', border: '1px solid var(--hair)', borderRadius: 12, margin: '-6px 0 18px' }}>
           <Icon name="alert" size={18} color="var(--muted)" />
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -120,11 +129,13 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
         </div>
       )}
 
-      <ProfileLabels c={c} canWrite={canWrite} clientCategories={clientCategories}
-        updateClient={updateClient} openModal={openModal} t={t} />
+      {!erased && (
+        <ProfileLabels c={c} canWrite={canWrite} clientCategories={clientCategories}
+          updateClient={updateClient} openModal={openModal} t={t} />
+      )}
 
       <ProfileKpis c={c} t={t} lang={lang} />
-      <ProfileDetails c={c} canWrite={canWrite} openEdit={openEdit} onOpenClient={setSelClient} t={t} lang={lang} />
+      {!erased && <ProfileDetails c={c} canWrite={canWrite} openEdit={openEdit} onOpenClient={setSelClient} t={t} lang={lang} />}
       {c.deposit_always && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '11px 14px', background: 'var(--warn-tint)', borderRadius: 12, marginBottom: 14 }}>
           <Icon name="coupon" size={18} color="var(--warn)" />
@@ -133,23 +144,23 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
         </div>
       )}
 
-      <LanguageCard c={c} canWrite={canWrite} updateClient={updateClient} t={t} />
+      {!erased && <LanguageCard c={c} canWrite={canWrite} updateClient={updateClient} t={t} />}
 
       {/* tabs */}
       <div style={{ borderBottom: '1px solid var(--hair)', display: 'flex', gap: 4, marginBottom: 20 }}>
         {tabs.map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} style={{ padding: '11px 4px', marginRight: 18, fontSize: 14.5, fontWeight: 600, cursor: 'pointer', color: tab === k ? 'var(--ink)' : 'var(--muted)', background: 'transparent', border: 'none', borderBottom: '2px solid ' + (tab === k ? 'var(--clay)' : 'transparent'), marginBottom: -1 }}>
+          <button key={k} onClick={() => setTab(k)} style={{ padding: '11px 4px', marginRight: 18, fontSize: 14.5, fontWeight: 600, cursor: 'pointer', color: shown === k ? 'var(--ink)' : 'var(--muted)', background: 'transparent', border: 'none', borderBottom: '2px solid ' + (shown === k ? 'var(--clay)' : 'transparent'), marginBottom: -1 }}>
             {l}
           </button>
         ))}
       </div>
 
-      {tab === 'storico' && <StoricoTab c={c} />}
-      {tab === 'scheda' && <TechSheetTab c={c} />}
-      {tab === 'note' && <NotesTab clientId={c.id} />}
-      {tab === 'voucher' && <WalletTab c={c} />}
-      {tab === 'consensi' && <ConsensiTab c={c} updateClient={updateClient} canWrite={canWrite} />}
-      {tab === 'moduli' && formsTabVisible(hasScope) && <ModuliTab c={c} />}
+      {shown === 'storico' && <StoricoTab c={c} />}
+      {shown === 'scheda' && <TechSheetTab c={c} />}
+      {shown === 'note' && <NotesTab clientId={c.id} />}
+      {shown === 'voucher' && <WalletTab c={c} />}
+      {shown === 'consensi' && <ConsensiTab c={c} updateClient={updateClient} canWrite={canWrite} onErase={session?.is_owner ? () => setAskErase(true) : undefined} />}
+      {shown === 'moduli' && formsTabVisible(hasScope) && <ModuliTab c={c} />}
 
       {confirmDel && (
         <ConfirmModal t={t}
@@ -157,9 +168,9 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
           sub={c.full_name}
           body={<Fragment>
             {t('Il cliente viene disattivato (soft delete): sparisce dalle liste ma lo storico resta. Potrà essere riattivato in seguito.', 'The client is deactivated (soft delete): removed from the lists, history is kept. It can be reactivated later.')}
-            {dependentsNotice(c.dependents, t) && (
-              <span style={{ display: 'block', marginTop: 8, fontWeight: 600 }}>{dependentsNotice(c.dependents, t)}</span>
-            )}
+            {[upcomingNotice(c.upcoming_visits, t), dependentsNotice(c.dependents, t)].filter(Boolean).map((line) => (
+              <span key={line} style={{ display: 'block', marginTop: 8, fontWeight: 600 }}>{line}</span>
+            ))}
           </Fragment>}
           confirmLabel={t('Archivia', 'Archive')}
           busy={deleting}

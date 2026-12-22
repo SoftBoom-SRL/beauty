@@ -146,7 +146,7 @@ export default function SvcEditModal({ service, categories, operators, services 
           <Icon name="archive" size={18} color="var(--muted)" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 13.5 }}>{t('Servizio archiviato', 'Archived service')}</div>
-            <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 12 }}>{t('Fuori dalla lista e non prenotabile; resta nelle visite passate e nei pacchetti.', 'Not listed and not bookable; it stays in past visits and packages.')}</div>
+            <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 12 }}>{t('Fuori dalla lista e non prenotabile; resta nelle visite passate e nei pacchetti, che finché lo contengono non si vendono.', 'Not listed and not bookable; it stays in past visits and in packages, which are not on sale while they include it.')}</div>
           </div>
           {onRestore && (
             <button data-restore className="dk-btn dk-btn--soft" style={{ flexShrink: 0 }} onClick={onRestore}>

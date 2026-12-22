@@ -192,6 +192,90 @@ test('turni del team: un clic segna le ferie per più giorni, o le toglie', asyn
   assert.deepEqual(g.calls.del, ['/api/staff/7/absences/31']);
 });
 
+/* 07-06 della revisione del 22/12/2026: le ferie segnate dallo Staff sopra una
+ * cliente già prenotata si salvavano con «Assenza aggiunta» e basta; dall'agenda
+ * lo stesso gesto chiedeva conferma. */
+const BOOKED = '1 visita cade nell\'assenza (20/10 10:00 Clara): non viene spostata né cancellata. Conferma per salvare comunque e spostala tu.';
+const refuseUnlessForced = (sent, answer = { id: 40 }) => (url, body) => {
+  sent.push({ url, body });
+  return body.force ? Promise.resolve(answer) : Promise.reject(new globalThis.__ApiError(409, BOOKED));
+};
+const box = (m) => find(m.tree, (el) => el.type?.name === 'ConflictBox');
+
+test('turni del team: con visite già prenotate si dice quali, e si salva solo confermando', async () => {
+  const g = roster();
+  await tick();
+  g.m.render();
+  const sent = [];
+  globalThis.__api.post = refuseUnlessForced(sent);
+  find(g.m.tree, (el) => el.props?.['data-cell'] === '7:2026-10-19').props.onClick({ currentTarget: { getBoundingClientRect: () => rect(500, 300, 60, 40) } });
+  g.m.render();
+  const pop = () => find(g.m.tree, (el) => el.props?.role === 'dialog');
+  const add = () => find(pop(), (el) => el.type === 'button' && textOf(el) === 'Aggiungi');
+  add().props.onClick();
+  await tick();
+  g.m.render();
+  assert.equal(box(g.m).props.msg, BOOKED);
+  assert.equal(add(), null, 'al posto del pulsante c\'è la domanda');
+  assert.equal(globalThis.__dash.fireToast.calls.length, 0);
+  // cambiando le date la domanda di prima non vale più
+  find(pop(), (el) => el.type === 'input' && el.props.type === 'date').props.onChange({ target: { value: '2026-10-21' } });
+  g.m.render();
+  g.m.render();
+  assert.equal(box(g.m), null);
+  add().props.onClick();
+  await tick();
+  g.m.render();
+  box(g.m).props.onConfirm();
+  await tick();
+  g.m.render();
+  assert.deepEqual(sent.map(({ body }) => [body.date_to, body.force]), [['2026-10-19', undefined], ['2026-10-21', undefined], ['2026-10-21', true]]);
+  assert.equal(pop(), null, 'salvata: il riquadro si chiude');
+  assert.equal(globalThis.__dash.fireToast.calls.at(-1)[0].msg, 'Assenza aggiunta');
+});
+
+test('calendario della scheda: anche lì le visite già prenotate si dicono prima di salvare', async () => {
+  installDom();
+  const sent = [];
+  const refuse = refuseUnlessForced(sent);
+  globalThis.__api = { get: () => Promise.resolve([]), post: refuse, put: refuse, del: spy(), patch: spy() };
+  globalThis.__dash = { t, lang: 'it', fireToast: spy(), settings: {} };
+  const [ty, tm] = todayStr().split('-');
+  const absences = [{ id: 9, type: 'vacation', date_from: `${ty}-${tm}-10`, date_to: `${ty}-${tm}-12`, note: 'mare' }];
+  const onChanged = spy();
+  const m = mount(AbsenceCalendar, { operatorId: 7, absences, onChanged, canEdit: true });
+  mounted.push(m);
+  const press = (label) => find(m.tree, (el) => el.type === 'button' && textOf(el) === label).props.onClick();
+  // una nuova: «Annulla» torna al modulo, con quello che si era scritto
+  press('Aggiungi assenza / ferie');
+  m.render();
+  m.render();
+  press('Aggiungi');
+  await tick();
+  m.render();
+  assert.equal(box(m).props.msg, BOOKED);
+  box(m).props.onCancel();
+  m.render();
+  assert.equal(box(m), null);
+  assert.ok(textOf(m.tree).includes('Aggiungi assenza / periodo'), 'il modulo resta aperto');
+  assert.equal(onChanged.calls.length, 0);
+  // quella che c'è, allungata: «Salva comunque» manda la stessa richiesta con force
+  find(m.tree, (el) => el.props?.['data-day'] === `${ty}-${tm}-10`).props.onClick();
+  m.render();
+  m.render();
+  press('Salva');
+  await tick();
+  m.render();
+  box(m).props.onConfirm();
+  await tick();
+  m.render();
+  assert.deepEqual(sent.map(({ url, body }) => [url, body.force]), [
+    ['/api/staff/7/absences', undefined], ['/api/staff/7/absences/9', undefined], ['/api/staff/7/absences/9', true],
+  ]);
+  assert.equal(globalThis.__dash.fireToast.calls.at(-1)[0].msg, 'Assenza aggiornata');
+  assert.equal(onChanged.calls.length, 1);
+});
+
 test('turni del team: chi non ha il permesso «team» guarda e basta', async () => {
   const g = roster();
   globalThis.__dash.hasScope = () => false;
@@ -263,11 +347,70 @@ test('nella scheda si passa all\'operatrice dopo sulla stessa linguetta, ma non 
   assert.match(fireToast.calls.at(-1)[0].msg, /modifiche non salvate/);
 });
 
+test('i turni nuovi lasciano fuori una visita: si chiede, e il ciclo parte insieme ai turni', async () => {
+  const { m, profile } = await profilePage({ is_owner: true }, null);
+  const sent = [];
+  const outside = '1 visita resta fuori dal nuovo orario (20/10 10:00 Clara)';
+  globalThis.__api.put = (url, body) => {
+    sent.push({ url, body });
+    if (!url.endsWith('/shifts')) return Promise.resolve({ role_title: body.role_title });
+    return body.force ? Promise.resolve([]) : Promise.reject(new globalThis.__ApiError(409, outside));
+  };
+  const confirm = () => find(m.tree, (el) => el.type?.name === 'DkConfirm').props;
+  const press = (label) => find(m.tree, (el) => el.type === 'button' && textOf(el) === label).props.onClick();
+  assert.equal(confirm().open, false);
+  // si cambia il ruolo nell'anagrafica e si aggiunge una settimana ai turni, poi il «Salva» in alto
+  profile().setForm((f) => ({ ...f, role_title: 'Colorista' }));
+  m.render();
+  find(m.tree, (el) => el.type?.name === 'SubTabs').props.onChange('turni');
+  m.render();
+  const pattern = () => find(m.tree, (el) => el.type?.name === 'ShiftPattern').props;
+  pattern().setWeeks([emptyWeek(), emptyWeek()]);
+  m.render();
+  press('Salva');
+  await tick();
+  m.render();
+  assert.deepEqual(sent, [
+    { url: '/api/staff/8', body: { role_title: 'Colorista' } },
+    { url: '/api/staff/8/shifts', body: { shifts: [], cycle_weeks: 2 } },
+  ], 'il ciclo non si scrive più da solo, prima dei turni');
+  assert.deepEqual([confirm().open, confirm().message], [true, outside]);
+  assert.match(globalThis.__dash.fireToast.calls.at(-1)[0].msg, /Anagrafica salvata/);
+  // «Annulla»: i turni restano da salvare, come sono nell'editor
+  confirm().onClose();
+  m.render();
+  assert.equal(confirm().open, false);
+  assert.equal(pattern().weeks.length, 2);
+  pattern().onSave();
+  await tick();
+  m.render();
+  confirm().onConfirm();
+  await tick();
+  m.render();
+  assert.deepEqual(sent.at(-1), { url: '/api/staff/8/shifts', body: { shifts: [], cycle_weeks: 2, force: true } });
+  assert.equal(confirm().open, false);
+  assert.equal(globalThis.__dash.fireToast.calls.at(-1)[0].msg, 'Turni salvati');
+});
+
+test('eliminare chi ha visite da fare: la conferma dice che restano in agenda', async () => {
+  const asked = [];
+  const ask = async (extra) => {
+    const { profile } = await profilePage({ is_owner: true }, null, extra);
+    globalThis.window.confirm = (msg) => { asked.push(msg); return false; };
+    await profile().onDelete();
+  };
+  await ask({ booked_visits: 1, last_booked_day: '2027-01-15' });
+  await ask({ booked_visits: 0, last_booked_day: null });
+  assert.match(asked[0], /Non comparirà più nel team e nelle prenotazioni\.\n\nHa ancora una visita da fare, il 15 gen 2027: resta in agenda/);
+  assert.match(asked[1], /Non comparirà più in agenda, nel team e nelle prenotazioni\.$/);
+  assert.equal(globalThis.__api.del.calls.length, 0, 'si è detto di no');
+});
+
 /* ---- profili sede: la scheda di chi gira su tutte le sedi (rilievo 17) ---- */
 
-async function profilePage(session, locationId) {
+async function profilePage(session, locationId, extra = {}) {
   installDom();
-  const detail = { id: 8, first_name: 'Lia', last_name: 'G', initials: 'LG', color: '#1A237E', role_title: '', location_id: locationId, user_id: null, service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts: [] };
+  const detail = { id: 8, first_name: 'Lia', last_name: 'G', initials: 'LG', color: '#1A237E', role_title: '', location_id: locationId, user_id: null, service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts: [], ...extra };
   globalThis.__api = {
     get: (url) => Promise.resolve(url === '/api/staff/8' ? detail : []),
     post: spy(), put: spy(), del: spy(), patch: spy(),

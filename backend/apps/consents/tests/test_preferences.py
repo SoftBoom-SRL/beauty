@@ -114,6 +114,40 @@ class ChannelPreferenceTests(ConsentsTestCase):
         self.assertEqual(self.put(self.url(), {"channels": {"sms": False}}, auth=auth).status_code, 403)
 
 
+class WithdrawnAfterSigningTests(ConsentsTestCase):
+    """07-08 della revisione del 22/12/2026: il modulo firmato con il consenso della scheda spento."""
+
+    def row(self, doc):
+        body = self.get(f"/api/consents/clients/{self.client_obj.id}").json()
+        return next(d for d in body["documents"] if d["document_id"] == doc.id)
+
+    def test_promotions_turned_off_after_signing_show_next_to_the_form(self):
+        doc = self.make_doc(kind="marketing", service_ids=[])
+        self.assertEqual((self.row(doc)["status"], self.row(doc)["consent_withdrawn"]), ("missing", False))
+        self.sign(doc)
+        self.assertEqual((self.row(doc)["status"], self.row(doc)["consent_withdrawn"]), ("signed", False))
+        self.put(f"/api/consents/clients/{self.client_obj.id}/preferences", {"marketing": False})
+        row = self.row(doc)
+        self.assertEqual((row["status"], row["consent_withdrawn"]), ("signed", True))
+        self.client_obj.refresh_from_db()
+        self.assertEqual(row["consent_withdrawn_at"], self.client_obj.consents["marketing_revoked_at"])
+        # la firma resta valida (è una prova), e chi ci ripensa firma di nuovo
+        self.assertTrue(self.get(f"/api/consents/clients/{self.client_obj.id}").json()["signatures"][0]["valid"])
+        self.assertEqual(self.sign(doc).status_code, 200)
+        self.assertEqual(self.row(doc), {**row, "consent_withdrawn": False, "consent_withdrawn_at": None})
+
+    def test_privacy_turned_off_from_the_card_too(self):
+        doc = self.make_doc(kind="privacy", service_ids=[])
+        self.sign(doc)
+        self.put(f"/api/clients/{self.client_obj.id}", {"consents": {"privacy": False}})
+        self.assertTrue(self.row(doc)["consent_withdrawn"])
+
+    def test_an_informed_consent_has_no_consent_on_the_card(self):
+        doc = self.make_doc()
+        self.sign(doc)
+        self.assertFalse(self.row(doc)["consent_withdrawn"])
+
+
 class ConsentRegisterTests(ConsentsTestCase):
     """Rilievo 13: il registro dice quando, come e da chi è stato raccolto ogni consenso.
 

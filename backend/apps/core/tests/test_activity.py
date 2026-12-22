@@ -626,7 +626,9 @@ class LocationTests(_Member):
         ticket = self._ticket()
         with patch.object(views, "STREAM_MAX_SECONDS", 0.05):
             frames = b"".join(self._stream(ticket, after=self.start.id).streaming_content).decode()
-        self.assertNotIn("310", frames)
+        # non «310» da solo: ogni tanto lo contengono i microsecondi di `created_at`
+        self.assertNotIn("310 di Bea", frames)
+        self.assertNotIn("310.00", frames)
         self._assert_only_a_signal([e for batch in _frames_events(frames.split("\n\n")) for e in batch])
 
     def test_a_location_removed_mid_stream_stops_its_details(self):
@@ -649,7 +651,7 @@ class LocationTests(_Member):
         ticket = self._ticket()
         with patch.object(views, "STREAM_MAX_SECONDS", 0.05):
             frames = b"".join(self._stream(ticket, after=self.start.id).streaming_content).decode()
-        self.assertIn("310", frames)
+        self.assertIn("310 di Bea", frames)
 
     def test_the_register_lists_only_her_locations_and_what_has_none(self):
         rows = self.client.get("/api/core/activity", **self._auth()).json()

@@ -20,7 +20,8 @@ from django.utils.dateparse import parse_datetime
 from apps.agenda.models import Appointment, AppointmentService
 from apps.agenda.services.external import cancelled_elsewhere, changed_elsewhere
 from apps.agenda.services.locking import lock_salon
-from apps.catalog.models import Package, Service, ServiceCategory
+from apps.catalog.models import Service, ServiceCategory
+from apps.catalog.services import packages_on_sale
 from apps.clients import archived
 from apps.clients.models import Client
 from apps.core.services import log_activity
@@ -191,6 +192,18 @@ def _reconcile_contact(
     key = phone_key(raw_phone)
 
     local = by_id.get(rid) if rid else None
+    if local is not None and local.erased_at is not None:
+        # Ha chiesto di cancellare i suoi dati (clients.erasure): il contatto su
+        # Yourang c'è ancora, e alla prima sincronizzazione sarebbe tornata in
+        # rubrica con nome e numero. Se intanto è tornata lei, il contatto passa
+        # alla sua scheda nuova.
+        again = by_key.get(key) if key else None
+        if again is None or again.yourang_contact_id:
+            return
+        local.yourang_contact_id = ""
+        local.save(update_fields=["yourang_contact_id"])
+        del by_id[rid]
+        local = None
     if local is None and key:
         local = by_key.get(key)
         # Si linka solo una scheda ancora libera: se ha già un altro contact-id
@@ -476,7 +489,7 @@ def _sync_services(conn: YourangConnection, client: YourangClient) -> SyncReport
             svc.save(update_fields=["yourang_item_id"])
         report.items += 1
 
-    for pkg in Package.objects.filter(salon=salon, active=True):
+    for pkg in packages_on_sale(salon):
         _ensure_linked(conn)
         payload = {
             "name": pkg.name,
@@ -829,7 +842,9 @@ def _update_from_event(
     items = list(appt.items.select_related("service"))
     client_changed = duration_changed = False
     if appt.status == Appointment.Status.CONFIRMED:
-        if changed("remote_client"):
+        # Di una cliente che ha fatto cancellare i suoi dati non si va a cercare
+        # chi era: l'evento ne porta ancora nome e numero.
+        if changed("remote_client") and appt.client.erased_at is None:
             client_obj = _client_for_event(appt.salon, data)
             if appt.client_id != client_obj.id:
                 appt.client = client_obj
@@ -950,6 +965,8 @@ def import_event(conn: YourangConnection, event_id: str) -> Appointment | None:
                 _update_from_event(appt, event_id, data, remote, remote_status, placeholder)
         else:
             _update_from_event(appt, event_id, data, remote, remote_status, placeholder)
+        if appt.client.erased_at is not None:
+            remote["remote_client"] = ""
         YourangEventSync.objects.update_or_create(appointment=appt, defaults=remote)
     return appt
 

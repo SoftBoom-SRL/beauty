@@ -6,9 +6,12 @@
 // Prima ognuna si guardava sulla sua scheda: per sapere se il sabato
 // pomeriggio era coperto bisognava aprirle tutte (il titolare, 16/10).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Avatar, Icon, parseISO, toDateStr, todayStr, toastApiError } from '@youty/shared';
+import { Avatar, Icon, apiErrorText, parseISO, toDateStr, todayStr, toastApiError } from '@youty/shared';
 import { useDash, useLive } from '../../ctx.jsx';
+import ConflictBox from '../../ui/ConflictBox.jsx';
 import { useClickAway } from '../../hooks/useClickAway.js';
+import { useKeepOnScreen } from '../../hooks/useKeepOnScreen.js';
+import { isConflict } from '../agenda/lib/retry.js';
 import { absencesApi, staffApi } from '../../api/staff.js';
 import { ABSENCE_TYPES, AVAIL_META, MONTHS_EN, MONTHS_IT, WEEKDAYS, absenceHours, dayCoverage, fmtWindows, hmCompact, inputCss, minCompact, opName, outLabel } from './lib.js';
 
@@ -73,9 +76,14 @@ export default function TeamRoster({ top = null, onOpen }) {
   const [pop, setPop] = useState(null);     // { opId, date, x, y }
   const [form, setForm] = useState(null);   // { type, to, note, hours, start_time, end_time }
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(null);   // il testo del 409: le visite che resterebbero scoperte
+  // cambiando le date (o la casella) la conferma di prima non vale più
+  useEffect(() => { setConflict(null); }, [pop, form]);
   const popRef = useRef(null);
   const closePop = useCallback(() => { setPop(null); setForm(null); }, []);
   useClickAway(popRef, !!pop, closePop, AWAY);
+  // sull'ultima riga «Aggiungi» e la conferma delle visite finivano sotto il bordo
+  useKeepOnScreen(popRef, pop?.y);
 
   const load = useCallback(() => staffApi.roster({ start, days: span, ...(locationId ? { location_id: locationId } : {}) })
     .then(setData)
@@ -108,7 +116,7 @@ export default function TeamRoster({ top = null, onOpen }) {
     setForm({ type: 'vacation', to: day.date, note: '', hours: false, start_time: '15:00', end_time: '17:00' });
   };
 
-  const addAbsence = async () => {
+  const addAbsence = async (force = false) => {
     if (!pop || !form || saving) return;
     if (form.to < pop.date) { fireToast({ msg: t('Intervallo di date non valido', 'Invalid date range'), icon: 'alert' }); return; }
     if (form.hours && !(form.start_time && form.end_time && form.start_time < form.end_time)) {
@@ -120,8 +128,14 @@ export default function TeamRoster({ top = null, onOpen }) {
       await absencesApi.create(pop.opId, {
         date_from: pop.date, date_to: form.to, type: form.type, note: form.note || '',
         start_time: form.hours ? form.start_time : null, end_time: form.hours ? form.end_time : null,
+        ...(force ? { force: true } : {}),
       });
-    } catch (err) { toastApiError(err, fireToast, t); setSaving(false); return; }
+    } catch (err) {
+      if (isConflict(err)) setConflict(apiErrorText(err, t));
+      else toastApiError(err, fireToast, t);
+      setSaving(false);
+      return;
+    }
     setSaving(false);
     closePop();
     fireToast({ msg: t('Assenza aggiunta', 'Time off added'), icon: 'check' });
@@ -279,7 +293,7 @@ export default function TeamRoster({ top = null, onOpen }) {
       {/* la casella aperta: il turno, e le eccezioni */}
       {pop && popCell && popOp && (
         <div ref={popRef} className="dk-card" role="dialog" aria-label={t('Turno del giorno', 'Day shift')}
-          style={{ position: 'fixed', top: Math.min(pop.y, window.innerHeight - 330), left: pop.x, width: POP_W, zIndex: 80, padding: 14, boxShadow: 'var(--sh-pop)', boxSizing: 'border-box' }}>
+          style={{ position: 'fixed', top: pop.y, left: pop.x, width: POP_W, zIndex: 80, padding: 14, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', boxShadow: 'var(--sh-pop)', boxSizing: 'border-box' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{popOp.first_name} · {dayHead(pop.date).dow} {dayHead(pop.date).num}</span>
             <button className="dk-iconbtn" style={{ width: 28, height: 28 }} onClick={closePop} aria-label={t('Chiudi', 'Close')}><Icon name="x" size={14} /></button>
@@ -343,9 +357,13 @@ export default function TeamRoster({ top = null, onOpen }) {
                 </div>
               )}
               <input value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder={t('Nota (facoltativa)', 'Note (optional)')} style={{ ...inputCss, fontSize: 13.5, padding: '7px 10px', marginBottom: 8 }} />
-              <button type="button" className="dk-btn dk-btn--clay" onClick={addAbsence} disabled={saving} style={{ width: '100%', height: 38, opacity: saving ? 0.6 : 1 }}>
-                <Icon name="check" size={15} color="#fff" />{t('Aggiungi', 'Add')}
-              </button>
+              {conflict ? (
+                <ConflictBox msg={conflict} onCancel={() => setConflict(null)} onConfirm={() => addAbsence(true)} busy={saving} t={t} />
+              ) : (
+                <button type="button" className="dk-btn dk-btn--clay" onClick={() => addAbsence()} disabled={saving} style={{ width: '100%', height: 38, opacity: saving ? 0.6 : 1 }}>
+                  <Icon name="check" size={15} color="#fff" />{t('Aggiungi', 'Add')}
+                </button>
+              )}
             </div>
           )}
           <button type="button" className="dk-btn dk-btn--ghost" onClick={() => { closePop(); onOpen(popOp.id); }} style={{ width: '100%', height: 34, marginTop: 8, fontSize: 12.5 }}>

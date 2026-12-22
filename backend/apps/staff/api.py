@@ -2,6 +2,7 @@
 orario di un giorno (dall'agenda), area HR (monte ferie e permessi, riepilogo
 dell'anno, contratti)."""
 
+from copy import copy
 from datetime import date as date_cls
 from decimal import Decimal
 
@@ -72,6 +73,7 @@ from .stats import (
     performance_series,
     served_clients,
     today_clients_by_operator,
+    visits_ahead,
 )
 
 router = Router(tags=["staff"])
@@ -118,16 +120,9 @@ def _sees_hourly_cost(ctx) -> bool:
 
 
 def _hr_operator(ctx, operator_id: int) -> Operator:
-    """L'operatrice del salone con turni, assenze, orari del giorno e impostazioni
-    del salone già letti: riepiloghi e occupazione guardano centinaia di giorni,
-    e senza prefetch sarebbero tre query per giorno. Come `_operator`, 404 per
-    un'operatrice di una sede che chi chiama non vede."""
-    operator = (
-        Operator.objects.filter(salon=ctx.salon, pk=operator_id)
-        .select_related("salon", "salon__settings")
-        .prefetch_related("shifts", "absences", "shift_overrides")
-        .first()
-    )
+    """L'operatrice del salone con tutto il suo calendario già letto (`hr.with_calendar`).
+    Come `_operator`, 404 per un'operatrice di una sede che chi chiama non vede."""
+    operator = hr.with_calendar(Operator.objects.filter(salon=ctx.salon, pk=operator_id)).first()
     if operator is None:
         raise HttpError(404, "Operatrice non trovata")
     return visible_or_404(ctx, operator)
@@ -289,6 +284,7 @@ def get_operator(request, operator_id: int):
     out = _operator_out(op, request.auth)
     out["shifts"] = list(op.shifts.all())
     out["first_work_day"] = first_work_day(op)
+    out.update(visits_ahead(op))
     return out
 
 
@@ -298,9 +294,9 @@ def update_operator(request, operator_id: int, data: OperatorPatchIn):
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
     payload = data.dict(exclude_unset=True)
-    # La lunghezza del ciclo fa parte dei turni (la scheda la manda prima di
-    # PUT /{id}/shifts), e i turni di chi gira fra le sedi li gestisce anche chi
-    # ne vede una: segue la loro regola, non quella della scheda.
+    # La lunghezza del ciclo fa parte dei turni (la scheda ora la manda insieme a
+    # loro, in PUT /{id}/shifts), e i turni di chi gira fra le sedi li gestisce
+    # anche chi ne vede una: segue la loro regola, non quella della scheda.
     if set(payload) - {"cycle_weeks"}:
         _require_operator_within(ctx, operator)
     if "location_id" in payload:
@@ -373,14 +369,16 @@ def replace_shifts(request, operator_id: int, data: ShiftsReplaceIn):
     ctx = request.auth
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
-    operator, shifts = replace_operator_shifts(operator, data.shifts, ctx)
+    operator, shifts, left = replace_operator_shifts(
+        operator, data.shifts, ctx, cycle_weeks=data.cycle_weeks, force=data.force
+    )
     log_activity(
         ctx.salon,
         "operator.shifts_updated",
         f"Turni aggiornati per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
         location=operator.location_id,
-        payload={"operator_id": operator.id, "shifts_count": len(shifts)},
+        payload={"operator_id": operator.id, "shifts_count": len(shifts), "visits_outside": len(left)},
     )
     return list(operator.shifts.all())
 
@@ -404,14 +402,16 @@ def create_absence(request, operator_id: int, data: AbsenceIn):
     require_scope(ctx, "team")
     operator = _operator(ctx, operator_id)
     validate_absence(data)
-    absence = Absence.objects.create(operator=operator, **data.dict())
+    absence = Absence(operator=operator, **data.dict(exclude={"force"}))
+    left = day_rules.confirm_absence(operator, absence, force=data.force, location_ids=allowed_location_ids(ctx))
+    absence.save()
     log_activity(
         ctx.salon,
         "operator.absence_created",
         f"Assenza registrata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
         location=operator.location_id,
-        payload={"operator_id": operator.id, "absence_id": absence.id},
+        payload={"operator_id": operator.id, "absence_id": absence.id, "visits_outside": len(left)},
     )
     return absence
 
@@ -423,8 +423,12 @@ def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
     operator = _operator(ctx, operator_id)
     absence = absence_or_404(operator, absence_id)
     validate_absence(data)
-    for name, value in data.dict().items():
+    before = copy(absence)
+    for name, value in data.dict(exclude={"force"}).items():
         setattr(absence, name, value)
+    left = day_rules.confirm_absence(
+        operator, absence, before=before, force=data.force, location_ids=allowed_location_ids(ctx)
+    )
     absence.save()
     log_activity(
         ctx.salon,
@@ -432,7 +436,7 @@ def update_absence(request, operator_id: int, absence_id: int, data: AbsenceIn):
         f"Assenza aggiornata per {operator.first_name} {operator.last_name}",
         actor=ctx.user,
         location=operator.location_id,
-        payload={"operator_id": operator.id, "absence_id": absence.id},
+        payload={"operator_id": operator.id, "absence_id": absence.id, "visits_outside": len(left)},
     )
     return absence
 
@@ -451,6 +455,28 @@ def delete_absence(request, operator_id: int, absence_id: int):
         actor=ctx.user,
         location=operator.location_id,
         payload={"operator_id": operator.id},
+    )
+    return OkOut()
+
+
+@router.post("/{int:operator_id}/absences/{int:absence_id}/recount", auth=staff_auth, response=OkOut)
+def recount_absence(request, operator_id: int, absence_id: int):
+    """Conta l'assenza col turno di adesso (`with_shifts_now` in `hr-summary`).
+
+    Quando i turni o gli orari del centro cambiano, i giorni di assenza già
+    passati restano contati col turno di allora. Se quello di allora era
+    sbagliato, o è stato aggiornato tardi, qui si passa a quello di adesso."""
+    ctx = request.auth
+    require_scope(ctx, "team")
+    operator = _operator(ctx, operator_id)
+    hr.recount(absence_or_404(operator, absence_id))
+    log_activity(
+        ctx.salon,
+        "operator.absence_updated",
+        f"Assenza ricontata coi turni di oggi per {operator.first_name} {operator.last_name}",
+        actor=ctx.user,
+        location=operator.location_id,
+        payload={"operator_id": operator.id, "absence_id": absence_id},
     )
     return OkOut()
 

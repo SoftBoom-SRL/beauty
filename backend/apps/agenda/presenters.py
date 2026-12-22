@@ -132,11 +132,14 @@ def _gifts_out(appointment, gifts_by_client, hide_codes: bool = False) -> list[d
     Le altre dicono che cosa si sta guardando — un regalo, un trattamento pagato
     in anticipo, le sedute di un pacchetto — e quante sedute restano: la
     reception deve vedere che il servizio è già pagato, e la cassa quanto
-    scalare per una seduta (`session_value`).
+    scalare per una seduta (`session_value`) e se la riga è pagata per intero
+    (`covers_line`).
     """
     cards = gifts_by_client.get(appointment.client_id) or []
     if not cards:
         return []
+    from apps.marketing.gift_cards import covers_line  # lazy: regola del marketing
+
     service_ids = {item.service_id for item in appointment.items.all()}
     return [
         {
@@ -156,6 +159,7 @@ def _gifts_out(appointment, gifts_by_client, hide_codes: bool = False) -> list[d
             "sessions_total": card.sessions_total,
             "sessions_left": card.sessions_left,
             "session_value": card.session_value,
+            "covers_line": covers_line(card),
             "package_name": card.package.name if card.package_id else "",
             "expires_at": card.expires_at,
         }

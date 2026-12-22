@@ -1,10 +1,11 @@
 """Admin in sola lettura: firme, revisioni e registro sono prove, non si correggono a mano.
 
 Una riga singola non si aggiunge, non si modifica e non si cancella. La
-cancellazione a cascata invece passa: eliminare dall'admin una cliente (diritto
-all'oblio, la dashboard archivia soltanto) o un salone di prova porta via anche
-le sue prove (rilievo 23: con la cancellazione negata a tutti, l'admin
-rifiutava di eliminare la cliente appena aveva una riga di consenso).
+cancellazione a cascata invece passa: eliminare dall'admin una cliente (se non ha
+visite, che la proteggono) o un salone di prova porta via anche le sue prove
+(rilievo 23: con la cancellazione negata a tutti, l'admin rifiutava di eliminare
+la cliente appena aveva una riga di consenso). Alla cliente che chiede di essere
+cancellata provvede il titolare dalla sua scheda (`clients.erasure`).
 """
 
 from django.contrib import admin

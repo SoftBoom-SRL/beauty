@@ -2,6 +2,7 @@ export { default as DkModal } from './DkModal.jsx';
 export { default as DkPanel, usePanelSlot } from './DkPanel.jsx';
 export { default as DkDrawer } from './DkDrawer.jsx';
 export { default as DkConfirm } from './DkConfirm.jsx';
+export { default as ConflictBox } from './ConflictBox.jsx';
 export { default as DkToast } from './DkToast.jsx';
 export { default as DkSeg } from './DkSeg.jsx';
 export { default as DkDrop } from './DkDrop.jsx';

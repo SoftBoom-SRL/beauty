@@ -16,7 +16,7 @@ import {
   getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
 } from '../api/consents.js';
 import {
-  appSignBody, asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+  appSignBody, asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, promosOff, signProblem, signedList, toSign,
 } from '../lib/consents.js';
 
 const fieldCss = {
@@ -155,6 +155,7 @@ export default function Consensi({ onBack }) {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 14.5 }}>{(lang === 'en' && s.document_title_en) || s.document_title_it}</div>
                     <div className="t-sm" style={{ color: 'var(--muted)' }}>{fmtDayMed(s.signed_at, lang)} · {fmtTime(s.signed_at)}</div>
+                    {promosOff(s, prefs) && <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Poi hai spento offerte e promozioni', 'You then turned off offers and promotions')}</div>}
                   </div>
                   <Icon name="chevR" size={16} color="var(--muted)" />
                 </button>

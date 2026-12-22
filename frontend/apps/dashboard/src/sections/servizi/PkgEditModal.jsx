@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import { Icon, NumInput, Toggle, fmtEur, EmptyState, nameIn } from '@youty/shared';
 import { DkModal } from '../../ui/index.js';
 import { FRow, PriceBox } from './parts.jsx';
-import { MAX_VALIDITY_DAYS, sessionsText, validityDaysPayload } from './packages.js';
+import { archivedIn, MAX_VALIDITY_DAYS, sessionsText, validityDaysPayload } from './packages.js';
 
 const svcName = nameIn;
 
@@ -112,7 +112,10 @@ export default function PkgEditModal({ pkg, services, onSave, onDelete, onClose,
             const s = servicesById[it.service_id];
             return (
               <div key={it.service_id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', border: '1px solid var(--hair)', borderRadius: 10, background: 'var(--surface-2)' }}>
-                <span style={{ flex: 1, minWidth: 0, fontWeight: 600, fontSize: 13.5 }}>{s ? svcName(s, lang) : t('Servizio rimosso', 'Removed service')}</span>
+                <span style={{ flex: 1, minWidth: 0, fontWeight: 600, fontSize: 13.5 }}>
+                  {s ? svcName(s, lang) : t('Servizio rimosso', 'Removed service')}
+                  {s?.archived_at && <span data-archived-item style={{ marginLeft: 7, fontSize: 11, fontWeight: 700, color: 'var(--warn)', whiteSpace: 'nowrap' }}>{t('in archivio', 'archived')}</span>}
+                </span>
                 {s && <span className="t-num" style={{ fontSize: 13, color: 'var(--muted)' }}>{fmtEur(Number(s.price) * it.qty, lang)}</span>}
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <button className="dk-iconbtn" style={{ width: 26, height: 26, borderRadius: 7, fontSize: 14 }} onClick={() => setQty(it.service_id, it.qty - 1)} aria-label={t('Una seduta in meno', 'One session less')}>−</button>
@@ -204,7 +207,9 @@ export default function PkgEditModal({ pkg, services, onSave, onDelete, onClose,
         </div>
       </FRow>
 
-      <FRow label={t('Pacchetto attivo', 'Package active')} hint={draft.active ? t('Visibile e vendibile', 'Visible and sellable') : t('Nascosto', 'Hidden')}>
+      <FRow label={t('Pacchetto attivo', 'Package active')} hint={!draft.active ? t('Nascosto', 'Hidden')
+        : archivedIn(draft.items, services).length ? t('Non si vende finché contiene un servizio in archivio', 'Not on sale while it includes an archived service')
+          : t('Visibile e vendibile', 'Visible and sellable')}>
         <Toggle on={draft.active} onChange={(v) => set({ active: v })} />
       </FRow>
     </DkModal>

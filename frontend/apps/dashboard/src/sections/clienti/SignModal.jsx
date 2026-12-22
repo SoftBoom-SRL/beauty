@@ -12,7 +12,7 @@ import { useEscLayer } from '../../ui/layers.js';
 import DkSeg from '../../ui/DkSeg.jsx';
 import { clientConsentsApi, consentDocsApi } from '../../api/consents.js';
 import {
-  docStatusMeta, docText, healthBody, healthFieldLabel, healthForm, kindLabel, pregnancyOptions, signBlocker, signBody,
+  docStatus, docStatusMeta, docText, healthBody, healthFieldLabel, healthForm, kindLabel, pregnancyOptions, signBlocker, signBody,
 } from './consents.js';
 
 const fieldCss = {
@@ -115,7 +115,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="t-meta" style={{ marginBottom: 4 }}>{t('Quale modulo?', 'Which form?')}</div>
                 {(documents || []).map((d) => {
-                  const meta = docStatusMeta(d.status, t);
+                  const meta = docStatusMeta(docStatus(d), t);
                   return (
                     <button key={d.document_id} className="dk-card dk-row" onClick={() => pick(d.document_id)}
                       style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '15px 17px', border: '1px solid var(--hair)', boxShadow: 'none', textAlign: 'left', cursor: 'pointer' }}>

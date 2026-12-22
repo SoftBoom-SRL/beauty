@@ -74,7 +74,9 @@ Le app, con i moduli di dominio principali:
   (etichette), `records.py` (note, allegati, schede tecniche), `history.py`
   (storico unificato), `hook.py` (form pubblico dei contatti), `archived.py`
   (la cliente archiviata che si fa viva: segnalazione al salone, o scheda di
-  nuovo attiva se arriva una sua prenotazione da fuori).
+  nuovo attiva se arriva una sua prenotazione da fuori), `erasure.py`
+  («Cancella i dati personali»: un modello nuovo legato alla cliente va messo in
+  uno dei suoi due elenchi, `DELETED` o `KEPT`).
   `blacklist.py` (lista nera: metterla, toglierla, il rifiuto neutro per app
   e assistente vocale); in `services.py` anche `first_visit_days` (il segno
   «Nuova», con la regola delle visite di `client_stats`).
@@ -82,12 +84,15 @@ Le app, con i moduli di dominio principali:
   `opening_windows`, `planned_windows`, con la sede facoltativa per i turni
   e gli orari di apertura per sede), `operators.py` (scheda, turni,
   assenze), `days.py` (l'orario di un giorno cambiato dall'agenda, visite
-  fuori turno), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
-  contratti, malattia mascherata a chi non ha «team»), `stats.py` (KPI,
+  già prenotate che un orario, un pattern o un'assenza lasciano fuori: 409 e
+  `force`), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
+  contratti, malattia mascherata a chi non ha «team»; chi cambia turni o orari
+  di apertura chiama prima `keep_past_shifts`), `stats.py` (KPI,
   occupazione per operatrice).
 - **catalog** — servizi, categorie, pacchetti, cabine; `services.py` (righe dei
-  pacchetti, ordine delle categorie, listino per sede con l'aiuto unico
-  `terms_for` / `price_for` / `duration_for`, listino pubblico).
+  pacchetti e quali si vendono, `packages_on_sale`; ordine delle categorie,
+  listino per sede con l'aiuto unico `terms_for` / `price_for` /
+  `duration_for`, listino pubblico).
 - **agenda** — appuntamenti, disponibilità, pause, lista d'attesa, caparre,
   «torna indietro». `services/` è un package, un modulo per argomento:
   `timegrid` (minuti e istanti), `locking` (lock salone → riga),

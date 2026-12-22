@@ -15,12 +15,12 @@ import {
   firstName, isoAtMin, hmToMin, slotStep, isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, bookingRows,
   addonMinutes, locationOperators, rowsForTeam, worksElsewhere,
 } from '../lib.js';
-import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { servicesAt } from '../../../app/locationPrices.js';
 import { placeName } from '../../../app/locationAccess.js';
 import ClientPicker from '../ClientPicker.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import { clientBlacklisted } from '../lib/marks.js';
-import { copyText, relativeDateLabel, requestStatus } from './rules.js';
+import { canPick, copyText, prepaidClient, relativeDateLabel, requestStatus } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';
 import * as agendaApi from '../agendaApi.js';
 import { useGiftCards } from '../hooks/useGiftCards.js';
@@ -110,9 +110,9 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
   const [addonFor, setAddonFor] = useState(null);   // servizio con la scelta degli aggiuntivi aperta
   const [svcFolder, setSvcFolder] = useState(null); // cartella (categoria) aperta fra i servizi
   const [othersFor, setOthersFor] = useState(null); // servizio con «Altre…» operatrici aperto
-  // fra le scelte solo ciò che in questa sede si prenota
-  const activeServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && !isAddonService(s));
-  const addonServices = (services || []).filter((s) => s.active !== false && bookableAt(s) && isAddonService(s));
+  // fra le scelte solo ciò che in questa sede si prenota (e ciò che la cliente ha già pagato)
+  const activeServices = (services || []).filter((s) => canPick(s, giftFor) && !isAddonService(s));
+  const addonServices = (services || []).filter((s) => canPick(s, giftFor) && isAddonService(s));
   // il colore del servizio: il suo, o quello della categoria (ui/palette.js)
   const svcColor = (s) => serviceColor(s, serviceCategories) || 'var(--clay)';
   const mainItems = items.filter((x) => !isAddonRow(x));
@@ -192,7 +192,7 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
 
   /* ---- disponibilità e orario scelto (useBookingSlots) ---- */
   const { slots, selStart, showAll, setShowAll, choose, quietDrop } = useBookingSlots({
-    items, date, locationId, req, liveTick, initialShowAll: !(pf.start), setForceCreate, t, fireToast,
+    items, date, locationId, clientId: prepaidClient(items, svcOf, client?.id), req, liveTick, initialShowAll: !(pf.start), setForceCreate, t, fireToast,
   });
 
   const isToday = date === todayStr();

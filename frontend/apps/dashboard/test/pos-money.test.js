@@ -223,6 +223,23 @@ test('carte di prima (senza tipo né sedute) e regali da una seduta: come sempre
   assert.deepEqual(giftPrefill(items, [gift], 0), { rows: [{ method: 'gift_card', amt: 40, code: 'REG' }], prices: [null] });
 });
 
+test('il «servizio omaggio» della fedeltà paga la riga intera, anche nella sede dove costa di più (07-09)', () => {
+  const reward = { service_id: 1, code: 'PREMIO', balance: '40.00', kind: 'gift', sessions_total: 1, sessions_left: 1, session_value: '40.00', covers_line: true };
+  // a Mare la manicure costa 50: la cliente ne pagava 10
+  assert.deepEqual(giftPrefill([{ service_id: 1, price: '50.00' }], [reward], 0),
+    { rows: [{ method: 'gift_card', amt: 40, code: 'PREMIO', sessions: 1 }], prices: [4000] });
+  // dove costa meno la riga non sale al valore della carta
+  assert.deepEqual(giftPrefill([{ service_id: 1, price: '30.00' }], [reward], 0),
+    { rows: [{ method: 'gift_card', amt: 30, code: 'PREMIO', sessions: 1 }], prices: [3000] });
+  // è una manicure sola: la seconda si paga
+  const two = [{ service_id: 1, price: '50.00' }, { service_id: 1, price: '50.00' }];
+  assert.deepEqual(giftPrefill(two, [reward], 0).rows, [{ method: 'gift_card', amt: 40, code: 'PREMIO', sessions: 1 }, { method: 'cash', amt: 50, code: '' }]);
+  // un regalo comprato copre quanto è costato, e un premio già usato in parte il suo saldo
+  for (const covers of [{ ...reward, covers_line: false }, { ...reward, covers_line: undefined }]) {
+    assert.deepEqual(giftPrefill([{ service_id: 1, price: '50.00' }], [covers], 0).rows, [{ method: 'gift_card', amt: 40, code: 'PREMIO' }, { method: 'cash', amt: 10, code: '' }]);
+  }
+});
+
 test('le etichette delle carte nel check-out', () => {
   assert.equal(giftLabel({ kind: 'gift', from_name: 'Anna' }, t), 'Regalo · da Anna');
   assert.equal(giftLabel({ from_name: '' }, t), 'Regalo');

@@ -3,7 +3,7 @@
 // ricerca, modifiche in sospeso di anagrafica e turni, salvataggi (PUT
 // parziale, C19) e il ricarico quando la scheda cambia da un'altra postazione.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toastApiError } from '@youty/shared';
+import { apiErrorText, toastApiError } from '@youty/shared';
 import { rebaseDraft } from '../../ui/rebase.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import {
@@ -12,6 +12,7 @@ import {
 } from './lib.js';
 import { absencesApi, staffApi } from '../../api/staff.js';
 import { canEditOperator } from '../../app/locationAccess.js';
+import { isConflict } from '../agenda/lib/retry.js';
 
 export function useOperatorEditor({ id, onBack, canTeam }) {
   const { t, reload, fireToast, session } = useDash();
@@ -25,6 +26,7 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
   const [clients, setClients] = useState(null);     // [ServedClientOut]
   const [clientQ, setClientQ] = useState('');
   const [saving, setSaving] = useState(null);       // null | 'all' | 'shifts'
+  const [conflict, setConflict] = useState(null);   // i turni nuovi lasciano fuori visite: il testo del 409
 
   const toastErr = useCallback((err) => toastApiError(err, fireToast, t), [fireToast, t]);
 
@@ -81,12 +83,15 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
   const shiftsDirty = !!detail && !sameWeeks(weeks, weeksFromShifts(detail.shifts, detail.cycle_weeks));
 
   /* ---- saves ----
-   * La PUT operatrice porta solo i campi cambiati (C19): «Salva turni» manda
-   * la sola lunghezza del ciclo, l'Anagrafica solo ciò che si è toccato, e ciò
-   * che un'altra postazione ha cambiato nel frattempo non torna indietro. */
+   * La PUT operatrice porta solo i campi cambiati (C19): l'Anagrafica solo ciò
+   * che si è toccato, e ciò che un'altra postazione ha cambiato nel frattempo
+   * non torna indietro. La lunghezza del ciclo va insieme ai turni: scritta
+   * prima, da sola, restava anche quando i turni venivano rifiutati. Se coi
+   * turni nuovi restano fuori visite già prenotate il server risponde 409 e
+   * niente è cambiato: `conflict` lo dice, `confirmShifts` salva lo stesso. */
   const pendingRefresh = useRef(false);
   const savingRef = useRef(false);   // sincrono: lo stato `saving` arriva solo al render dopo
-  const saveParts = async ({ basics, shifts }) => {
+  const saveParts = async ({ basics, shifts, force = false }) => {
     if (saving || !form || !detail) return;
     const changes = basics ? changedOperatorFields(form, detail) : {};
     const doBasics = Object.keys(changes).length > 0;
@@ -108,16 +113,20 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
     }
     setSaving(basics ? 'all' : 'shifts');
     savingRef.current = true;
+    let basicsSaved = false;
     try {
-      // la lunghezza del ciclo vive sull'operatrice: va scritta prima dei turni
-      const cycleChanged = doShifts && weeks.length !== detail.cycle_weeks;
-      if (doBasics || cycleChanged) {
-        const body = { ...changes, ...(cycleChanged ? { cycle_weeks: weeks.length } : {}) };
-        const updated = await staffApi.update(id, body);
+      if (doBasics) {
+        const updated = await staffApi.update(id, changes);
         setDetail((d) => ({ ...d, ...updated }));
+        basicsSaved = true;
       }
       if (doShifts) {
-        const saved = await staffApi.updateShifts(id, { shifts: rows });
+        const saved = await staffApi.updateShifts(id, {
+          shifts: rows,
+          ...(weeks.length !== detail.cycle_weeks ? { cycle_weeks: weeks.length } : {}),
+          ...(force ? { force: true } : {}),
+        });
+        setConflict(null);
         setDetail((d) => ({ ...d, cycle_weeks: weeks.length, shifts: saved }));
         setWeeks(weeksFromShifts(saved, weeks.length));
       }
@@ -128,7 +137,14 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
             : t('Modifiche salvate', 'Changes saved'),
         icon: 'check',
       });
-    } catch (err) { toastErr(err); } finally {
+    } catch (err) {
+      if (isConflict(err)) {
+        setConflict(apiErrorText(err, t));
+        // l'anagrafica intanto è salvata: la conferma riguarda solo i turni
+        if (basicsSaved) fireToast({ msg: t('Anagrafica salvata; i turni aspettano la conferma', 'Profile saved; the shifts wait for your confirmation'), icon: 'info' });
+      } else { setConflict(null); toastErr(err); }
+      if (basicsSaved) reload.operators().catch(() => {});
+    } finally {
       savingRef.current = false;
       setSaving(null);
       // un aggiornamento arrivato durante il salvataggio si applica adesso
@@ -137,6 +153,7 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
   };
   const saveAll = () => saveParts({ basics: true, shifts: true });
   const saveShifts = () => saveParts({ basics: false, shifts: true });
+  const confirmShifts = () => saveParts({ basics: false, shifts: true, force: true });
 
   /* ---- la scheda segue le modifiche fatte altrove ----
    * Senza, il colore cambiato dall'agenda o l'abilitazione data dal listino
@@ -207,6 +224,6 @@ export function useOperatorEditor({ id, onBack, canTeam }) {
   return {
     detail, form, setForm, weeks, setWeeks, perf, absences, clients, clientQ, setClientQ,
     saving, basicsDirty, shiftsDirty, saveAll, saveShifts, reloadAbsences, toggleSvc, onServiceCreated,
-    canEditProfile,
+    canEditProfile, conflict, confirmShifts, dropConflict: () => setConflict(null),
   };
 }

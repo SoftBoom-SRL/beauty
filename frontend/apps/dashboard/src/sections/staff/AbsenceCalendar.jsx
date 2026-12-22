@@ -12,9 +12,13 @@
 // Un'assenza può coprire solo alcune ore (start_time/end_time, ogni giorno del
 // periodo): un permesso dalle 15 alle 17 toglie solo quella fascia dal turno.
 // Prima si segnava solo la giornata intera (Valentina estetica, 11/2026).
-import React, { useMemo, useState } from 'react';
-import { Icon, WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, todayStr, toastApiError } from '@youty/shared';
+// Se nell'assenza cadono visite già prenotate il server lo dice (409) e si
+// salva solo confermando, come dall'agenda (07-06 della revisione del 22/12/2026).
+import React, { useEffect, useMemo, useState } from 'react';
+import { Icon, WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, apiErrorText, todayStr, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
+import ConflictBox from '../../ui/ConflictBox.jsx';
+import { isConflict } from '../agenda/lib/retry.js';
 import { AVAIL_META, ABSENCE_TYPES, MONTHS_IT, MONTHS_EN, absenceHours, inputCss, outLabel, patternDay } from './lib.js';
 import { absencesApi } from '../../api/staff.js';
 
@@ -37,6 +41,9 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
   // edit = { id?, type, date_from, date_to, note, hours, start_time, end_time } | null
   const [edit, setEdit] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(null);   // il testo del 409: le visite che resterebbero scoperte
+  // cambiando le date (o il giorno scelto) la conferma di prima non vale più
+  useEffect(() => { setConflict(null); }, [edit]);
 
   const months = lang === 'en' ? MONTHS_EN : MONTHS_IT;
   const dows = lang === 'en' ? WEEKDAYS_SHORT_EN : WEEKDAYS_SHORT_IT;
@@ -80,7 +87,7 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
     else setEdit(blankEdit(key(d), key(d)));
   };
 
-  const save = async () => {
+  const save = async (force = false) => {
     if (saving || !edit) return;
     if (!edit.date_from || !edit.date_to || edit.date_to < edit.date_from) {
       fireToast({ msg: t('Intervallo di date non valido', 'Invalid date range'), icon: 'alert' });
@@ -95,11 +102,13 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
       const body = {
         date_from: edit.date_from, date_to: edit.date_to, type: edit.type, note: edit.note || '',
         start_time: edit.hours ? edit.start_time : null, end_time: edit.hours ? edit.end_time : null,
+        ...(force ? { force: true } : {}),
       };
       if (edit.id) await absencesApi.update(operatorId, edit.id, body);
       else await absencesApi.create(operatorId, body);
     } catch (err) {
-      toastApiError(err, fireToast, t);
+      if (isConflict(err)) setConflict(apiErrorText(err, t));
+      else toastApiError(err, fireToast, t);
       setSaving(false);
       return;
     }
@@ -250,13 +259,17 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
                 <input value={edit.note} onChange={(e) => setEdit((x) => ({ ...x, note: e.target.value }))} placeholder={t('facoltativa', 'optional')} style={{ ...inputCss, fontSize: 13.5, padding: '8px 10px' }} />
               </label>
             </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-              <button className="dk-btn dk-btn--ghost" style={{ flex: 1, height: 40 }} onClick={() => setEdit(null)}>{t('Annulla', 'Cancel')}</button>
-              <button className="dk-btn dk-btn--clay" style={{ flex: 1, height: 40, opacity: saving ? 0.6 : 1 }} onClick={save} disabled={saving}>
-                <Icon name="check" size={15} color="#fff" />{edit.id ? t('Salva', 'Save') : t('Aggiungi', 'Add')}
-              </button>
-            </div>
-            {edit.id && (
+            {conflict ? (
+              <ConflictBox msg={conflict} onCancel={() => setConflict(null)} onConfirm={() => save(true)} busy={saving} t={t} style={{ marginTop: 14 }} />
+            ) : (
+              <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+                <button className="dk-btn dk-btn--ghost" style={{ flex: 1, height: 40 }} onClick={() => setEdit(null)}>{t('Annulla', 'Cancel')}</button>
+                <button className="dk-btn dk-btn--clay" style={{ flex: 1, height: 40, opacity: saving ? 0.6 : 1 }} onClick={() => save()} disabled={saving}>
+                  <Icon name="check" size={15} color="#fff" />{edit.id ? t('Salva', 'Save') : t('Aggiungi', 'Add')}
+                </button>
+              </div>
+            )}
+            {edit.id && !conflict && (
               <button onClick={remove} disabled={saving} style={{ width: '100%', marginTop: 8, padding: '9px 0', borderRadius: 9, background: 'transparent', border: '1px solid var(--danger-tint)', color: 'var(--danger)', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
                 {t('Elimina assenza', 'Delete time off')}
               </button>

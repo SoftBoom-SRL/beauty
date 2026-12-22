@@ -23,7 +23,7 @@ const TWO_SITES = { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africa
 const mounted = [];
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); });
 
-function setup({ products = [SHAMPOO], cards = { 1: [VIP] }, members = [], stockSettings = [], dash = {} } = {}) {
+function setup({ products = [SHAMPOO], cards = { 1: [VIP] }, members = [], stockSettings = [], packages = [], dash = {} } = {}) {
   installDom();
   const posted = [];
   globalThis.__api = {
@@ -31,6 +31,7 @@ function setup({ products = [SHAMPOO], cards = { 1: [VIP] }, members = [], stock
       if (url === '/api/inventory/products') return Promise.resolve({ items: products, count: products.length });
       if (url === '/api/marketing/gift-cards') return Promise.resolve({ items: cards[opts.params.client_id] || [] });
       if (url === '/api/inventory/location-stock') return Promise.resolve(stockSettings);
+      if (url === '/api/catalog/packages') return Promise.resolve(packages);
       const card = url.match(/^\/api\/marketing\/exclusive-cards\/client\/(\d+)$/);
       if (card) return Promise.resolve({ membership: members.includes(Number(card[1])) ? { active: true, client_id: Number(card[1]) } : null });
       return Promise.resolve([]);
@@ -238,6 +239,15 @@ test('con le giacenze per sede i pezzi che si possono aggiungere sono quelli del
   g.act(() => line.onStep(line.l, 1));
   assert.equal(g.lines()[0].l.qty, 1);
   assert.equal(g.toast(), 'Giacenza insufficiente');
+});
+
+test('fra i pacchetti da vendere non ci sono quelli spenti né quelli con un servizio in archivio (07-05)', async () => {
+  const pkg = (id, name, extra = {}) => ({ id, name, price: '90.00', active: true, on_sale: true, items: [], ...extra });
+  const g = setup({ packages: [
+    pkg(1, 'Cinque manicure'), pkg(2, 'Spento', { active: false, on_sale: false }), pkg(3, 'Mani e piedi', { on_sale: false }),
+  ] });
+  await g.open();
+  assert.deepEqual(g.el('CreditBuilder').props.packages.map((p) => p.name), ['Cinque manicure']);
 });
 
 test('«Già pagato»: il prezzo segue sedute e sede finché non lo si scrive', async () => {

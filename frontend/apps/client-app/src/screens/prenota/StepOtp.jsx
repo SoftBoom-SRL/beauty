@@ -1,6 +1,7 @@
 // StepOtp.jsx — passo 4, solo senza sessione: il codice via SMS, o la registrazione.
 import React from 'react';
 import { Icon } from '@youty/shared';
+import { PrivacyNote } from '../../components/PrivacyNote.jsx';
 import { StickyCta } from '../../components/StickyCta.jsx';
 import { BlockedNotice } from './parts.jsx';
 
@@ -35,6 +36,7 @@ export function renderOtp(p) {
             <button className="btn btn--ghost btn--block press" onClick={registerAndOtp} disabled={booking}>
               {booking ? t('Attendi…', 'Please wait…') : t('È la prima volta? Registrati', 'First time here? Sign up')}
             </button>
+            <PrivacyNote />
           </React.Fragment>
         )}
       </div>

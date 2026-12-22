@@ -1,10 +1,11 @@
 // PacchettiSub.jsx — package cards: included services (sedute), validità delle
-// sedute dalla vendita, savings vs single prices.
+// sedute dalla vendita, savings vs single prices, e se un servizio in archivio
+// lo tiene fuori vendita.
 import React, { useState } from 'react';
 import { Icon, fmtEur, EmptyState, nameIn } from '@youty/shared';
 import { FilterMenu } from '../../ui/index.js';
 import SearchToolbar from '../../ui/SearchToolbar.jsx';
-import { sessionsText, validityLabel } from './packages.js';
+import { archivedIn, sessionsText, validityLabel } from './packages.js';
 
 const svcName = nameIn;
 
@@ -61,9 +62,10 @@ export default function PacchettiSub({ packages, loading, services, canEdit, onE
             const price = Number(p.price);
             const saving = orig - price;
             const off = orig > 0 && saving > 0 ? Math.round((saving / orig) * 100) : 0;
+            const archived = p.active ? archivedIn(p.items, services) : [];
             return (
               <div
-                key={p.id} className="dk-card dk-hovercard"
+                key={p.id} className="dk-card dk-hovercard" data-package={p.id}
                 onClick={canEdit ? () => onEdit(p) : undefined}
                 style={{ padding: 18, opacity: p.active ? 1 : 0.6, cursor: canEdit ? 'pointer' : 'default' }}
               >
@@ -77,6 +79,14 @@ export default function PacchettiSub({ packages, loading, services, canEdit, onE
                     <div className="t-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--muted)', marginTop: 6 }}>
                       <Icon name="calendar" size={13} color="var(--muted-2)" />{validityLabel(p.validity_days, t)}
                     </div>
+                    {/* Acceso ma fermo: senza dirlo, in cassa il pacchetto spariva e
+                        qui sembrava in vendita (07-05 della revisione del 22/12/2026). */}
+                    {archived.length > 0 && (
+                      <div data-off-sale className="t-sm" style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginTop: 8, padding: '7px 10px', borderRadius: 10, background: 'var(--warn-tint)', color: 'var(--ink-2)', lineHeight: 1.4 }}>
+                        <Icon name="alert" size={14} color="var(--warn)" style={{ flexShrink: 0, marginTop: 1 }} />
+                        <span>{t(`Non si vende: ${archived.map((s) => svcName(s, lang)).join(', ')} in archivio. Toglilo dal pacchetto o ripristinalo.`, `Not on sale: ${archived.map((s) => svcName(s, lang)).join(', ')} archived. Remove it from the package or restore it.`)}</span>
+                      </div>
+                    )}
                   </div>
                   {canEdit && <Icon name="edit" size={16} color="var(--muted-2)" />}
                 </div>

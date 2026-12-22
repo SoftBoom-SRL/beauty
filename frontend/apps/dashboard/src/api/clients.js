@@ -21,6 +21,10 @@ export const clientsApi = {
    * lo staff sì, dopo una conferma. Il motivo resta interno. */
   blacklist: (id, reason) => api.post(`/api/clients/${id}/blacklist`, { reason }),
   unblacklist: (id) => api.del(`/api/clients/${id}/blacklist`),
+  /* «Cancella i dati personali», solo il titolare: che cosa resta e che cosa lo
+   * impedisce ancora, poi la cancellazione, da cui non si torna indietro. */
+  erasure: (id) => api.get(`/api/clients/${id}/erasure`),
+  erase: (id) => api.post(`/api/clients/${id}/erasure`),
 };
 
 export const clientCategoriesApi = {

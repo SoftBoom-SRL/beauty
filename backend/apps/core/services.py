@@ -264,6 +264,18 @@ def location_opening_week(location) -> dict | None:
     return (getattr(salon_settings, "location_opening_hours", None) or {}).get(str(location.pk)) or None
 
 
+def keep_past_shifts_of(salon) -> None:
+    """Prima di cambiare gli orari di apertura: le ferie già godute restano contate coi vecchi.
+
+    Un giorno di ferie pesa se il centro era aperto; aggiungendo oggi la chiusura
+    del lunedì, tutti i lunedì di ferie dell'anno smettevano di contare.
+    """
+    from apps.staff.hr import keep_past_shifts  # lazy: lo staff legge gli orari da qui
+    from apps.staff.models import Operator
+
+    keep_past_shifts(Operator.objects.filter(salon=salon))
+
+
 def set_location_opening_hours(location, week) -> dict | None:
     """Dà alla sede orari di apertura suoi, o la rimette su quelli del salone.
 
@@ -281,6 +293,8 @@ def set_location_opening_hours(location, week) -> dict | None:
             or SalonSettings.objects.create(salon_id=location.salon_id)
         )
         hours = dict(salon_settings.location_opening_hours or {})
+        if hours.get(str(location.pk)) != (cleaned or None):
+            keep_past_shifts_of(location.salon)
         if cleaned:
             hours[str(location.pk)] = cleaned
         else:

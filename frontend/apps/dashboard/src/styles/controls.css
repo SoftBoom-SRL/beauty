@@ -47,6 +47,9 @@
    («conferma cancellazione»), dove è l'azione principale di quella schermata. */
 .dk-btn--danger-solid { background: var(--danger); color: #fff; }
 .dk-btn--danger-solid:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
+/* Spento si vede: con `disabled` i pulsanti tenevano il loro colore pieno, e il
+   rosso di una conferma che non si può ancora dare sembrava da premere. */
+.dk-btn:disabled, .dk-iconbtn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
 .dk-row { transition: background 130ms var(--ease); cursor: pointer; }
 .dk-row:hover { background: var(--surface-2); }
 

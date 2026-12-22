@@ -178,7 +178,7 @@ def update_profile(ctx, client: Client, payload: dict, category_ids: Optional[li
         if "phone" in payload and not payload["phone"] and client.phone:
             # Chi fa da contatto deve avere un numero: senza, conferme e
             # promemoria della figlia partirebbero verso il vuoto.
-            names = [d.full_name for d in client.dependents.order_by("first_name", "last_name", "id")[:3]]
+            names = [d.full_name for d in dependents_of(client)[:3]]
             if names:
                 raise HttpError(
                     400,
@@ -224,8 +224,37 @@ def update_profile(ctx, client: Client, payload: dict, category_ids: Optional[li
         if "whatsapp_reminders" in changed:
             record_consent(client, "reminders", client.whatsapp_reminders, source="dashboard", actor=ctx.user)
         if payload.get("is_active") is False:
-            notify_marketing("drop_from_pending_sends", client)
+            _detach_archived(ctx, client, dependents_of(client))
     return client
+
+
+def dependents_of(client: Client) -> list[Client]:
+    """Le schede che si contattano tramite questa, in ordine di nome."""
+    return list(client.dependents.order_by("first_name", "last_name", "id"))
+
+
+def _detach_archived(ctx, client: Client, dependents: list[Client]) -> None:
+    """Quello che l'archiviazione di `client` cambia per gli altri, da qualunque via arrivi.
+
+    Chi si contattava tramite lei perde il collegamento, e gli invii marketing
+    non ancora partiti non la raggiungono più (07-03). Spegnendo la scheda con
+    la modifica (`is_active: false`) invece che con l'archiviazione la figlia
+    restava collegata: i suoi promemoria andavano ancora al numero della madre
+    archiviata (note dell'area 07, revisione del 22/12/2026).
+    """
+    if dependents:
+        Client.objects.filter(contact_client=client).update(contact_client=None)
+    for dependent in dependents:
+        dependent.contact_client = None
+        # La scheda della figlia aperta altrove si rilegge (e non dice più «tramite»).
+        log_activity(
+            ctx.salon,
+            "client.updated",
+            f"{dependent.full_name} non si contatta più tramite {client.full_name} (archiviata)",
+            actor=ctx.user,
+            payload={"client_id": dependent.id, "fields": ["contact_client_id"]},
+        )
+    notify_marketing("drop_from_pending_sends", client)
 
 
 def archive_profile(ctx, client: Client) -> list[Client]:
@@ -240,10 +269,9 @@ def archive_profile(ctx, client: Client) -> list[Client]:
     with transaction.atomic():
         client.is_active = False
         client.save(update_fields=["is_active"])
-        unlinked = list(client.dependents.order_by("first_name", "last_name", "id"))
+        unlinked = dependents_of(client)
         payload = {"client_id": client.id}
         if unlinked:
-            Client.objects.filter(contact_client=client).update(contact_client=None)
             payload["unlinked_dependents"] = [d.id for d in unlinked]
         log_activity(
             ctx.salon,
@@ -252,18 +280,7 @@ def archive_profile(ctx, client: Client) -> list[Client]:
             actor=ctx.user,
             payload=payload,
         )
-        for dependent in unlinked:
-            dependent.contact_client = None
-            # La scheda della figlia aperta altrove si rilegge (e non dice più «tramite»).
-            log_activity(
-                ctx.salon,
-                "client.updated",
-                f"{dependent.full_name} non si contatta più tramite {client.full_name} (archiviata)",
-                actor=ctx.user,
-                payload={"client_id": dependent.id, "fields": ["contact_client_id"]},
-            )
-        # Archiviata = fuori anche dagli invii marketing non ancora partiti (07-03).
-        notify_marketing("drop_from_pending_sends", client)
+        _detach_archived(ctx, client, unlinked)
     return unlinked
 
 

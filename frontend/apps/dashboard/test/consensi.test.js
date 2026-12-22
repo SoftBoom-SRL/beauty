@@ -9,8 +9,8 @@ import { afterEach, test } from 'node:test';
 import { clientConsentsApi, consentDocsApi, consentSettingsApi } from '../src/api/consents.js';
 import { getClientConsents, getConsentCheck } from '../src/sections/agenda/agendaApi.js';
 import {
-  docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, signerOf, healthBody, healthForm, revokeConsequence, signBlocker, signBody,
-  signatureImageSrc, sourceLabel, visitAlerts,
+  docStatus, docStatusMeta, docText, eventSentence, formsTabVisible, healthAlerts, signerOf, healthBody, healthForm, revokeConsequence, signBlocker,
+  signBody, signatureImageSrc, sourceLabel, visitAlerts, withdrawnNote,
 } from '../src/sections/clienti/consents.js';
 import {
   appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, listState, versionNotice,
@@ -79,6 +79,19 @@ test('lo stato della cliente rispetto a un modulo', () => {
   assert.equal(docStatusMeta('signed', t).label, 'Firmato');
   assert.equal(docStatusMeta('outdated', t).label, 'Da rinnovare');
   assert.equal(docStatusMeta('missing', t).label, 'Da firmare');
+});
+
+test('firmato e poi tolto dalla scheda o dall’app: lo stato lo dice e il modulo si ripropone', () => {
+  // 07-08 della revisione del 22/12/2026
+  const off = { status: 'signed', consent_withdrawn: true, consent_withdrawn_at: '2026-03-03T09:00:00+01:00' };
+  assert.equal(docStatus({ status: 'signed', consent_withdrawn: false }), 'signed');
+  assert.equal(docStatus(off), 'withdrawn');
+  assert.equal(docStatusMeta(docStatus(off), t).label, 'Consenso tolto');
+  assert.equal(withdrawnNote(off, t, 'it'), 'firmato, poi consenso tolto il 3 mar 2026');
+  assert.equal(withdrawnNote({ ...off, consent_withdrawn_at: null }, t, 'it'), 'firmato, poi consenso tolto');
+  assert.equal(withdrawnNote({ status: 'signed' }, t, 'it'), '');
+  // una versione vecchia resta «Da rinnovare»
+  assert.equal(docStatus({ ...off, status: 'outdated' }), 'outdated');
 });
 
 test('in evidenza solo ciò che conta per il trattamento', () => {
@@ -273,6 +286,24 @@ test('«Fai firmare» dal dettaglio della visita apre il modulo nella lingua del
   assert.ok(modal, 'il modulo da firmare si apre');
   assert.deepEqual(modal.props.client, { id: 7, full_name: 'Mary Russo', lang: 'en' });
   assert.equal(modal.props.documentId, 9);
+});
+
+test('la scheda «Moduli e salute» fa firmare di nuovo chi ha tolto il consenso', async () => {
+  const { default: ModuliTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/ModuliTab.jsx', {
+    stubs: ['SignModal.jsx', 'DkModal.jsx', 'DkConfirm.jsx'],
+  });
+  installDom();
+  const row = (id, more) => ({ document_id: id, kind: 'marketing', title_it: `Modulo ${id}`, version: 1, status: 'signed', service_ids: [], consent_withdrawn: false, ...more });
+  globalThis.__api = { get: spy(Promise.resolve({
+    documents: [row(1), row(2, { consent_withdrawn: true, consent_withdrawn_at: '2026-03-03T09:00:00+01:00' })],
+    signatures: [], health: { declared: false },
+  })) };
+  globalThis.__dash = { t, lang: 'it', hasScope: () => true, fireToast: spy() };
+  const m = mount(ModuliTab, { c: { id: 7, full_name: 'Maria Russo', lang: 'it' } });
+  mounted.push(m);
+  await flush(); m.render();
+  assert.match(textOf(m.tree), /Modulo 1Consenso marketing · v1FirmatoModulo 2/);
+  assert.match(textOf(m.tree), /Modulo 2Consenso marketing · v1 · firmato, poi consenso tolto il 3 mar 2026Consenso toltoFai firmare/);
 });
 
 test('chi firma: la lingua dalla scheda completa, l’italiano se non c’è', () => {

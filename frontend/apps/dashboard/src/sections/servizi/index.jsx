@@ -11,6 +11,7 @@ import PkgEditModal from './PkgEditModal.jsx';
 import { sectionTabs } from '../../app/sections.js';
 import SubTabs from '../../ui/SubTabs.jsx';
 import CabinsModal from './CabinsModal.jsx';
+import { packagesStoppedBy } from './packages.js';
 import { cabinsApi, packagesApi, serviceCategoriesApi, servicesApi } from '../../api/catalog.js';
 import { staffApi } from '../../api/staff.js';
 
@@ -151,16 +152,20 @@ export default function ServiziSection() {
   }, [reload, fireToast, t, toastErr]);
 
   /** Archivia: esce dalla lista e va in pausa (vedi ServiziSub). Si annulla dal
-   *  messaggio, e il servizio torna com'era: attivo o in pausa. */
+   *  messaggio, e il servizio torna com'era: attivo o in pausa. Il messaggio
+   *  dice anche quali pacchetti smettono di vendersi (07-05 della revisione del
+   *  22/12/2026). */
   const archiveService = useCallback(async (s) => {
     const name = nameIn(s, lang);
+    const stopped = packagesStoppedBy(packages, s.id, services).map((p) => p.name).join(', ');
     try {
       const saved = await servicesApi.archive(s.id);
       setServices((l) => l.map((x) => (x.id === s.id ? { ...x, ...saved } : x)));
       setEditSvc(null);
       reload?.services?.().catch(() => {});
       fireToast({
-        msg: t(`«${name}» archiviato: lo trovi col filtro Archiviati`, `“${name}” archived: find it under the Archived filter`),
+        msg: t(`«${name}» archiviato: lo trovi col filtro Archiviati`, `“${name}” archived: find it under the Archived filter`)
+          + (stopped ? t(`. Non si vende più, perché lo contiene: ${stopped}`, `. No longer on sale because it includes it: ${stopped}`) : ''),
         icon: 'archive',
         undo: t('Annulla', 'Undo'),
         undoFn: async () => {
@@ -174,7 +179,7 @@ export default function ServiziSection() {
     } catch (err) {
       toastErr(err);
     }
-  }, [lang, reload, fireToast, fetchServices, t, toastErr]);
+  }, [lang, reload, fireToast, fetchServices, t, toastErr, packages, services]);
 
   /** Ripristina dall'archivio: torna nella lista in pausa, si riattiva a mano. */
   const restoreService = useCallback(async (s) => {

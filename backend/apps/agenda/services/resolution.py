@@ -279,6 +279,7 @@ def resolve_items(
     allow_soak: bool = True,
     any_operator: bool = False,
     infer_requested: bool = True,
+    keep_service_ids=(),
 ) -> list[tuple]:
     """Risolve e valida la sequenza richiesta a partire da `start`.
 
@@ -307,6 +308,9 @@ def resolve_items(
     Il listino è quello della sede (`catalog.services.terms_for`): prezzo e
     durata della voce sono quelli di `location`, o del salone se la sede non ne
     ha di suoi; un servizio che in quella sede non si prenota è un 400.
+
+    `keep_service_ids`: i servizi fuori listino che si prenotano lo stesso,
+    perché la cliente li ha già pagati (`deposits.prepaid_off_list`).
     """
     from apps.catalog.services import terms_for  # lazy
 
@@ -319,7 +323,7 @@ def resolve_items(
     operator_by_id = {op.id: op for op in operators}
     services, prices, steps = [], [], []
     for raw in items:
-        service = _bookable_service(salon, raw.get("service_id"), location=location)
+        service = _bookable_service(salon, raw.get("service_id"), keep_ids=keep_service_ids, location=location)
         terms = terms_for(service, location)
         addon = service.is_addon and not service.addon_adds_time
         steps.append(_chain_step(

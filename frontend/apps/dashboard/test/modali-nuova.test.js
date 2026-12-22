@@ -25,7 +25,7 @@ const DAY = plus(3);
 const at = (min) => isoAtMin(DAY, min);
 const flush = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
 const OPS = [
-  { id: 1, first_name: 'Anna', last_name: 'Neri', initials: 'AN', service_ids: [3, 4] },
+  { id: 1, first_name: 'Anna', last_name: 'Neri', initials: 'AN', service_ids: [3, 4, 5] },
   { id: 4, first_name: 'Bea', last_name: 'Rossi', initials: 'BR', service_ids: [3, 4] },
 ];
 const SERVICES = [
@@ -37,7 +37,7 @@ const slot = (min) => ({ start: at(min), assignment: [{ service_id: 3, operator_
 const mounted = [];
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); });
 
-function setup({ prefill = PREFILL, slots = [slot(600), slot(630)] } = {}) {
+function setup({ prefill = PREFILL, slots = [slot(600), slot(630)], services = SERVICES, cards = [] } = {}) {
   installDom();
   const ApiError = globalThis.__ApiError;
   const calls = { get: [], post: [] };
@@ -46,7 +46,7 @@ function setup({ prefill = PREFILL, slots = [slot(600), slot(630)] } = {}) {
     get: (url, opts) => {
       calls.get.push({ url, opts });
       if (url === '/api/clients/7') return Promise.resolve({ id: 7, full_name: 'Maria Russo' });
-      if (url === '/api/marketing/gift-cards') return Promise.resolve({ items: [] });
+      if (url === '/api/marketing/gift-cards') return Promise.resolve({ items: opts.params.client_id === 7 ? cards : [] });
       if (url === '/api/agenda/availability') return Promise.resolve(state.slots);
       if (url === '/api/agenda/day') return Promise.resolve([]);
       return Promise.resolve([]);
@@ -58,7 +58,7 @@ function setup({ prefill = PREFILL, slots = [slot(600), slot(630)] } = {}) {
     put: () => Promise.resolve({}), patch: () => Promise.resolve({}), del: () => Promise.resolve({}),
   };
   globalThis.__dash = {
-    t: (it) => it, lang: 'it', services: SERVICES, serviceCategories: [], operators: OPS, fireToast: spy(),
+    t: (it) => it, lang: 'it', services, serviceCategories: [], operators: OPS, fireToast: spy(),
     hasScope: () => true, settings: { slot_interval_min: 15 }, agendaPick: null, setAgendaPick: spy(), setTab: spy(), locationId: null,
   };
   const props = { prefill, onClose: spy(), onCreated: spy() };
@@ -245,6 +245,31 @@ test('pillole e righe dei servizi col colore del servizio: il suo, o quello dell
   assert.equal(pill('Taglio').props.style.color, 'var(--ink)', 'sul rosa tenue resta scuro');
   const dots = findAll(g.m.tree, (el) => el.type === 'span' && el.props.style?.width === 9 && el.props.style?.borderRadius === 99).map((el) => el.props.style.background);
   assert.deepEqual(dots, ['#FDE2E4', '#1A237E'], 'le righe dei servizi scelti');
+});
+
+test('il servizio archiviato di cui la cliente ha ancora le sedute si prenota, a lei sola (07-05)', async () => {
+  // Venduto il pacchetto e archiviata la pedicure, le sedute rimaste non si
+  // potevano prenotare più nemmeno dal banco (revisione del 22/12/2026).
+  const PEDICURE = { id: 5, name_it: 'Pedicure', duration_min: 45, soak_min: 0, price: '45.00', category_id: 1, active: false, archived_at: '2026-12-01T10:00:00Z' };
+  const card = { id: 31, kind: 'package', gift_service_id: 5, balance: '90.00', sessions_total: 5, sessions_left: 2, status: 'active', payment_status: 'paid', recipient_client_id: 7, buyer_client_id: 7 };
+  const asked = (g) => g.calls.get.filter((x) => x.url === '/api/agenda/availability').at(-1).opts.params;
+  const pill = (g) => find(g.m.tree, (el) => el.type === 'button' && el.props.className === 'dk-pill' && textOf(el).startsWith('Pedicure'));
+
+  const g = setup({ services: [...SERVICES, PEDICURE], cards: [card], prefill: { ...PREFILL, serviceIds: [] } });
+  await settle(g);
+  assert.match(pill(g).props.title, /Pacchetto · 2\/5 sedute/);
+  g.button('Taglio').props.onClick();
+  await settle(g);
+  assert.equal('client_id' in asked(g), false, 'per il listino gli orari non dipendono dalla cliente');
+  pill(g).props.onClick();
+  await settle(g);
+  assert.equal(asked(g).client_id, 7);
+  assert.deepEqual(asked(g).items.map((i) => i.service_id), [3, 5]);
+
+  // chi non le ha comprate non lo trova fra le scelte
+  const other = setup({ services: [...SERVICES, PEDICURE], cards: [], prefill: { ...PREFILL, serviceIds: [] } });
+  await settle(other);
+  assert.equal(pill(other), null);
 });
 
 test('caparra già versata: parte con la prenotazione e l\'avviso lo dice', async () => {

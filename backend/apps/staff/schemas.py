@@ -137,6 +137,14 @@ class OperatorDetailOut(OperatorOut):
             "scheda lo propone come «nel team dal» quando manca"
         ),
     )
+    booked_visits: int = Field(
+        0,
+        description=(
+            "Le visite ancora da fare con lei, da oggi in poi: eliminandola o "
+            "chiudendo il suo rapporto restano in agenda, da spostare"
+        ),
+    )
+    last_booked_day: Optional[date] = Field(None, description="Il giorno dell'ultima di quelle visite")
 
 
 class PublicOperatorOut(Schema):
@@ -170,13 +178,27 @@ class WeeklyShiftIn(Schema):
 
 
 class ShiftsReplaceIn(Schema):
+    """PUT /api/staff/{id}/shifts: tutto il pattern dei turni.
+
+    Se restano fuori dai turni nuovi visite ancora da fare che stavano in quelli
+    di prima, risponde 409 con le visite e non salva; `force: true` salva
+    comunque, e le visite restano dove sono (da spostare a mano)."""
+
     shifts: list[WeeklyShiftIn]
+    cycle_weeks: Optional[int] = Field(
+        None,
+        description=(
+            "La lunghezza del ciclo in settimane, quando cambia insieme ai turni: "
+            "si scrivono insieme, o niente. Se manca resta quella della scheda"
+        ),
+    )
+    force: bool = False
 
 
 # ---- Assenze -----------------------------------------------------------------
 
 
-class AbsenceIn(Schema):
+class AbsenceFields(Schema):
     date_from: date
     date_to: date
     type: str
@@ -187,7 +209,16 @@ class AbsenceIn(Schema):
     end_time: Optional[time] = None
 
 
-class AbsenceOut(AbsenceIn):
+class AbsenceIn(AbsenceFields):
+    """POST e PUT di /api/staff/{id}/absences. Se nell'assenza cadono visite ancora da
+    fare, da oggi in poi, risponde 409 con le visite e non salva; `force: true` salva
+    comunque, e le visite restano dove sono (da spostare a mano). In modifica contano
+    solo le visite che l'assenza non copriva già."""
+
+    force: bool = False
+
+
+class AbsenceOut(AbsenceFields):
     id: int
 
 
@@ -405,6 +436,23 @@ class AbsenceTypeSummaryOut(Schema):
     hours: Decimal
 
 
+class AbsenceCountOut(Schema):
+    """Giorni di turno e ore che un'assenza toglie."""
+
+    work_days: int
+    hours: Decimal
+
+
+class HrAbsenceOut(AbsenceOut, AbsenceCountOut):
+    """Un'assenza nello storico dell'anno, con quanto conta.
+
+    I giorni già passati si contano col turno di allora, anche se poi è
+    cambiato. `with_shifts_now`: quanto conterebbe col turno di adesso, null se è
+    lo stesso; per passare a quello `POST /{id}/absences/{absence_id}/recount`."""
+
+    with_shifts_now: Optional[AbsenceCountOut] = None
+
+
 class HrSummaryOut(Schema):
     """GET /api/staff/{id}/hr-summary?year=: ferie godute e residue, ore di
     permesso, malattia e formazione dell'anno, con lo storico delle assenze.
@@ -420,7 +468,7 @@ class HrSummaryOut(Schema):
     permits: PermitSummaryOut
     sick: SickSummaryOut
     by_type: list[AbsenceTypeSummaryOut]
-    history: list[AbsenceOut]
+    history: list[HrAbsenceOut]
 
 
 class ContractIn(Schema):

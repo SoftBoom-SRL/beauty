@@ -20,7 +20,8 @@ import NoReceiptBadge from '../../pos/NoReceiptBadge.jsx';
 
 export default function StoricoTab({ c }) {
   const { t, lang, salon, fireToast, hasScope, openModal, modal } = useDash();
-  const canWrite = hasScope('clients');
+  // sulla scheda con i dati personali cancellati non si scrive più niente
+  const canWrite = hasScope('clients') && !c.erased_at;
   const [hist, setHist] = useState(null);
   const [filter, setFilter] = useState('all'); // all | visits | notes | sheets
   const [composer, setComposer] = useState(null); // appointment id | 'free' | null

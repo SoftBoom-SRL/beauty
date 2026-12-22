@@ -1,9 +1,9 @@
 // ModuliTab.jsx — scheda «Moduli e salute» della cliente: la dichiarazione di
 // salute con le allergie in evidenza (modificabile, con lo storico delle
 // revisioni), i moduli in uso con il suo stato (firmato, da rinnovare, da
-// firmare) e «Fai firmare» a schermo intero, le firme raccolte (testo della
-// versione firmata, immagine, data, ora e modalità; revoca). Dati da
-// GET /api/consents/clients/{id}; logica pura in ../consents.js.
+// firmare, consenso tolto dopo la firma) e «Fai firmare» a schermo intero, le
+// firme raccolte (testo della versione firmata, immagine, data, ora e modalità;
+// revoca). Dati da GET /api/consents/clients/{id}; logica pura in ../consents.js.
 import React, { useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
 import DkModal from '../../../ui/DkModal.jsx';
@@ -14,8 +14,8 @@ import { clientConsentsApi } from '../../../api/consents.js';
 import { dateTimeLabel } from '../helpers.js';
 import SignModal from '../SignModal.jsx';
 import {
-  docStatusMeta, docText, healthAlerts, healthBody, healthFieldLabel, healthForm, kindLabel,
-  pregnancyLabel, pregnancyOptions, revokeConsequence, signChannelLabel, signatureImageSrc,
+  docStatus, docStatusMeta, docText, healthAlerts, healthBody, healthFieldLabel, healthForm, kindLabel,
+  pregnancyLabel, pregnancyOptions, revokeConsequence, signChannelLabel, signatureImageSrc, withdrawnNote,
 } from '../consents.js';
 
 const fieldCss = {
@@ -177,15 +177,17 @@ export default function ModuliTab({ c }) {
       </div>
       <div className="dk-card" style={{ padding: 6, boxShadow: 'none', border: '1px solid var(--hair)', marginBottom: 22 }}>
         {documents.map((d, i) => {
-          const meta = docStatusMeta(d.status, t);
+          const status = docStatus(d);
+          const meta = docStatusMeta(status, t);
+          const note = withdrawnNote(d, t, lang);
           return (
             <div key={d.document_id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 12px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{(lang === 'en' && d.title_en) || d.title_it}</div>
-                <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5 }}>{kindLabel(d.kind, t)} · v{d.version}</div>
+                <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5 }}>{kindLabel(d.kind, t)} · v{d.version}{note ? ` · ${note}` : ''}</div>
               </div>
               <span style={{ fontSize: 11.5, fontWeight: 700, color: meta.color, background: meta.tint, padding: '3px 9px', borderRadius: 99 }}>{meta.label}</span>
-              {canWrite && d.status !== 'signed' && (
+              {canWrite && status !== 'signed' && (
                 <button className="dk-btn dk-btn--soft" style={{ height: 30, fontSize: 12.5, padding: '0 11px' }} onClick={() => setSigning({ documentId: d.document_id })}>{t('Fai firmare', 'Get it signed')}</button>
               )}
             </div>

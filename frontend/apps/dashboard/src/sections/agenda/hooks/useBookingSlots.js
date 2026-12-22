@@ -10,9 +10,10 @@ import * as agendaApi from '../agendaApi.js';
 import { nextSelection } from '../modals/rules.js';
 
 /** `req` = l'orario cliccato in agenda, col numero del clic (`nonce`);
+ *  `clientId` solo per un servizio fuori listino già pagato (rules.prepaidClient);
  *  `setForceCreate` è del drawer (l'orario scelto va forzato). Ritorna { slots (null = caricamento), selStart,
  *  showAll, setShowAll, choose(start, src, force), quietDrop }. */
-export function useBookingSlots({ items, date, locationId, req, liveTick, initialShowAll, setForceCreate, t, fireToast }) {
+export function useBookingSlots({ items, date, locationId, clientId = null, req, liveTick, initialShowAll, setForceCreate, t, fireToast }) {
   const [slots, setSlots] = useState([]);         // null = caricamento
   const [selStart, setSelStart] = useState(null); // ISO dello slot scelto
   const [showAll, setShowAll] = useState(initialShowAll);
@@ -26,7 +27,7 @@ export function useBookingSlots({ items, date, locationId, req, liveTick, initia
     setForceCreate(!!force);
   };
   const itemsKey = JSON.stringify(items.map((i) => [i.service_id, i.operator_id]));
-  const availKey = JSON.stringify([date, itemsKey, locationId]);
+  const availKey = JSON.stringify([date, itemsKey, locationId, clientId]);
   const lastAvailKey = useRef(null);
   const quietDrop = useRef(false);   // il ricarico dopo un 409 lo ha già spiegato l'avviso
   useEffect(() => {
@@ -37,7 +38,10 @@ export function useBookingSlots({ items, date, locationId, req, liveTick, initia
     const refreshed = lastAvailKey.current === availKey;
     if (!refreshed) setSlots(null);
     lastAvailKey.current = availKey;
-    agendaApi.getAvailability({ date, location_id: locationId, items: items.map((i) => ({ service_id: i.service_id, operator_id: i.operator_id })) })
+    agendaApi.getAvailability({
+      date, location_id: locationId, items: items.map((i) => ({ service_id: i.service_id, operator_id: i.operator_id })),
+      ...(clientId ? { client_id: clientId } : {}),
+    })
       .then((res) => {
         if (!alive) return;
         setSlots(res);

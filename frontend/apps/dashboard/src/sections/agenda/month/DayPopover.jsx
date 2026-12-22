@@ -1,8 +1,9 @@
 // DayPopover — il popover di una giornata del mese al passaggio del mouse (o
 // col fuoco): occupazione, stati, operatrici e appuntamenti. La posizione
 // arriva dalla cella; se sborda in basso risale.
-import { useLayoutEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { fmtDur, statusMeta } from '@youty/shared';
+import { useKeepOnScreen } from '../../../hooks/useKeepOnScreen.js';
 import { fmtMoney, opDisplay } from '../lib.js';
 import { loadRatio, loadTone, LOAD_TONES, statusCounts, sortByStart, operatorRows, dayLabel, pctLabel } from '../monthLib.js';
 import { ApptLine, Bar, OpRow } from './DayParts.jsx';
@@ -14,16 +15,7 @@ const POP_MAX_APPTS = 12;   // appuntamenti nel popover, poi "+N"
 
 export default function DayPopover({ hover, day, t, lang, showRevenue, opById, opOrder, opFirsts, opColors }) {
   const ref = useRef(null);
-  // La posizione arriva dalla cella; l'altezza si conosce solo dopo il render:
-  // se sborda in basso risalgo senza passare da un nuovo stato.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.top = hover.y + 'px';
-    const r = el.getBoundingClientRect();
-    const over = r.bottom - (window.innerHeight - 8);
-    if (over > 0) el.style.top = Math.max(8, hover.y - over) + 'px';
-  }, [hover, day]);
+  useKeepOnScreen(ref, hover.y);
 
   const ratio = loadRatio(day.booked_min, day.capacity_min);
   const tone = LOAD_TONES[loadTone(ratio)];

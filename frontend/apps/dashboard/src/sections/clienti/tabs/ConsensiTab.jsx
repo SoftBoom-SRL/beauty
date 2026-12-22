@@ -1,13 +1,15 @@
 // ConsensiTab.jsx — GDPR consents (consents JSON: privacy / marketing /
 // card_charge) + whatsapp_reminders, all persisted via PUT /api/clients/{id}.
 // Sotto, con il permesso clienti, i canali del marketing e il registro dei
-// consensi (ChannelPrefs, /api/consents).
+// consensi (ChannelPrefs, /api/consents); in fondo, solo per il titolare
+// (`onErase`), la cancellazione dei dati personali.
 import { Icon, Toggle } from '@youty/shared';
 import { useDash } from '../../../ctx.jsx';
 import { consentStamp, dateTimeLabel } from '../helpers.js';
 import ChannelPrefs from '../ChannelPrefs.jsx';
+import { ErasureCard } from '../ErasureBox.jsx';
 
-export default function ConsensiTab({ c, updateClient, canWrite }) {
+export default function ConsensiTab({ c, updateClient, canWrite, onErase }) {
   const { t, lang, hasScope } = useDash();
   const consents = c.consents || {};
 
@@ -79,6 +81,7 @@ export default function ConsensiTab({ c, updateClient, canWrite }) {
       </div>
 
       {hasScope('clients') && <ChannelPrefs c={c} canWrite={canWrite} />}
+      {onErase && <ErasureCard onErase={onErase} t={t} />}
     </div>
   );
 }

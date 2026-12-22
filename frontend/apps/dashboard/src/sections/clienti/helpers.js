@@ -100,11 +100,57 @@ export function dependentsNotice(deps, t) {
     : t(`${list} si contattano tramite questa scheda: archiviandola perdono il collegamento e restano senza numero di contatto.`, `${list} are contacted via this profile: archiving it removes the link, leaving them with no contact number.`);
 }
 
+/** Archiviare chi ha appuntamenti da fare non li disdice, e i messaggi WhatsApp
+ *  automatici (conferme, promemoria) a una scheda archiviata non partono: la
+ *  conferma non ne parlava. `n` = `upcoming_visits` della scheda. → la frase, o ''. */
+export function upcomingNotice(n, t) {
+  if (!n) return '';
+  return n === 1
+    ? t('C’è ancora un appuntamento da fare: resta in agenda, ma senza più conferme e promemoria WhatsApp.', 'There is still one appointment to come: it stays in the calendar, but without WhatsApp confirmations and reminders.')
+    : t(`Ci sono ancora ${n} appuntamenti da fare: restano in agenda, ma senza più conferme e promemoria WhatsApp.`, `There are still ${n} appointments to come: they stay in the calendar, but without WhatsApp confirmations and reminders.`);
+}
+
 /** Quanto la cliente deve ancora (sales.dues), in euro; null se niente o se
  *  il dato è nascosto (senza il permesso «vendite» arriva null, mai 0). */
 export function amountDue(c) {
   const v = Number(c?.amount_due);
   return Number.isFinite(v) && Math.round(v * 100) > 0 ? v : null;
+}
+
+/* ---- «Cancella i dati personali» (ErasureBox) ---- */
+
+/** Che cosa è ancora in sospeso con la cliente (`blockers` di GET …/erasure),
+ *  una riga l'uno con quello che c'è da fare; `eur` scrive l'importo. */
+export function erasureBlocks(blockers, t, eur) {
+  const say = {
+    visits: (n) => (n === 1
+      ? t('un appuntamento in agenda, da disdire o chiudere', 'one appointment in the agenda, to cancel or close')
+      : t(`${n} appuntamenti in agenda, da disdire o chiudere`, `${n} appointments in the agenda, to cancel or close`)),
+    due: (n, amount) => t(`${eur(Number(amount))} da saldare in cassa`, `${eur(Number(amount))} to settle at the till`),
+    refunds: (n) => (n === 1 ? t('una caparra da rimborsare', 'one deposit to refund') : t(`${n} caparre da rimborsare`, `${n} deposits to refund`)),
+    orders: (n) => (n === 1 ? t('un ordine online da concludere', 'one online order to complete') : t(`${n} ordini online da concludere`, `${n} online orders to complete`)),
+  };
+  return (blockers || []).map((b) => say[b.code](b.count, b.amount));
+}
+
+/** Quello che resta sulla scheda senza nome: «12 visite e 10 vendite, per i conti del salone». */
+export function erasureKeeps({ visits, sales }, t) {
+  const v = visits === 1 ? t('una visita', 'one visit') : t(`${visits} visite`, `${visits} visits`);
+  const s = sales === 1 ? t('una vendita', 'one sale') : t(`${sales} vendite`, `${sales} sales`);
+  const kept = [visits ? v : '', sales ? s : ''].filter(Boolean);
+  return kept.length
+    ? t(`${kept.join(' e ')}, per i conti del salone.`, `${kept.join(' and ')}, for the salon’s books.`)
+    : t('niente, non è mai venuta.', 'nothing, she has never visited.');
+}
+
+/** L'avviso dopo la cancellazione: chi si contattava tramite lei resta senza
+ *  numero, e la carta può essere rimasta su Stripe (si riprova dalla scheda). */
+export function erasureToast({ unlinked_dependents: unlinked, card_left: cardLeft }, t) {
+  const names = (unlinked || []).map((d) => d.full_name).join(', ');
+  const parts = [t('Dati personali cancellati', 'Personal data erased')];
+  if (names) parts.push(t(`senza più un numero di contatto: ${names}`, `no contact number any more: ${names}`));
+  if (cardLeft) parts.push(t('la carta salvata è ancora su Stripe: riprova dalla scheda', 'the saved card is still on Stripe: try again from the profile'));
+  return { msg: parts.join(' · '), icon: cardLeft ? 'alert' : 'check' };
 }
 
 /** Segnalazioni `client.reactivation_requested` ancora da gestire, una per

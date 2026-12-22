@@ -8,7 +8,8 @@ from django.test import Client as HttpClient
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from apps.core.models import OutboxEvent
+from apps.core.models import Location, OutboxEvent
+from apps.marketing.models import GiftCard
 from common.testing import aware, bearer, client_bearer, post_json
 
 from ..models import Appointment, Pause
@@ -364,6 +365,80 @@ class ForcedBookingTests(AgendaTestBase):
         appointment.refresh_from_db()
         self.assertEqual(timezone.localtime(appointment.start).hour, 19)
         self.assertTrue(appointment.forced)
+
+
+class PrepaidOffListTests(RealShiftsTestBase):
+    """07-05 della revisione del 22/12/2026: archiviato un servizio, le sedute già
+    vendute restavano sulla scheda e nemmeno il banco poteva prenotarle
+    («Servizio non più disponibile»)."""
+
+    def setUp(self):
+        from apps.catalog.services import set_service_archived
+        from apps.marketing.gift_cards import create_gift_card
+
+        create_gift_card(
+            self.salon, Decimal("180.00"), gift_service=self.man60, sessions=5, kind="package",
+            buyer_client=self.anna, recipient_client=self.anna, paid=True,
+        )
+        set_service_archived(self.man60, True)
+        self.auth = self.staff_auth()
+
+    def _book(self, client, hour=10, **extra):
+        return self.post("/api/agenda/appointments", {
+            "client_id": client.id, "items": [{"service_id": self.man60.id}],
+            "start": aware(self.day, hour).isoformat(), **extra,
+        }, self.auth)
+
+    def _search(self, **params):
+        return self.client.get("/api/agenda/availability", {
+            "date": self.day.isoformat(), "items": json.dumps([{"service_id": self.man60.id}]), **params,
+        }, **self.auth)
+
+    def test_the_desk_books_the_sessions_already_paid(self):
+        res = self._search(client_id=self.anna.id)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn(aware(self.day, 10).isoformat(), [slot["start"] for slot in res.json()])
+        res = self._book(self.anna)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(res.json()["forced"])
+        self.assertEqual([gift["service_id"] for gift in res.json()["gifts"]], [self.man60.id])
+
+    def test_the_others_find_it_off_the_list(self):
+        for res in (self._book(self.bea), self._search(client_id=self.bea.id), self._search()):
+            self.assertEqual((res.status_code, res.json()["detail"]), (404, "Servizio non più disponibile"))
+        # finite le sedute non lo ha più pagato nessuno
+        GiftCard.objects.update(balance=0, sessions_left=0, status=GiftCard.Status.REDEEMED)
+        self.assertEqual(self._book(self.anna).status_code, 404)
+        self.assertFalse(Appointment.objects.exists())
+
+    def test_they_can_be_added_to_a_visit(self):
+        visit = self.book(self.anna, self.giulia, aware(self.day, 10), [(self.cut30, 30, 0)])
+        items = [{"id": visit.items.get().id, "service_id": self.cut30.id}, {"service_id": self.man60.id}]
+        res = self.put(f"/api/agenda/appointments/{visit.id}", {"items": items}, self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual([item["service_id"] for item in res.json()["items"]], [self.cut30.id, self.man60.id])
+        # a chi non le ha comprate no
+        hers = self.book(self.bea, self.giulia, aware(self.day, 15), [(self.cut30, 30, 0)])
+        items[0]["id"] = hers.items.get().id
+        res = self.put(f"/api/agenda/appointments/{hers.id}", {"items": items}, self.auth)
+        self.assertEqual(res.status_code, 404, res.content)
+
+    def test_the_client_app_still_does_not_offer_it(self):
+        res = self.post("/api/agenda/client/appointments", {
+            "items": [{"service_id": self.man60.id}], "start": aware(self.day, 10).isoformat(),
+        }, self.client_auth(self.anna))
+        self.assertEqual(res.status_code, 404, res.content)
+
+    def test_not_where_the_service_is_not_done(self):
+        from apps.catalog.models import ServiceLocationOverride
+
+        here = Location.objects.create(salon=self.salon, name="Centro")
+        there = Location.objects.create(salon=self.salon, name="Mare")
+        ServiceLocationOverride.objects.create(service=self.man60, location=there, available=False)
+        self.assertEqual(self._book(self.anna, location_id=there.id).status_code, 404)
+        self.assertEqual(self._search(client_id=self.anna.id, location_id=there.id).status_code, 404)
+        res = self._book(self.anna, location_id=here.id)
+        self.assertEqual(res.status_code, 200, res.content)
 
 
 class RequestValidationTests(AgendaTestBase):

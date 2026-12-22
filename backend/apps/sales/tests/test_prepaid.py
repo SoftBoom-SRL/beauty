@@ -13,6 +13,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from apps.catalog.models import Package, PackageItem, Service, ServiceCategory
+from apps.catalog.services import set_service_archived
 from apps.clients.models import Client
 from apps.core.models import Salon
 from apps.insights.services import kpis
@@ -123,6 +124,20 @@ class PackageLineTests(PrepaidTestBase):
         res = self._pos([{"line_type": "package", "unit_price": "10.00"}], "10.00")
         self.assertEqual(res.status_code, 422, res.content)
         self.assertFalse(Sale.objects.exists())
+
+    def test_a_package_with_an_archived_service_is_not_sold(self):
+        """07-05 della revisione del 22/12/2026: archiviata la pedicure, la cassa
+        incassava cinque sedute di un trattamento che il salone non fa più."""
+        set_service_archived(self.pedicure, True)
+        res = self._pos([self._package_line()], "450.00")
+        self.assertEqual(res.status_code, 422, res.content)
+        self.assertIn("Mani e piedi", res.json()["detail"])
+        self.assertIn("(Pedicure)", res.json()["detail"])
+        self.assertFalse(Sale.objects.exists())
+        self.assertFalse(GiftCard.objects.exists())
+        # in pausa non è in archivio: il pacchetto si vende
+        set_service_archived(self.pedicure, False)
+        self.assertEqual(self._pos([self._package_line()], "450.00").status_code, 200)
 
     def test_the_packages_sold_are_in_the_summary_and_in_the_insights(self):
         self._pos([self._package_line()], "450.00")

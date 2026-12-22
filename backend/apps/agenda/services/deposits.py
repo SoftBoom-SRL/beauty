@@ -83,6 +83,25 @@ def spendable_gift_cards(salon, client_ids):
     )
 
 
+def prepaid_off_list(salon, client_id, location=None) -> set[int]:
+    """I servizi fuori listino che la cliente ha già pagato e che in quella sede si fanno.
+
+    Lo staff glieli prenota lo stesso. Archiviata la pedicure, le cinque sedute
+    vendute nel pacchetto restavano sulla scheda e nessuno poteva più prenotarle:
+    «Servizio non più disponibile» anche al banco (07-05 della revisione del
+    22/12/2026). Dall'app e dall'assistente vocale no: chi ha sedute di un
+    trattamento che il salone ha tolto lo concorda con il salone.
+    """
+    from apps.catalog.services import available_at  # lazy
+
+    cards = spendable_gift_cards(salon, [client_id]).filter(gift_service__active=False)
+    return {
+        card.gift_service_id
+        for card in cards.select_related("gift_service")
+        if available_at(card.gift_service, location)
+    }
+
+
 def gift_covered_amount(salon, client, lines) -> Decimal:
     """Quanto del conto pagano già le gift card «a trattamento» della cliente.
 
@@ -92,12 +111,14 @@ def gift_covered_amount(salon, client, lines) -> Decimal:
     copre una riga per ogni seduta rimasta, e per intero: la seduta è pagata
     anche quando il saldo diviso le sedute vale meno del listino (il pacchetto
     costa meno dei singoli) o zero (pacchetto in omaggio); lo stesso vale per
-    una seduta singola in omaggio, a saldo zero. Il resto la cliente lo paga in
-    salone, ed è su quello che si calcola la caparra: chiederla su un taglio
-    regalato voleva dire far pagare in anticipo un trattamento già pagato (e,
-    con la scadenza, liberarle il posto se non lo faceva) mentre l'app le
-    diceva «in salone non pagherai questa parte».
+    il «servizio omaggio» della fedeltà (la regola è `marketing.covers_line`).
+    Il resto la cliente lo paga in salone, ed è su quello che si calcola la
+    caparra: chiederla su un taglio regalato voleva dire far pagare in anticipo
+    un trattamento già pagato (e, con la scadenza, liberarle il posto se non lo
+    faceva) mentre l'app le diceva «in salone non pagherai questa parte».
     """
+    from apps.marketing.gift_cards import covers_line  # lazy: regola del marketing
+
     cards = list(spendable_gift_cards(salon, [getattr(client, "id", None)]))
     # Righe che ogni carta può ancora coprire in questa visita.
     room = {card.id: card.sessions_left if card.sessions_total > 1 else 1 for card in cards}
@@ -108,7 +129,7 @@ def gift_covered_amount(salon, client, lines) -> Decimal:
             continue
         room[card.id] -= 1
         price = Decimal(str(price or 0))
-        if card.sessions_total > 1 or card.balance <= 0:
+        if covers_line(card):
             covered += price
         else:
             covered += min(price, Decimal(str(card.balance)))

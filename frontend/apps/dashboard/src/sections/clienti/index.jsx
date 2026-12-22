@@ -35,7 +35,7 @@ export default function ClientiSection() {
   // cambiano le righe (una nota o un consenso non le toccano). «Da saldare»
   // cambia in cassa: per le vendite si rilegge solo se sono di una cliente
   // che si sta guardando, non a ogni scontrino del salone.
-  useLive(/^client\.(created|updated|deleted|imported)$|^client_category\.|^sale\./, (events) => {
+  useLive(/^client\.(created|updated|deleted|erased|imported)$|^client_category\.|^sale\./, (events) => {
     const shown = new Set((itemsRef.current || []).map((c) => c.id));
     if (events.some((e) => !String(e.type).startsWith('sale.') || shown.has(e.payload?.client_id))) bump();
   });

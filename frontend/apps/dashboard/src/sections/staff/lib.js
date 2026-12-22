@@ -44,6 +44,18 @@ export function dayShort(dateStr, lang) {
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
 }
+/** Le visite ancora da fare con lei: eliminata, spenta o andata via, restano in
+ *  agenda da spostare. → la frase, o '' se non ne ha. `detail` = la scheda
+ *  (`booked_visits`, `last_booked_day`). */
+export function bookedNotice(detail, t, lang) {
+  const n = detail?.booked_visits || 0;
+  if (!n) return '';
+  const last = dayShort(detail.last_booked_day, lang);
+  return n === 1
+    ? t(`Ha ancora una visita da fare, il ${last}: resta in agenda, nella sua colonna, da spostare.`, `She still has one visit to do, on ${last}: it stays in the calendar, in her column, to be moved.`)
+    : t(`Ha ancora ${n} visite da fare, l’ultima il ${last}: restano in agenda, nella sua colonna, da spostare.`, `She still has ${n} visits to do, the last on ${last}: they stay in the calendar, in her column, to be moved.`);
+}
+
 /** «Giovedì 18 dicembre» / «Thursday 18 December»: una data pura, già nel
  *  giorno del salone (il pannello dell'orario del giorno). */
 export function dayLong(dateStr, lang) {
@@ -564,6 +576,18 @@ export function residualOf(value) {
   if (value == null) return null;
   const n = Number(value);
   return { value: n, over: n < 0 };
+}
+
+/** Un'assenza passata che col turno di adesso conterebbe diversamente (il turno è
+ *  cambiato dopo: `with_shifts_now` del riepilogo) → { then, now }, nella misura
+ *  che conta per quel tipo: ore per permessi, formazione e assenze a ore, giorni
+ *  per le altre. null se in quella misura non cambia niente. */
+export function countedThen(a, t, lang) {
+  if (!a.with_shifts_now) return null;
+  const inHours = !!a.start_time || a.type === 'permit' || a.type === 'training';
+  const say = (c) => (inHours ? `${hrNum(c.hours, lang)} h` : `${c.work_days} ${t('gg', 'd')}`);
+  const then = say(a), now = say(a.with_shifts_now);
+  return then === now ? null : { then, now };
 }
 
 /** Le tipologie di contratto, con le parole della scheda. */

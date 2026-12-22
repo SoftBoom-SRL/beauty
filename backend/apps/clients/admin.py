@@ -42,6 +42,8 @@ class ClientAdmin(ModelAdmin):
     list_filter = ("salon", "is_active", "categories", "lang", "gender")
     search_fields = ("first_name", "last_name", "phone", "email")
     filter_horizontal = ("categories",)
+    # La scrive solo «Cancella i dati personali» (clients.erasure).
+    readonly_fields = ("erased_at",)
     inlines = [ClientNoteInline, TechnicalSheetInline]
 
 

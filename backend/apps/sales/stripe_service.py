@@ -590,6 +590,33 @@ def ensure_customer(client) -> str:
     return client.stripe_customer_id
 
 
+def delete_customer(client) -> bool:
+    """Toglie da Stripe la cliente e la carta salvata; i pagamenti già fatti là restano.
+
+    Sull'account su cui è nata, che può non essere più quello del salone. I
+    codici sulla scheda se ne vanno solo quando Stripe conferma (o dice che non
+    c'è già più): finché restano si può riprovare, e chi ha cancellato i dati
+    della cliente sa che là c'è ancora qualcosa. False = non riuscito.
+    """
+    customer_id = client.stripe_customer_id
+    if not customer_id:
+        return True
+    try:
+        stripe = _client()
+    except HttpError:
+        logger.warning("Cliente %s non tolta da Stripe: chiave non configurata", client.id)
+        return False
+    try:
+        stripe.Customer.delete(customer_id, **_account_kwargs(client.stripe_account_id))
+    except stripe.StripeError as exc:
+        if getattr(exc, "code", None) != "resource_missing":
+            logger.warning("Cliente %s non tolta da Stripe: %s", client.id, exc)
+            return False
+    client.stripe_customer_id = client.stripe_payment_method_id = client.stripe_account_id = ""
+    client.save(update_fields=["stripe_customer_id", "stripe_payment_method_id", "stripe_account_id"])
+    return True
+
+
 def create_setup_intent(client):
     """SetupIntent off-session per salvare la carta del cliente dalla web app."""
     stripe = _client()

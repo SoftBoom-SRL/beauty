@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ABSENCE_TYPES, AVAIL_META, CONTRACT_KINDS, contractBody, dayLong, dayStatus, dayTextFromWindows, dayWindowsFromText,
+  ABSENCE_TYPES, AVAIL_META, CONTRACT_KINDS, contractBody, countedThen, dayLong, dayStatus, dayTextFromWindows, dayWindowsFromText,
   hrNum, occupancyStats, residualOf, todayStatus,
 } from '../src/sections/staff/lib.js';
 import { offLabel } from '../src/sections/agenda/lib/week.js';
@@ -170,4 +170,49 @@ test('confermato, il documento si toglie una volta sola: il pulsante è bloccato
   g.finish();
   await flush(); g.m.render();
   assert.equal(g.removeBtn().props.disabled, false);
+});
+
+/* ---- le assenze passate restano contate col turno di allora ----
+ * 07-04 della revisione del 22/12/2026: passando a part-time a settembre, le
+ * ferie di marzo si dimezzavano. Ora il server tiene il conto di allora; se era
+ * il turno a essere sbagliato, dallo storico si riconta. */
+test('si dice quando il turno di oggi darebbe un altro conto, nella misura di quel tipo', () => {
+  const then = (over) => ({ type: 'vacation', work_days: 12, hours: '96.00', start_time: null, with_shifts_now: null, ...over });
+  assert.equal(countedThen(then(), t, 'it'), null);
+  assert.deepEqual(countedThen(then({ with_shifts_now: { work_days: 6, hours: '48.00' } }), t, 'it'), { then: '12 gg', now: '6 gg' });
+  // le ferie si contano a giorni: un turno più corto non le cambia, un permesso sì
+  const shorter = { work_days: 12, hours: '72.00' };
+  assert.equal(countedThen(then({ with_shifts_now: shorter }), t, 'it'), null);
+  assert.deepEqual(countedThen(then({ type: 'permit', with_shifts_now: shorter }), t, 'it'), { then: '96 h', now: '72 h' });
+});
+
+test('«Riconta» chiede conferma con i due conti, poi rilegge il riepilogo', async () => {
+  installDom();
+  const asked = [], posted = [];
+  let answer = false, reads = 0;
+  globalThis.window.confirm = (msg) => { asked.push(msg); return answer; };
+  const holiday = { id: 12, type: 'vacation', date_from: '2026-03-02', date_to: '2026-03-14', note: '', start_time: null, end_time: null, work_days: 12, hours: '96.00', with_shifts_now: { work_days: 6, hours: '48.00' } };
+  const sick = { ...holiday, id: 13, type: 'sick', with_shifts_now: null };
+  const summary = {
+    year: 2026, counted_on_shifts: true, by_type: [], history: [holiday, sick],
+    allowance: { year: 2026, inherited: false, vacation_days: '26.0', permit_hours: null },
+    vacation: { used_days: '12', residual_days: '14.0' }, permits: { used_hours: '0.00', residual_hours: null }, sick: { days: 0, work_days: 0, episodes: 0 },
+  };
+  globalThis.__api = {
+    get: (url) => { if (url.endsWith('/hr-summary')) reads += 1; return Promise.resolve(url.endsWith('/contracts') ? [] : summary); },
+    post: (url) => { posted.push(url); return Promise.resolve({ ok: true }); },
+  };
+  const m = mount(HrTab, { operatorId: 3, t, lang: 'it', fireToast: () => {} });
+  await flush(); m.render();
+  const button = () => find(m.tree, (el) => el.type === 'button' && textOf(el) === 'Riconta');
+  assert.equal(button().props['data-recount'], 12);
+  assert.match(textOf(m.tree), /12 gg col turno di alloraRiconta/);
+  await button().props.onClick();
+  assert.deepEqual(posted, [], 'senza conferma non cambia niente');
+  assert.match(asked[0], /conta 6 gg invece di 12 gg/);
+  answer = true;
+  const before = reads;
+  await button().props.onClick();
+  assert.deepEqual(posted, ['/api/staff/3/absences/12/recount']);
+  assert.equal(reads, before + 1);
 });

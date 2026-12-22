@@ -108,7 +108,10 @@ class ClientOut(Schema):
     blacklisted: bool = False
     blacklisted_at: Optional[datetime] = None
     blacklist_reason: str = ""
-
+    # Quando i suoi dati personali sono stati cancellati (`POST
+    # /clients/{id}/erasure`): resta lo storico delle visite, la scheda non si
+    # modifica più e nell'elenco non c'è. null = mai.
+    erased_at: Optional[datetime] = None
 
     @staticmethod
     def resolve_birthday(obj):
@@ -171,6 +174,9 @@ class ClientDetailOut(ClientOut):
     # Totale ancora da saldare (sales.dues.client_amount_due): il saldo si fa
     # in cassa. null se nascosto (vedi `stats_hidden`).
     amount_due: Optional[Decimal] = None
+    # Gli appuntamenti ancora da fare, da oggi in poi: archiviandola restano in
+    # agenda, ma i messaggi WhatsApp automatici non le arrivano più.
+    upcoming_visits: int = 0
     # Le schede attive che si contattano tramite questa: archiviarla le lascia
     # senza numero di contatto.
     dependents: list[ClientContactOut] = []
@@ -193,6 +199,43 @@ class ClientArchiveOut(Schema):
 
     ok: bool = True
     unlinked_dependents: list[ClientContactOut] = []
+
+
+class ErasureBlockerOut(Schema):
+    """Che cosa c'è ancora in sospeso con la cliente: `visits` appuntamenti da
+    oggi in poi, `due` conti da saldare (`amount` quanto), `refunds` caparre da
+    rimborsare, `orders` ordini online non conclusi."""
+
+    code: Literal["visits", "due", "refunds", "orders"]
+    count: int
+    amount: Optional[Decimal] = None
+
+
+class ClientErasureOut(Schema):
+    """Che cosa succede cancellando i dati personali.
+
+    Con dei `blockers` non si può ancora. `visits` e `sales` restano, senza nome;
+    `credit` è il saldo delle sue carte, che poi si spendono solo con il codice;
+    `card_saved` dice che su Stripe c'è una sua carta, `on_yourang` che il
+    contatto è anche su Yourang, da dove si toglie a mano. `erased_at` non null:
+    già fatto."""
+
+    erased_at: Optional[datetime] = None
+    blockers: list[ErasureBlockerOut]
+    visits: int
+    sales: int
+    credit: Decimal
+    card_saved: bool
+    on_yourang: bool
+
+
+class ClientErasedOut(Schema):
+    """La scheda senza più dati, e chi si contattava tramite lei. `card_left`: Stripe
+    non ha confermato di aver tolto la carta; ripetendo la chiamata si riprova."""
+
+    client: ClientOut
+    unlinked_dependents: list[ClientContactOut] = []
+    card_left: bool = False
 
 
 class ClientIn(Schema):

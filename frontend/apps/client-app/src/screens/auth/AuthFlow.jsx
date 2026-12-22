@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { Icon, PhoneInput, isPlausiblePhone } from '@youty/shared';
 import { useApp } from '../../ctx.jsx';
 import { BrandHero } from '../../components/BrandHero.jsx';
+import { PrivacyNote } from '../../components/PrivacyNote.jsx';
 import { useOtpFlow } from '../../hooks/useOtpFlow.js';
 
 export default function AuthFlow({ onClose }) {
@@ -126,6 +127,7 @@ export default function AuthFlow({ onClose }) {
               onClick={doRegister}>
               {busy ? t('Creazione…', 'Creating…') : t('Crea profilo e ricevi il codice', 'Create profile & get the code')}
             </button>
+            <PrivacyNote />
             <button className="press" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--muted)', background: 'none', border: 'none', cursor: 'pointer' }}
               onClick={() => { setStep('otp'); setError(null); }}>
               {t('← Ho già un profilo: inserisco il codice', '← I already have a profile: enter the code')}

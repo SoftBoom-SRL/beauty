@@ -261,6 +261,8 @@ class GiftOut(Schema):
     `kind`: gift (regalo) | prepaid (già pagato dalla cliente) | package (sedute
     di un pacchetto, `package_name`). `sessions_left` su `sessions_total` sono
     le sedute ancora da fare; `session_value` quanto scala la prossima.
+    `covers_line`: paga la riga per intero, anche se costa più di quello che la
+    carta vale (una seduta, il «servizio omaggio» della fedeltà).
     """
 
     gift_card_id: int
@@ -273,6 +275,7 @@ class GiftOut(Schema):
     sessions_total: int = 1
     sessions_left: int = 1
     session_value: Decimal = Decimal("0.00")
+    covers_line: bool = False
     package_name: str = ""
     expires_at: Optional[dt.datetime] = None
 

@@ -200,11 +200,16 @@ export function paymentsError(v, dueCents, t) {
 
 /* ---------------- carte della cliente al check-out ---------------- */
 
-/** Carta a sedute: un pacchetto, un trattamento già pagato, una carta con più
- *  sedute. `kind`, `sessions_total`, `sessions_left` e `session_value` arrivano
- *  in AppointmentOut.gifts; se mancano (server di prima) la carta resta
- *  monetaria, come sempre. */
-export const isSessionCard = (g) => Number(g?.sessions_total) > 1 || g?.kind === 'prepaid' || g?.kind === 'package';
+/** La carta paga la riga intera, anche se lì costa di più di quanto vale: una
+ *  seduta (un pacchetto, un trattamento già pagato, una carta con più sedute) o
+ *  il «servizio omaggio» della fedeltà. Lo dice il server (`covers_line` in
+ *  AppointmentOut.gifts, `gift_cards.covers_line`); senza, si guarda il tipo:
+ *  un regalo da una seduta resta monetario, come sempre. */
+export const isSessionCard = (g) => (typeof g?.covers_line === 'boolean' ? g.covers_line
+  : Number(g?.sessions_total) > 1 || g?.kind === 'prepaid' || g?.kind === 'package');
+
+/** Un premio, non una seduta comprata: la riga non prende mai più del suo prezzo. */
+const isReward = (g) => (g.kind || 'gift') === 'gift' && !(Number(g.sessions_total) > 1);
 
 /** Sedute rimaste di una carta a sedute (almeno 0). */
 const sessionsLeft = (g) => Math.max(0, Math.trunc(Number(g.sessions_left ?? g.sessions_total ?? 1)) || 0);
@@ -254,7 +259,10 @@ export function giftLabel(g, t) {
  *  seduta (un pacchetto da 10 manicure a 250 € vale 25 a seduta, non il listino
  *  da 30), e il pagamento con la carta è la somma di quelle righe con
  *  `sessions` = quante sono. Se le righe finiscono le sedute, l'ultima prende
- *  il resto del saldo, come fa il server. */
+ *  il resto del saldo, come fa il server. Lo stesso la «manicure omaggio» della
+ *  fedeltà nella sede dove costa di più: la cliente ne pagava la differenza
+ *  (07-09 della revisione del 22/12/2026). Dove costa di meno la riga resta al
+ *  suo prezzo e il resto rimane sulla carta. */
 export function giftPrefill(items, gifts, depositCents = 0) {
   const list = items || [];
   const prices = list.map(() => null);
@@ -274,7 +282,8 @@ export function giftPrefill(items, gifts, depositCents = 0) {
       taken.push(i);
     });
     taken.forEach((i, n) => {
-      prices[i] = n === left - 1 ? Math.max(0, balance - value * (left - 1)) : value;
+      const worth = n === left - 1 ? Math.max(0, balance - value * (left - 1)) : value;
+      prices[i] = isReward(g) ? Math.min(worth, toCents(list[i].price || 0)) : worth;
     });
     if (taken.length) plan.set(g, taken);
   });

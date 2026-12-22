@@ -50,7 +50,9 @@ class ContractApiTests(_StaffSetup):
     def test_the_activity_log_never_carries_the_salary(self):
         post_json(self.client, self.url, self.body, **self.owner)
         log = ActivityLog.objects.get(type="hr.contract_created")
-        self.assertNotIn("1250", log.summary + str(log.payload))
+        self.assertNotIn("1250", log.summary)
+        # le chiavi, non le cifre: su PostgreSQL un id può valere 1250
+        self.assertEqual(set(log.payload), {"operator_id", "contract_id"})
 
     def test_only_who_sees_the_hourly_cost_can_read_or_write(self):
         manager = self._member("manager@theparlour.it", scopes=["agenda", "clients", "sales", "pricing"])

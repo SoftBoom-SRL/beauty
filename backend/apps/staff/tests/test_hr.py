@@ -101,6 +101,20 @@ class HrSummaryCountTests(TestCase):
         self.assertEqual(out["permits"]["used_hours"], Decimal("0.00"))
         self.assertEqual(out["vacation"]["used_days"], Decimal("1"))
 
+    def test_the_same_hours_are_taken_once(self):
+        """07-11 della revisione del 22/12/2026: il permesso 9–11 salvato da due persone
+        scalava quattro ore invece di due."""
+        day = dt.date(2026, 3, 2)
+        for hours in (((9, 0), (11, 0)), ((9, 0), (11, 0)), ((10, 0), (12, 0))):
+            self.absence(day, day, Absence.Type.PERMIT, hours)
+        self.assertEqual(hr_summary(_op(self.anna), 2026)["permits"]["used_hours"], Decimal("3.00"))
+        # un altro giorno e un'altra fascia contano come sempre
+        self.absence(day, day + dt.timedelta(days=1), Absence.Type.PERMIT, ((16, 0), (17, 0)))
+        self.assertEqual(hr_summary(_op(self.anna), 2026)["permits"]["used_hours"], Decimal("5.00"))
+        # senza turni impostati, lo stesso
+        WeeklyShift.objects.filter(operator=self.anna).delete()
+        self.assertEqual(hr_summary(_op(self.anna), 2026)["permits"]["used_hours"], Decimal("5.00"))
+
     def test_sickness_during_vacation_interrupts_it(self):
         LeaveAllowance.objects.create(operator=self.anna, year=2026, vacation_days=Decimal("26"))
         self.absence(dt.date(2026, 8, 3), dt.date(2026, 8, 9), Absence.Type.VACATION)
@@ -231,3 +245,135 @@ class HrApiTests(_StaffSetup):
             put_json(self.client, f"/api/staff/{self.anna.id}/leave-allowance/1900", {"vacation_days": "1"}, **self.owner).status_code,
             400,
         )
+
+
+class ShiftsOfThatTimeTests(_StaffSetup):
+    """Le assenze già passate si contano col turno di allora (`Absence.past_shifts`).
+
+    07-04 della revisione del 22/12/2026: Lia lavorava dal lunedì al sabato e a marzo
+    ha fatto due settimane di ferie, dodici giorni. A settembre passa a part-time,
+    lunedì–mercoledì: le ferie di marzo diventavano sei giorni e il residuo saliva
+    da 14 a 20 senza che nessuno avesse toccato le assenze.
+    """
+
+    MONDAY_TO_SATURDAY = [{"weekday": d, "start_min": 540, "end_min": 1020} for d in range(6)]
+    PART_TIME = MONDAY_TO_SATURDAY[:3]
+
+    def setUp(self):
+        super().setUp()
+        self.owner = self._member("titolare@theparlour.it", owner=True)
+        self.url = f"/api/staff/{self.anna.id}"
+        # l'anno scorso: passato in qualunque giorno girino i test
+        self.year = timezone.localdate().year - 1
+        march = dt.date(self.year, 3, 1)
+        self.monday = march + dt.timedelta(days=-march.weekday() % 7)
+        self.shifts(self.MONDAY_TO_SATURDAY)
+        LeaveAllowance.objects.create(
+            operator=self.anna, year=self.year, vacation_days=Decimal("26"), permit_hours=Decimal("72")
+        )
+        self.holiday = self.absence(self.monday, 14)
+
+    def absence(self, start, days, type_="vacation"):
+        return Absence.objects.create(
+            operator=self.anna, date_from=start, date_to=start + dt.timedelta(days=days - 1), type=type_
+        )
+
+    def shifts(self, rows):
+        res = put_json(self.client, f"{self.url}/shifts", {"shifts": rows}, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def settings(self, **body):
+        res = put_json(self.client, "/api/core/settings", body, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def summary(self, year=None):
+        res = self.client.get(f"{self.url}/hr-summary", {"year": year or self.year}, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def vacation(self, year=None):
+        out = self.summary(year)["vacation"]
+        return Decimal(out["used_days"]), Decimal(out["residual_days"])
+
+    def test_going_part_time_leaves_the_past_holidays_alone(self):
+        self.assertEqual(self.vacation(), (12, 14))
+        coming = dt.date(timezone.localdate().year + 1, 3, 1)
+        self.absence(coming + dt.timedelta(days=-coming.weekday() % 7), 14)
+        permit = self.absence(self.monday + dt.timedelta(days=17), 1, "permit")  # un giovedì
+        self.shifts(self.PART_TIME)
+        self.assertEqual(self.vacation(), (12, 14))
+        # le otto ore del permesso di giornata intera, in un giorno che ora è libero
+        self.assertEqual(self.summary()["permits"]["used_hours"], "8.00")
+        self.assertEqual(self.vacation(coming.year)[0], 6, "quelle da fare seguono il turno nuovo")
+        rows = {row["id"]: row for row in self.summary()["history"]}
+        self.assertEqual((rows[self.holiday.id]["work_days"], rows[self.holiday.id]["hours"]), (12, "96.00"))
+        self.assertEqual(rows[self.holiday.id]["with_shifts_now"], {"work_days": 6, "hours": "48.00"})
+        self.assertEqual(rows[permit.id]["with_shifts_now"], {"work_days": 0, "hours": "0.00"})
+        # un secondo cambio non riscrive il passato, nemmeno togliendo tutti i turni
+        self.shifts([])
+        self.assertEqual(self.vacation(), (12, 14))
+
+    def test_nothing_changed_nothing_to_say(self):
+        self.shifts(self.MONDAY_TO_SATURDAY)
+        self.assertEqual([row["with_shifts_now"] for row in self.summary()["history"]], [None])
+
+    def test_new_opening_hours_leave_them_alone_too(self):
+        week = {str(d): [["09:00", "19:00"]] for d in range(6)}
+        self.settings(opening_hours_week=week)
+        self.assertEqual(self.vacation()[0], 12)
+        del week["0"]  # da adesso il lunedì è chiuso
+        self.settings(opening_hours_week=week)
+        self.assertEqual(self.vacation()[0], 12)
+
+    def test_new_hours_of_her_location_leave_them_alone_too(self):
+        from apps.core.models import Location
+
+        sea = Location.objects.create(salon=self.salon, name="Mare")
+        Operator.objects.filter(pk=self.anna.pk).update(location=sea)
+        week = {str(d): [["09:00", "19:00"]] for d in range(1, 6)}
+        res = put_json(
+            self.client, f"/api/core/locations/{sea.id}", {"name": "Mare", "opening_hours_week": week}, **self.owner
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.vacation()[0], 12)
+
+    def test_a_longer_cycle_leaves_them_alone(self):
+        self.assertEqual(put_json(self.client, self.url, {"cycle_weeks": 2}, **self.owner).status_code, 200)
+        self.assertEqual(self.vacation()[0], 12)
+
+    def test_the_first_shifts_count_the_past_too(self):
+        """Il salone segna le ferie da gennaio e imposta i turni dopo: prima non si sapeva, adesso sì."""
+        Absence.objects.filter(pk=self.holiday.pk).update(past_shifts=None)
+        WeeklyShift.objects.filter(operator=self.anna).delete()
+        self.assertEqual(self.vacation()[0], 14)
+        self.shifts(self.PART_TIME)
+        self.assertEqual(self.vacation()[0], 6)
+
+    def test_wrong_shifts_can_be_counted_again(self):
+        self.shifts(self.PART_TIME)
+        url = f"{self.url}/absences/{self.holiday.id}/recount"
+        reception = self._member("reception@theparlour.it", scopes=["agenda", "clients"])
+        self.assertEqual(post_json(self.client, url, {}, **reception).status_code, 403)
+        self.assertEqual(self.vacation()[0], 12)
+        self.assertEqual(post_json(self.client, url, {}, **self.owner).status_code, 200)
+        self.assertEqual(self.vacation(), (6, 20))
+        self.assertEqual([row["with_shifts_now"] for row in self.summary()["history"]], [None])
+        # e da qui in poi il passato è questo
+        self.shifts(self.MONDAY_TO_SATURDAY)
+        self.assertEqual(self.vacation()[0], 6)
+
+    def test_a_past_day_changed_by_hand_counts_as_written(self):
+        self.shifts(self.PART_TIME)
+        friday = self.monday + dt.timedelta(days=4)
+        res = put_json(self.client, f"{self.url}/days/{friday}", {"windows": []}, **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.vacation()[0], 11)
+
+    def test_a_corrected_start_of_the_job_counts(self):
+        """Era in team dal 1° aprile per sbaglio: corretto l'arrivo, le ferie di marzo tornano."""
+        april = f"{self.year}-04-01"
+        self.assertEqual(put_json(self.client, self.url, {"employed_from": april}, **self.owner).status_code, 200)
+        self.assertEqual(self.vacation()[0], 0)
+        self.shifts(self.PART_TIME)
+        self.assertEqual(put_json(self.client, self.url, {"employed_from": None}, **self.owner).status_code, 200)
+        self.assertEqual(self.vacation()[0], 6)
