@@ -11,6 +11,8 @@ con Stripe per conto degli account collegati (header Stripe-Account).
 """
 
 import datetime as dt
+import hashlib
+import json
 import logging
 import time
 from decimal import Decimal
@@ -228,30 +230,35 @@ def _new_account_params(salon, email: str) -> dict:
 def _ensure_connect_account(salon, email: str) -> str:
     """Account Stripe del salone: quello già salvato, o uno nuovo creato adesso.
 
-    Sotto lock della riga: due «Collega Stripe» insieme creavano due account e
-    il titolare ne completava uno mentre il portale ne teneva l'altro.
+    Due «Collega Stripe» insieme creavano due account, e il titolare ne completava
+    uno mentre il portale ne teneva l'altro: con la stessa chiave Stripe ne crea
+    uno solo, e vale quello scritto per primo. Stripe si chiama a riga libera: col
+    lock tenuto, salvare le impostazioni del salone aspettava la sua risposta
+    (02-12 della revisione del 22/12/2026).
     """
     from apps.core.models import SalonSettings  # lazy
 
     stripe = _client()
-    SalonSettings.objects.get_or_create(salon=salon)
+    salon_settings, _ = SalonSettings.objects.get_or_create(salon=salon)
+    if salon_settings.stripe_account_id:
+        return salon_settings.stripe_account_id
+    window = int(time.time() // _ACCOUNT_CREATE_WINDOW)
+    try:
+        account = as_dict(
+            stripe.Account.create(
+                **_new_account_params(salon, email),
+                idempotency_key=f"connect-account-{salon.id}-{window}",
+            )
+        )
+    except stripe.StripeError as exc:
+        raise HttpError(400, f"Account Stripe non creato: {getattr(exc, 'user_message', None) or exc}")
+    account_id = account.get("id") or ""
+    if not account_id:
+        raise HttpError(400, "Stripe non ha restituito l'account creato")
     with transaction.atomic():
         salon_settings = SalonSettings.objects.select_for_update().get(salon=salon)
         if salon_settings.stripe_account_id:
-            return salon_settings.stripe_account_id
-        window = int(time.time() // _ACCOUNT_CREATE_WINDOW)
-        try:
-            account = as_dict(
-                stripe.Account.create(
-                    **_new_account_params(salon, email),
-                    idempotency_key=f"connect-account-{salon.id}-{window}",
-                )
-            )
-        except stripe.StripeError as exc:
-            raise HttpError(400, f"Account Stripe non creato: {getattr(exc, 'user_message', None) or exc}")
-        account_id = account.get("id") or ""
-        if not account_id:
-            raise HttpError(400, "Stripe non ha restituito l'account creato")
+            return salon_settings.stripe_account_id  # scritto da un'altra richiesta mentre Stripe rispondeva
         salon_settings.stripe_account_id = account_id
         salon_settings.stripe_connected_at = timezone.now()
         _copy_account_state(salon_settings, account)
@@ -517,6 +524,18 @@ def _currency(salon) -> str:
     return (getattr(salon, "currency", "") or "EUR").lower()
 
 
+def _customer_on(client, account: str, *, lock: bool = False) -> bool:
+    """Un'altra richiesta ha già creato il codice cliente su questo account? Se sì lo copia su `client`."""
+    rows = type(client).objects.select_for_update() if lock else type(client).objects
+    current = rows.filter(pk=client.pk).first()
+    if current is None or not current.stripe_customer_id or current.stripe_account_id != account:
+        return False
+    client.stripe_customer_id = current.stripe_customer_id
+    client.stripe_account_id = current.stripe_account_id
+    client.stripe_payment_method_id = current.stripe_payment_method_id
+    return True
+
+
 def ensure_customer(client) -> str:
     """Ritorna lo stripe_customer_id del cliente sull'account in uso.
 
@@ -526,33 +545,37 @@ def ensure_customer(client) -> str:
     buttare via la carta salvata, che apparteneva al vecchio codice. Senza
     questo controllo, il giorno del collegamento tutti i pagamenti dei clienti
     già in rubrica smettono di funzionare.
+
+    Con un doppio tocco su «salva carta» (o carta salvata e addebito no-show
+    insieme) le due richieste creavano due codici: la carta si agganciava a uno e
+    sulla scheda restava l'altro, e l'addebito no-show veniva rifiutato (18-11).
+    Con la stessa chiave Stripe ne crea uno solo, e vale comunque quello scritto
+    per primo. La riga della cliente si blocca solo per scrivere: tenuta durante
+    la risposta di Stripe faceva aspettare una prenotazione nuova della stessa
+    cliente (02-12 della revisione del 22/12/2026).
     """
     stripe = _client()
     account = require_salon_account(client.salon)
     if client.stripe_customer_id and client.stripe_account_id == account:
         return client.stripe_customer_id
-
-    # Lock della riga cliente e rilettura prima di creare: con un doppio tocco
-    # su «salva carta» (o carta salvata e addebito no-show insieme) le due
-    # richieste creavano due Customer, la carta si agganciava a uno e sulla
-    # scheda restava l'altro — e l'addebito no-show veniva rifiutato (18-11).
-    # La seconda richiesta aspetta qui e trova il codice già scritto.
-    with transaction.atomic():
-        current = type(client).objects.select_for_update().filter(pk=client.pk).first()
-        if current is not None and current.stripe_customer_id and current.stripe_account_id == account:
-            client.stripe_customer_id = current.stripe_customer_id
-            client.stripe_account_id = current.stripe_account_id
-            client.stripe_payment_method_id = current.stripe_payment_method_id
-            return client.stripe_customer_id
-        customer = as_dict(
-            stripe.Customer.create(
-                name=client.full_name,
-                phone=client.phone or None,
-                email=client.email or None,
-                metadata={"client_id": client.id, "salon_id": client.salon_id},
-                **_account_opts(client.salon),
-            )
+    if _customer_on(client, account):
+        return client.stripe_customer_id
+    params = {
+        "name": client.full_name,
+        "phone": client.phone or None,
+        "email": client.email or None,
+        "metadata": {"client_id": client.id, "salon_id": client.salon_id},
+    }
+    # I dati stanno nella chiave: con quelli cambiati Stripe rifiuterebbe la stessa.
+    digest = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+    customer = as_dict(
+        stripe.Customer.create(
+            **params, idempotency_key=f"customer-{client.salon_id}-{client.id}-{digest}", **_account_opts(client.salon),
         )
+    )
+    with transaction.atomic():
+        if _customer_on(client, account, lock=True):
+            return client.stripe_customer_id
         if client.stripe_customer_id:
             logger.info(
                 "Cliente %s ricreato su un altro account Stripe (%s → %s): carta salvata rimossa",

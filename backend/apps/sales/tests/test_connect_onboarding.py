@@ -9,6 +9,7 @@ vera, finto solo l'HTTP (`FakeStripeHTTP` in base.py).
 
 import json
 
+from django.db import connection
 from django.test import override_settings
 
 from apps.core.models import ActivityLog, SalonSettings
@@ -99,6 +100,23 @@ class AccountLinksTests(StripeTestBase):
         self.assertEqual(self._start().status_code, 200)
         self.assertEqual(len(http.calls_to("/v1/accounts")), 1)
         self.assertEqual(len(http.calls_to("/v1/account_links")), 2)
+
+    def test_the_account_written_first_wins(self):
+        """Due «Collega Stripe» insieme: il titolare completa l'account che il portale tiene."""
+        nested = []
+
+        def answer(url, data):
+            nested.append(len(connection.savepoint_ids))  # quante transazioni aperte dentro quella del test
+            SalonSettings.objects.filter(salon=self.salon).update(stripe_account_id="acct_first")
+            return _account()
+
+        http = self.fake([("POST", "/v1/accounts", answer), *self._routes()])
+        outside = len(connection.savepoint_ids)
+        self.assertEqual(self._start().status_code, 200)
+        self.assertEqual(self._settings().stripe_account_id, "acct_first")
+        self.assertEqual(http.calls_to("/v1/account_links")[0]["data"]["account"], "acct_first")
+        # A riga libera: salvare le impostazioni del salone aspettava la risposta di Stripe (02-12).
+        self.assertEqual(nested, [outside])
 
     def test_only_the_owner_connects_stripe(self):
         http = self.fake(self._routes())
