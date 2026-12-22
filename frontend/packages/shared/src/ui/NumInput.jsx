@@ -16,7 +16,7 @@
 //
 // Props principali:
 //   value      number | '' | null           valore del modello
-//   onChange   (n:number) => void            riceve sempre un numero
+//   onChange   (n:number) => void            riceve sempre un numero, e solo se si è scritto
 //   integer    bool  (default false)         solo interi (niente decimali)
 //   min, max   number                        clamp applicato all'uscita (blur)
 //   placeholder string (default '0')         testo grigio a campo vuoto
@@ -24,7 +24,7 @@
 //              per i campi dove vuoto vuol dire altro (il prezzo di una sede
 //              vuoto = «come il listino», 0 = gratis)
 //   ...rest    className, style, disabled, autoFocus, aria-label, onFocus, onBlur…
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { amountText, cleanAmount, numberField } from '../amount.js';
 import { useT } from '../i18n.jsx';
 import { isBlankNum } from './numInputValue.js';
@@ -45,6 +45,11 @@ export function NumInput({
   const { lang } = useT();
   const [focused, setFocused] = useState(false);
   const [raw, setRaw] = useState('');
+  /* L'ultimo valore mandato al genitore da quando il campo è a fuoco; undefined
+   * finché non si scrive. All'uscita si rimanda solo quello che i limiti cambiano:
+   * passare sul prezzo di un «Già pagato» senza toccarlo lo segnava come scritto a
+   * mano, e cambiando le sedute da 1 a 5 il prezzo restava quello di una. */
+  const sent = useRef(undefined);
 
   // A campo non attivo il display deriva dal modello: vuoto quando 0/blank, e
   // senza i decimali a zero dell'API («10.00») dove si scrivono solo interi.
@@ -55,28 +60,28 @@ export function NumInput({
     const s = amountText(text);
     return s === '' ? null : Number(s);
   };
+  const emit = (n) => { sent.current = n; onChange(n); };
 
   const handleChange = (e) => {
     const text = integer ? e.target.value.replace(/[^0-9]/g, '') : cleanAmount(e.target.value, lang);
     setRaw(text);
-    onChange(read(text) ?? emptyValue);
+    emit(read(text) ?? emptyValue);
   };
 
   const handleFocus = (e) => {
     setFocused(true);
     setRaw(shown);
+    sent.current = undefined;
     onFocus?.(e);
   };
 
   const handleBlur = (e) => {
     setFocused(false);
     let n = read(raw);
-    if (n == null) {
-      onChange(emptyValue);   // lasciato vuoto resta vuoto, senza portarlo a min
-    } else {
+    if (sent.current !== undefined && n != null) {   // lasciato vuoto resta vuoto, senza portarlo a min
       if (min != null) n = Math.max(min, n);
       if (max != null) n = Math.min(max, n);
-      onChange(n);
+      if (n !== sent.current) emit(n);
     }
     onBlur?.(e);
   };

@@ -239,3 +239,26 @@ test('con le giacenze per sede i pezzi che si possono aggiungere sono quelli del
   assert.equal(g.lines()[0].l.qty, 1);
   assert.equal(g.toast(), 'Giacenza insufficiente');
 });
+
+test('«Già pagato»: il prezzo segue sedute e sede finché non lo si scrive', async () => {
+  const { default: PrepaidForm } = await loadComponent('apps/dashboard/src/sections/pos/sell/PrepaidForm.jsx');
+  const added = [];
+  const m = mount(PrepaidForm, {
+    services: [{ ...MANICURE, price: '30.00' }], form: { serviceId: '3', sessions: 1, amt: 0, edited: false },
+    setForm: (fn) => { m.props.form = fn(m.props.form); m.render(); }, onAdd: (service, n, amt) => added.push(amt), t, lang: 'it',
+  });
+  const [sessions, price] = [0, 1].map((i) => () => findAll(m.tree, (el) => el.type?.name === 'NumInput')[i].props);
+  assert.equal(price().value, 30);
+  sessions().onChange(5);
+  assert.equal(price().value, 150);
+  // un'altra sede, col modulo aperto: vale il suo listino
+  m.render({ ...m.props, services: [{ ...MANICURE, price: '45.00' }] });
+  assert.equal(price().value, 225);
+  find(m.tree, (el) => el.type === 'button').props.onClick();
+  // scritto a mano, resta quello
+  price().onChange(200);
+  sessions().onChange(10);
+  assert.equal(price().value, 200);
+  find(m.tree, (el) => el.type === 'button').props.onClick();
+  assert.deepEqual(added, [225, 200]);
+});
