@@ -1007,7 +1007,7 @@ def _phone(value) -> str:
 
 def _appointment_id(value) -> int:
     text = str(value or "").strip()
-    if not text.isdigit() or int(text) <= 0:
+    if not text.isdecimal() or int(text) <= 0:
         raise HttpError(400, "Appuntamento non valido: usa l'id di find_appointments")
     return int(text)
 
