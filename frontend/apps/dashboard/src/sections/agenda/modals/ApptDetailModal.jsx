@@ -270,6 +270,9 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     clearDraft(it.key, 'to');
     if (!/^\d{1,2}:\d{2}$/.test(hm || '')) return;
     const active = Math.min(MAX_ITEM_MIN, Math.max(5, hmToMin(hm) - span.from));
+    // entrare e uscire dal campo senza cambiarlo annunciava uno slittamento che
+    // non c'era (09-19 della revisione del 22/12/2026)
+    if (active === span.to - span.from) return;
     setItemDuration(it.key, String(active));
     // il servizio dopo: gli aggiuntivi in mezzo non hanno un orario loro
     const next = editItems[nextTimedIndex(editItems, index)];

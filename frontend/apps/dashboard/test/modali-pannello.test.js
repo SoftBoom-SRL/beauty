@@ -271,6 +271,21 @@ test('mentre si salva i servizi non si toccano: la risposta riscrive le righe (0
   assert.equal(editor().props.disabled, false);
 });
 
+test('la fine di un servizio: se non cambia non si annuncia nessuno slittamento (09-19)', async () => {
+  const g = setup(visit({ items: [item(412, 4, 'Colore', 60, 30, '60.00'), item(411, 3, 'Taglio', 30, 0, '35.00')] }));
+  await settle(g);
+  const end = () => find(g.m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Ora di fine del servizio');
+  assert.equal(end().props.value, '11:00');
+  end().props.onBlur({ target: { value: '11:00' } });
+  g.render();
+  assert.deepEqual(g.toasts(), []);
+  assert.equal(g.footButton('Salva'), null, 'niente da salvare');
+  end().props.onBlur({ target: { value: '11:15' } });
+  g.render();
+  assert.match(g.lastToast().msg, /^Taglio slitta alle 11:45: fra i due restano 30 minuti/);
+  assert.ok(g.footButton('Salva'));
+});
+
 test('annullamento chiesto dalla cliente sotto le 24 ore: by_client e caparra trattenuta', async () => {
   const appt = visit({ start: new Date(Date.now() + 2 * 3600000).toISOString(), deposit_status: 'paid', deposit_amount: '20.00' });
   const g = setup(appt);
