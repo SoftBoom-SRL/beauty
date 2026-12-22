@@ -1,4 +1,4 @@
-"""Comunicazioni broadcast: invio subito o programmato, annullamento degli invii in coda, stato alla data.
+"""Comunicazioni broadcast: destinatarie, modifica, invio subito o programmato, annullamento, stato alla data.
 
 L'invio vero lo fa Yourang dall'outbox (`communication.send`). Stava in
 services.py; le regole «già inviata» e «destinatari validi» stavano in
@@ -148,9 +148,57 @@ def settle_due_communications(salon, now=None) -> int:
     )
 
 
+def _chosen(salon, audience_type: str, audience):
+    """Le clienti attive scelte (per etichetta o una per una), con il consenso o senza."""
+    ids = [int(x) for x in (audience or [])]
+    qs = Client.objects.filter(salon=salon, is_active=True)
+    if audience_type == Communication.AudienceType.LABELS:
+        return qs.filter(categories__id__in=ids).distinct()
+    return qs.filter(id__in=ids)
+
+
+def _consenting(clients):
+    """Solo chi ha il consenso marketing ATTIVO adesso: la revoca (GDPR art. 7.3)
+    si scrive sullo stesso campo, quindi chi l'ha ritirato sparisce da qui."""
+    return clients.filter(consents__marketing=True)
+
+
+def count_recipients(salon, audience_type: str, audience) -> dict:
+    """{chosen, recipients}: le clienti attive scelte, e quante la riceverebbero."""
+    chosen = _chosen(salon, audience_type, audience)
+    return {"chosen": chosen.count(), "recipients": _consenting(chosen).count()}
+
+
+def edit_communication(comm: Communication, data: CommunicationIn, *, actor=None) -> None:
+    """Scrive le modifiche e riporta la comunicazione in bozza (422 se è già inviata).
+
+    Quella già programmata perde l'invio in coda (o presso Yourang, se l'ha già
+    ricevuto): altrimenti alla data partiva la versione vecchia, e un nuovo
+    «Invia» ne accodava una seconda copia. `comm` è già sotto lock.
+    """
+    check_audience_type(data)
+    if already_sent(comm):
+        raise HttpError(422, "Comunicazione già inviata: non modificabile")
+    cancel_pending_send(comm)
+    fields = data.dict()
+    comm.status = Communication.Status.DRAFT
+    for name, value in fields.items():
+        setattr(comm, name, value)
+    # Solo i campi della maschera: il save completo riscriveva anche
+    # sent_at e l'immagine della copia letta a inizio richiesta (18-07).
+    comm.save(update_fields=[*fields, "status"])
+    log_activity(
+        comm.salon,
+        "communication.updated",
+        f"Comunicazione «{comm.title}» aggiornata",
+        actor=actor,
+        payload={"communication_id": comm.id},
+    )
+
+
 def send_communication(comm: Communication, *, scheduled_at=_UNSET, actor=None):
     """Risolve l'audience in client ids (consents.marketing=True) ed emette
-    `communication.send`.
+    `communication.send`. `comm.recipients`, sulla copia ritornata, è quante sono.
 
     Programmata: l'evento resta TRATTENUTO in outbox fino a `scheduled_at`
     (next_attempt_at) e parte alla data, con scheduled_at nel payload. Finché è
@@ -174,15 +222,17 @@ def send_communication(comm: Communication, *, scheduled_at=_UNSET, actor=None):
             422, "La data di invio è già passata: scegline una futura oppure invia subito"
         )
 
-    # Solo chi ha il consenso marketing ATTIVO adesso: la revoca (GDPR art. 7.3)
-    # si scrive sullo stesso campo, quindi chi l'ha ritirato sparisce da qui.
-    audience_ids = [int(x) for x in (comm.audience or [])]
-    qs = Client.objects.filter(salon=salon, is_active=True, consents__marketing=True)
-    if comm.audience_type == Communication.AudienceType.LABELS:
-        qs = qs.filter(categories__id__in=audience_ids).distinct()
-    else:
-        qs = qs.filter(id__in=audience_ids)
-    clients = list(qs.order_by("id"))
+    chosen = _chosen(salon, comm.audience_type, comm.audience)
+    clients = list(_consenting(chosen).order_by("id"))
+    # A nessuno risultava «Comunicazione inviata», e la campagna chiusa così non
+    # si poteva più né correggere né rimandare (11-05 della revisione del
+    # 22/12/2026).
+    if not clients:
+        raise HttpError(422, (
+            "Non la riceverebbe nessuno: nessuna delle clienti scelte ha dato il consenso marketing"
+            if chosen.exists()
+            else "Non la riceverebbe nessuno: scegli le clienti, o un'etichetta che ne abbia"
+        ))
 
     payload = {
         "communication_id": comm.id,
@@ -229,6 +279,7 @@ def send_communication(comm: Communication, *, scheduled_at=_UNSET, actor=None):
         actor=actor,
         payload={"communication_id": comm.id, "recipients": len(clients)},
     )
+    comm.recipients = len(clients)
     return comm
 
 
@@ -243,7 +294,7 @@ def already_sent(comm: Communication) -> bool:
     )
 
 
-def check_audience_type(data: CommunicationIn):
+def check_audience_type(data):
     """Un audience_type sconosciuto veniva letto come «lista di id cliente»:
     un refuso su «labels» e la promozione pensata per le VIP partiva a due
     persone a caso, quelle con l'id uguale all'id dell'etichetta."""

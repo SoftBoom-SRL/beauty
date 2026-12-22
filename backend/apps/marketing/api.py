@@ -35,6 +35,8 @@ from .communications import (
     already_sent,
     cancel_pending_send,
     check_audience_type,
+    count_recipients,
+    edit_communication,
     send_communication,
     settle_due_communications,
 )
@@ -58,9 +60,12 @@ from .models import Communication, Coupon, GiftCard, LoyaltyAccount, LoyaltyProg
 from .schemas import (
     CancelGiftCardIn,
     ClientGiftCardIn,
+    CommunicationAudienceIn,
     CommunicationIn,
     CommunicationOut,
+    CommunicationRecipientsOut,
     CommunicationSendIn,
+    CommunicationSentOut,
     CouponIn,
     CouponOut,
     CouponRedeemIn,
@@ -624,6 +629,16 @@ def _locked_communication(ctx, comm_id: int) -> Communication:
     return Communication.objects.select_for_update().get(pk=comm.pk)
 
 
+@router.post("/communications/recipients", auth=staff_auth, response=CommunicationRecipientsOut)
+def communication_recipients(request, data: CommunicationAudienceIn):
+    """Quante clienti riceverebbero una comunicazione con questi destinatari, da
+    sapere prima di inviarla. Non scrive niente."""
+    ctx = request.auth
+    require_scope(ctx, "marketing")
+    check_audience_type(data)
+    return count_recipients(ctx.salon, data.audience_type, data.audience)
+
+
 @router.post("/communications", auth=staff_auth, response=CommunicationOut)
 def create_communication(request, data: CommunicationIn):
     ctx = request.auth
@@ -642,32 +657,13 @@ def create_communication(request, data: CommunicationIn):
 
 @router.put("/communications/{int:comm_id}", auth=staff_auth, response=CommunicationOut)
 def update_communication(request, comm_id: int, data: CommunicationIn):
+    """Salva le modifiche. Una comunicazione già programmata torna in bozza e alla
+    data non parte più: per cambiarla lasciandola programmata, `edits` nell'invio."""
     ctx = request.auth
     require_scope(ctx, "marketing")
-    check_audience_type(data)
-    fields = data.dict()
     with transaction.atomic():
         comm = _locked_communication(ctx, comm_id)
-        if already_sent(comm):
-            raise HttpError(422, "Comunicazione già inviata: non modificabile")
-        # Modificare una comunicazione già programmata annulla l'invio in coda
-        # (o presso Yourang, se l'ha già ricevuto) e la riporta in bozza:
-        # altrimenti alla data partiva la versione vecchia, e un nuovo «Invia»
-        # ne accodava una seconda copia.
-        cancel_pending_send(comm)
-        comm.status = Communication.Status.DRAFT
-        for name, value in fields.items():
-            setattr(comm, name, value)
-        # Solo i campi della maschera: il save completo riscriveva anche
-        # sent_at e l'immagine della copia letta a inizio richiesta (18-07).
-        comm.save(update_fields=[*fields, "status"])
-        log_activity(
-            ctx.salon,
-            "communication.updated",
-            f"Comunicazione «{comm.title}» aggiornata",
-            actor=ctx.user,
-            payload={"communication_id": comm.id},
-        )
+        edit_communication(comm, data, actor=ctx.user)
     return comm
 
 
@@ -692,8 +688,11 @@ def delete_communication(request, comm_id: int):
     return OkOut()
 
 
-@router.post("/communications/{int:comm_id}/send", auth=staff_auth, response=CommunicationOut)
+@router.post("/communications/{int:comm_id}/send", auth=staff_auth, response=CommunicationSentOut)
 def send_communication_endpoint(request, comm_id: int, data: CommunicationSendIn):
+    """Invia adesso o programma. 422 se non la riceverebbe nessuno (`recipients`
+    nella risposta dice a quante va), se è già inviata, o se è già programmata e
+    non si mandano `edits`."""
     ctx = request.auth
     require_scope(ctx, "marketing")
     # `scheduled_at` assente = «usa la data salvata»; `scheduled_at: null`
@@ -705,8 +704,12 @@ def send_communication_endpoint(request, comm_id: int, data: CommunicationSendIn
         # restava rinviabile all'infinito e ogni clic accodava un invio in più:
         # la stessa promozione arrivava due, tre, dieci volte alla stessa
         # cliente. Per cambiarle data si passa dalla modifica, che la riporta in
-        # bozza.
-        if comm.status != Communication.Status.DRAFT:
+        # bozza: con `edits` nella stessa transazione, così un invio rifiutato
+        # la lascia programmata com'era. In due richieste restava in bozza, e
+        # alla data non partiva niente (11-03 della revisione del 22/12/2026).
+        if data.edits is not None:
+            edit_communication(comm, data.edits, actor=ctx.user)
+        elif comm.status != Communication.Status.DRAFT:
             if already_sent(comm):
                 raise HttpError(422, "Comunicazione già inviata")
             raise HttpError(

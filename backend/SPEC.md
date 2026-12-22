@@ -1413,10 +1413,16 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   valore della carta) il trattamento già pagato, quello in omaggio e il «servizio omaggio»
   della fedeltà non ancora toccati: la riga è pagata anche dove il listino è più alto.
 - CRUD `/loyalty-programs`; GET `/loyalty-programs/{id}/accounts` (paginate).
-- CRUD `/communications`; POST `/communications/{id}/send` → risolve audience in
-  client ids (labels → clienti con quelle categorie; consents.marketing True) →
+- CRUD `/communications`; POST `/communications/recipients` {audience_type, audience} →
+  {chosen: clienti attive scelte, recipients: quelle con il consenso marketing}, senza
+  scrivere niente. POST `/communications/{id}/send` {scheduled_at?, edits?} → risolve
+  audience in client ids (labels → clienti con quelle categorie; consents.marketing True) →
   emit `communication.send` {title, body, cta, client_ids, langs per cliente} →
-  status sent, sent_at. Scheduled: status scheduled con scheduled_at; l'evento
+  status sent, sent_at; la risposta ha in più `recipients`, quante sono, e con zero è 422:
+  la campagna resta com'era. `edits` (gli stessi campi della PUT) salva le modifiche nella
+  stessa transazione dell'invio: è il modo di cambiare una programmata, che la PUT riporta
+  in bozza; se l'invio è rifiutato resta programmata col testo di prima.
+  Scheduled: status scheduled con scheduled_at; l'evento
   resta TRATTENUTO in outbox fino a scheduled_at e arriva a Yourang ALLA data
   (scheduled_at ≈ adesso): Yourang lo invia subito. Modificare, riprogrammare o
   eliminare una programmata ferma l'evento ancora in coda; per quello che Yourang

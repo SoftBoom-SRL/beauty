@@ -6,12 +6,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { setSalonTz } from '@youty/shared';
-import { isPastSchedule, nowDtLocal } from '../src/sections/comunicazioni/helpers.js';
-import { findAll, installDom, loadComponent, mount, spy, tick } from './grid-harness.mjs';
+import { isPastSchedule, nowDtLocal, recipientsText, sentMessage } from '../src/sections/comunicazioni/helpers.js';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 const { default: ComunicazioniSection } = await loadComponent('apps/dashboard/src/sections/comunicazioni/index.jsx', {
   stubs: ['ComEditModal.jsx', 'SendConfirmModal.jsx'],
 });
+const { default: ComEditModal } = await loadComponent('apps/dashboard/src/sections/comunicazioni/ComEditModal.jsx');
+const { default: SendConfirmModal } = await loadComponent('apps/dashboard/src/sections/comunicazioni/SendConfirmModal.jsx');
 
 test('una data di invio passata (o adesso) non si programma', () => {
   const now = Date.parse('2026-09-23T10:00:00+02:00');   // le 10 a Roma
@@ -93,4 +95,125 @@ test('«Carica altre» superato da un cambio di filtro non resta «Caricamento�
     assert.deepEqual(s.cards(), ['Bozza di primavera']);
     assert.equal(more().props.disabled, false);
   } finally { s.m.unmount(); }
+});
+
+/* ---- modifica e invio (revisione del 22/12/2026) ---- */
+
+const it = (x) => x;
+const XMAS = '2099-12-24T08:00:00Z';   // le 9 a Roma
+const scheduled = { id: 7, title: 'Natale', body: 'Auguri', cta_label: '', cta_url: '', audience_type: 'labels', audience: [3], status: 'scheduled', scheduled_at: XMAS };
+const written = { title: 'Natale', body: 'Auguri', cta_label: '', cta_url: '', audience_type: 'labels', audience: [3], scheduled_at: '2099-12-24T08:00:00.000Z' };
+
+/** Una finestra montata; le chiamate scritte si leggono come [metodo, percorso, corpo]. */
+function modal(Comp, props, answers = {}) {
+  installDom();
+  const calls = [], toasts = [];
+  const call = (method) => (path, body) => {
+    calls.push([method, path.replace('/api/marketing/communications', ''), body]);
+    const answer = answers[path.split('/').pop()] ?? answers[method] ?? {};
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  };
+  globalThis.__dash = { t: it, lang: 'it', clientCategories: [{ id: 3, name: 'VIP' }], hasScope: () => true, fireToast: (x) => toasts.push(x.msg) };
+  globalThis.__api = { get: spy(() => Promise.resolve({ items: [] })), post: call('POST'), put: call('PUT') };
+  const m = mount(Comp, { onClose() {}, ...props });
+  const button = (label) => find(m.tree.props.foot, (el) => el.type === 'button' && textOf(el) === label);
+  return { m, calls, toasts, button, press: async (label) => { button(label).props.onClick(); await tick(); m.render(); } };
+}
+
+test('11-03: «Invia…» su una programmata non la tocca, le modifiche viaggiano con la conferma', async () => {
+  const asked = [];
+  const e = modal(ComEditModal, { comm: scheduled, onSend: (...args) => asked.push(args), onSaved() {}, onDeleted() {} });
+  try {
+    find(e.m.tree, (el) => el.type === 'textarea').props.onChange({ target: { value: 'Auguri a tutte' } });
+    e.m.render();
+    await e.press('Invia…');
+    assert.deepEqual(e.calls, []);   // la PUT di prima la riportava in bozza, e «Annulla» la lasciava lì
+    const edits = { ...written, body: 'Auguri a tutte' };
+    assert.deepEqual(asked, [[{ ...scheduled, ...edits }, edits]]);
+  } finally { e.m.unmount(); }
+
+  // la conferma: una richiesta sola, adesso o alla data
+  for (const [mode, when] of [['Invia subito', null], ['Programma invio', '2099-12-24T08:00:00.000Z']]) {
+    const s = modal(SendConfirmModal, { comm: { ...scheduled, ...written }, edits: written, onSent() {} },
+      { recipients: { chosen: 1, recipients: 1 }, send: { status: 'sent', recipients: 1 } });
+    try {
+      await tick(); s.m.render();
+      find(s.m.tree, (el) => el.type === 'button' && textOf(el) === mode).props.onClick();
+      s.m.render();
+      await s.press(when ? 'Programma' : 'Invia ora');
+      assert.deepEqual(s.calls.slice(1), [['POST', '/7/send', { scheduled_at: when, edits: written }]]);
+    } finally { s.m.unmount(); }
+  }
+});
+
+test('11-03: «Salva» su una programmata la riprogramma in una richiesta; se è rifiutata resta com’era', async () => {
+  const saved = [];
+  const props = { comm: scheduled, onSaved: (c) => saved.push(c.id), onSend() {}, onDeleted() {} };
+  const ok = modal(ComEditModal, props, { send: { ...scheduled, recipients: 2 } });
+  try {
+    await ok.press('Salva');
+    assert.deepEqual(ok.calls, [['POST', '/7/send', { scheduled_at: written.scheduled_at, edits: written }]]);
+    assert.deepEqual([saved, ok.toasts], [[7], ['Salvata · Invio programmato per 24 dic 2099 · 09:00 · 2 clienti']]);
+  } finally { ok.m.unmount(); }
+  const ko = modal(ComEditModal, props, { send: new globalThis.__ApiError(422, 'Non la riceverebbe nessuno') });
+  try {
+    await ko.press('Salva');
+    assert.deepEqual([saved, ko.toasts, ko.calls.length], [[7], ['Non la riceverebbe nessuno'], 1]);
+    assert.equal(ko.button('Salva').props.disabled, false);   // l'editor è ancora lì, con le modifiche
+  } finally { ko.m.unmount(); }
+});
+
+test('11-03: «Invia…» da una bozza, poi «Annulla»: si torna all’editor sulla bozza salvata, non su una nuova', async () => {
+  const s = section();
+  const editor = () => findAll(s.m.tree, (el) => el.type?.name === 'ComEditModal')[0];
+  const sending = () => findAll(s.m.tree, (el) => el.type?.name === 'SendConfirmModal')[0];
+  try {
+    await s.answer(s.reqs[0], []);
+    find(s.m.tree, (el) => el.type === 'button' && textOf(el) === 'Nuova comunicazione').props.onClick();
+    s.m.render();
+    assert.equal(editor().props.comm, null);
+    const draft = comm(9, 'Primavera', 'draft');
+    editor().props.onSend(draft);
+    s.m.render();
+    assert.deepEqual([sending().props.comm, editor().props.comm], [draft, draft]);
+    sending().props.onClose();
+    s.m.render();
+    assert.deepEqual([sending(), editor().props.comm], [undefined, draft]);
+    editor().props.onSend(draft);
+    s.m.render();
+    sending().props.onSent(draft);
+    s.m.render();
+    assert.deepEqual([sending(), editor()], [undefined, undefined]);
+  } finally { s.m.unmount(); }
+});
+
+test('11-05: prima di inviare si legge quante la riceveranno, e a nessuno non si invia', async () => {
+  const props = { comm: { ...scheduled, status: 'draft', scheduled_at: null }, onSent() {} };
+  const text = (s) => textOf(find(s.m.tree, (el) => el.props['data-recipients'] !== undefined));
+  const some = modal(SendConfirmModal, props, { recipients: { chosen: 15, recipients: 12 }, send: { status: 'sent', recipients: 12 } });
+  try {
+    assert.equal(text(some), 'Destinatari: VIP — solo clienti con consenso marketing.');   // non ancora contate
+    await tick(); some.m.render();
+    assert.deepEqual(some.calls, [['POST', '/recipients', { audience_type: 'labels', audience: [3] }]]);
+    assert.equal(text(some), 'Destinatari: VIP — la riceveranno 12 clienti su 15: alle altre manca il consenso marketing.');
+    await some.press('Invia ora');
+    assert.deepEqual(some.toasts, ['Comunicazione inviata a 12 clienti']);
+  } finally { some.m.unmount(); }
+  const none = modal(SendConfirmModal, props, { recipients: { chosen: 3, recipients: 0 } });
+  try {
+    await tick(); none.m.render();
+    assert.match(text(none), /non la riceverebbe nessuno: nessuna ha dato il consenso marketing/);
+    assert.equal(none.button('Invia ora').props.disabled, true);
+  } finally { none.m.unmount(); }
+  // il conteggio non arriva: si può inviare lo stesso, decide il server
+  const lost = modal(SendConfirmModal, props, { recipients: new Error('rete') });
+  try {
+    await tick(); lost.m.render();
+    assert.equal(lost.button('Invia ora').props.disabled, false);
+  } finally { lost.m.unmount(); }
+
+  assert.equal(recipientsText({ chosen: 1, recipients: 1 }, it), 'la riceverà 1 cliente');
+  assert.equal(recipientsText({ chosen: 2, recipients: 1 }, it), 'la riceverà 1 cliente su 2: alle altre manca il consenso marketing');
+  assert.match(recipientsText({ chosen: 0, recipients: 0 }, it), /nessuna cliente attiva/);
+  assert.equal(sentMessage({ status: 'sent', recipients: 1 }, it), 'Comunicazione inviata a 1 cliente');
 });

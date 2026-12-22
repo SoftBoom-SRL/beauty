@@ -18,6 +18,7 @@ from django.utils import timezone
 from apps.core.outbox import _due
 from apps.core.models import OutboxEvent, Salon
 from common.auth import create_client_tokens, create_staff_tokens
+from common.testing import post_json
 
 from ..communications import send_communication
 from ..models import Communication
@@ -115,10 +116,11 @@ class MarketingConsentTests(TestCase):
         )
 
     def test_revoking_excludes_the_client_from_the_next_send(self):
+        other = _make_client(self.salon, first_name="Marta", phone="+393334445566")
         comm = Communication.objects.create(
             salon=self.salon, title="Promo", body="…",
             audience_type=Communication.AudienceType.CLIENTS,
-            audience=[self.client_obj.id],
+            audience=[self.client_obj.id, other.id],
         )
         self.assertEqual(self._set(False).status_code, 200)
         self.client_obj.refresh_from_db()
@@ -127,7 +129,7 @@ class MarketingConsentTests(TestCase):
 
         send_communication(comm)
         event = OutboxEvent.objects.get(salon=self.salon, event_type="communication.send")
-        self.assertEqual(event.payload["client_ids"], [])
+        self.assertEqual(event.payload["client_ids"], [other.id])
 
     def test_the_consent_can_be_given_back(self):
         self._set(False)
@@ -533,6 +535,119 @@ class UpdateWritesOnlyItsFieldsTests(_Base):
         self.comm.refresh_from_db()
         self.assertEqual(self.comm.image.name, "communications/estate.png")
         self.assertEqual(self.comm.body, "Testo corretto")
+
+
+class RecipientsTests(_Base):
+    """11-05 della revisione del 22/12/2026: una campagna a chi non ha dato il
+    consenso risultava «inviata» senza partire, e non si poteva più correggere."""
+
+    def setUp(self):
+        from apps.clients.models import Client, ClientCategory
+
+        super().setUp()
+        self.vip = ClientCategory.objects.create(salon=self.salon, name="VIP", color="#F59E0B", order=0)
+        self.new = ClientCategory.objects.create(salon=self.salon, name="Nuove", color="#F59E0B", order=1)
+        self.no_consent = _make_client(self.salon, "Elena", "+393331110001", marketing=False)
+        self.archived = _make_client(self.salon, "Ada", "+393331110002")
+        Client.objects.filter(pk=self.archived.pk).update(is_active=False)
+        for client in (self.sofia, self.no_consent, self.archived):
+            client.categories.add(self.vip)
+        self.sofia.categories.add(self.new)
+
+    def _send(self, body=None):
+        return post_json(self.client, self._url("/send"), body or {"scheduled_at": None}, **self.auth)
+
+    def _staff_auth(self, scopes):
+        from apps.accounts.models import Membership, Role, User
+
+        user = User.objects.create_user(email="bea@parlour.it", password="segretissima")
+        role = Role.objects.create(salon=self.salon, name="Bea", scopes=scopes)
+        Membership.objects.create(user=user, salon=self.salon, role=role)
+        return {"HTTP_AUTHORIZATION": f"Bearer {create_staff_tokens(user, self.salon)['access']}"}
+
+    def _count(self, audience_type, audience, auth=None):
+        return post_json(self.client, "/api/marketing/communications/recipients",
+                         {"audience_type": audience_type, "audience": audience}, **(auth or self.auth))
+
+    def test_the_number_is_known_before_sending(self):
+        other = Salon.objects.create(name="Altro", slug="altro")
+        stranger = _make_client(other, "Ida", "+393331110003")
+        # l'archiviata non conta, chi ha due etichette conta una volta sola
+        for audience_type, audience, expected in [
+            ("labels", [self.vip.id, self.new.id], {"chosen": 2, "recipients": 1}),
+            ("clients", [self.sofia.id, self.marta.id, stranger.id], {"chosen": 2, "recipients": 2}),
+            ("clients", [self.no_consent.id], {"chosen": 1, "recipients": 0}),
+            ("labels", [], {"chosen": 0, "recipients": 0}),
+        ]:
+            with self.subTest(audience_type=audience_type, audience=audience):
+                res = self._count(audience_type, audience)
+                self.assertEqual((res.status_code, res.json()), (200, expected))
+        self.assertEqual(self._count("label", [1]).status_code, 422)
+        self.assertEqual(self._count("labels", [self.vip.id], auth=self._staff_auth(["clients"])).status_code, 403)
+
+    def test_the_answer_says_how_many_receive_it(self):
+        self.assertEqual(self._send().json()["recipients"], 2)
+
+    def test_a_send_to_nobody_is_refused_and_can_be_corrected(self):
+        for audience_type, audience, reason in [
+            ("clients", [self.no_consent.id], "consenso marketing"),
+            ("labels", [], "scegli le clienti"),
+        ]:
+            Communication.objects.filter(pk=self.comm.pk).update(
+                audience_type=audience_type, audience=audience)
+            for when in (None, (timezone.now() + timedelta(days=2)).isoformat()):
+                with self.subTest(audience=audience, when=when):
+                    res = self._send({"scheduled_at": when})
+                    self.assertEqual(res.status_code, 422, res.content)
+                    self.assertIn(reason, res.json()["detail"])
+                    self.comm.refresh_from_db()
+                    self.assertEqual((self.comm.status, self.comm.sent_at), ("draft", None))
+        self.assertFalse(self._sends().exists())
+        self.assertEqual(self._edit().status_code, 200)
+        self.assertEqual(self._send().status_code, 200)
+
+
+class EditsWithTheSendTests(_Base):
+    """11-03 della revisione del 22/12/2026: le modifiche a una programmata si
+    salvano con la riprogrammazione, e se è rifiutata la campagna parte com'era."""
+
+    def _send(self, when, **edits):
+        body = {"title": "Promo estate", "body": "Testo corretto", "audience_type": "clients",
+                "audience": [self.sofia.id, self.marta.id], **edits}
+        return post_json(self.client, self._url("/send"), {"scheduled_at": when, "edits": body}, **self.auth)
+
+    def test_the_new_text_goes_out_at_the_new_date(self):
+        self._schedule()
+        when = timezone.now() + timedelta(days=5)
+        res = self._send(when.isoformat())
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual((res.json()["status"], res.json()["body"]), ("scheduled", "Testo corretto"))
+        [event] = self._live_sends()
+        self.assertEqual((event.payload["body"], event.payload["scheduled_at"]), ("Testo corretto", when.isoformat()))
+
+    def test_a_scheduled_one_can_be_sent_now(self):
+        self._schedule()
+        res = self._send(None)
+        self.assertEqual((res.status_code, res.json()["status"]), (200, "sent"), res.content)
+        [event] = self._live_sends()
+        self.assertNotIn("scheduled_at", event.payload)
+
+    def test_a_refused_send_leaves_it_scheduled_as_it_was(self):
+        when = self._schedule()
+        nobody = _make_client(self.salon, "Elena", "+393331110001", marketing=False)
+        past = (timezone.now() - timedelta(days=1)).isoformat()
+        for refused in (self._send(when.isoformat(), audience=[nobody.id]), self._send(past)):
+            self.assertEqual(refused.status_code, 422, refused.content)
+            self.comm.refresh_from_db()
+            self.assertEqual((self.comm.status, self.comm.scheduled_at, self.comm.body),
+                             ("scheduled", when, "Testo con refuso"))
+            [event] = self._live_sends()
+            self.assertEqual(event.payload["body"], "Testo con refuso")
+
+    def test_a_sent_one_cannot_be_changed_this_way(self):
+        self.assertEqual(self._send(None).status_code, 200)
+        self.assertEqual(self._send(None).status_code, 422)
+        self.assertEqual(self._live_sends().count(), 1)
 
 
 class LegacyDeliveriesMigrationTests(_Base):
