@@ -4,7 +4,7 @@
 // pacchetti e trattamenti già pagati (sedute della
 // cliente scelta), si lascia da saldare una parte del conto (con la cliente) e
 // si saldano i conti che la cliente ha lasciato aperti (DuesBanner).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import ClientPicker from './ClientPicker.jsx';
@@ -25,14 +25,15 @@ import usePackages from './usePackages.js';
 import useClientCredit from './useClientCredit.js';
 import useExclusiveDiscount from './useExclusiveDiscount.js';
 import {
-  applyExclusiveDiscount, counterDiscountPct, counterGiftLine, counterPackageLine, counterPrepaidLine, counterProductLine, counterServiceLine, needsClient, toApiLine,
+  applyExclusiveDiscount, counterDiscountPct, counterGiftLine, counterPackageLine, counterPrepaidLine, counterProductLine, counterServiceLine, linesAtLocation,
+  needsClient, toApiLine,
 } from './lines.js';
 import useProductCatalog from './useProductCatalog.js';
 import { saleStock, saleStockLocation } from './stock.js';
 import { salesApi } from '../../api/sales.js';
 import { productsApi } from '../../api/inventory.js';
 import { useResource } from '../../hooks/useResource.js';
-import { posLocationParams, siteCount } from '../../app/locationAccess.js';
+import { locationName, posLocationParams, siteCount } from '../../app/locationAccess.js';
 import { servicesForSale } from '../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, emptyPayments, lineCents, money, opName,
@@ -40,7 +41,7 @@ import {
 } from './lib.js';
 
 export default function CartTab({ onGoHistory }) {
-  const { t, lang, operators, services: allServices, serviceCategories, opColors, fireToast, hasScope, salon, locationId } = useDash();
+  const { t, lang, operators, services: allServices, serviceCategories, opColors, fireToast, hasScope, salon, locationId, posDraft } = useDash();
   // I prezzi della sede attiva, come la nuova prenotazione (app/locationPrices.js).
   const services = useMemo(
     () => servicesForSale(allServices, siteCount(salon), locationId),
@@ -62,18 +63,31 @@ export default function CartTab({ onGoHistory }) {
   const stockLocationId = saleStockLocation(stockSettings, salon, locationId);
   const stockOf = (p) => saleStock(p, stockLocationId);
 
-  /* ---- cart ---- */
+  /* ---- cart ----
+   * Il conto aperto resta aperto anche se si guarda altro (`posDraft`, ctx.jsx):
+   * cinque righe nel carrello, un'occhiata allo «Storico» o all'agenda perché
+   * squilla il telefono, e al ritorno non c'era più niente (10-15 della revisione
+   * del 22/12/2026). */
+  const draft = useRef(posDraft.current || {}).current;   // il conto rimasto aperto, se c'è
   // line: { key, line_type:'product'|'service'|'gift_card'|'package', product_id | service_id, name, unit_price, qty, is_gift, disc, stock, value, recipient_name }
-  const [cart, setCart] = useState([]);
-  const [globalDisc, setGlobalDisc] = useState(0);
-  const [clientSel, setClientSel] = useState(null);
+  const [cart, setCart] = useState(draft.cart || []);
+  const [globalDisc, setGlobalDisc] = useState(draft.globalDisc || 0);
+  const [clientSel, setClientSel] = useState(draft.client || null);
   const credit = useClientCredit(clientSel?.id ?? null, canSell);
-  // Exclusive Card della cliente: i prodotti partono col suo sconto
+  // Exclusive Card della cliente: i prodotti partono col suo sconto. `appliedPct`
+  // è quello già nelle righe: tornando su un conto aperto non si rimette, o uno
+  // sconto tolto a mano da una riga tornerebbe.
   const exclusivePct = useExclusiveDiscount(clientSel?.id ?? null);
-  useEffect(() => { setCart((c) => applyExclusiveDiscount(c, exclusivePct, 'disc')); }, [exclusivePct]);
-  const [sellerId, setSellerId] = useState(() => operators[0]?.id ?? null);
-  const [pay, setPay] = useState(emptyPayments());
-  const [receipt, setReceipt] = useState(true);   // scontrino emesso
+  const [appliedPct, setAppliedPct] = useState(draft.appliedPct || 0);
+  useEffect(() => {
+    if (exclusivePct == null || exclusivePct === appliedPct) return;
+    setAppliedPct(exclusivePct);
+    setCart((c) => applyExclusiveDiscount(c, exclusivePct, 'disc'));
+  }, [exclusivePct, appliedPct]);
+  const [sellerId, setSellerId] = useState(() => draft.sellerId ?? operators[0]?.id ?? null);
+  const [pay, setPay] = useState(draft.pay || emptyPayments());
+  const [receipt, setReceipt] = useState(draft.receipt ?? true);   // scontrino emesso
+  const [cartAt, setCartAt] = useState(draft.cartAt ?? locationId);   // la sede dei prezzi che sono nelle righe
   const [giftAmt, setGiftAmt] = useState('50');
   const [giftName, setGiftName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -81,8 +95,24 @@ export default function CartTab({ onGoHistory }) {
   const [confirmOpen, setConfirmOpen] = useState(false); // conferma prima di finalizzare
   /* Buono sconto al banco: stesso campo del check-out (useCoupon). Il
    * server lo rivalida e lo consuma; qui serve a mostrare il dovuto giusto. */
-  const cp = useCoupon(t);
-  const { coupon, setCoupon, setCouponCode, setCouponErr } = cp;
+  const cp = useCoupon(t, draft);
+  const { coupon, setCoupon, couponCode, setCouponCode, setCouponErr } = cp;
+
+  /* Cambiata sede col conto aperto (da qui o da un'altra schermata): la vendita
+   * andrà nella cassa della sede nuova, e i prezzi devono essere i suoi. */
+  useEffect(() => {
+    if (cartAt === locationId) return;
+    setCartAt(locationId);
+    if (done || !cart.length || !posLocationParams(salon, locationId).location_id) return;
+    setCart((c) => linesAtLocation(c, servicesForSale(allServices, siteCount(salon), cartAt), services));
+    const place = locationName(salon, locationId);
+    fireToast({ msg: t(`Sede cambiata: il conto aperto ora è di ${place}, con i suoi prezzi`, `Location changed: the open cart is now for ${place}, at its prices`), icon: 'alert' });
+  }, [cartAt, locationId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    posDraft.current = done ? null
+      : { cart, globalDisc, client: clientSel, appliedPct, sellerId, pay, receipt, cartAt, coupon, couponCode };
+  });
 
   const addProduct = (p) => {
     setCart((c) => {
@@ -99,7 +129,7 @@ export default function CartTab({ onGoHistory }) {
         fireToast({ msg: t('Giacenza insufficiente', 'Not enough stock'), icon: 'alert' });
         return c;
       }
-      return [...c, ...applyExclusiveDiscount([counterProductLine('p' + p.id + '_' + Date.now(), p, stock)], exclusivePct, 'disc')];
+      return [...c, ...applyExclusiveDiscount([counterProductLine('p' + p.id + '_' + Date.now(), p, stock)], exclusivePct ?? appliedPct, 'disc')];
     });
   };
   const addGiftCard = () => {
@@ -116,10 +146,18 @@ export default function CartTab({ onGoHistory }) {
     setCart((c) => [...c, counterPrepaidLine('q' + service.id + '_' + Date.now(), service, sessions, v, lang)]);
   };
   const patchLine = (key, patch) => setCart((c) => c.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  /* La giacenza di adesso nella sede di adesso: il conto resta aperto anche
+   * cambiando schermata e sede. Per un prodotto fuori dalla prima pagina del
+   * catalogo vale quella di quando è entrato nel conto. */
+  const stockLeft = (l) => {
+    const p = (products || []).find((x) => x.id === l.product_id);
+    return p ? stockOf(p).qty : l.stock;
+  };
   const stepQty = (l, d) => {
     const next = l.qty + d;
     if (next < 1) return;
-    if (d > 0 && l.stock != null && next > l.stock) {
+    const stock = stockLeft(l);
+    if (d > 0 && stock != null && next > stock) {
       fireToast({ msg: t('Giacenza insufficiente', 'Not enough stock'), icon: 'alert' });
       return;
     }
@@ -197,6 +235,7 @@ export default function CartTab({ onGoHistory }) {
         // con più sedi la vendita resta nella cassa (e nelle analisi) della sede attiva
         ...posLocationParams(salon, locationId),
       });
+      posDraft.current = null;   // incassato: non si ritrova aperto, nemmeno se intanto si è cambiata schermata
       setDone(sale);
       refreshProducts();  // le giacenze sono cambiate: il banco deve vederlo subito
       fireToast({ msg: t(`Vendita registrata · ${money(sale.total, lang)}`, `Sale recorded · ${money(sale.total, lang)}`), icon: 'check' });
@@ -208,10 +247,24 @@ export default function CartTab({ onGoHistory }) {
     }
   };
 
+  const restore = (d) => {
+    setCart(d.cart || []); setClientSel(d.client || null); setGlobalDisc(d.globalDisc || 0); setAppliedPct(d.appliedPct || 0);
+    setPay(d.pay || emptyPayments()); setReceipt(d.receipt ?? true); setCartAt(d.cartAt ?? locationId);
+    setCoupon(d.coupon || null); setCouponCode(d.couponCode || ''); setCouponErr(null);
+  };
   const reset = () => {
-    setCart([]); setClientSel(null); setGlobalDisc(0); setQ('');
-    setPay(emptyPayments()); setReceipt(true); setGiftAmt('50'); setGiftName(''); setDone(null); setConfirmOpen(false);
-    setCoupon(null); setCouponCode(''); setCouponErr(null);
+    restore({});
+    setQ(''); setGiftAmt('50'); setGiftName(''); setDone(null); setConfirmOpen(false);
+  };
+  /* Ora che il conto non se ne va da solo, serve un modo per ricominciare senza
+   * togliere le righe una a una. */
+  const clear = () => {
+    const was = posDraft.current;
+    reset();
+    fireToast({
+      msg: t('Carrello svuotato', 'Cart emptied'), icon: 'check',
+      undo: t('Annulla', 'Undo'), undoFn: () => { posDraft.current = was; restore(was); },
+    });
   };
 
   /* ---- completion screen ---- */
@@ -251,6 +304,11 @@ export default function CartTab({ onGoHistory }) {
           <Icon name="wallet" size={19} color="var(--clay-ink)" />
           <div style={{ fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 500, flex: 1 }}>{t('Carrello', 'Cart')}</div>
           {itemCount > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '3px 10px', borderRadius: 99 }}>{itemCount} {t('art.', 'items')}</span>}
+          {itemCount > 0 && (
+            <button type="button" onClick={clear} style={{ cursor: 'pointer', background: 'transparent', border: 'none', padding: '4px 0', fontSize: 12.5, fontWeight: 700, color: 'var(--muted)' }}>
+              {t('Svuota', 'Clear')}
+            </button>
+          )}
         </div>
 
         {/* riepilogo totale — in alto */}

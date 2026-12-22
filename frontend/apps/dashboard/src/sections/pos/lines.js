@@ -149,6 +149,29 @@ export const applyExclusiveDiscount = (lines, pct, field) => lines.map((l) => {
   return l;
 });
 
+/** Le righe di un conto aperto al banco quando la vendita passa a un'altra sede.
+ *  `before` e `after`: il listino della sede di prima e di quella nuova
+ *  (servicesForSale). Manicure a 30 € a Prati e a 45 € ad Africano: il conto
+ *  aperto a Prati si registrava ad Africano a 30 € (10-06 della revisione del
+ *  22/12/2026). Cambia solo chi aveva il prezzo del listino, un trattamento o le
+ *  sedute già pagate: un prezzo scritto a mano resta. I prodotti costano uguale in
+ *  ogni sede, ma la giacenza segnata era quella di prima (`stock` null = non nota). */
+export function linesAtLocation(lines, before, after) {
+  const listPrice = (services, id, sessions) => {
+    const s = (services || []).find((x) => x.id === id);
+    return s ? prepaidValue(s, sessions || 1) : null;
+  };
+  return lines.map((l) => {
+    if (l.line_type === 'product') return { ...l, stock: null };
+    const field = l.line_type === 'service' ? 'unit_price' : l.kind === 'prepaid' ? 'value' : null;
+    if (!field) return l;
+    const id = l.service_id ?? l.gift_service_id;
+    const was = listPrice(before, id, l.sessions);
+    const now = listPrice(after, id, l.sessions);
+    return was != null && now != null && toCents(l[field]) === toCents(was) ? { ...l, [field]: now } : l;
+  });
+}
+
 /* Pacchetti e trattamenti già pagati diventano sedute DELLA cliente: senza
  * cliente il server rifiuta la vendita (422). Vero se nel conto ce n'è uno. */
 export const needsClient = (lines) => (lines || []).some((l) => l.line_type === 'package' || l.kind === 'prepaid');

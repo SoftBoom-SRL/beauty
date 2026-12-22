@@ -137,6 +137,10 @@ export function DashboardProvider({ children }) {
    * si ha davanti, non oggi. */
   const [agendaDate, setAgendaDate] = useState(null);
   const [agendaPick, setAgendaPickRaw] = useState(null);
+  /* Il conto aperto in Punto Vendita (lo scrive e lo rilegge CartTab): sta qui
+   * perché la sezione si smonta appena si passa all'agenda o allo «Storico». È un
+   * ref: cambia a ogni tasto, e nessun altro lo guarda. */
+  const posDraft = useRef(null);
   const pickSeq = useRef(0);
   const setAgendaPick = useCallback((p) => setAgendaPickRaw(p ? { ...p, nonce: ++pickSeq.current } : null), []);
   const [showRevenue, setShowRevenue] = useStoredState('dk-show-revenue', { read: readShowRevenue, write: writeShowRevenue, fallback: true });
@@ -170,6 +174,7 @@ export function DashboardProvider({ children }) {
     deepLink, setDeepLink,
     agendaPick, setAgendaPick,
     agendaDate, setAgendaDate,
+    posDraft,
     showRevenue, setShowRevenue,
     opColors, setOpColor, opPalette: OP_FALLBACK_PALETTE,
   }), [

@@ -6,14 +6,16 @@ import { useResource } from '../../hooks/useResource.js';
 import { useDash } from '../../ctx.jsx';
 import { exclusiveApi } from '../../api/marketing.js';
 
-/** → la percentuale di sconto sui prodotti per la cliente `clientId` (0 = nessuno). */
+/** → la percentuale di sconto sui prodotti per la cliente `clientId` (0 = nessuno,
+ *  null = si sta ancora leggendo). */
 export default function useExclusiveDiscount(clientId) {
   const { settings } = useDash();
   const conf = settings?.exclusive_card;
   const pct = conf?.enabled ? Number(conf.product_discount_pct) || 0 : 0;
   const on = pct > 0 && clientId != null;
-  const { data } = useResource(() => exclusiveApi.ofClient(clientId), [clientId], { enabled: on, fallback: null });
+  const { data, loading } = useResource(() => exclusiveApi.ofClient(clientId), [clientId], { enabled: on, fallback: null });
+  if (!on) return 0;
   // la risposta di un'altra cliente (appena cambiata nel conto) non vale
-  if (!on || !data?.membership?.active || data.membership.client_id !== clientId) return 0;
-  return pct;
+  if (data?.membership?.active && data.membership.client_id === clientId) return pct;
+  return loading ? null : 0;
 }
