@@ -600,7 +600,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   location FK core.Location null/blank SET_NULL (null = qualsiasi sede, le iscrizioni di prima),
   preference TextChoices: morning / afternoon / weekend / any / exact,
   exact_days JSON default list (0=lun…6=dom), exact_time TimeField null/blank,
-  status active/contacted/booked/expired default active, created_at.
+  status active/contacted default active, created_at.
 
 **services/** — un package, un modulo per argomento (la mappa è in
 `docs/SVILUPPO.md` §1.1); si importa dal sottomodulo, la radice non ri-esporta niente.
@@ -622,7 +622,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   log + emit `appointment.created` (payload: client nome/telefono/lang, servizi, start ISO, deposito).
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
   location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
-  (mai quelle per un aggiuntivo). Si annuncia solo il tempo dentro l'orario dell'operatrice
+  (mai quelle per un aggiuntivo, di chi il posto l'ha già preso o della cliente stessa della
+  visita). Si annuncia solo il tempo dentro l'orario dell'operatrice
   quel giorno nella sede della visita (`staff.services.shift_windows` con la sede: turni di
   quella sede e senza sede, orario del giorno, assenze, orari della sede): una visita rimasta
   fuori turno dopo un «conferma comunque», o messa in una sede dove quel giorno lei non
@@ -779,7 +780,10 @@ risposte in `presenters.py`.
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
 - GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
-  `location_id`, `location_name`: null = qualsiasi sede). Chi vede solo alcune
+  `location_id`, `location_name`: null = qualsiasi sede), senza quelle di chi dopo
+  l'iscrizione ha preso il posto (`waitlist.still_waiting`: una visita non annullata con
+  quel servizio, l'operatrice e la sede chieste). Annullata la visita, l'iscrizione
+  ricompare: lo stato non cambia. Chi vede solo alcune
   sedi vede le iscrizioni delle sue sedi e quelle per qualsiasi sede.
   POST `/waitlist/{id}/contacted` → status contacted, log (404 per
   un'iscrizione di una sede che non è sua).

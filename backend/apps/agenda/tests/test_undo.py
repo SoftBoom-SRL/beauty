@@ -260,7 +260,7 @@ class UndoNeverSilencesAChangeInForceTests(MessagesTestBase):
 
     def test_undo_of_a_known_booking_frees_the_slot_for_the_waitlist(self):
         """03-12: la conferma era partita, il posto si libera davvero."""
-        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         self._book(10)
         self._all_sent()
         self.assertEqual(self._undo().status_code, 200)
@@ -282,7 +282,7 @@ class UndoNeverSilencesAChangeInForceTests(MessagesTestBase):
             start=_aware(self.day, 10), created_via=Appointment.CreatedVia.YOURANG,
         )
         appointment.items.create(service=self.svc60, operator=self.op1, duration_min=60, price=Decimal("50.00"))
-        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         move_appointment(appointment, _aware(self.day, 14), actor=self.user)
         # l'orario di partenza era noto (la prenotazione viene da Yourang)
         self.assertEqual(self._freed(), [(self.op1.id, _aware(self.day, 10), 60)])

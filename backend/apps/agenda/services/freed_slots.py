@@ -32,6 +32,7 @@ from .messages import (
     slot_event_key,
     visit_location,
 )
+from .waitlist import still_waiting
 
 
 # Un pezzo di agenda liberato più corto di così non si annuncia: non ci sta
@@ -193,19 +194,17 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
     lista nera (clients.blacklist): il posto le verrebbe offerto e poi l'app
     non la farebbe prenotare. Solo chi aspetta in quella sede o in qualsiasi
     sede (rilievo #1): il posto liberato a Monza veniva proposto anche a chi
-    aspettava a Milano, senza dirle dove fosse.
+    aspettava a Milano, senza dirle dove fosse. Né chi il posto l'ha già preso
+    (`waitlist.still_waiting`), né la cliente della visita: è il posto che ha
+    appena lasciato lei.
     """
     minutes = int((end - start).total_seconds() // 60)
     service_ids = {item.service_id for item in appointment.items.all()} | set(services_before)
     place = visit_location(appointment)
     matching = (
-        WaitlistEntry.objects.filter(
-            salon=appointment.salon,
-            status=WaitlistEntry.Status.ACTIVE,
-            service_id__in=service_ids,
-            service__is_addon=False,
-            client__blacklisted_at__isnull=True,
-        )
+        still_waiting(appointment.salon, WaitlistEntry.Status.ACTIVE)
+        .filter(service_id__in=service_ids, service__is_addon=False, client__blacklisted_at__isnull=True)
+        .exclude(client_id=appointment.client_id)
         .filter(Q(operator__isnull=True) | Q(operator_id=operator_id))
         .filter(Q(location__isnull=True) | Q(location_id=place.id if place else None))
         .annotate(needed=F("service__duration_min") + F("service__soak_min"))

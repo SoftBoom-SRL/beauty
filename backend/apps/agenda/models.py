@@ -325,11 +325,11 @@ class WaitlistEntry(models.Model):
         ANY = "any", "Qualsiasi"
         EXACT = "exact", "Giorni/orario precisi"
 
+    # Chi poi ha preso il posto non ha uno stato suo: lo dice l'agenda
+    # (`services.waitlist.still_waiting`).
     class Status(models.TextChoices):
         ACTIVE = "active", "Attiva"
         CONTACTED = "contacted", "Contattata"
-        BOOKED = "booked", "Prenotata"
-        EXPIRED = "expired", "Scaduta"
 
     salon = models.ForeignKey(
         "core.Salon", on_delete=models.CASCADE, related_name="waitlist_entries"

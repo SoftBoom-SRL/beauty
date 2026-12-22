@@ -73,16 +73,16 @@ class WaitlistTests(AgendaTestBase):
     def test_a_freed_slot_names_the_people_waiting_for_that_service(self):
         self._no_automation_delay()
         mine = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc60, operator=self.op1
+            salon=self.salon, client=self.bea, service=self.svc60, operator=self.op1
         )
         any_operator = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc60
+            salon=self.salon, client=self.bea, service=self.svc60
         )
         other_service = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc30
+            salon=self.salon, client=self.bea, service=self.svc30
         )
         contacted = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc60,
+            salon=self.salon, client=self.bea, service=self.svc60,
             status=WaitlistEntry.Status.CONTACTED,
         )
         with self._windows({self.op1.id: [(9 * 60, 18 * 60)]}):
@@ -104,20 +104,106 @@ class LateJoinerOfTheWaitlistTests(MessagesTestBase):
     """03-10: chi si è messa in lista mentre lo slot era occupato viene avvisata."""
 
     def test_only_who_joined_after_the_booking_hears_of_it(self):
-        before = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        before = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         WaitlistEntry.objects.filter(pk=before.pk).update(created_at=timezone.now() - dt.timedelta(hours=1))
         appointment = self._book(10)
-        later = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        later = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         cancel_appointment(appointment, actor=self.user)
         (event,) = self._pending("slot:")
         self.assertEqual(event.payload["matching_waitlist"], [later.id])
 
     def test_nobody_new_nothing_said(self):
-        early = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        early = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         WaitlistEntry.objects.filter(pk=early.pk).update(created_at=timezone.now() - dt.timedelta(hours=1))
         appointment = self._book(10)
         cancel_appointment(appointment, actor=self.user)
         self.assertEqual(self._pending("slot:"), [])
+
+
+class OncePlacedTests(MessagesTestBase):
+    """01-03 della revisione del 22/12/2026: chi ha preso il posto non è più in lista d'attesa.
+
+    Bea prenotava il servizio che aspettava e restava in elenco: i posti
+    liberati continuavano a essere proposti a lei.
+    """
+
+    def _waits(self, **fields):
+        return WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60, **fields)
+
+    def _bea_books(self, hour=15, operator=None, **kwargs):
+        return create_appointment(
+            self.salon, self.bea,
+            [{"service_id": self.svc60.id, "operator_id": (operator or self.op1).id}],
+            _aware(self.day, hour), via="dashboard", actor=self.user, **kwargs,
+        )
+
+    def _lists(self):
+        """(elenco del banco, elenco dell'app di Bea)"""
+        desk = self.client.get("/api/agenda/waitlist", **self.auth).json()
+        app = self.client.get("/api/agenda/client/waitlist", **client_bearer(self.bea)).json()
+        return [e["id"] for e in desk], [e["id"] for e in app]
+
+    def _matched_when_sofia_cancels(self):
+        appointment = self._book(10)
+        self._all_sent()
+        cancel_appointment(appointment, actor=self.user)
+        (event,) = self._pending("slot:")
+        return event.payload["matching_waitlist"]
+
+    def test_who_booked_leaves_both_lists_and_the_announcements(self):
+        self._waits()
+        self._waits(status=WaitlistEntry.Status.CONTACTED)
+        self._bea_books()
+        self.assertEqual(self._lists(), ([], []))
+        self.assertEqual(self._matched_when_sofia_cancels(), [])
+
+    def test_a_cancelled_visit_puts_her_back_but_not_on_her_own_slot(self):
+        entry = self._waits()
+        visit = self._bea_books()
+        self._all_sent()
+        cancel_appointment(visit, by_client=True)
+        self.assertEqual(self._lists(), ([entry.id], [entry.id]))
+        (own,) = self._pending("slot:")
+        self.assertEqual(own.payload["matching_waitlist"], [])  # le 15 le ha appena lasciate lei
+        self._all_sent()
+        self.assertEqual(self._matched_when_sofia_cancels(), [entry.id])
+
+    def test_undoing_the_booking_puts_her_back(self):
+        entry = self._waits()
+        self._bea_books()
+        self.assertEqual(self._undo().status_code, 200)
+        self.assertEqual(self._lists(), ([entry.id], [entry.id]))
+
+    def test_another_operator_or_another_service_is_not_what_she_waits_for(self):
+        self.op2.services.add(self.svc60)
+        with_giulia = self._waits(operator=self.op1)
+        copper = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc30)
+        self._waits(operator=self.op2)
+        self._waits()
+        self._bea_books(operator=self.op2)
+        self.assertEqual(self._lists()[0], [with_giulia.id, copper.id])
+
+    def test_a_visit_she_already_had_does_not_count(self):
+        """Ha il posto delle 15 e si mette in lista sperando in uno prima."""
+        self._bea_books()
+        entry = self._waits()
+        self.assertEqual(self._lists(), ([entry.id], [entry.id]))
+        self.assertEqual(self._matched_when_sofia_cancels(), [entry.id])
+
+    def test_another_location_is_not_what_she_waits_for(self):
+        from apps.core.models import Location
+
+        centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        mare = Location.objects.create(salon=self.salon, name="Mare")
+        at_centro = self._waits(location=centro)
+        at_mare = self._waits(location=mare)
+        self._waits()
+        self._bea_books(location=mare)
+        self.assertEqual(self._lists()[0], [at_centro.id])
+        # una visita senza sede è nella principale
+        self._bea_books(17)
+        self.assertEqual(self._lists()[0], [])
+        self.assertNotEqual(at_mare.id, at_centro.id)
 
 
 class WaitlistByLocationTests(MessagesTestBase):
@@ -142,7 +228,7 @@ class WaitlistByLocationTests(MessagesTestBase):
     def _subscribe(self, **body):
         return post_json(
             self.client, "/api/agenda/client/waitlist",
-            {"service_id": self.svc60.id, "preference": "any", **body}, **client_bearer(self.client_obj),
+            {"service_id": self.svc60.id, "preference": "any", **body}, **client_bearer(self.bea),
         )
 
     def _matched_when_freed(self, location=None):
@@ -157,9 +243,9 @@ class WaitlistByLocationTests(MessagesTestBase):
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual((res.json()["location_id"], res.json()["location_name"]), (self.monza.id, "Monza"))
         at_monza = res.json()["id"]
-        anywhere = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        anywhere = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         at_milano = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc60, location=self.milano,
+            salon=self.salon, client=self.bea, service=self.svc60, location=self.milano,
         )
         matched = self._matched_when_freed(self.monza)
         self.assertEqual(matched, {at_monza, anywhere.id})
@@ -167,9 +253,9 @@ class WaitlistByLocationTests(MessagesTestBase):
 
     def test_a_visit_without_a_location_is_in_the_main_one(self):
         at_milano = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc60, location=self.milano,
+            salon=self.salon, client=self.bea, service=self.svc60, location=self.milano,
         )
-        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60, location=self.monza)
+        WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60, location=self.monza)
         self.assertEqual(self._matched_when_freed(), {at_milano.id})
 
     def test_without_a_location_it_is_any_location_as_before(self):

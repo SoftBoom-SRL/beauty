@@ -3,13 +3,45 @@
 Gli annunci degli orari liberati per chi è in lista stanno in `freed_slots`.
 """
 
+from django.db.models import Exists, OuterRef, Value
+from django.db.models.functions import Coalesce
 from ninja.errors import HttpError
 
-from apps.core.services import emit_event, log_activity
+from apps.core.services import default_location, emit_event, log_activity
 
-from ..models import WaitlistEntry
+from ..models import Appointment, AppointmentService, WaitlistEntry
 from .addons import ADDON_ALONE_MESSAGE
 from .occupancy import _bookable_service
+
+
+def still_waiting(salon, *statuses):
+    """Le iscrizioni in quegli stati di chi il posto non l'ha ancora preso.
+
+    Prenotato il taglio che aspettava, Anna restava in elenco al banco e a lei
+    si continuavano a proporre i posti liberati (01-03 della revisione del
+    22/12/2026). Si guarda l'agenda invece di segnare l'iscrizione: la visita
+    nasce al banco, dall'app, dall'assistente, da Yourang o da Treatwell, e se
+    viene annullata (o tolta con «Indietro») Anna torna in lista da sola.
+
+    Il posto preso è uno di quelli che l'annuncio le avrebbe proposto
+    (`freed_slots._emit_freed_slot`): quel servizio, con l'operatrice e nella
+    sede che ha chiesto. Conta solo una visita nata DOPO l'iscrizione: chi ha
+    già il taglio del 20 e si mette in lista spera in un posto prima.
+    """
+    main = default_location(salon)  # la sede di una visita senza sede, come in `messages.visit_location`
+    taken = (
+        AppointmentService.objects.exclude(appointment__status=Appointment.Status.CANCELLED)
+        .annotate(place=Coalesce("appointment__location_id", Value(main.id if main else 0)))
+        .filter(
+            appointment__client_id=OuterRef("client_id"),
+            appointment__created_at__gte=OuterRef("created_at"),
+            service_id=OuterRef("service_id"),
+            # operatrice o sede non chieste: vanno bene quelle della visita
+            operator_id=Coalesce(OuterRef("operator_id"), "operator_id"),
+            place=Coalesce(OuterRef("location_id"), "place"),
+        )
+    )
+    return WaitlistEntry.objects.filter(~Exists(taken), salon=salon, status__in=statuses)
 
 
 def mark_contacted(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:

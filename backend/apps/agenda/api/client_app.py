@@ -230,13 +230,11 @@ def client_cancel_appointment(request, appointment_id: int):
 
 @router.get("/client/waitlist", auth=client_auth, response=list[WaitlistOut])
 def client_list_waitlist(request):
+    """Le attese ancora aperte della cliente: quelle per cui ha poi prenotato non ci sono più."""
     ctx = request.auth
     entries = (
-        WaitlistEntry.objects.filter(
-            salon=ctx.salon,
-            client=ctx.client,
-            status__in=[WaitlistEntry.Status.ACTIVE, WaitlistEntry.Status.CONTACTED],
-        )
+        waitlist.still_waiting(ctx.salon, WaitlistEntry.Status.ACTIVE, WaitlistEntry.Status.CONTACTED)
+        .filter(client=ctx.client)
         .select_related("client", "service", "operator", "location")
         .order_by("created_at")
     )

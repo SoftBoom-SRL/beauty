@@ -98,6 +98,15 @@ test('la lista d\'attesa di un\'altra sede non conta per la visita (rilievo #1)'
   assert.deepEqual(wlMatches(waitlist, { ...visit, location_id: null }).map((w) => w.id), [1, 2, 3]);
 });
 
+test('il posto che la cliente lascia non si propone a lei (01-03 della revisione del 22/12/2026)', () => {
+  const waitlist = [
+    { id: 1, status: 'active', client_id: 5, service_id: 11, operator_id: null },
+    { id: 2, status: 'active', client_id: 6, service_id: 11, operator_id: null },
+  ];
+  const hers = { ...visit, client: { id: 5, full_name: 'Aisha Rahman' } };
+  assert.deepEqual(wlMatches(waitlist, hers).map((w) => w.id), [2]);
+});
+
 test('rimandare indietro un appuntamento non è un «non-movimento»', () => {
   // Spostato dalle 10:00 alle 11:00 con la stessa operatrice.
   const from = { startMin: 10 * 60, opId: 1 };
