@@ -1,7 +1,26 @@
 """Schemi condivisi fra le app."""
 
+from typing import Annotated
+
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from ninja import Schema
-from pydantic import Field
+from pydantic import AfterValidator, Field
+
+
+def _empty_or_valid(value: str) -> str:
+    value = value.strip()
+    if value:
+        try:
+            validate_email(value)
+        except ValidationError:
+            raise ValueError("indirizzo non valido") from None
+    return value
+
+
+# L'email facoltativa che la cliente scrive da sé (app, form pubblico): vuota o
+# scritta bene. Si salvava anche «anna@gmail», e i messaggi non arrivavano mai.
+OptionalEmail = Annotated[str, Field(max_length=254), AfterValidator(_empty_or_valid)]
 
 
 # Risposta delle azioni che non restituiscono dati: `{"ok": true}`.

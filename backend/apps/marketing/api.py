@@ -733,7 +733,7 @@ def client_create_gift_card(request, data: ClientGiftCardIn):
             f"Il valore della gift card dev'essere fra €{CLIENT_GIFT_CARD_MIN:.0f} "
             f"e €{CLIENT_GIFT_CARD_MAX:.0f}",
         )
-    recipient_name = (data.recipient_name or "").strip()[:120]
+    recipient_name = (data.recipient_name or "").strip()
     # Nessuna carta viene pagata al momento: senza un limite, un ciclo dall'app
     # riempie la tabella di carte fantasma che il salone si ritrova da smaltire.
     ratelimit.enforce(

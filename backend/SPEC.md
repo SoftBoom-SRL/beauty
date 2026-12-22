@@ -234,7 +234,7 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 
 **Endpoint cliente**
 - POST `/client/register` {salon_slug, first_name, last_name, phone, email?, lang} (no auth) →
-  crea Client (se telefono già esistente → 400) + emit `client.created` → invia OTP.
+  crea Client (se telefono già esistente → 400; email scritta male → 422) + emit `client.created` → invia OTP.
 - POST `/client/request-otp` {salon_slug, phone} (no auth) → genera ClientOTP,
   `emit_event(salon, "client.otp", {phone, code, lang})` (Yourang lo consegnerà; in DEBUG logga il codice).
   Telefono sconosciuto → 404 "Numero non registrato". Max 3 OTP validi contemporanei → 429.

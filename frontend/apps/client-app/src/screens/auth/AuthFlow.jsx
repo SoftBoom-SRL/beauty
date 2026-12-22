@@ -114,11 +114,11 @@ export default function AuthFlow({ onClose }) {
             </div>
             {error && <div className="ca-err"><Icon name="alert" size={15} color="var(--danger)" />{error}</div>}
             <input className="ca-input" placeholder={t('Nome', 'First name')} autoComplete="given-name"
-              value={reg.first_name} onChange={(e) => setReg((r) => ({ ...r, first_name: e.target.value }))} />
+              value={reg.first_name} maxLength={80} onChange={(e) => setReg((r) => ({ ...r, first_name: e.target.value }))} />
             <input className="ca-input" placeholder={t('Cognome', 'Last name')} autoComplete="family-name"
-              value={reg.last_name} onChange={(e) => setReg((r) => ({ ...r, last_name: e.target.value }))} />
+              value={reg.last_name} maxLength={80} onChange={(e) => setReg((r) => ({ ...r, last_name: e.target.value }))} />
             <input className="ca-input" type="email" placeholder={t('Email (facoltativa)', 'Email (optional)')} autoComplete="email"
-              value={reg.email} onChange={(e) => setReg((r) => ({ ...r, email: e.target.value }))} />
+              value={reg.email} maxLength={254} onChange={(e) => setReg((r) => ({ ...r, email: e.target.value }))} />
             <PhoneInput variant="client" lang={lang} value={phone} onChange={setPhone} ariaLabel={t('Numero di telefono', 'Phone number')} />
             <button className="btn btn--brand btn--block press"
               disabled={!reg.first_name.trim() || !reg.last_name.trim() || !isPlausiblePhone(phone) || busy}

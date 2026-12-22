@@ -19,9 +19,9 @@ export function renderDetails(p) {
         {otpErr && <div className="ca-err"><Icon name="alert" size={15} color="var(--danger)" />{otpErr}</div>}
         {blocked ? <BlockedNotice t={t} brand={brand} /> : null}
         <input className="ca-input" placeholder={t('Nome', 'First name')} autoComplete="given-name"
-          value={ident.first_name} onChange={(e) => setIdent((v) => ({ ...v, first_name: e.target.value }))} />
+          value={ident.first_name} maxLength={80} onChange={(e) => setIdent((v) => ({ ...v, first_name: e.target.value }))} />
         <input className="ca-input" placeholder={t('Cognome', 'Last name')} autoComplete="family-name"
-          value={ident.last_name} onChange={(e) => setIdent((v) => ({ ...v, last_name: e.target.value }))} />
+          value={ident.last_name} maxLength={80} onChange={(e) => setIdent((v) => ({ ...v, last_name: e.target.value }))} />
         <PhoneInput variant="client" lang={lang} value={ident.phone} onChange={(v) => setIdent((s) => ({ ...s, phone: v }))} ariaLabel={t('Numero di telefono', 'Phone number')} />
       </div>
       <div style={{ flex: 1 }} />

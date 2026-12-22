@@ -82,7 +82,7 @@ def create_package_credits(
                 recipient_client=client,
                 # Il nome come per le carte intestate dalla maschera: senza,
                 # l'elenco di Promozioni scriveva le sedute «a —».
-                recipient_name=client.full_name[:120],
+                recipient_name=client.full_name,
                 paid=True,
                 paid_method=paid_method,
                 sold_by=actor,

@@ -175,7 +175,7 @@ Le app, con i moduli di dominio principali:
 | `auth.py` | JWT, `staff_auth` / `client_auth`, `StaffContext` / `ClientContext` |
 | `permissions.py` | `SCOPES`, `require_scope`, `require_owner`, `has_scope` (per decidere cosa mostrare) |
 | `ratelimit.py` | contatori su database: `hit`, `enforce` (429), `enforce_public` (per IP sugli endpoint pubblici) |
-| `schemas.py` | `OkOut` (`{"ok": true}`) |
+| `schemas.py` | `OkOut` (`{"ok": true}`), `SentOnceIn` (incassi da registrare una volta sola), `OptionalEmail` |
 | `money.py` | `CENT`, `MAX_MONEY`, `to_cents`, `from_cents` |
 | `intervals.py` | `merge_intervals` (turni, aperture, occupazioni) |
 | `validation.py` | colore esadecimale, validazione delle categorie |
@@ -253,7 +253,10 @@ se è chiusa); chi legge lo storico le accetta tutte.
 ### 3.1 Un endpoint nuovo
 
 1. Lo schema di ingresso e di uscita in `schemas.py` (il docstring diventa la
-   descrizione in OpenAPI). Per `{"ok": true}` c'è `common.schemas.OkOut`.
+   descrizione in OpenAPI). Per `{"ok": true}` c'è `common.schemas.OkOut`. Un
+   testo ha `Field(max_length=…)` come la sua colonna: PostgreSQL rifiuta quello
+   troppo lungo con un 500, e SQLite, nei test, lo accetta
+   (`common/tests/test_text_limits.py` confronta schemi e colonne).
 2. La regola nel modulo di dominio dell'argomento (o in uno nuovo, fratello di
    `services.py`), con la transazione se serve.
 3. L'endpoint in `api.py` (o nel modulo giusto di `api/`): permesso,

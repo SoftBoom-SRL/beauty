@@ -131,6 +131,12 @@ class GiftCardServiceApiTests(TestCase):
         card = GiftCard.objects.get(id=body["id"])
         self.assertIsNone(card.gift_service_id)
 
+    def test_a_name_longer_than_the_column_is_shortened(self):
+        """03-18: SQLite non lo mostra, PostgreSQL rispondeva con un errore del server."""
+        res = self._post({"value": "50", "recipient_name": "Maria " * 40})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(len(res.json()["recipient_name"]), 120)
+
     def test_unknown_service_id_404(self):
         resp = self._post({"value": "75", "gift_service_id": 999999})
         self.assertEqual(resp.status_code, 404, resp.content)

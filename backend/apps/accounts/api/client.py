@@ -149,7 +149,7 @@ def client_register(request, data: ClientRegisterIn):
                 first_name=data.first_name.strip(),
                 last_name=data.last_name.strip(),
                 phone=phone,
-                email=(data.email or "").strip(),
+                email=data.email,
                 lang=data.lang if data.lang in ("it", "en") else "it",
                 # Data di prima iscrizione: è l'unico campo su cui si appoggia il KPI
                 # «nuovi clienti» del cruscotto, e nessuno lo valorizzava — il numero
@@ -279,7 +279,7 @@ def client_update_me(request, data: ClientMeIn):
             raise HttpError(400, "Lingua non valida")
         values["lang"] = updates["lang"]
     if "email" in updates:
-        values["email"] = (updates["email"] or "").strip()
+        values["email"] = updates["email"] or ""
     if "whatsapp_reminders" in updates:
         values["whatsapp_reminders"] = bool(updates["whatsapp_reminders"])
     changed = [name for name, value in values.items() if getattr(client, name) != value]

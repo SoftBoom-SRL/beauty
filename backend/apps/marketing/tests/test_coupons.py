@@ -403,6 +403,7 @@ class CouponMaxUsesTests(OwnerTestBase):
         self.assertEqual(res.status_code, 422, res.content)
         body["max_uses"] = 0
         self.assertEqual(self._create(max_uses=0).status_code, 422)
+        self.assertEqual(self._create(max_uses=3_000_000_000).status_code, 422)   # la colonna non lo tiene (03-18)
         body["max_uses"] = None
         res = self.client.put(url, data=json.dumps(body), content_type="application/json", **self.auth)
         self.assertEqual(res.status_code, 200, res.content)

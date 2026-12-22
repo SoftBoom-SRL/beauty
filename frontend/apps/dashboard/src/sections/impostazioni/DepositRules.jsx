@@ -199,7 +199,7 @@ function RuleCard({ rule, fields, open, onToggleOpen, onSave, onDelete, drafts, 
         <div style={{ padding: '2px 14px 16px', borderTop: '1px solid var(--hair)' }}>
           {/* name */}
           <div className="t-meta" style={{ margin: '13px 0 8px' }}>{t('Nome regola', 'Rule name')}</div>
-          <input value={draft.name} onChange={(e) => upd({ name: e.target.value })} placeholder={t('es. Affidabilità bassa', 'e.g. Low reliability')} style={{ ...inputCss, width: '100%', boxSizing: 'border-box' }} />
+          <input value={draft.name} maxLength={120} onChange={(e) => upd({ name: e.target.value })} placeholder={t('es. Affidabilità bassa', 'e.g. Low reliability')} style={{ ...inputCss, width: '100%', boxSizing: 'border-box' }} />
 
           {/* conditions */}
           <div className="t-meta" style={{ margin: '16px 0 8px' }}>{t('Condizioni · a chi si applica', 'Conditions · who it applies to')}</div>

@@ -74,12 +74,12 @@ export default function Hook() {
             {error && <div className="ca-err"><Icon name="alert" size={15} color="var(--danger)" />{error}</div>}
 
             <input className="ca-input" placeholder={t('Nome', 'First name')} autoComplete="given-name"
-              value={f.first_name} onChange={set('first_name')} />
+              value={f.first_name} maxLength={80} onChange={set('first_name')} />
             <input className="ca-input" placeholder={t('Cognome', 'Last name')} autoComplete="family-name"
-              value={f.last_name} onChange={set('last_name')} />
+              value={f.last_name} maxLength={80} onChange={set('last_name')} />
             <PhoneInput variant="client" lang={lang} value={f.phone} onChange={(v) => setF((s) => ({ ...s, phone: v }))} ariaLabel={t('Telefono', 'Phone')} />
             <input className="ca-input" type="email" inputMode="email" autoComplete="email" placeholder={t('Email', 'Email')}
-              value={f.email} onChange={set('email')} />
+              value={f.email} maxLength={254} onChange={set('email')} />
 
             {/* Honeypot: una CHECKBOX, non un campo di testo. L'autofill di Chrome
               * riempiva il vecchio input `website` e faceva scartare utenti veri

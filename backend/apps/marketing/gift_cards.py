@@ -125,6 +125,10 @@ def create_gift_card(
     if sessions > 1 and gift_service is None:
         # Le sedute contano un trattamento: una carta a importo non ne ha.
         raise HttpError(422, "Le sedute si indicano solo per un trattamento")
+    # Spesso è il nome della scheda, che fra nome e cognome arriva a 161 caratteri: si
+    # accorcia. Rifiutato dal database, fermava la vendita intera, o l'incasso che fa
+    # nascere un premio fedeltà (03-18 della revisione del 22/12/2026).
+    recipient_name = recipient_name[:GiftCard._meta.get_field("recipient_name").max_length]
     card = GiftCard.objects.create(
         salon=salon,
         kind=kind,

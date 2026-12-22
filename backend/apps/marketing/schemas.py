@@ -263,7 +263,7 @@ class LoyaltyProgramIn(Schema):
     """Le regole di un programma fedeltà. `points_expiry_months` e `bonus` si salvano ma
     non hanno ancora effetto: i punti non scadono e non ci sono punti in più."""
 
-    name: str
+    name: str = Field(max_length=120)
     type: str = "points"
     earn_metric: str = "per_euro"
     earn_ratio: Decimal = Decimal("1")
@@ -323,10 +323,13 @@ class LoyaltyEnrollIn(Schema):
 
 
 class CommunicationIn(Schema):
-    title: str
+    # I limiti sono quelli delle colonne: un link pieno di parametri di
+    # tracciamento, oltre i 300 caratteri, rispondeva «errore del server» senza
+    # dire che cosa accorciare (03-18 della revisione del 22/12/2026).
+    title: str = Field(max_length=200)
     body: str
-    cta_label: str = ""
-    cta_url: str = ""
+    cta_label: str = Field("", max_length=80)
+    cta_url: str = Field("", max_length=300)
     audience_type: str = "labels"
     audience: list[int] = []
     scheduled_at: Optional[datetime] = None

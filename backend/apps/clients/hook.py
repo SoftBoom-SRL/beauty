@@ -62,7 +62,7 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
                     first_name=first_name,
                     last_name=data.last_name.strip(),
                     phone=phone,
-                    email=data.email.strip(),
+                    email=data.email,
                     lang=lang if lang in Client.Lang.values else Client.Lang.IT,
                     origin="hook",
                     since=timezone.localdate(),

@@ -224,7 +224,7 @@ export default function RolesDrawer({ onClose }) {
                           {!r.is_system && touchable && (
                             <React.Fragment>
                               <div style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'center' }}>
-                                <input value={d.name} onChange={(e) => setDrafts((ds) => ({ ...ds, [r.id]: { ...ds[r.id], name: e.target.value } }))} placeholder={t('Nome ruolo', 'Role name')} style={{ ...inputCss, flex: 1, fontSize: 13, padding: '8px 11px' }} />
+                                <input value={d.name} maxLength={80} onChange={(e) => setDrafts((ds) => ({ ...ds, [r.id]: { ...ds[r.id], name: e.target.value } }))} placeholder={t('Nome ruolo', 'Role name')} style={{ ...inputCss, flex: 1, fontSize: 13, padding: '8px 11px' }} />
                                 <button className="dk-btn dk-btn--clay" disabled={!dirty || !d.name.trim()} style={{ height: 38, fontSize: 13, opacity: dirty && d.name.trim() ? 1 : 0.5 }} onClick={() => saveRole(r)}><Icon name="check" size={15} color="#fff" />{t('Salva', 'Save')}</button>
                               </div>
                               <button onClick={() => askDelete(r)} style={{ marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', fontSize: 12.5, fontWeight: 700, padding: 0 }}>

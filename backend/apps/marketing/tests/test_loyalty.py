@@ -171,6 +171,14 @@ class LoyaltyRewardIssueTests(TestCase):
         self.assertEqual(card.initial_value, Decimal("20.00"))
         self.assertIsNone(card.gift_service_id)
 
+    def test_a_long_name_does_not_stop_the_sale_that_earns_the_reward(self):
+        """03-18: nome e cognome insieme superano la colonna della carta, e l'incasso falliva."""
+        self.client_obj.first_name, self.client_obj.last_name = "M" * 80, "R" * 80
+        self.client_obj.save()
+        self._program(reward_type="gift_card", reward_value=Decimal("20.00"))
+        self._sell()
+        self.assertEqual(GiftCard.objects.get(salon=self.salon).recipient_name, f"{'M' * 80} {'R' * 39}")
+
     def test_a_coupon_reward_still_issues_a_coupon(self):
         self._program(reward_type="coupon_amount", reward_value=Decimal("15.00"))
         self._sell()

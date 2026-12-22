@@ -62,6 +62,13 @@ class PublicHookTests(TestCase):
         self.assertEqual(self._post().status_code, 200)
         self.assertTrue(Client.objects.filter(salon=self.salon).exists())
 
+    def test_a_wrong_email_is_said_and_can_be_corrected(self):
+        """04-13: «sofia@esempio» si salvava com'era, e al salone restava un indirizzo a cui non si scrive."""
+        self.assertEqual(self._post(email="sofia@esempio").status_code, 422)
+        self.assertFalse(Client.objects.filter(salon=self.salon).exists())
+        self.assertEqual(self._post(email=" sofia@esempio.it ").status_code, 200)
+        self.assertEqual(Client.objects.get(salon=self.salon).email, "sofia@esempio.it")
+
     def test_unknown_salon_404(self):
         resp = self._post(salon_slug="non-esiste")
         self.assertEqual(resp.status_code, 404)
