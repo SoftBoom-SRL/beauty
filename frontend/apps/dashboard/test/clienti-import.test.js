@@ -70,6 +70,15 @@ test('11-06: un codice messo a mano su «Nome e cognome» non diventa il cognome
   assert.equal(name.last_name, 'Neri');
 });
 
+test('col cognome in una colonna a parte, «Name» tiene tutti i nomi', () => {
+  const titles = ['Name', 'Surname', 'Phone'];
+  const rows = [['Anna Maria', 'Rossi', '3482210094'], ['Bea Neri', 'Neri', '3331184420'], ['Ada Conti', '', '3401112223'], ['Neri', 'Neri', '3401112224']];
+  const map = guessMapping(titles, rows);
+  assert.deepEqual(map, ['full_name', 'last_name', 'phone']);
+  assert.deepEqual(buildRows(rows, map, opts).map((r) => [r.first_name, r.last_name]),
+    [['Anna Maria', 'Rossi'], ['Bea', 'Neri'], ['Ada', 'Conti'], ['Neri', 'Neri']]);
+});
+
 test('29 febbraio: vale solo negli anni bisestili (o senza anno)', () => {
   assert.equal(parseFlexibleDate('29/02/1991'), null);
   assert.equal(parseFlexibleDate('1991-02-29'), null);

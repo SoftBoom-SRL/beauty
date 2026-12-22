@@ -150,8 +150,8 @@ export function buildRows(dataRows, mapping, { dateOrder = 'dmy', durationUnit =
     if (time) { r.startMin = parseTime(time); if (r.startMin == null) warn.push('time:' + time); }
     const whole = full || rev;
     if (whole && !r.first_name) {
-      const { first, last } = splitFullName(whole, !full);
-      r.first_name = first; r.last_name = r.last_name || last;
+      const { first, last } = splitFullName(whole, !full, r.last_name);
+      r.first_name = first; r.last_name = last;
     }
     const missing = ['date', 'startMin', 'durationMin', 'service', 'operator'].filter((k) => r[k] == null || r[k] === '');
     if (!r.first_name && !r.phone) missing.push('client');

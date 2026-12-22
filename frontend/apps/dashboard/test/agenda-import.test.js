@@ -48,6 +48,13 @@ test('le colonne di Treatwell si riconoscono dai titoli, unità fra parentesi co
   assert.deepEqual(guessMapping(['Codice cliente', 'Cognome', 'Nome', 'Telefono cliente']), ['ignore', 'last_name', 'first_name', 'phone']);
 });
 
+test('«Nome cliente» accanto a «Cognome cliente» tiene tutti i nomi', () => {
+  const titles = ['Nome cliente', 'Cognome cliente'];
+  assert.deepEqual(guessMapping(titles), ['full_name', 'last_name']);
+  const [r] = buildRows([['Anna Maria', 'Rossi']], guessMapping(titles), { today: '2026-10-13' });
+  assert.deepEqual([r.first_name, r.last_name], ['Anna Maria', 'Rossi']);
+});
+
 test('la durata «0,45» sono quarantacinque minuti, non tre quarti d’ora decimali', () => {
   assert.equal(parseDuration('0,45'), 45);
   assert.equal(parseDuration('1,30'), 90);

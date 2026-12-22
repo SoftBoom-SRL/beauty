@@ -280,9 +280,16 @@ const excelScientific = (raw) => /^\d+([.,]\d+)?e\+?\d+$/i.test(String(raw || ''
 /* Particelle dei cognomi: «DE LUCA MARIA» è Maria De Luca, non Luca Maria De. */
 const PARTICLES = new Set(['de', 'di', 'da', 'del', 'della', 'dello', 'delle', 'dei', 'degli', 'dal', 'dalla', 'dalle', 'dai', 'lo', 'la', 'le', 'li', 'van', 'von', 'der', 'den', 'mc', 'mac', 'san', 'santa', 'st']);
 
-/** «Nome e cognome» / «Cognome e nome» → { first, last }. */
-export function splitFullName(full, surnameFirst = false) {
+/** «Nome e cognome» / «Cognome e nome» → { first, last }. `surname`: il cognome,
+ *  se il file ce l'ha in un'altra colonna; tutto il resto è il nome. Con «Name»
+ *  e «Surname» si divideva lo stesso, e di «Anna Maria» restava «Anna». */
+export function splitFullName(full, surnameFirst = false, surname = '') {
   const parts = String(full || '').trim().split(/\s+/).filter(Boolean);
+  if (surname) {
+    const known = surname.toLowerCase().split(/\s+/);
+    const first = parts.filter((w) => !known.includes(w.toLowerCase()));
+    return { first: (first.length ? first : parts).join(' '), last: surname };
+  }
   if (parts.length < 2) return { first: parts[0] || '', last: '' };
   if (!surnameFirst) return { first: parts[0], last: parts.slice(1).join(' ') };
   // il cognome è la prima parola, con le particelle che la precedono
@@ -341,8 +348,8 @@ export function buildRows(dataRows, mapping, { dateOrder = 'dmy', lines = null, 
     });
     const whole = full || rev;
     if (whole && !r.first_name) {
-      const { first, last } = splitFullName(whole, !full);
-      r.first_name = first; r.last_name = r.last_name || last;
+      const { first, last } = splitFullName(whole, !full, r.last_name);
+      r.first_name = first; r.last_name = last;
     } else if (whole && !r.last_name) {
       // un codice o una tessera non sono un cognome (11-06, 22/12/2026)
       const rest = whole.replace(r.first_name, '').trim();
