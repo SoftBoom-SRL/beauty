@@ -28,7 +28,7 @@ from .deposits import (
 )
 from .freed_slots import _appointment_spans, _chain_spans, _spans_union, emit_with_freed_slots
 from .locking import _lock_and_reload, lock_salon
-from .messages import _event_payload, emit_appointment_event
+from .messages import _event_payload, _same_for_client, emit_appointment_event, held_messages
 from .occupancy import cabins_at
 from .resolution import (
     ResolvedItem,
@@ -269,6 +269,7 @@ def edit_appointment(
     # servizi di prima: chi aspetta proprio quello tolto è fra i match.
     before_spans = _appointment_spans(appointment)
     services_before = set(appointment.items.values_list("service_id", flat=True))
+    payload_before = _event_payload(appointment) if items is not None else None
     changed = ["updated_at"]
     if note is not None:
         appointment.note = note
@@ -323,11 +324,16 @@ def edit_appointment(
     # promemoria alla cliente continuava a riportare la durata vecchia. Si
     # annuncia anche il tempo liberato: togliendo la piega da una visita
     # 10:00–12:00, le 11:30–12:00 tornavano libere senza che la lista d'attesa
-    # lo sapesse.
-    emit_with_freed_slots(
-        appointment, "appointment.updated", before=before_spans, after=_appointment_spans(appointment),
-        services_before=services_before,
-    )
+    # lo sapesse. Se però per la cliente non è cambiato niente (una nota interna,
+    # un prezzo) non si dice niente: riceveva l'avviso di una modifica che non c'è
+    # (05-09 della revisione del 22/12/2026). Un messaggio ancora trattenuto si
+    # aggiorna comunque: deve partire con i dati di adesso.
+    unseen = items is None or _same_for_client(payload_before, _event_payload(appointment))
+    if not unseen or held_messages(appointment):
+        emit_with_freed_slots(
+            appointment, "appointment.updated", before=before_spans, after=_appointment_spans(appointment),
+            services_before=services_before,
+        )
     undo_log.record_appointment_change(
         appointment,
         kind=UndoEntry.Kind.EDIT,

@@ -4,12 +4,11 @@ Sta a parte da `messages` perché rimette a posto anche gli annunci alla lista
 d'attesa (`freed_slots`), che a loro volta si appoggiano a `messages`.
 """
 
-from apps.core.services import held_events, supersede_events
+from apps.core.services import supersede_events
 
 from ..models import Appointment
 from .freed_slots import _appointment_spans, _slot_knowledge, _sync_freed_slots
 from .messages import (
-    _CLIENT_EVENTS,
     _TERMINAL_EVENTS,
     _event_payload,
     _never_told,
@@ -17,8 +16,8 @@ from .messages import (
     _same_for_client,
     _told_event,
     _when,
-    appointment_event_key,
     emit_appointment_event,
+    held_messages,
 )
 
 
@@ -43,11 +42,7 @@ def revert_held_events(appointment: Appointment, *, fallback_event: str, previou
     `previous_spans` (orari occupati prima del ripristino) allinea anche gli
     annunci alla lista d'attesa.
     """
-    salon = appointment.salon
-    held = [
-        e for e in held_events(salon, appointment_event_key(appointment.id), lock=True)
-        if e.event_type in _CLIENT_EVENTS
-    ]
+    held = held_messages(appointment)
     active = appointment.status not in Appointment.INACTIVE_STATUSES
     knowledge = _slot_knowledge(appointment, previous_spans)
     if not active:

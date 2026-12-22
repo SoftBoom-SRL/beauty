@@ -17,22 +17,17 @@ import datetime as dt
 from django.db import transaction
 from django.utils import timezone
 
-from apps.core.services import held_events, supersede_events
+from apps.core.services import supersede_events
 
 from ..models import Appointment, AppointmentService
 from .deposit_holds import realign_deposit_due, schedule_deposit_hold
 from .deposits import close_deposit_link_after_commit, send_deposit_link, shrink_deposit_to_total
 from .freed_slots import _appointment_spans, _slot_knowledge, _sync_freed_slots
-from .messages import _CLIENT_EVENTS, _withdraw_deposit_messages, appointment_event_key, emit_appointment_event
+from .messages import _withdraw_deposit_messages, emit_appointment_event, held_messages
 from .refunds import settle_deposit_refund
 
 Status = Appointment.Status
 Deposit = Appointment.DepositStatus
-
-
-def _held_messages(appointment: Appointment) -> list:
-    held = held_events(appointment.salon, appointment_event_key(appointment.id), lock=True)
-    return [event for event in held if event.event_type in _CLIENT_EVENTS]
 
 
 def _refresh_reliability(appointment: Appointment) -> None:
@@ -51,7 +46,7 @@ def _close(appointment: Appointment, status: str, reason: str, *, paid_deposit: 
         appointment.deposit_status = paid_deposit
         fields.append("deposit_status")
     appointment.save(update_fields=fields)
-    supersede_events(_held_messages(appointment))
+    supersede_events(held_messages(appointment))
     if appointment.deposit_status == Deposit.REQUIRED:
         # Restava pagabile, per una visita che non c'è più.
         _withdraw_deposit_messages(appointment)
@@ -126,7 +121,7 @@ def changed_elsewhere(appointment: Appointment, *, start: dt.datetime, items: li
         fields.append("deposit_due_at")
     appointment.save(update_fields=fields)
     shrink_deposit_to_total(appointment, total_before=total_before)
-    if _held_messages(appointment):
+    if held_messages(appointment):
         # La cliente non ha ancora saputo niente di prima: riceve un messaggio solo, giusto.
         emit_appointment_event(appointment, "appointment.updated")
     _sync_freed_slots(

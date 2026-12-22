@@ -119,6 +119,8 @@ in cui vivono le funzioni principali.
   `coalesce_key` per oggetto. Due eventi trattenuti sullo stesso appuntamento si
   fondono in uno solo: prenotare e correggere l'orario un istante dopo manda un
   messaggio, non due, e quello che «torna indietro» annulla non parte affatto.
+  `appointment.updated` parte solo se cambia ciò che la cliente vede (orari,
+  operatrice, servizi): una nota interna no.
   Gli eventi immediati (OTP, link di pagamento) NON si ritardano e non aspettano
   i messaggi trattenuti; aspettano solo quelli della stessa chiave in
   ritentativo.

@@ -224,6 +224,12 @@ def slot_event_key(appointment_id) -> str:
     return f"slot:{appointment_id}"
 
 
+def held_messages(appointment: Appointment) -> list:
+    """I messaggi alla cliente ancora trattenuti, in ordine di nascita e con le righe bloccate."""
+    held = held_events(appointment.salon, appointment_event_key(appointment.id), lock=True)
+    return [event for event in held if event.event_type in _CLIENT_EVENTS]
+
+
 def _extended_hold(event, delay: int):
     """Nuova scadenza della trattenuta: `delay` da adesso, col tetto dal primo gesto."""
     now = timezone.now()
@@ -383,7 +389,7 @@ def emit_appointment_event(appointment: Appointment, event_type: str, payload: d
     # Anche col ritardo spento si guarda cosa è ancora trattenuto: passando a
     # «Subito» la correzione partiva al volo e la conferma vecchia trenta
     # secondi dopo, ultima parola sbagliata per Yourang.
-    held = [e for e in held_events(salon, key, lock=True) if e.event_type in _CLIENT_EVENTS]
+    held = held_messages(appointment)
     if held and event_type in _TERMINAL_EVENTS:
         supersede_events(held)
         if any(e.event_type == "appointment.created" for e in held) and not _client_aware(appointment):

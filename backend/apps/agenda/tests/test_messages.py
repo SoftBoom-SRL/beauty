@@ -15,7 +15,9 @@ from django.db import models
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.catalog.models import Service
 from apps.core.models import DepositRule, OutboxEvent, SalonSettings
+from common.testing import put_json
 
 from ..models import Appointment, WaitlistEntry
 from ..services.appointments import create_appointment, edit_appointment, move_appointment, split_appointment
@@ -342,6 +344,51 @@ class EditAndSplitFreeTheirTimeTests(MessagesTestBase):
         split_appointment(appointment, last.id, _aware(self.day + dt.timedelta(days=1), 15), actor=self.user)
         self.assertEqual(self._undo().status_code, 200)
         self.assertEqual(self._freed(), [])
+
+
+class WhatSheDoesNotSeeIsNotToldTests(MessagesTestBase):
+    """05-09 della revisione del 22/12/2026: una nota interna le mandava «appuntamento modificato»."""
+
+    def _put(self, appointment, **body):
+        return put_json(self.client, f"/api/agenda/appointments/{appointment.id}", body, **self.auth)
+
+    def _line(self, appointment, **changes):
+        item = appointment.items.get()
+        return {"id": item.id, "service_id": item.service_id, "operator_id": item.operator_id, **changes}
+
+    def test_a_note_or_the_same_services_say_nothing(self):
+        appointment = self._book(10)
+        self._all_sent()
+        for body in ({"note": "allergica alla resina"}, {"items": [self._line(appointment)]}):
+            with self.subTest(body=body):
+                self.assertEqual(self._put(appointment, **body).status_code, 200)
+                self.assertEqual(self._pending(), [])
+        res = self._put(appointment, note="", items=[self._line(appointment, duration_min=75)])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual([e.event_type for e in self._pending()], ["appointment.updated"])
+
+    def test_nor_does_taking_the_note_back(self):
+        """Anche di una visita di cui non resta nessun messaggio a cui confrontarsi (importata, o di mesi fa)."""
+        appointment = self._book(10)
+        OutboxEvent.objects.all().delete()
+        self._put(appointment, note="allergica alla resina")
+        self.assertEqual(self._pending(), [])
+        self.assertEqual(self._undo().status_code, 200)
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.note, "")
+        self.assertEqual(self._pending(), [])
+        self._put(appointment, items=[self._line(appointment, duration_min=75)])
+        self._all_sent()
+        self.assertEqual(self._undo().status_code, 200)
+        self.assertEqual([e.event_type for e in self._pending()], ["appointment.updated"])
+
+    def test_the_confirmation_still_held_leaves_with_the_right_price(self):
+        appointment = self._book(10)
+        Service.objects.filter(pk=self.svc60.pk).update(price=Decimal("55.00"))
+        # Tolto e rimesso: lo stesso servizio, al prezzo di listino di adesso.
+        self._put(appointment, items=[self._line(appointment, id=None)])
+        (event,) = self._pending()
+        self.assertEqual((event.event_type, event.payload["total_price"]), ("appointment.created", "55.00"))
 
 
 class ClientWhoKnowsIsAlwaysToldTests(MessagesTestBase):

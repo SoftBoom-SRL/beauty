@@ -40,7 +40,7 @@ from .services.deposit_holds import realign_deposit_due, schedule_deposit_hold
 from .services.deposits import close_deposit_link_after_commit, renew_deposit_link_after_commit
 from .services.freed_slots import _appointment_spans, _chain_spans, _spans_minus, emit_with_freed_slots
 from .services.locking import lock_salon
-from .services.messages import _event_payload, _withdraw_deposit_messages
+from .services.messages import _event_payload, _same_for_client, _withdraw_deposit_messages
 from .services.occupancy import _busy_map, cabins_at
 from .services.resolution import _validate_segments
 from .services.timegrid import _overlaps, day_and_minute
@@ -710,14 +710,14 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
 
         # 3. Quello che aveva cambiato torna com'era.
         previous_spans: dict[int, dict] = {}
+        previous_payloads: dict[int, dict] = {}   # quello che la cliente vedeva, delle visite in piedi
         for snap in entry.before.get("appointments", []):
             live = _live_appointment(snap)
             _ensure_slot_free(snap, live)
-            previous_spans[live.id] = (
-                {}
-                if live.status in Appointment.INACTIVE_STATUSES
-                else _appointment_spans(live)
-            )
+            previous_spans[live.id] = {}
+            if live.status not in Appointment.INACTIVE_STATUSES:
+                previous_spans[live.id] = _appointment_spans(live)
+                previous_payloads[live.id] = _event_payload(live)
             appointment = _restore_appointment(snap)
             touched.append(appointment)
             days.append(appointment.start)
@@ -737,9 +737,12 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
         fallback = _FALLBACK_EVENT.get(entry.kind, "appointment.updated")
         for appointment in touched:
             appointment.refresh_from_db()
+            seen = previous_payloads.get(appointment.id)
+            # Tolta solo una nota interna: per lei non è cambiato niente (05-09).
+            unseen = seen is not None and _same_for_client(seen, _event_payload(appointment))
             revert_held_events(
                 appointment,
-                fallback_event=fallback,
+                fallback_event="" if unseen else fallback,
                 previous_spans=previous_spans.get(appointment.id, {}),
             )
 
