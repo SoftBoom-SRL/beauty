@@ -20,6 +20,8 @@ import VoidSale from './VoidSale.jsx';
 import CorrectPayments from './CorrectPayments.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
+import DateInput from '../../ui/DateInput.jsx';
+import { appendPage } from '../../ui/appendPage.js';
 import LocationSelect from '../../ui/LocationSelect.jsx';
 import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 import { locationName, posLocationParams } from '../../app/locationAccess.js';
@@ -96,7 +98,7 @@ export default function HistoryTab() {
     try {
       const r = await salesApi.list(params(items.length));
       if (!req.isLatest(seq)) return;
-      setItems((l) => [...l, ...(r.items || [])]);
+      setItems((l) => appendPage(l, r.items));
     } catch (err) {
       if (!req.isLatest(seq)) return;
       toastApiError(err, fireToast, t);
@@ -203,8 +205,8 @@ export default function HistoryTab() {
           <option value="true">{t('Con scontrino', 'With receipt')}</option>
           <option value="false">{t('Senza scontrino', 'Without receipt')}</option>
         </select>
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={inputCss} title={t('Dal', 'From')} />
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={inputCss} title={t('Al', 'To')} />
+        <DateInput optional value={dateFrom} onPick={setDateFrom} style={inputCss} title={t('Dal', 'From')} />
+        <DateInput optional value={dateTo} onPick={setDateTo} style={inputCss} title={t('Al', 'To')} />
         <button onClick={() => setDueOnly((v) => !v)} aria-pressed={dueOnly}
           style={{ ...inputCss, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid ' + (dueOnly ? 'var(--ink)' : 'var(--hair)'), fontWeight: dueOnly ? 800 : 600 }}>
           <Icon name={dueOnly ? 'check' : 'clock'} size={14} color={dueOnly ? 'var(--ink)' : 'var(--muted)'} />{t('Da saldare', 'Left to pay')}

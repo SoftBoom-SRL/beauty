@@ -4,7 +4,7 @@
 // per tipo. Il registro si legge e basta: non si modifica né si cancella.
 import React, { useEffect, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
-import { DkModal } from '../../ui/index.js';
+import { DateInput, DkModal, appendPage } from '../../ui/index.js';
 import { salesApi } from '../../api/sales.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 import { inputCss, methodLabel, money, saleDateLabel } from './lib.js';
@@ -34,7 +34,7 @@ export default function CorrectionsModal({ onClose, fireToast, t, lang }) {
     setLoadingMore(true);
     try {
       const r = await salesApi.corrections(params(data.items.length));
-      if (req.isLatest(seq)) setData((d) => ({ ...d, items: [...d.items, ...(r.items || [])] }));
+      if (req.isLatest(seq)) setData((d) => ({ ...d, items: appendPage(d.items, r.items) }));
     } catch (err) {
       if (req.isLatest(seq)) toastApiError(err, fireToast, t);
     } finally {
@@ -53,8 +53,8 @@ export default function CorrectionsModal({ onClose, fireToast, t, lang }) {
           <option value="payments">{t('Pagamenti rettificati', 'Corrected payments')}</option>
           <option value="movement">{t('Movimenti di cassa', 'Cash movements')}</option>
         </select>
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={inputCss} title={t('Dal', 'From')} aria-label={t('Dal', 'From')} />
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={inputCss} title={t('Al', 'To')} aria-label={t('Al', 'To')} />
+        <DateInput optional value={dateFrom} onPick={setDateFrom} style={inputCss} title={t('Dal', 'From')} aria-label={t('Dal', 'From')} />
+        <DateInput optional value={dateTo} onPick={setDateTo} style={inputCss} title={t('Al', 'To')} aria-label={t('Al', 'To')} />
       </div>
       {!data ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

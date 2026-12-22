@@ -5,11 +5,19 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { dueLocationNames, lineGrossCents, paidLater, saleLineIcon, saleLineLabel, saleRefunds, voidedCards } from '../src/sections/pos/history.js';
+import { appendPage } from '../src/ui/appendPage.js';
 import { find, loadComponent, mount, textOf, tick } from './grid-harness.mjs';
 
 const t = (it) => it;
 const services = [{ id: 12, name_it: 'Piega', name_en: 'Blow-dry' }];
 const checkout = { kind: 'checkout', appointment_id: 7 };
+
+test('«Carica altre»: una vendita arrivata nel frattempo non ripete l\'ultima già in elenco', () => {
+  // la seconda pagina si chiede dalla posizione 3: con la vendita 9 in cima
+  // ricomincia dalla 6, già mostrata
+  assert.deepEqual(appendPage([{ id: 8 }, { id: 7 }, { id: 6 }], [{ id: 6 }, { id: 5 }]).map((s) => s.id), [8, 7, 6, 5]);
+  assert.deepEqual(appendPage([{ id: 8 }], undefined), [{ id: 8 }]);
+});
 
 test('riga servizio: il nome, non «Servizio #12»', () => {
   const line = { line_type: 'service', service_id: 12 };

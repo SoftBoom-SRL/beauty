@@ -9,7 +9,7 @@
 // rimborsato il 10: la vendita resta il 28, il denaro esce il 10) stanno a
 // parte, già tolti da «Incassato».
 import { useEffect, useState } from 'react';
-import { Icon, fmtTime, todayStr, toastApiError } from '@youty/shared';
+import { EmptyState, Icon, fmtTime, todayStr, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, methodLabel, money, payMethods } from './lib.js';
 import { salesApi } from '../../api/sales.js';
@@ -17,6 +17,7 @@ import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import CashMovementModal from './CashMovementModal.jsx';
 import CorrectionsModal from './CorrectionsModal.jsx';
+import DateInput from '../../ui/DateInput.jsx';
 import LocationSelect from '../../ui/LocationSelect.jsx';
 import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
 
@@ -32,6 +33,7 @@ export default function RegisterTab() {
   const [locId, setLocId] = useState(null);
   const filterLoc = chosenLocation(allLocations, locId);
   const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false);   // non si è caricata: senza, restavano i riquadri grigi per sempre
   const [movementOpen, setMovementOpen] = useState(false);
   const [correctionsOpen, setCorrectionsOpen] = useState(false);
   // Cambia dopo un movimento registrato: la cassa del giorno si rilegge.
@@ -39,12 +41,13 @@ export default function RegisterTab() {
   const req = useLatestRequest();
 
   useEffect(() => {
-    if (!hasScope('sales') || !day) return;
+    if (!hasScope('sales')) return;
     const seq = req.begin();
     setData(null);
+    setFailed(false);
     salesApi.register(day, locationFilterParams(allLocations, filterLoc))
       .then((r) => { if (req.isLatest(seq)) setData(r); })
-      .catch((err) => { if (req.isLatest(seq)) toastApiError(err, fireToast, t); });
+      .catch((err) => { if (req.isLatest(seq)) { setFailed(true); toastApiError(err, fireToast, t); } });
   }, [day, reloadKey, filterLoc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!hasScope('sales')) {
@@ -79,9 +82,9 @@ export default function RegisterTab() {
           {t('Tutti i pagamenti arrivati nel giorno: conti, vendite da banco, saldi e caparre.', 'Every payment received that day: bills, counter sales, balances and deposits.')}
         </div>
         <LocationSelect locations={allLocations} value={filterLoc} onChange={setLocId} t={t} />
-        <input type="date" value={day} max={todayStr()} onChange={(e) => setDay(e.target.value)} style={inputCss} aria-label={t('Giorno', 'Day')} />
+        <DateInput value={day} max={todayStr()} onPick={setDay} style={inputCss} aria-label={t('Giorno', 'Day')} />
         {isOwner && (
-          <button className="dk-btn dk-btn--ghost" style={{ height: 36, fontSize: 12.5 }} onClick={() => setMovementOpen(true)} disabled={!day}>
+          <button className="dk-btn dk-btn--ghost" style={{ height: 36, fontSize: 12.5 }} onClick={() => setMovementOpen(true)}>
             <Icon name="wallet" size={14} />{t('Movimento di cassa', 'Cash movement')}
           </button>
         )}
@@ -92,7 +95,11 @@ export default function RegisterTab() {
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 14 }}>
+      {failed && (
+        <EmptyState icon="alert" title={t('Errore di caricamento', 'Loading error')} sub={t('La cassa di questo giorno non si è caricata.', 'This day’s register could not be loaded.')}
+          action={t('Riprova', 'Retry')} onAction={() => setReloadKey((k) => k + 1)} />
+      )}
+      <div style={{ display: failed ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 14 }}>
         {!data ? [...Array(4)].map((_, i) => <div key={i} className="skel" style={{ height: 92, borderRadius: 16 }} />) : kpis.map(([l, v, cap, ic]) => (
           <div key={l} className="dk-card" style={{ padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 6 }}>

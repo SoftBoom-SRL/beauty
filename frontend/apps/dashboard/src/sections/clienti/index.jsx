@@ -3,7 +3,7 @@
 // Ported from desktop-clienti.jsx (DkClienti) onto the real API.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, EmptyState, Icon, fmtEur, toastApiError, todayStr } from '@youty/shared';
-import { GroupedFilterMenu } from '../../ui/index.js';
+import { GroupedFilterMenu, appendPage } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import ClientProfile from './ClientProfile.jsx';
 import { CatChip, RelBadge } from './components.jsx';
@@ -120,7 +120,7 @@ export default function ClientiSection() {
     try {
       const res = await clientsApi.list({ ...listParams, limit: PAGE, offset: items.length });
       if (!req.isLatest(seq)) return;
-      setItems((l) => [...l, ...res.items]);
+      setItems((l) => appendPage(l, res.items));
       setCount(res.count);
     } catch (err) {
       if (!req.isLatest(seq)) return;

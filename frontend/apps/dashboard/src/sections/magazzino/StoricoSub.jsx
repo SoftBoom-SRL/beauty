@@ -7,6 +7,7 @@ import { MOVE_META, fmtQty, fmtWhen, num } from './lib.js';
 import { Pager, SkelRows } from './bits.jsx';
 import { movementsApi } from '../../api/inventory.js';
 import { useResource } from '../../hooks/useResource.js';
+import DateInput from '../../ui/DateInput.jsx';
 
 const PAGE = 30;
 
@@ -54,9 +55,9 @@ export default function StoricoSub({ allProds, liveTick }) {
         })}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 7 }}>
           <span className="t-meta">{t('Dal', 'From')}</span>
-          <input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setOffset(0); }} style={dateCss} />
+          <DateInput optional value={dateFrom} onPick={(day) => { setDateFrom(day); setOffset(0); }} style={dateCss} aria-label={t('Dal', 'From')} />
           <span className="t-meta">{t('Al', 'To')}</span>
-          <input type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setOffset(0); }} style={dateCss} />
+          <DateInput optional value={dateTo} onPick={(day) => { setDateTo(day); setOffset(0); }} style={dateCss} aria-label={t('Al', 'To')} />
           {(dateFrom || dateTo) && (
             <button className="dk-iconbtn" onClick={() => { setDateFrom(''); setDateTo(''); setOffset(0); }} title={t('Azzera date', 'Clear dates')} style={{ width: 32, height: 32, borderRadius: 9 }}><Icon name="x" size={14} /></button>
           )}
