@@ -1220,7 +1220,10 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   cliente ancora in uso, pagata, attiva e non scaduta. Chi ne compra un'altra per sé, dallo
   staff o in cassa, non ne ha due: il credito va su quella (`top_up_gift_card`,
   `load_onto_own_card`). Mai sulla carta premio della fedeltà (`paid_method="loyalty"`), che
-  non si ricarica (422): quello che si spende con lei non dà punti.
+  non si ricarica (422): quello che si spende con lei non dà punti. Il bonus
+  (`gift_card_bonus_rules`, `add_vip_bonus`) è credito in più su ogni carta a importo
+  venduta, incassata o ricaricata, contato sul denaro: non sulla parte pagata con un'altra
+  gift card né su quella abbuonata. In cassa entra solo il pagato.
 - `gift_cards.adjust_gift_card(salon, card, *, note, delta=None, new_balance=None, actor=None)`:
   modifica manuale del saldo di una carta a importo pagata e attiva/esaurita, senza
   vendita né pagamento; `note` obbligatoria; saldo mai sotto zero; anche
@@ -1268,8 +1271,9 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   cliente (422 senza cliente o con due clienti diverse); package → 422 (nasce solo
   dalla vendita del pacchetto in cassa).
   POST `/gift-cards/{id}/mark-paid` {method, location_id?}. `paid_method`/`method` è uno dei metodi
-  della cassa (`cash`, `card`, `other`, `gift_card`; "" = non indicato), al massimo
-  20 caratteri; altrimenti 422 «Metodo di pagamento non valido».
+  della cassa in denaro (`cash`, `card`, `transfer`, `other`; "" = non indicato), al massimo
+  20 caratteri; altrimenti 422 «Metodo di pagamento non valido». Con un'altra gift card si
+  paga solo dal Banco, che ne chiede il codice.
   Ogni incasso fuori dal Banco (POST `/gift-cards` pagata, `/top-up`, `/mark-paid`,
   `/exclusive-cards/client/{id}/subscribe`) prende `location_id`, la sede che incassa, con le
   regole di POST `/api/sales/pos`: 404 se non è del salone, 403 se chi chiama non la vede.

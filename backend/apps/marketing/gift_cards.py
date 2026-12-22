@@ -61,8 +61,11 @@ def _require_payment_method(method: str) -> None:
     ma inventata («bonifico») restava sulla carta mentre in cassa il pagamento
     diventava «other». Vuoto vuol dire «non indicato», come prima: in cassa
     resta «other» (vedi `record_gift_card_cashed`).
+
+    Nemmeno «gift_card»: qui non si chiede quale, quindi la carta nuova risultava
+    pagata con un credito che nessuno scalava. Con una carta si paga dal Banco.
     """
-    if method and method not in Payment.Method.values:
+    if method and (method not in Payment.Method.values or method == Payment.Method.GIFT_CARD):
         raise HttpError(422, "Metodo di pagamento non valido")
 
 
@@ -214,7 +217,7 @@ def add_vip_bonus(salon, card, paid, *, actor=None, location=None) -> Decimal:
     «speso» resta giusto), in cassa resta solo `paid`. Il bonus è una riga
     dello storico della carta (`GiftCardAdjustment`) col suo motivo.
     """
-    if card.gift_service_id:
+    if card.gift_service_id or Decimal(str(paid)) <= 0:
         return Decimal("0.00")
     bonus = vip_bonus_for(salon, paid)
     if bonus <= 0 or card.balance + bonus > MAX_MONEY or card.initial_value + bonus > MAX_MONEY:

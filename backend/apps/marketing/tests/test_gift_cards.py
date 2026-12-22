@@ -339,7 +339,8 @@ class GiftCardCashInTests(OwnerTestBase):
         """
         from apps.sales.models import Payment, Sale
 
-        for method in ("x" * 21, "bonifico"):
+        # «gift_card» senza dire quale: una carta pagata con un credito mai scalato
+        for method in ("x" * 21, "bonifico", "gift_card"):
             with self.subTest(method=method):
                 res = self._post(
                     "/api/marketing/gift-cards", {"value": "40", "paid": True, "paid_method": method}

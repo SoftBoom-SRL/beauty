@@ -166,6 +166,45 @@ class VipBonusTests(GiftCardTestBase):
         self.assertEqual(sale.total, Decimal("500.00"))
         self.assertEqual(card.balance, Decimal("600.00"))
 
+    def _counter(self, lines, payments, **extra):
+        from apps.sales.services import finalize_sale
+        from apps.sales.tests.base import _blocks
+
+        return finalize_sale(
+            self.salon, kind=Sale.Kind.POS, client=self.sofia, blocks=_blocks(lines), payments=payments, **extra
+        )
+
+    def test_credit_paid_with_credit_gets_no_bonus(self):
+        """03-11: ricomprare 500 € di carta col proprio credito regalava 100 € a ogni giro."""
+        card = self._sell(value="500.00")
+        new = {"line_type": "gift_card", "value": Decimal("500.00"), "qty": 1}
+        for _ in range(2):
+            self._counter([new], [{"method": "gift_card", "amount": Decimal("500.00"), "gift_card_code": card.code}])
+        card.refresh_from_db()
+        self.assertEqual(card.balance, Decimal("600.00"))
+
+    def test_the_credit_spent_goes_on_the_rest_of_the_bill_first(self):
+        card = self._sell(value="100.00")
+        piega = Service.objects.create(
+            salon=self.salon, category=ServiceCategory.objects.create(salon=self.salon, name_it="Capelli"),
+            name_it="Piega", duration_min=45, price=Decimal("45.00"),
+        )
+        lines = [{"line_type": "gift_card", "value": Decimal("200.00"), "qty": 1},
+                 {"line_type": "service", "service_id": piega.id, "unit_price": Decimal("45.00"), "qty": 1}]
+        self._counter(lines, [{"method": "gift_card", "amount": Decimal("45.00"), "gift_card_code": card.code},
+                              {"method": "cash", "amount": Decimal("200.00")}])
+        card.refresh_from_db()
+        self.assertEqual(card.balance, Decimal("285.00"))   # 100 − 45 + 200 + 30 di bonus
+
+    def test_a_written_off_card_gets_no_bonus_and_one_left_due_does(self):
+        new = [{"line_type": "gift_card", "value": Decimal("500.00"), "qty": 1}]
+        self._counter(new, [], write_off=True)
+        card = GiftCard.objects.get(salon=self.salon)
+        self.assertEqual(card.balance, Decimal("500.00"))
+        self._counter(new, [], allow_due=True)
+        card.refresh_from_db()
+        self.assertEqual(card.balance, Decimal("1100.00"))
+
     def test_what_was_sold_is_what_was_cashed(self):
         """03-07: «Valore venduto» contava il bonus e saltava le carte importate, ricariche comprese."""
         kpi = lambda: self._get("/api/marketing/gift-cards")["kpi"]  # noqa: E731

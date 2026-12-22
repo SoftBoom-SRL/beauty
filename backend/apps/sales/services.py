@@ -302,6 +302,30 @@ def _spread_coupon(prepared: list[dict], discount: Decimal) -> None:
         data["amount"] -= data["coupon_share"]
 
 
+def _money_on_gift_cards(prepared: list[dict], payments: list[dict], total: Decimal) -> None:
+    """Quanto di ogni riga «gift_card» si paga con denaro (`data["money"]`): la base del bonus della carta VIP.
+
+    Il bonus si contava sull'importo della riga, qualunque cosa la pagasse: la
+    cliente con 600 € di credito comprava una carta da 500 pagandola col suo
+    stesso credito e ne aveva 700, e così a ogni giro (03-11 della revisione del
+    22/12/2026). Il credito speso il suo bonus l'ha già avuto, quando fu
+    comprato. Si imputa prima al resto del conto: chi paga la piega con la carta
+    e il credito nuovo in contanti ha il bonus per intero.
+
+    `total` è il conto al netto dell'abbuono, che non è denaro; la parte lasciata
+    da saldare invece conta, la cliente la pagherà.
+    """
+    credit = sum(
+        (Decimal(str(p.get("amount") or 0)) for p in payments if p["method"] == Payment.Method.GIFT_CARD),
+        Decimal("0.00"),
+    )
+    money = total - credit
+    for data in prepared:
+        if data["line_type"] == SaleLine.LineType.GIFT_CARD:
+            data["money"] = max(Decimal("0.00"), min(data["amount"], money))
+            money -= data["money"]
+
+
 def _check_payments(payments: list[dict]) -> Decimal:
     """Metodi e importi dei pagamenti; ritorna quanto pagano in tutto."""
     for payment in payments:
@@ -405,7 +429,7 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
             card = load_onto_own_card(salon, own, data["unit_price"])
             line.gift_card = card
             line.save(update_fields=["gift_card"])
-            add_vip_bonus(salon, card, line.amount, actor=actor, location=sale.location_id)
+            add_vip_bonus(salon, card, data["money"], actor=actor, location=sale.location_id)
             log_activity(
                 salon,
                 "giftcard.paid",
@@ -436,9 +460,9 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
     line.gift_card = card
     line.save(update_fields=["gift_card"])
     if card is not None and card.payment_status == card.PaymentStatus.PAID:
-        # Il bonus della carta VIP sul pagato della riga (dopo sconto e
-        # buono): la vendita resta quella, il credito sale del bonus.
-        add_vip_bonus(salon, card, line.amount, actor=actor, location=sale.location_id)
+        # Il bonus della carta VIP sul denaro della riga (`_money_on_gift_cards`):
+        # la vendita resta quella, il credito sale del bonus.
+        add_vip_bonus(salon, card, data["money"], actor=actor, location=sale.location_id)
 
 
 def finalize_sale(
@@ -512,6 +536,7 @@ def finalize_sale(
     if write_off:
         written_off, amount_due = amount_due, Decimal("0.00")
 
+    _money_on_gift_cards(prepared, payments, total - written_off)
     first_method = payments[0].get("method", "") if payments else ""
     gift_services = _gift_services(salon, prepared)
 
