@@ -113,6 +113,34 @@ class CabinTests(AgendaTestBase):
         appointment.refresh_from_db()
         return appointment
 
+    def test_the_gap_left_by_a_detached_service_does_not_keep_the_cabin(self):
+        """01-08 della revisione del 22/12/2026: staccato il servizio in mezzo, la cabina restava presa nel buco."""
+        with self._windows(self.wide):
+            visit = create_appointment(
+                self.salon, self.client_obj,
+                [{"service_id": s.id, "operator_id": self.op1.id} for s in (self.svc60, self.svc30, self.svc30)],
+                _aware(self.day, 9), via="dashboard",
+            )
+            middle = visit.items.order_by("order")[1]
+            split_appointment(visit, middle.id, _aware(self.day, 15))
+        first, last = visit.items.order_by("order")
+        self.assertEqual((first.soak_min, last.duration_min), (30, 30))  # l'attesa al posto del servizio staccato
+        self.assertIn("10:00", self._starts(self.op2.id))
+        self.assertNotIn("09:45", self._starts(self.op2.id))
+        taken = self._book(self.op2, 10, client=self.other)
+        self.assertFalse(taken.forced)
+        # e la visita col buco si sposta senza volere la cabina anche per l'attesa
+        self._book(self.op2, 13, client=self.other)
+        with self._windows(self.wide):
+            move_appointment(visit, _aware(self.day, 12))
+
+    def test_the_soak_of_the_list_keeps_the_cabin(self):
+        self.svc60.soak_min = 30
+        self.svc60.save()
+        self._book(self.op1, 9)
+        self.assertNotIn("10:15", self._starts(self.op2.id))
+        self.assertIn("10:30", self._starts(self.op2.id))
+
     def test_restoring_into_a_taken_cabin_is_refused(self):
         """«Ripristina» una visita liberata per caparra non guardava la cabina:
         nel frattempo Marta l'aveva presa alla stessa ora, e si ritrovavano in

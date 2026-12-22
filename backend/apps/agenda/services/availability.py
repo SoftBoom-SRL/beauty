@@ -26,6 +26,7 @@ from .occupancy import (
     _opening_bands,
     _operators_qs,
     bookable_operator_ids,
+    soak_in_cabin,
 )
 from .timegrid import _is_free, _slot_datetime, day_and_minute
 
@@ -40,7 +41,8 @@ class PlanStep(NamedTuple):
     tempo, che non si cerca libero (vedi `addons`). `extends`: un aggiuntivo
     che allunga, col suo tempo, cercato prima di tutto su chi fa il servizio
     a cui si appoggia (`addons.extension_candidates`). `cabin_id`: la cabina
-    della voce nella sede in cui si cerca (`catalog.services.terms_for`).
+    della voce nella sede in cui si cerca (`catalog.services.terms_for`), per il
+    lavoro più `cabin_soak` (`occupancy.soak_in_cabin`).
     """
 
     service: object
@@ -51,6 +53,7 @@ class PlanStep(NamedTuple):
     addon: bool = False
     extends: bool = False
     cabin_id: int | None = None
+    cabin_soak: int = 0
 
 
 def _slot_plan(
@@ -141,6 +144,7 @@ def _slot_plan(
             soak = int(service.soak_min or 0) if soak is None else int(soak)
         plan.append(PlanStep(
             service, candidates, duration, soak, group, addon, extends, cabin_for(service, location),
+            soak_in_cabin(service, soak),
         ))
     if not moving:
         # Prima dell'esito «nessun orario»: chi chiede la sola nail art deve
@@ -160,7 +164,7 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
     appoggia, se lo sa fare, come alla conferma (`addons.addon_operator`).
 
     `cabins` (`occupancy.CabinLoad`): un servizio con cabina vuole anche la
-    cabina libera per attivo + posa, oltre all'operatrice.
+    cabina libera per il lavoro e la posa, oltre all'operatrice.
     """
     # Le voci sono sequenziali: dove cade ciascuna dipende solo da `tick`.
     positions = []
@@ -175,7 +179,7 @@ def _chain_at(plan, windows, busy, tick: int, bands, cabins=None):
             return True  # non occupa tempo: non c'è niente da trovare libero
         start, end = positions[index]
         cabin_id = plan[index].cabin_id
-        if cabins is not None and cabin_id and not cabins.free(cabin_id, start, end + plan[index].soak_min):
+        if cabins is not None and cabin_id and not cabins.free(cabin_id, start, end + plan[index].cabin_soak):
             return False
         # disponibilità automatica: la posa altrui conta come occupata
         # (allow_soak=False), quindi uno slot non viene MAI offerto se

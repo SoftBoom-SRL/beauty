@@ -201,7 +201,8 @@ def _cabin_load(
     """Le cabine del salone e le visite che le occupano in quel giorno.
 
     Una voce con cabina occupa la cabina per attivo + posa: la cliente resta lì
-    anche mentre l'operatrice è libera. Si legge anche il giorno prima, come per
+    anche mentre l'operatrice è libera (non nell'attesa in più, vedi
+    `soak_in_cabin`). Si legge anche il giorno prima, come per
     le operatrici (`_busy_map`). `ignore_client_id`: i gesti dello staff
     ammettono due trattamenti della stessa cliente nella stessa cabina.
 
@@ -260,13 +261,24 @@ def _cabin_load(
             offset -= 1440
         visit_location = appointment.location_id or home
         for item in appointment.items.all():
-            length = item.duration_min + item.soak_min
+            taken = item.duration_min + soak_in_cabin(item.service, item.soak_min)
             cabin_id = cabin_for(item.service, appointment.location_id)
             counts = cabin_id in quantity and cabin_location_of[cabin_id] in (None, visit_location)
-            if counts and length and offset + length > 0:
-                spans[cabin_id].append((offset, offset + length))
-            offset += length
+            if counts and taken and offset + taken > 0:
+                spans[cabin_id].append((offset, offset + taken))
+            offset += item.duration_min + item.soak_min
     return CabinLoad(quantity, spans)
+
+
+def soak_in_cabin(service, soak_min: int) -> int:
+    """Quanto dell'attesa dopo il lavoro la cliente passa in cabina: la posa del listino, non di più.
+
+    Il resto è il buco fra un servizio e il successivo, quello che la dashboard
+    mostra in ambra (`gapNotes`): staccata la manicure fra il laser e il colore,
+    il suo tempo diventa attesa dopo il laser, e la cabina risultava presa per
+    un'ora mentre era vuota (01-08 della revisione del 22/12/2026).
+    """
+    return min(soak_min or 0, service.soak_min or 0)
 
 
 def cabins_free(salon, spans: dict, **load) -> bool:
@@ -283,15 +295,27 @@ def cabins_free(salon, spans: dict, **load) -> bool:
     return True
 
 
-def cabins_at(services, location) -> list:
-    """La cabina di ogni servizio nella sede della visita (`catalog.services.terms_for`).
+def cabins_at(steps, location) -> list[tuple]:
+    """Per ogni voce (servizio, attivo, posa) di una visita: (cabina, minuti che ci resta dopo il lavoro).
 
     Per i controlli su una visita già fatta (spostamento, stacco): la cabina è
-    quella che il servizio occupa oggi in quella sede, come in prenotazione.
+    quella che il servizio occupa oggi nella sede della visita, come in
+    prenotazione (`catalog.services.terms_for`); None = nessuna.
     """
     from apps.catalog.services import cabin_for  # lazy
 
-    return [cabin_for(service, location) for service in services]
+    return [(cabin_for(service, location), soak_in_cabin(service, soak)) for service, _active, soak in steps]
+
+
+def cabin_spans(start: dt.datetime, steps, location) -> dict:
+    """Quando la visita occupa le cabine: {cabina: [(inizio, fine), …]}. `steps` come in `cabins_at`."""
+    spans: dict = defaultdict(list)
+    cursor = start
+    for (_service, active, soak), (cabin_id, stay) in zip(steps, cabins_at(steps, location)):
+        if cabin_id and active + stay:
+            spans[cabin_id].append((cursor, cursor + dt.timedelta(minutes=active + stay)))
+        cursor += dt.timedelta(minutes=active + soak)
+    return {cabin_id: merge_intervals(intervals) for cabin_id, intervals in spans.items()}
 
 
 def _busy_maps(

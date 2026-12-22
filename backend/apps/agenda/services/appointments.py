@@ -417,7 +417,9 @@ def move_appointment(
             ],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
-            cabin_ids=cabins_at([item.service for item in items], appointment.location),
+            cabins=cabins_at(
+                [(item.service, item.duration_min, item.soak_min) for item in items], appointment.location
+            ),
             location=appointment.location,
         )
         if not allow_past:
@@ -677,7 +679,7 @@ def split_appointment(
             ignore_client_id=ignore_client,
             # staccato in un altro orario, la cabina del servizio deve essere
             # libera come per uno spostamento: senza, lo stacco la doppiava
-            cabin_ids=cabins_at([row.service for row in leaving], created.location),
+            cabins=cabins_at([(row.service, row.duration_min, row.soak_min) for row in leaving], created.location),
             location=created.location,
         )
 

@@ -41,7 +41,7 @@ from .services.deposits import close_deposit_link_after_commit, renew_deposit_li
 from .services.freed_slots import _appointment_spans, _chain_spans, _spans_minus, emit_with_freed_slots
 from .services.locking import lock_salon
 from .services.messages import _event_payload, _same_for_client, _withdraw_deposit_messages
-from .services.occupancy import _busy_map, cabins_at, cabins_free
+from .services.occupancy import _busy_map, cabin_spans, cabins_at, cabins_free
 from .services.resolution import _validate_segments
 from .services.timegrid import _overlaps, day_and_minute
 from .services.undo_messages import revert_held_events
@@ -358,17 +358,15 @@ def _ensure_slot_free(snap: dict, appointment: Appointment) -> None:
     start = parse_datetime(snap["start"])
     items = snap.get("items") or []
     services = Service.objects.in_bulk({it["service_id"] for it in items})
-    cabins = cabins_at([services[it["service_id"]] for it in items], location)
-    chain = [(it["duration_min"], it["soak_min"]) for it in items]
-    wanted = _chain_spans(start, [(it["operator_id"], *step) for it, step in zip(items, chain)])
-    wanted_cabins = _chain_spans(start, [(cabin, *step) for cabin, step in zip(cabins, chain)])
+    steps = [(services[it["service_id"]], it["duration_min"], it["soak_min"]) for it in items]
+    wanted = _chain_spans(start, [(it["operator_id"], it["duration_min"], it["soak_min"]) for it in items])
+    wanted_cabins = cabin_spans(start, steps, location)
     held, held_cabins = {}, {}
     if appointment.status not in Appointment.INACTIVE_STATUSES:
-        rows = list(appointment.items.select_related("service").order_by("order", "id"))
-        now_in = cabins_at([row.service for row in rows], location)
+        rows = appointment.items.select_related("service").order_by("order", "id")
         held = _appointment_spans(appointment)
-        held_cabins = _chain_spans(
-            appointment.start, [(cabin, row.duration_min, row.soak_min) for cabin, row in zip(now_in, rows)]
+        held_cabins = cabin_spans(
+            appointment.start, [(row.service, row.duration_min, row.soak_min) for row in rows], location
         )
     others = {"exclude_appointment_id": appointment.id, "ignore_client_id": appointment.client_id}
     try:
@@ -377,8 +375,8 @@ def _ensure_slot_free(snap: dict, appointment: Appointment) -> None:
             _validate_segments(
                 appointment.salon,
                 start,
-                [(*step, operators[it["operator_id"]]) for it, step in zip(items, chain)],
-                cabin_ids=cabins,
+                [(it["duration_min"], it["soak_min"], operators[it["operator_id"]]) for it in items],
+                cabins=cabins_at(steps, location),
                 location=location,
                 **others,
             )

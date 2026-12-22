@@ -519,7 +519,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   voce ALLUNGA la visita della sua durata (la variante «Capelli lunghi +15'»), vedi §7.
   `addon_for` M2M verso `Service` (related_name="addons", vuoto di serie): solo per un
   aggiuntivo, i servizi a cui si applica; vuoto = a tutti, come prima (vedi §7).
-  `cabin` FK `Cabin` null (cabina occupata per attivo + posa).
+  `cabin` FK `Cabin` null (cabina occupata per attivo + posa del listino; un'attesa più lunga
+  fra un servizio e il successivo è un buco, e la cabina è libera: `occupancy.soak_in_cabin`).
 - `Cabin`: salon FK, name, quantity (postazioni, default 1), active, order, location FK
   "core.Location" null (SET_NULL). Senza sede vale per tutte le sedi (ogni visita del salone
   la occupa, com'era); con una sede la occupano solo le visite di quella sede e vincola solo

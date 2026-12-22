@@ -387,7 +387,7 @@ def restore_released(appointment: Appointment, *, actor=None, force: bool = Fals
             appointment.start,
             [(it.duration_min, it.soak_min, it.operator) for it in items],
             exclude_appointment_id=appointment.id,
-            cabin_ids=cabins_at([it.service for it in items], appointment.location),
+            cabins=cabins_at([(it.service, it.duration_min, it.soak_min) for it in items], appointment.location),
             location=appointment.location,
         )
     appointment.status = Appointment.Status.CONFIRMED
