@@ -8,7 +8,7 @@
 // <DkPanel> reso da qui: cambiando schermata il pannello non si rimonta (né
 // riparte l'animazione d'ingresso, né cambia il suo posto fra i livelli di Esc).
 import React, { useEffect, useRef, useState } from 'react';
-import { ApiError, toastApiError, nameIn, Icon, timeLabel, fmtDateIt, toDateStr, statusMeta, depositMeta } from '@youty/shared';
+import { ApiError, toastApiError, nameIn, Icon, timeLabel, fmtDate, toDateStr, statusMeta, depositMeta } from '@youty/shared';
 import DkPanel from '../../../ui/DkPanel.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import FlowSteps from '../FlowSteps.jsx';
@@ -565,7 +565,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
    * e il blocco su cui si sta intervenendo è evidenziato, così non si perde mai
    * di vista il contesto (a schermo stretto il pannello prende tutto). */
   return (
-    <DkPanel onClose={onClose} title={appt.client?.full_name} sub={`${fmtDateIt(dateStr)} · ${timeLabel(startMin)}–${timeLabel(endMin)}${atPlace}`}
+    <DkPanel onClose={onClose} title={appt.client?.full_name} sub={`${fmtDate(dateStr, lang)} · ${timeLabel(startMin)}–${timeLabel(endMin)}${atPlace}`}
       foot={(
         <DetailFooter
           appt={appt} t={t} itemsEditable={itemsEditable} dirty={dirty} itemsDirty={itemsDirty} noteDirty={noteDirty}
@@ -632,7 +632,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           {/* margin — behind a small toggle */}
           <MarginSection showMargin={showMargin} setShowMargin={setShowMargin} margin={margin} t={t} lang={lang} />
           {/* storico della visita — anche lui dietro un interruttore */}
-          <HistorySection apptId={appt.id} version={appt.updated_at} t={t} fireToast={fireToast} />
+          <HistorySection apptId={appt.id} version={appt.updated_at} t={t} lang={lang} fireToast={fireToast} />
         </div>
 
         {/* che cosa si fa */}

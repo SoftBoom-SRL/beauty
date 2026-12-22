@@ -1,7 +1,7 @@
 // RightRail — cash-up (sales/today-summary), «da richiamare» (slot liberati per
 // caparra non pagata), AI opportunities placeholder, waitlist top-3
 import React from 'react';
-import { Avatar, Icon, fmtDateIt, minutesOfDay, timeLabel, toDateStr } from '@youty/shared';
+import { Avatar, Icon, fmtDate, minutesOfDay, timeLabel } from '@youty/shared';
 import { placeName, siteCount } from '../../app/locationAccess.js';
 import { useDash } from '../../ctx.jsx';
 import { fmtMoney, initialsOf, prefLabel, svcLabel } from './lib.js';
@@ -144,7 +144,7 @@ function ReleasedRail({ t, lang, salon, released, canWrite, onRestore, onCalledB
                 <button onClick={() => onOpenAppt && onOpenAppt(a)} style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.client?.full_name}</div>
                   <div className="t-sm tabnum" style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-                    {fmtDateIt(toDateStr(a.start), { weekday: false })} · {timeLabel(minutesOfDay(a.start))} · {svcLabel(a)}{placeName(salon, a.location_id) ? ' · ' + placeName(salon, a.location_id) : ''}
+                    {fmtDate(a.start, lang, { weekday: false })} · {timeLabel(minutesOfDay(a.start))} · {svcLabel(a)}{placeName(salon, a.location_id) ? ' · ' + placeName(salon, a.location_id) : ''}
                   </div>
                 </button>
                 {a.client?.phone && (

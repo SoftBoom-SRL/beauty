@@ -4,7 +4,7 @@
 // Categories open the global 'catsmgr' modal. Consumes deepLink 'log-today'.
 // Commissioni & Notifiche have no API backing → informational rows (fase 2 / Yourang).
 import { useEffect, useState } from 'react';
-import { Icon, fmtDateIt, fmtTime } from '@youty/shared';
+import { Icon, fmtDate, fmtTime } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import BookingsOptimPage from './BookingsOptimPage.jsx';
 import ActivityLogPage from './ActivityLogPage.jsx';
@@ -291,7 +291,7 @@ export default function ImpostazioniSection() {
             tag="Yourang"
             sub={yourang?.connected
               ? (yourang.last_sync_at
-                ? t('Clienti, servizi e appuntamenti sincronizzati con Yourang', 'Clients, services and appointments synced with Yourang') + ' · ' + t('ultima sincronizzazione', 'last sync') + ' ' + fmtDateIt(yourang.last_sync_at, { weekday: false }) + ' ' + fmtTime(yourang.last_sync_at)
+                ? t('Clienti, servizi e appuntamenti sincronizzati con Yourang', 'Clients, services and appointments synced with Yourang') + ' · ' + t('ultima sincronizzazione', 'last sync') + ' ' + fmtDate(yourang.last_sync_at, lang, { weekday: false }) + ' ' + fmtTime(yourang.last_sync_at)
                 : yourang.last_error
                   ? t('La prima sincronizzazione non è riuscita.', 'The first sync did not succeed.')
                   : t('Prima sincronizzazione in corso: clienti, servizi e appuntamenti arrivano da Yourang nei prossimi minuti.', 'First sync in progress: clients, services and appointments are arriving from Yourang in the next few minutes.'))

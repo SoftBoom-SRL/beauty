@@ -7,7 +7,7 @@
 // interruttori della web app, spenti di serie e cambiati solo dal titolare:
 // «Privacy e consensi nell'app» e «Dichiarazione di salute dall'app».
 import React, { useCallback, useEffect, useState } from 'react';
-import { Icon, Toggle, fmtDateIt, nameIn, toastApiError } from '@youty/shared';
+import { Icon, Toggle, fmtDate, nameIn, toastApiError } from '@youty/shared';
 import DkModal from '../../ui/DkModal.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import DkSeg from '../../ui/DkSeg.jsx';
@@ -239,7 +239,7 @@ export default function ConsentDocsPage({ onBack }) {
       {edit && (
         <DkModal open onClose={() => setEdit(null)} width={640}
           title={edit.original ? t('Modifica modulo', 'Edit form') : t('Nuovo modulo', 'New form')}
-          sub={edit.original ? t(`Versione ${edit.original.version} · pubblicata il ${fmtDateIt(edit.original.published_at, { weekday: false })}`, `Version ${edit.original.version} · published on ${fmtDateIt(edit.original.published_at, { weekday: false })}`) : null}
+          sub={edit.original ? t(`Versione ${edit.original.version} · pubblicata il ${fmtDate(edit.original.published_at, 'it', { weekday: false })}`, `Version ${edit.original.version} · published on ${fmtDate(edit.original.published_at, 'en', { weekday: false })}`) : null}
           foot={<React.Fragment>
             {edit.original && (
               <button className="dk-btn dk-btn--ghost" style={{ marginRight: 'auto' }} onClick={() => (edit.original.is_active ? setConfirmDel(edit.original) : setActive(edit.original, true))}>
@@ -314,7 +314,7 @@ export default function ConsentDocsPage({ onBack }) {
                   style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '11px 13px', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left' }}>
                   <span style={{ fontWeight: 700 }}>v{v.version}</span>
                   {v.is_current && <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ok)', background: 'var(--ok-tint)', padding: '1px 8px', borderRadius: 99 }}>{t('in uso', 'in use')}</span>}
-                  <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{fmtDateIt(v.published_at, { weekday: false })} · {t(`${v.signatures_count} firme`, `${v.signatures_count} signatures`)}</span>
+                  <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{fmtDate(v.published_at, lang, { weekday: false })} · {t(`${v.signatures_count} firme`, `${v.signatures_count} signatures`)}</span>
                   <Icon name={versions.open === v.id ? 'chevU' : 'chevD'} size={15} color="var(--muted)" />
                 </button>
                 {versions.open === v.id && (

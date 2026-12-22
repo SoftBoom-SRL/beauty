@@ -4,7 +4,7 @@
 // Prima erano due scritte, e per spostare di un quarto d'ora o passare la
 // cliente alla collega bisognava entrare in «Riprogramma», che è un'altra
 // schermata. Senza hook: gli spostamenti sono di useMoveFromPanel.
-import { Avatar, Icon, fmtDateIt, fmtDur, timeLabel } from '@youty/shared';
+import { Avatar, Icon, fmtDate, fmtDur, timeLabel } from '@youty/shared';
 import { groupOperatorMark, initialsOf, LAST_START_MIN, operatorMarkMeta } from '../../lib.js';
 import { pillVars } from '../../../../ui/colorTools.js';
 import DateInput from '../../parts/DateInput.jsx';
@@ -70,7 +70,7 @@ export default function WhoWhenCard({
             <button className="dk-btn dk-btn--clay" disabled={movingBusy} style={{ height: 30, fontSize: 12, padding: '0 11px' }}
               onClick={() => applyMove({ dateIso: viewDate })}
               title={t('Sposta l’appuntamento a questo giorno, alla stessa ora', 'Move the appointment to this day, at the same time')}>
-              <Icon name="calendar" size={13} color="#fff" />{t(`Sposta a ${fmtDateIt(viewDate, { weekday: false })}`, `Move to ${fmtDateIt(viewDate, { weekday: false })}`)}
+              <Icon name="calendar" size={13} color="#fff" />{t(`Sposta a ${fmtDate(viewDate, 'it', { weekday: false })}`, `Move to ${fmtDate(viewDate, 'en', { weekday: false })}`)}
             </button>
           ) : (
             <span className="t-sm" style={{ color: 'var(--ink-2)', opacity: 0.7 }}>{t('sfoglia i giorni: l’agenda ti segue', 'browse the days: the agenda follows')}</span>

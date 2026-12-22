@@ -11,7 +11,7 @@
 // - Con più sedi: filtro della sede (location_id su ogni chiamata; «Tutte» =
 //   i numeri di sempre) e «Confronto sedi» (GET /api/insights/by-location).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { EmptyState, Icon, fmtDateIt, fmtEurOrZero, apiErrorText } from '@youty/shared';
+import { EmptyState, Icon, fmtDate, fmtEurOrZero, apiErrorText } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { buildAllKpis, loadFavs, saveFavs, comparisonRanges, DEFAULT_FAVS } from './kpiDefs.js';
 import KpiBand from './KpiBand.jsx';
@@ -174,7 +174,7 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
   const allKpis = useMemo(() => buildAllKpis(kpis, prevKpis, t, lang, eur, curCmpKpis), [kpis, prevKpis, curCmpKpis, t, lang, eur]);
   const cmpTitle = cmpRange
     ? t('Confronto con lo stesso tratto del periodo precedente: ', 'Compared with the same stretch of the previous period: ')
-      + fmtDateIt(cmpRange.date_from, { weekday: false, year: true }) + ' – ' + fmtDateIt(cmpRange.date_to, { weekday: false, year: true })
+      + fmtDate(cmpRange.date_from, lang, { weekday: false, year: true }) + ' – ' + fmtDate(cmpRange.date_to, lang, { weekday: false, year: true })
     : undefined;
 
   const totalRevenue = Number(kpis?.revenue || 0);

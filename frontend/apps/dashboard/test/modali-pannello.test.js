@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { fmtDateIt, isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
+import { fmtDate, isoAtMin, parseISO, toDateStr, todayStr } from '@youty/shared';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
 
 const { default: ApptDetailModal } = await loadComponent('apps/dashboard/src/sections/agenda/modals/ApptDetailModal.jsx', {
@@ -160,7 +160,7 @@ test('un altro giorno sfogliato dal pannello: «Sposta a …» alla stessa ora, 
   g.button('Sposta a').props.onClick();
   await settle(g);
   assert.deepEqual(g.moves().map((p) => p.body), [{ start: isoAtMin(day4, 600), force: false }]);
-  assert.equal(g.lastToast().msg, `Spostato · ${fmtDateIt(day4)} · 10:00`);
+  assert.equal(g.lastToast().msg, `Spostato · ${fmtDate(day4, 'it')} · 10:00`);
   // «Annulla» dell'avviso: la voce del gesto, dalla pila del server
   g.state.onPost = (url) => Promise.resolve(url === '/api/agenda/undo' ? { label: 'Spostamento di Maria', date: DAY } : {});
   g.lastToast().undoFn();

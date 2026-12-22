@@ -4,7 +4,7 @@
 // ora» era riscritto a ogni avviso: qui si leggono e si provano da soli.
 // Icona, «Annulla» e momento dell'avviso restano a chi lo manda.
 // Logica pura: la caricano anche i test con `node --test`.
-import { fmtDateIt, timeLabel } from '@youty/shared';
+import { fmtDate, timeLabel } from '@youty/shared';
 import { firstName } from './appt.js';
 import { dayTimeLabel } from './calendar.js';
 
@@ -55,7 +55,7 @@ export const weekMovedText = (t, where) => t('Spostato · ', 'Moved · ') + wher
 /** Spostamento dal pannello di dettaglio (ora, giorno o «Passa a»): il
  *  giorno si scrive solo se cambia. `who` = l'operatrice che la prende. */
 export function panelMovedText(t, { reassigned, who, day, baseDate, target }) {
-  const when = day === baseDate ? timeLabel(target) : `${fmtDateIt(day)} · ${timeLabel(target)}`;
+  const when = day === baseDate ? timeLabel(target) : `${t(fmtDate(day, 'it'), fmtDate(day, 'en'))} · ${timeLabel(target)}`;
   return reassigned
     ? t(`Passato a ${who?.first_name || ''}, ${when}`, `Moved to ${who?.first_name || ''}, ${when}`)
     : t(`Spostato · ${when}`, `Moved · ${when}`);

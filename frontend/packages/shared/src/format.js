@@ -222,9 +222,11 @@ export function addDays(date, n) {
   return d;
 }
 
-/** Italian long date, e.g. "Mercoledì 12 novembre" (capitalized weekday).
- *  fmtDateIt(date, { weekday: false }) → "12 novembre 2026" */
-export function fmtDateIt(date, { weekday = true, year = false } = {}) {
+/** La data per esteso nella lingua di chi legge: «Mercoledì 12 novembre» o
+ *  «Wednesday 12 November»; `weekday: false` senza il giorno della settimana,
+ *  `year: true` con l'anno. Era solo in italiano (fmtDateIt), e la dashboard in
+ *  inglese scriveva «Since 15 dicembre» (09-17 della revisione del 22/12/2026). */
+export function fmtDate(date, lang, { weekday = true, year = false } = {}) {
   const d = parseISO(date);
   const opts = { day: 'numeric', month: 'long' };
   if (weekday) opts.weekday = 'long';
@@ -232,6 +234,6 @@ export function fmtDateIt(date, { weekday = true, year = false } = {}) {
   // Un istante si legge sul calendario del salone; una data pura è già un
   // giorno e va lasciata dov'è.
   if (isInstant(date)) opts.timeZone = SALON_TZ;
-  const s = d.toLocaleDateString('it-IT', opts);
+  const s = d.toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', opts);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

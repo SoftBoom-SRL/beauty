@@ -2,7 +2,7 @@
 // righe e importi, e le azioni del suo stato (pronto, spedito, ritirato,
 // annulla, annulla e rimborsa). Il rimborso lo fa il titolare.
 import React, { useState } from 'react';
-import { fmtDateIt, fmtEur, fmtTime, Icon, toastApiError, toDateStr, todayStr } from '@youty/shared';
+import { fmtDate, fmtEur, fmtTime, Icon, toastApiError, toDateStr, todayStr } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkConfirm, DkModal } from '../../ui/index.js';
 import { shopApi } from '../../api/shop.js';
@@ -43,7 +43,7 @@ export default function OrderModal({ order, isOwner, onClose, onChanged }) {
     <React.Fragment>
       <DkModal open onClose={onClose} width={620}
         title={t(`Ordine #${order.code}`, `Order #${order.code}`)}
-        sub={`${fmtDateIt(order.created_at, { weekday: false, year: true })} · ${fmtTime(order.created_at)}`}
+        sub={`${fmtDate(order.created_at, lang, { weekday: false, year: true })} · ${fmtTime(order.created_at)}`}
         foot={actions.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
             {actions.map((act) => {

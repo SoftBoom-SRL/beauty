@@ -5,7 +5,7 @@
 // `openPlace` = la sede dell'appuntamento aperto, quando non è quella a video
 // (null se lo è): lì «Sposta qui» non c'è, e si dice perché.
 import React from 'react';
-import { Icon, NumInput, fmtDateIt, isoAtMin, timeLabel, toDateStr } from '@youty/shared';
+import { Icon, NumInput, fmtDate, isoAtMin, timeLabel } from '@youty/shared';
 import { BREAK_DEFAULT_MIN, BREAK_PRESETS, aStartMin, firstName } from '../lib.js';
 
 export default function SlotMenu({ slotMenu, setSlotMenu, operators, openAppt, openPlace = null, date, t, onMoveHere, onNewAppt, onAddBreak }) {
@@ -73,7 +73,7 @@ export default function SlotMenu({ slotMenu, setSlotMenu, operators, openAppt, o
                 <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--clay-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="calendar" size={15} color="var(--clay-ink)" /></div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t(`Sposta qui ${firstName(openAppt.client?.full_name)}`, `Move ${firstName(openAppt.client?.full_name)} here`)}</div>
-                  <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5 }}>{t(`da ${fmtDateIt(toDateStr(openAppt.start), { weekday: false })} ${timeLabel(aStartMin(openAppt))}`, `from ${fmtDateIt(toDateStr(openAppt.start), { weekday: false })} ${timeLabel(aStartMin(openAppt))}`)}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5 }}>{t(`da ${fmtDate(openAppt.start, 'it', { weekday: false })} ${timeLabel(aStartMin(openAppt))}`, `from ${fmtDate(openAppt.start, 'en', { weekday: false })} ${timeLabel(aStartMin(openAppt))}`)}</div>
                 </div>
               </button>
             )}

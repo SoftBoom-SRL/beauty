@@ -4,7 +4,7 @@
 // mette e lo toglie chi ha il permesso «clienti». Alla cliente non arriva
 // mai: l'app e l'assistente le dicono solo di contattare il salone.
 import { useState } from 'react';
-import { Icon, fmtDateIt } from '@youty/shared';
+import { Icon, fmtDate } from '@youty/shared';
 import DkModal from '../../ui/DkModal.jsx';
 import { clientsApi } from '../../api/clients.js';
 import { blacklistSince } from './helpers.js';
@@ -27,7 +27,7 @@ export function BlacklistBanner({ c, canWrite, onChanged, t, fireToast, toastErr
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--danger)' }}>{t('In lista nera', 'Blacklisted')}</div>
         <div className="t-sm" style={{ color: 'var(--ink-2)', marginTop: 1 }}>
-          {[c.blacklist_reason, blacklistSince(c, t, (d) => fmtDateIt(d, { weekday: false }))].filter(Boolean).join(' · ')}
+          {[c.blacklist_reason, blacklistSince(c, t, (d) => t(fmtDate(d, 'it', { weekday: false }), fmtDate(d, 'en', { weekday: false })))].filter(Boolean).join(' · ')}
         </div>
         <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 1 }}>
           {t('Dall’app e dall’assistente non può prenotare né mettersi in lista d’attesa; dall’agenda sì, dopo una conferma.', 'She can’t book or join the waiting list from the app or the assistant; from the agenda you can, after confirming.')}

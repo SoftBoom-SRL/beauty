@@ -3,13 +3,13 @@
 // incassata, e quando (GET /appointments/{id}/history, le righe del registro
 // attività). Si legge solo quando lo si apre, e di nuovo se la visita cambia
 // mentre è aperto (`version`).
-import { Icon, fmtDateIt, minutesOfDay, timeLabel, toastApiError } from '@youty/shared';
+import { Icon, fmtDate, minutesOfDay, timeLabel, toastApiError } from '@youty/shared';
 import { useState } from 'react';
 import { historyRows } from '../../lib.js';
 import { getAppointmentHistory } from '../../agendaApi.js';
 import { useResource } from '../../../../hooks/useResource.js';
 
-export default function HistorySection({ apptId, version, t, fireToast }) {
+export default function HistorySection({ apptId, version, t, lang, fireToast }) {
   const [open, setOpen] = useState(false);
   const { data, loading } = useResource(
     () => getAppointmentHistory(apptId),
@@ -33,7 +33,7 @@ export default function HistorySection({ apptId, version, t, fireToast }) {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{r.summary}</div>
                   <div className="t-sm tabnum" style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-                    {fmtDateIt(r.at, { weekday: false })} · {timeLabel(minutesOfDay(r.at))} · {r.who}
+                    {fmtDate(r.at, lang, { weekday: false })} · {timeLabel(minutesOfDay(r.at))} · {r.who}
                   </div>
                 </div>
               </div>

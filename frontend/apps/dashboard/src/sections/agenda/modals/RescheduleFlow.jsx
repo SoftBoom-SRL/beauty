@@ -10,7 +10,7 @@
 // `busy`/`setBusy` sono del pannello, che resta aperto sotto; `place` la sede
 // della visita, nei saloni con più d'una: gli orari sono i suoi.
 import React, { useEffect, useRef, useState } from 'react';
-import { toastApiError, Icon, timeLabel, minutesOfDay, fmtDateIt, todayStr, toDateStr } from '@youty/shared';
+import { toastApiError, Icon, timeLabel, minutesOfDay, fmtDate, todayStr, toDateStr } from '@youty/shared';
 import DkPanel from '../../../ui/DkPanel.jsx';
 import DateInput from '../parts/DateInput.jsx';
 import { aStartMin, isoAtMin, hmToMin } from '../lib.js';
@@ -135,7 +135,7 @@ export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireTo
   const anyRecommended = (slots || []).some((s) => s.recommended) && (slots || []).some((s) => s.recommended === false);
 
   return (
-    <DkPanel onClose={onClose} title={t('Riprogramma', 'Reschedule')} sub={`${appt.client?.full_name} · ${t('attuale', 'currently')} ${fmtDateIt(apptDay, { weekday: false })} ${timeLabel(aStartMin(appt))}${place ? ' · ' + place : ''}`}
+    <DkPanel onClose={onClose} title={t('Riprogramma', 'Reschedule')} sub={`${appt.client?.full_name} · ${t('attuale', 'currently')} ${fmtDate(apptDay, lang, { weekday: false })} ${timeLabel(aStartMin(appt))}${place ? ' · ' + place : ''}`}
       foot={
         <React.Fragment>
           <button className="dk-btn dk-btn--ghost" onClick={onBack}>{t('Indietro', 'Back')}</button>
@@ -148,7 +148,7 @@ export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireTo
         <Icon name="calendar" size={17} color="var(--clay-ink)" />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="t-meta" style={{ fontSize: 9.5, marginBottom: 1 }}>{t('Nuova data', 'New date')}</div>
-          <div style={{ fontWeight: 700, fontSize: 13.5 }}>{fmtDateIt(date)}</div>
+          <div style={{ fontWeight: 700, fontSize: 13.5 }}>{fmtDate(date, lang)}</div>
         </div>
         <DateInput value={date} min={todayStr()} onPick={setDate} aria-label={t('Nuova data', 'New date')} style={{ border: '1px solid var(--hair)', borderRadius: 8, padding: '6px 8px', fontSize: 12.5, fontFamily: 'var(--sans)', outline: 'none', cursor: 'pointer', color: 'var(--ink)' }} />
       </div>

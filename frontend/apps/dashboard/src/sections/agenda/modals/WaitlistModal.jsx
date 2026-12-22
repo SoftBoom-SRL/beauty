@@ -4,14 +4,14 @@
 // sul server): se richiama la si propone da qui, e si può rimettere in attesa.
 // NOTE: entries are created by clients from the app — no staff add-form (API is client-only).
 import { useEffect, useState } from 'react';
-import { toastApiError, Avatar, Icon, fmtDateIt, toDateStr } from '@youty/shared';
+import { toastApiError, Avatar, Icon, fmtDate } from '@youty/shared';
 import DkDrawer from '../../../ui/DkDrawer.jsx';
 import { useDash } from '../../../ctx.jsx';
 import * as agendaApi from '../agendaApi.js';
 import { initialsOf, prefLabel, wlDaysWaiting, MODAL_SWAP_MS } from '../lib.js';
 
 export default function WaitlistModal({ onClose }) {
-  const { t, fireToast, openModal, hasScope } = useDash();
+  const { t, lang, fireToast, openModal, hasScope } = useDash();
   const canWrite = hasScope('agenda');
   const [list, setList] = useState(null); // null = loading
   const [busyId, setBusyId] = useState(null);
@@ -97,7 +97,7 @@ export default function WaitlistModal({ onClose }) {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 700, fontSize: 14 }}>{w.client_name}</span>
                         {pos === 0 && !contacted && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99 }}>{t('Prossima', 'Next up')}</span>}
-                        {contacted && <span style={{ fontSize: 10, fontWeight: 700, color: '#2E7D44', background: '#E7F3EA', padding: '1px 7px', borderRadius: 99 }}>{t('Contattata il', 'Contacted on')} {fmtDateIt(toDateStr(w.contacted_at), { weekday: false })}</span>}
+                        {contacted && <span style={{ fontSize: 10, fontWeight: 700, color: '#2E7D44', background: '#E7F3EA', padding: '1px 7px', borderRadius: 99 }}>{t('Contattata il', 'Contacted on')} {fmtDate(w.contacted_at, lang, { weekday: false })}</span>}
                       </div>
                       <div className="t-sm" style={{ color: 'var(--muted)' }}>
                         {w.service_name}{w.operator_name ? ' · ' + t('con', 'with') + ' ' + w.operator_name.split(' ')[0] : ''}
@@ -111,7 +111,7 @@ export default function WaitlistModal({ onClose }) {
                       <Icon name="clock" size={11} color="var(--muted-2)" />{prefLabel(w, t)}
                     </span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 600, color: 'var(--muted)', background: 'var(--surface-2)', padding: '3px 8px', borderRadius: 99 }}>
-                      {t('Dal', 'Since')} {fmtDateIt(toDateStr(w.created_at), { weekday: false })}{days > 0 ? ` · ${days}g` : ''}
+                      {t('Dal', 'Since')} {fmtDate(w.created_at, lang, { weekday: false })}{days > 0 ? ` · ${days}${t('g', 'd')}` : ''}
                     </span>
                   </div>
                   {canWrite && (

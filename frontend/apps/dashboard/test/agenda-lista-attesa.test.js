@@ -76,6 +76,14 @@ test('un clic sbagliato su «Contattato» si annulla, dall\'avviso o dalla sched
   assert.equal(g.d.fireToast.calls.at(-1)[0].msg, 'Rita è di nuovo in attesa');
 });
 
+test('in inglese le date sono in inglese (09-17)', async () => {
+  const g = await modal([entry(2, 'Rita Neri'), entry(1, 'Noemi Pagano', contacted(20))]);
+  globalThis.__dash = { ...globalThis.__dash, t: (it, en) => en, lang: 'en' };
+  g.m.render();
+  assert.match(textOf(g.card('Rita')), /Since 12 December · \d+d/);
+  assert.match(textOf(g.card('Noemi')), /Contacted on 20 December/);
+});
+
 test('nella colonna di destra solo chi aspetta; se restano solo contattate lo dice', () => {
   dash();
   const rail = (waitlist) => { const m = mount(RightRail, { waitlist }); mounted.push(m); return textOf(m.tree); };

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { fmtDateIt, parseISO, timeLabel } from '@youty/shared';
+import { fmtDate, parseISO, timeLabel } from '@youty/shared';
 import { DOW_EN, DOW_IT, firstName } from '../src/sections/agenda/lib.js';
 import {
   breakAddedText, calledBackText, movedText, nothingToUndoText, panelMovedText, pauseMovedText, restoredText, splitText,
@@ -79,7 +79,7 @@ test('settimana e pannello di dettaglio', () => {
       for (const who of [{ first_name: 'Bea' }, undefined]) {
         for (const reassigned of [false, true]) {
           const target = 11 * 60;
-          const when = day === baseDate ? timeLabel(target) : `${fmtDateIt(day)} · ${timeLabel(target)}`;
+          const when = day === baseDate ? timeLabel(target) : `${fmtDate(day, lang)} · ${timeLabel(target)}`;
           const was = reassigned
             ? t(`Passato a ${who?.first_name || ''}, ${when}`, `Moved to ${who?.first_name || ''}, ${when}`)
             : t(`Spostato · ${when}`, `Moved · ${when}`);
@@ -89,6 +89,7 @@ test('settimana e pannello di dettaglio', () => {
     }
   }
   assert.equal(panelMovedText(tFor('it'), { reassigned: false, day: DATE, baseDate: '2026-10-01', target: 660 }), 'Spostato · Venerdì 2 ottobre · 11:00');
+  assert.equal(panelMovedText(tFor('en'), { reassigned: false, day: DATE, baseDate: '2026-10-01', target: 660 }), 'Moved · Friday 2 October · 11:00');
 });
 
 test('«torna indietro»', () => {

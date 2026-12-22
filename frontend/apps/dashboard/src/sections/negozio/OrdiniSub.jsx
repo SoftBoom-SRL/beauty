@@ -1,7 +1,7 @@
 // OrdiniSub.jsx — gli ordini del negozio online (GET /api/shop/orders), filtrati
 // per gruppo di stati, con la scheda dell'ordine e le sue azioni.
 import React, { useState } from 'react';
-import { EmptyState, fmtDateIt, fmtEur, fmtTime, Icon, toastApiError } from '@youty/shared';
+import { EmptyState, fmtDate, fmtEur, fmtTime, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import SearchToolbar from '../../ui/SearchToolbar.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
@@ -63,7 +63,7 @@ export default function OrdiniSub({ isOwner, liveTick }) {
                   style={{ display: 'grid', gridTemplateColumns: '90px 1.4fr 2fr 110px 170px', gap: 12, padding: '12px 20px', alignItems: 'center', borderTop: '1px solid var(--hair)', cursor: 'pointer' }}>
                   <div>
                     <div className="t-num" style={{ fontWeight: 700 }}>#{o.code}</div>
-                    <div className="t-sm" style={{ color: 'var(--muted-2)' }}>{fmtDateIt(o.created_at, { weekday: false })} · {fmtTime(o.created_at)}</div>
+                    <div className="t-sm" style={{ color: 'var(--muted-2)' }}>{fmtDate(o.created_at, lang, { weekday: false })} · {fmtTime(o.created_at)}</div>
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.client_name || t('Cliente eliminata', 'Deleted client')}</div>

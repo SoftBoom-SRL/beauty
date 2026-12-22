@@ -9,7 +9,7 @@
 // guardando (ctx.agendaDate), non oggi. Il tasto N è la scorciatoia del
 // pulsante, da ogni sezione.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Avatar, EmptyState, Icon, fmtDateIt, salonTzOpts } from '@youty/shared';
+import { Avatar, EmptyState, Icon, fmtDate, salonTzOpts } from '@youty/shared';
 import { useDash } from '../ctx.jsx';
 import { useClickAway } from '../hooks/useClickAway.js';
 import { hasOpenLayer } from '../ui/layers.js';
@@ -95,7 +95,7 @@ export default function Topbar() {
   return (
     <header className="dk-top">
       <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
-        <div className="t-meta" style={{ color: 'var(--clay-ink)', fontSize: 10, whiteSpace: 'nowrap' }}>{fmtDateIt(new Date())}</div>
+        <div className="t-meta" style={{ color: 'var(--clay-ink)', fontSize: 10, whiteSpace: 'nowrap' }}>{fmtDate(new Date(), lang)}</div>
         <div style={{ fontFamily: 'var(--serif)', fontSize: 21, fontWeight: 600, letterSpacing: '-0.015em', lineHeight: 1.05, marginTop: 2 }}>{title}</div>
       </div>
       <div style={{ flex: 1 }} />
