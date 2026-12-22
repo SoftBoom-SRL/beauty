@@ -371,10 +371,9 @@ def search_appointments(request, q: str = ""):
             "operator_name": a.operator.full_name,
             "services": [it.service.name_it for it in a.items.all()],
         }
-        for a in search.search_appointments(ctx.salon, q)
         # le clienti sono di tutto il salone, le visite di una sede: chi ne vede
         # solo alcune trova solo le visite di quelle (e quelle senza sede)
-        if can_see_location(ctx, a.location_id)
+        for a in search.search_appointments(ctx.salon, q, location_ids=allowed_location_ids(ctx))
     ]
 
 

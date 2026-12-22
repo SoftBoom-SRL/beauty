@@ -203,6 +203,21 @@ class LocationAccessTests(RealShiftsTestBase):
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.everywhere)
         self.assertEqual([h["id"] for h in res.json()], [self.in_nord.id])
 
+    def test_the_search_finds_her_visit_after_many_elsewhere(self):
+        """01-06 della revisione del 22/12/2026: il limite si applicava prima del filtro per sede."""
+        from ..models import Appointment
+        from ..services.search import SEARCH_LIMIT
+
+        for days in range(SEARCH_LIMIT + 1):
+            visit = self.book(self.bea, self.marta, _aware(self.day, 10) + dt.timedelta(days=days), [(self.cut30, 30, 0)])
+            Appointment.objects.filter(pk=visit.pk).update(location=self.nord)
+        hers = self.book(self.bea, self.giulia, _aware(self.day, 10) + dt.timedelta(days=30), [(self.cut30, 30, 0)])
+        Appointment.objects.filter(pk=hers.pk).update(location=self.centro)
+        res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.limited)
+        self.assertEqual([h["id"] for h in res.json()], [hers.id])
+        res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.everywhere)
+        self.assertEqual(len(res.json()), SEARCH_LIMIT)
+
     def test_the_history_of_a_visit_of_the_other_location_does_not_exist_for_her(self):
         # Lo storico mostra chi ha creato, spostato o incassato la visita: con
         # salon_get da solo una receptionist del Centro leggeva quello di Nord.
