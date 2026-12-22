@@ -20,6 +20,8 @@ from .services import apply_movement, lock_salon
 def generate_draft_orders(salon, author=None):
     """Bozze d'ordine per i prodotti attivi sotto soglia, raggruppate per fornitore.
 
+    Conta la giacenza totale del salone: una sede sotto la sua soglia quando il
+    totale basta è merce da trasferire, e lo dice la dashboard (OrdiniSub).
     Esclude i prodotti già presenti in ordini draft/sent. Quantità proposta:
     `reorder_qty`, oppure `min_threshold − stock_qty` se reorder_qty è 0.
     Se esiste già una bozza per il fornitore, le righe vengono aggiunte lì.

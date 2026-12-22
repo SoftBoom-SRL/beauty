@@ -1269,7 +1269,8 @@ rettifiche di cassa (`test_corrections`).
   data inesistente → 400). `location_id` facoltativo; chi è limitato ad alcune sedi vede i
   movimenti delle sue e quelli senza sede. `MovementOut.location_id`/`location_name`.
 - CRUD `/suppliers` (la propagazione ai prodotti è automatica via FK).
-- GET `/orders`; POST `/orders/generate` → generate_draft_orders;
+- GET `/orders`; POST `/orders/generate` → generate_draft_orders (sul totale del salone:
+  una sede scoperta quando il totale basta non genera ordini, si trasferisce la merce);
   PUT `/orders/{id}` {lines:[{id, qty_ordered}]} (la stessa riga due volte → 400 «La stessa
   riga d'ordine compare più volte»); POST `/orders/{id}/send` {method} →
   status sent + emit `supplier.order` {supplier, righe} + log;

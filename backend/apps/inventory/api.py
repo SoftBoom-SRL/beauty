@@ -604,7 +604,13 @@ def list_orders(request, status: str = "", supplier_id: Optional[int] = None):
 
 @router.post("/orders/generate", auth=staff_auth, response=list[OrderOut])
 def generate_orders(request):
-    """Genera bozze d'ordine per i prodotti sotto soglia, raggruppate per fornitore."""
+    """Genera bozze d'ordine per i prodotti sotto soglia, raggruppate per fornitore.
+
+    Conta la giacenza totale del salone. Con le giacenze per sede, un prodotto
+    che nel totale basta ma manca in una sede (`stock_levels`) non genera
+    ordini: la merce c'è già e va trasferita. Restano fuori anche i prodotti
+    già in una bozza o in un ordine inviato.
+    """
     ctx = request.auth
     require_scope(ctx, "inventory")
     orders = generate_draft_orders(ctx.salon, author=ctx.user)

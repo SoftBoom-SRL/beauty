@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  atLocation, byLocationOn, defaultMoveLocation, levelAt, levelState, levelsLine, locationMissing,
+  atLocation, byLocationOn, defaultMoveLocation, levelAt, levelState, levelsLine, locationMissing, locationShortages,
   showLocationSwitch, thresholdValue, transferTargets, withLocation,
 } from '../src/sections/magazzino/locations.js';
 import { find, findAll, installDom, loadComponent, mount, textOf, tick } from './grid-harness.mjs';
@@ -131,4 +131,55 @@ test('«Carico merce»: «Attuale» e «dopo» sono della sede in cui entra la m
   assert.deepEqual(at(true, 2), [true, 'Attuale: 0 unità → 1']);
   assert.deepEqual(at(true, 1), [false, 'Attuale: 5 unità → 6']);
   assert.deepEqual(at(false, null), [false, 'Attuale: 5 unità → 6']);
+});
+
+/* ---- «Genera ordini» (08-05 della revisione del 22/12/2026) ---- */
+const row = (location_id, qty, stock_state, min_threshold = null) => ({ location_id, qty, min_threshold, stock_state });
+// quattordici al Centro e quattro a Mare: nel salone bastano, a Mare no
+const gel = { id: 1, name: 'Gel', active: true, stock_qty: '18.00', min_threshold: '5.00', stock_state: 'ok', stock_levels: [row(1, '14.00', 'ok'), row(2, '4.00', 'low')] };
+const lacca = { ...gel, id: 2, name: 'Lacca', stock_levels: [row(1, '18.00', 'ok')] };                        // a Mare non c'è mai stata
+const tinta = { ...gel, id: 3, name: 'Tinta', stock_qty: '3.00', stock_state: 'low', stock_levels: [row(1, '3.00', 'low')] }; // da riordinare davvero
+const crema = { ...gel, id: 4, name: 'Crema', stock_levels: [row(1, '0.00', 'low', '6.00'), row(2, '18.00', 'ok')] };
+
+test('la merce da spostare: basta nel salone, manca in una sede che la tiene', () => {
+  const short = (products, locations = [CENTRO, MARE]) => locationShortages(products, locations).map((s) => [s.product.name, s.location.name, s.qty, s.min]);
+  assert.deepEqual(short([gel, lacca, tinta, crema]), [['Crema', 'Centro', 0, 6], ['Gel', 'Mare', 4, 5]]);
+  assert.deepEqual(short([gel, crema], [MARE]), [['Gel', 'Mare', 4, 5]]); // chi vede una sede sola
+  assert.deepEqual(short([{ ...gel, active: false }]), []);
+  assert.deepEqual(short(null), []);
+});
+
+test('«Genera ordini» non dice «tutto sopra soglia» se una sede è sotto scorta', async () => {
+  const { default: OrdiniSub } = await loadComponent('apps/dashboard/src/sections/magazzino/OrdiniSub.jsx', { stubs: ['OrderCard.jsx'] });
+  installDom();
+  const press = async (allProds, { orders = [], byLocation = true, locations = [CENTRO, MARE] } = {}) => {
+    const toasts = [];
+    globalThis.__dash = { t, lang: 'it', fireToast: (x) => toasts.push(x.msg), salon: { name: 'Prova' }, locations, locationId: 1 };
+    globalThis.__api = { get: () => Promise.resolve({ items: [], count: 0 }), post: () => Promise.resolve(orders) };
+    const m = mount(OrdiniSub, { suppliers: [], allProds, canWrite: true, refreshShared() {}, liveTick: 0, byLocation });
+    try {
+      await tick();
+      m.render();
+      assert.equal(find(m.tree, (el) => el.props['data-to-move']), null); // prima di premere, niente
+      findAll(m.tree, (el) => el.type === 'button' && textOf(el).includes('Genera ordini'))[0].props.onClick();
+      await tick();
+      m.render();
+      return [toasts, textOf(find(m.tree, (el) => el.props['data-to-move']) || '')];
+    } finally { m.unmount(); }
+  };
+
+  const [toasts, note] = await press([gel, lacca]);
+  assert.deepEqual(toasts, ['Nessun riordino necessario · nel totale del salone la merce basta']);
+  assert.match(note, /Gel a Mare \(4, minimo 5\)/);
+  assert.match(note, /Trasferimento ad altra sede/);
+  // chi vede solo Mare non può trasferire dal Centro
+  assert.match((await press([gel], { locations: [MARE] }))[1], /Chiedi a chi vede le altre sedi/);
+
+  // bozze generate, e in più qualcosa da spostare
+  assert.match((await press([gel, tinta], { orders: [{ id: 9 }] }))[1], /Gel a Mare/);
+  // sotto soglia, ma già in un ordine aperto
+  assert.deepEqual(await press([tinta]), [['Niente da aggiungere · i prodotti sotto soglia sono già in un ordine aperto'], '']);
+  // spente le giacenze per sede, o tutto a posto: la frase di sempre
+  assert.deepEqual(await press([gel], { byLocation: false }), [['Nessun riordino necessario · tutti i prodotti sono sopra soglia'], '']);
+  assert.deepEqual(await press([lacca]), [['Nessun riordino necessario · tutti i prodotti sono sopra soglia'], '']);
 });

@@ -48,6 +48,24 @@ export function atLocation(product, locationId) {
   return { ...product, stock_qty: qty, min_threshold: min, stock_state: state };
 }
 
+/** Le scorte che mancano in una sede mentre nel totale del salone bastano: non
+ *  sono da riordinare, sono da spostare. Contano solo le sedi che quel prodotto
+ *  l'hanno tenuto (il server ne manda la riga, anche a zero): una sede che non
+ *  l'ha mai avuto non è scoperta. Le più scoperte prima, poi per nome.
+ *  → [{ product, location, qty, min }] */
+export function locationShortages(products, locations) {
+  const out = [];
+  for (const product of products || []) {
+    if (!product.active || product.stock_state === 'low') continue;
+    for (const location of locations || []) {
+      if (!(product.stock_levels || []).some((l) => l.location_id === location.id)) continue;
+      const { qty, min, state } = levelAt(product, location.id);
+      if (state === 'low') out.push({ product, location, qty, min });
+    }
+  }
+  return out.sort((a, b) => (b.min - b.qty) - (a.min - a.qty) || String(a.product.name).localeCompare(String(b.product.name)));
+}
+
 /** «Centro 3 · Mare 0»: la giacenza di ogni sede, nell'ordine delle sedi. */
 export function levelsLine(product, locations, fmt = String) {
   return (locations || []).map((loc) => `${loc.name} ${fmt(levelAt(product, loc.id).qty)}`).join(' · ');
