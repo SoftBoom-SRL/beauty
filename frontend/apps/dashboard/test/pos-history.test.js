@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from '../src/sections/pos/history.js';
+import { dueLocationNames, lineGrossCents, paidLater, saleLineLabel, saleRefunds } from '../src/sections/pos/history.js';
 
 const t = (it) => it;
 const services = [{ id: 12, name_it: 'Piega', name_en: 'Blow-dry' }];
@@ -59,4 +59,14 @@ test('i rimborsi di un altro giorno: quelli del dettaglio, [] senza', () => {
   // un server di prima, senza il campo
   assert.deepEqual(saleRefunds({ id: 12 }), []);
   assert.deepEqual(saleRefunds(null), []);
+});
+
+test('conti da saldare in un\'altra sede: i nomi, una volta sola, anche di una sede chiusa (03-05)', () => {
+  const salon = { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }], closed_locations: [{ id: 3, name: 'Mare' }] };
+  const dues = [{ id: 10, location_id: 2 }, { id: 11, location_id: 1 }, { id: 12, location_id: 2 }, { id: 13, location_id: 3 }, { id: 14, location_id: null }];
+  assert.deepEqual(dueLocationNames(dues, salon, 1), ['Africano', 'Mare']);
+  assert.deepEqual(dueLocationNames(dues.slice(1, 2), salon, 1), []);
+  // una sede sola: la vendita non ha sede, e non si dice niente
+  assert.deepEqual(dueLocationNames([{ id: 14, location_id: null }], { locations: [{ id: 1, name: 'Prati' }] }, undefined), []);
+  assert.deepEqual(dueLocationNames(undefined, null, undefined), []);
 });

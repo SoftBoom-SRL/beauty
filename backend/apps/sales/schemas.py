@@ -88,6 +88,10 @@ class SettleIn(Schema):
     """Pagamento (anche parziale) di quanto resta da saldare su una vendita."""
 
     payments: list[PaymentIn] = Field(..., min_length=1)
+    # La sede che incassa: un conto lasciato aperto in una sede si salda in
+    # qualunque altra, e il denaro entra nella cassa di quella. Senza, vale la
+    # sede della vendita (o l'unica sede di chi chiama, se quella non la vede).
+    location_id: Optional[int] = None
 
 
 # ---- Output ------------------------------------------------------------------
@@ -121,6 +125,8 @@ class PaymentOut(Schema):
     gift_card_code: Optional[str] = None
     # Quando è arrivato il denaro: per un saldo pagato dopo è il giorno del saldo.
     created_at: Optional[datetime] = None
+    # La sede che ha incassato, solo quando non è quella della vendita.
+    location_id: Optional[int] = None
 
 
 class SaleOut(Schema):

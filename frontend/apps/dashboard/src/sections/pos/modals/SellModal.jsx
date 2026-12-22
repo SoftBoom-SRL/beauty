@@ -42,7 +42,7 @@ import { stayMateIds } from '../../agenda/lib/stay.js';
 import { salesApi } from '../../../api/sales.js';
 import { productsApi } from '../../../api/inventory.js';
 import { useResource } from '../../../hooks/useResource.js';
-import { siteCount } from '../../../app/locationAccess.js';
+import { posLocationParams, siteCount } from '../../../app/locationAccess.js';
 import { servicesForSale } from '../../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, giftLabel, lineCents,
@@ -357,7 +357,8 @@ export default function SellModal({ appointment, onDone, onClose }) {
         {/* RIGHT — single shared payment */}
         <div>
           {/* conti lasciati da saldare in visite di prima: si possono pagare adesso, a parte */}
-          <DuesBanner key={appt.client?.id} clientId={appt.client?.id} enabled={canSell} t={t} lang={lang} fireToast={fireToast} style={{ marginBottom: 10 }} />
+          <DuesBanner key={appt.client?.id} clientId={appt.client?.id} enabled={canSell} salon={salon} cashLocation={posLocationParams(salon, appt.location_id)}
+            t={t} lang={lang} fireToast={fireToast} style={{ marginBottom: 10 }} />
           {gifts.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 12px', borderRadius: 12, background: 'var(--clay-tint)', marginBottom: 10 }}>
               <Icon name="gift" size={16} color="var(--clay-ink)" style={{ marginTop: 2 }} />

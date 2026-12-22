@@ -177,6 +177,13 @@ class Payment(models.Model):
     # conto saldato in un secondo momento (`Sale.amount_due`) è il giorno del
     # saldo, ed è lì che la cassa lo conta.
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    # Dove il denaro è entrato, quando non è la sede della vendita: Sofia lascia
+    # 60 € da saldare ad Africano e li paga due giorni dopo a Prati, e quei 60 €
+    # sono nel cassetto di Prati. Vuota = la sede della vendita (vedi
+    # `reports.paid_in`).
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
 
     class Meta:
         ordering = ["id"]

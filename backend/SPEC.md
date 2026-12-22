@@ -851,7 +851,8 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   (= qty×unit_price×(1−discount/100), 0 se is_gift).
 - `Payment`: sale FK related_name="payments", method cash/card/other/gift_card,
   amount Decimal, gift_card FK null (usata come pagamento), created_at (quando è
-  arrivato il denaro: al conto la data della vendita, per un saldo il giorno del saldo).
+  arrivato il denaro: al conto la data della vendita, per un saldo il giorno del saldo),
+  location FK null (la sede che ha incassato un saldo, quando non è quella della vendita).
 - `CashAdjustment` (movimento di cassa manuale del titolare): salon FK, location FK
   null, day Date (il giorno di cassa, nel fuso del salone), amount Decimal (+ entrato,
   − uscito), method cash/card/transfer/other, reason, created_by FK user null,
@@ -886,9 +887,11 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   `marketing.credits.create_package_credits(salon, package, client, amount=line.amount,
   sale, line, paid_method=<primo metodo>, actor)`: le sedute della cliente;
   `marketing.loyalty.accrue_loyalty(sale)`; log `sale.created`.
-- `settle_sale(salon, sale_id, payments)`: lock del salone, poi della vendita;
-  aggiunge i pagamenti con la data di adesso e riduce `amount_due` (400 se già
-  saldato, 422 se si paga più di quanto resta); log `sale.settled`.
+- `settle_sale(salon, sale_id, payments, location=None)`: lock del salone, poi della
+  vendita; aggiunge i pagamenti con la data di adesso e riduce `amount_due` (400 se già
+  saldato, 422 se si paga più di quanto resta); log `sale.settled`. `location` = la
+  sede che incassa: se non è quella della vendita resta scritta sul pagamento
+  (`Payment.location`), e il denaro sta nella cassa di lì.
 - `voiding.void_sale(salon, sale_id)`: annulla un conto chiuso per sbaglio. Lock
   del salone, poi della vendita; 422 con il motivo di `void_blocker(sale)` se il
   conto ha caparra, buono, gift card/pacchetti/Exclusive Card già usati o
@@ -906,10 +909,12 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   data di adesso, log `sale.refunded`. Stessa `key` → ritorna il rimborso già scritto;
   importo ≤ 0 o più alto di quanto la vendita ha incassato → 422.
   `refunds.same_cash_day(sale)`: la vendita è del giorno di cassa di adesso.
-- `reports.cash_movements(salon, start, end)`: il denaro entra quando arriva.
-  `due_left` = parte delle vendite del periodo non pagata nel periodo (dovuto
-  ancora aperto + saldi arrivati dopo), `settled` = pagamenti del periodo per
-  vendite di prima, `written_off` = abbuoni sulle vendite del periodo,
+- `reports.cash_movements(salon, start, end, location_ids=None)`: il denaro entra quando
+  arriva, e dove arriva (`reports.paid_in`: la sede del pagamento, altrimenti quella
+  della vendita). `due_left` = parte delle vendite del periodo non entrata in quella
+  cassa nel periodo (dovuto ancora aperto + saldi arrivati dopo o in un'altra sede),
+  `settled` = pagamenti del periodo per vendite di prima o di un'altra sede,
+  `written_off` = abbuoni sulle vendite del periodo,
   `gift_card_redeemed` = pagamenti con gift card del periodo,
   `package_sold`, `adjustments` = movimenti di cassa manuali dei giorni del periodo
   (`CashAdjustment`, voce «Rettifiche»), `sale_refunded` = rimborsi del periodo su
@@ -919,7 +924,7 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   − sale_refunded, lo stesso numero nella Cassa del giorno e in Analisi).
 - `corrections.correct_payments(salon, sale_id, payments, reason, payment_ids=None)`:
   lock del salone, poi della vendita; sostituisce i pagamenti cash/card/transfer/other
-  `payment_ids` (di serie tutti, che devono essere dello stesso giorno del salone) con
+  `payment_ids` (di serie tutti, che devono essere dello stesso giorno e della stessa cassa) con
   `payments`, che devono sommare uguale (422 altrimenti, o se non cambia niente, o
   senza motivo); le righe nuove prendono l'istante di quelle vecchie, quindi la cassa
   di ogni giorno resta quella. 422 con `correction_blocker(sale)` per caparre,
@@ -970,13 +975,17 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   line_type package con {package_id}.
   `location_id?` (facoltativo, 403 se non è fra le sedi del membro): la sede della vendita; senza
   resta senza sede, com'era.
-- POST `/{id}/settle` (scope sales) {payments:[…]} → settle_sale; response: dettaglio vendita.
+- POST `/{id}/settle` (scope sales) {payments:[…], location_id?} → settle_sale; response:
+  dettaglio vendita. Il debito è della cliente col salone: un conto si salda in qualunque
+  sede, anche da chi non vede quella della vendita. `location_id` = la sede che incassa (403
+  se non è fra quelle del membro, 400 se è chiusa); senza, quella della vendita o, per chi
+  non la vede (o se è chiusa), l'unica sua (422 se ne ha più d'una).
 - POST `/{id}/void` (scope sales + titolare) → void_sale; response {sale_id, total,
   reopened_appointment_ids}. Il dettaglio vendita porta `void_blocker` ("" = annullabile).
 - GET `/dues?client_id=` (scope sales) → {client_id, amount_due, sales:[SaleOut]}: i
   conti da saldare della cliente, dal più vecchio.
 - Sedi: storico, `/register` e `/today-summary` contano le vendite delle sedi del membro e quelle
-  senza sede; una vendita di un'altra sede è un 404 (dettaglio, saldo, annullo). Storico,
+  senza sede; una vendita di un'altra sede è un 404 (dettaglio, annullo), ma si salda. Storico,
   `/register` e `/today-summary` accettano `location_id` (facoltativo, 403 se non è sua). La
   dashboard lo manda solo con più sedi: Cassa del giorno e Storico hanno il selettore «Tutte le
   sedi / sede» («Tutte» di serie), il riepilogo di cassa dell'agenda segue la sede dell'agenda.

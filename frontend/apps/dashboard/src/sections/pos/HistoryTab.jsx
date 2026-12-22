@@ -15,18 +15,21 @@ import {
 import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from './history.js';
 import { salesApi } from '../../api/sales.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
+import SettlingTill from './SettlingTill.jsx';
 import VoidSale from './VoidSale.jsx';
 import CorrectPayments from './CorrectPayments.jsx';
 import { useDebounced } from '../../hooks/useDebounced.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 import LocationSelect from '../../ui/LocationSelect.jsx';
 import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js';
+import { locationName, posLocationParams } from '../../app/locationAccess.js';
 
 const LIMIT = 50;
 
 export default function HistoryTab() {
-  const { t, lang, operators, services, fireToast, hasScope, session, allLocations } = useDash();
+  const { t, lang, operators, services, fireToast, hasScope, session, salon, allLocations, locationId } = useDash();
   const isOwner = !!session?.is_owner;
+  const cashLocation = posLocationParams(salon, locationId);
 
   /* ---- filters ---- */
   const [q, setQ] = useState('');
@@ -113,7 +116,8 @@ export default function HistoryTab() {
     if (!payments.length) { fireToast({ msg: t('Indica quanto paga la cliente', 'Enter how much the client pays'), icon: 'alert' }); return; }
     setSettleBusy(true);
     try {
-      const res = await salesApi.settle(sale.id, { payments });
+      // la sede in cui si sta lavorando: il saldo entra nella sua cassa
+      const res = await salesApi.settle(sale.id, { payments, ...cashLocation });
       const paidCents = dueCents - toCents(res.amount_due);
       setDetails((d) => ({ ...d, [sale.id]: res }));
       setItems((list) => list.map((s) => (s.id === sale.id ? { ...s, amount_due: res.amount_due } : s)));
@@ -319,8 +323,9 @@ export default function HistoryTab() {
                           {det.payments.map((p) => (
                             <span key={p.id} style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-2)', background: 'var(--surface)', border: '1px solid var(--hair)', padding: '4px 10px', borderRadius: 99 }}>
                               {methodLabel(p.method, t)} · {money(p.amount, lang)}{p.gift_card_code ? ' · ' + p.gift_card_code : ''}
-                              {/* un saldo arrivato dopo: il giorno in cui la cassa l'ha contato */}
-                              {paidLater(p, det) ? ' · ' + t('saldo', 'balance') + ' ' + saleDateLabel(p.created_at, lang) : ''}
+                              {/* un saldo arrivato dopo, o in un'altra sede: il giorno e la cassa che l'hanno contato */}
+                              {paidLater(p, det) || p.location_id ? ' · ' + t('saldo', 'balance') + ' ' + saleDateLabel(p.created_at, lang) : ''}
+                              {locationName(salon, p.location_id) ? ' · ' + locationName(salon, p.location_id) : ''}
                             </span>
                           ))}
                           {/* i pagamenti sono stati rettificati dal titolare: il registro dice da cosa a cosa */}
@@ -358,6 +363,7 @@ export default function HistoryTab() {
                               <div style={{ marginTop: 10 }}>
                                 <PaymentsPanel value={settle.pay} onChange={(pay) => setSettle((st) => ({ ...st, pay }))} dueCents={toCents(det.amount_due)}
                                   t={t} lang={lang} compact allowDue dueToggleLabel={t('Paga solo una parte', 'Pay only part')} />
+                                <SettlingTill sales={[det]} salon={salon} cashLocation={cashLocation} t={t} />
                                 <div style={{ display: 'flex', gap: 8, marginTop: 10, justifyContent: 'flex-end' }}>
                                   <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5 }} disabled={settleBusy} onClick={() => setSettle(null)}>{t('Annulla', 'Cancel')}</button>
                                   <button className="dk-btn dk-btn--clay" style={{ height: 34, fontSize: 12.5 }} disabled={settleBusy} onClick={() => doSettle(det)}>
@@ -371,7 +377,7 @@ export default function HistoryTab() {
                       </div>
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (
-                      <CorrectPayments key={'c' + det.id} sale={det} fireToast={fireToast} t={t}
+                      <CorrectPayments key={'c' + det.id} sale={det} salon={salon} fireToast={fireToast} t={t}
                         onCorrected={(res) => setDetails((d) => ({ ...d, [s.id]: res }))} />
                     )}
                     {isOwner && det && det !== 'loading' && det !== 'error' && (

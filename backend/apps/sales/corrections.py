@@ -162,6 +162,12 @@ def correct_payments(
             raise HttpError(
                 422, "I pagamenti di questo conto sono arrivati in giorni diversi: rettificali un giorno alla volta"
             )
+        if len({p.location_id for p in chosen}) > 1:
+            # Le righe nuove prendono la sede della prima: il saldo pagato a Prati
+            # di un conto di Africano cambierebbe cassa insieme al metodo.
+            raise HttpError(
+                422, "I pagamenti di questo conto sono entrati nelle casse di sedi diverse: rettificane una alla volta"
+            )
         old_total = sum((p.amount for p in chosen), Decimal("0.00"))
         new_total = sum((part["amount"] for part in parts), Decimal("0.00"))
         if new_total != old_total:
@@ -172,7 +178,7 @@ def correct_payments(
         if _by_method(before) == _by_method(parts):
             raise HttpError(422, "I pagamenti sono già così: nessuna rettifica da registrare")
 
-        at = chosen[0].created_at
+        at, location_id = chosen[0].created_at, chosen[0].location_id
         kept = []
         for payment, part in zip(chosen, parts):
             payment.method = part["method"]
@@ -180,7 +186,9 @@ def correct_payments(
             payment.save(update_fields=["method", "amount"])
             kept.append(payment)
         for part in parts[len(chosen):]:
-            kept.append(Payment.objects.create(sale=sale, method=part["method"], amount=part["amount"], created_at=at))
+            kept.append(Payment.objects.create(
+                sale=sale, method=part["method"], amount=part["amount"], created_at=at, location_id=location_id,
+            ))
         surplus = [p.id for p in chosen[len(parts):]]
         if surplus:
             Payment.objects.filter(pk__in=surplus).delete()

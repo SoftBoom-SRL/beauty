@@ -26,6 +26,13 @@ test('i pagamenti rettificabili si dividono per giorno di cassa, senza le gift c
   assert.deepEqual(correctionGroups([gift]), []);
 });
 
+test('un saldo incassato in un\'altra sede si rettifica a parte, anche nello stesso giorno (03-05)', () => {
+  const elsewhere = { ...card, id: 6, location_id: 2 };
+  const groups = correctionGroups([cash, elsewhere, card]);
+  assert.deepEqual(groups.map((g) => [g.day, g.locationId, g.ids]), [['2026-11-03', null, [1, 2]], ['2026-11-03', 2, [6]]]);
+  assert.equal(new Set(groups.map((g) => g.key)).size, 2);
+});
+
 test('il modulo parte dai pagamenti del giorno, un metodo per riga', () => {
   const [group] = correctionGroups([cash, card, { ...cash, id: 5, amount: '10.00' }]);
   assert.deepEqual(initialRows(group).map((r) => [r.method, r.amount]), [['cash', '70.00'], ['card', '40.00']]);

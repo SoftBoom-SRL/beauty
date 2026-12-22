@@ -6,6 +6,7 @@ scontrino di un'altra sede è un 404. Chi non ha sedi assegnate vede i totali
 di sempre.
 """
 
+import datetime as dt
 from decimal import Decimal
 
 from django.test import TestCase
@@ -13,11 +14,11 @@ from django.utils import timezone
 
 from apps.accounts.models import Membership, Role, User
 from apps.clients.models import Client
-from apps.core.models import Location, Salon
+from apps.core.models import ActivityLog, Location, Salon
 from common.testing import bearer, post_json
 
 from ..models import Payment, Sale, SaleLine
-from ..reports import day_summary
+from ..reports import day_bounds, day_register, day_summary, method_totals
 
 
 class _TwoLocationsSetup:
@@ -163,3 +164,109 @@ class CashMovementsLocationAccessTests(_TwoLocationsSetup, TestCase):
         self.assertEqual({m["id"] for m in register["movements"]}, {self.m_nord.id, self.m_none.id})
         self.assertEqual(Decimal(register["adjustments"]), Decimal("15.00"))
         self.assertEqual(Decimal(register["cash_in"]), Decimal("95.00"))  # 70 Nord + 10 al banco + 15
+
+
+class SettleInAnotherLocationTests(_TwoLocationsSetup, TestCase):
+    """Un conto lasciato aperto a Nord si salda al Centro, e il denaro è nella cassa del Centro.
+
+    La reception del Centro vedeva i 60 € da saldare di Nord, ma «Salda adesso»
+    rispondeva 404; e se incassava chi vede tutte le sedi, i contanti presi al
+    Centro finivano nella cassa di Nord (03-05 della revisione del 22/12/2026).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.today = timezone.localdate()
+        self.sale = self._sale("100.00", self.nord)
+        Payment.objects.filter(sale=self.sale).update(amount="40.00")
+        Sale.objects.filter(pk=self.sale.pk).update(amount_due="60.00")
+
+    def _settle(self, user, *, amount="60.00", method="cash", location=None):
+        body = {"payments": [{"method": method, "amount": amount}]}
+        if location is not None:
+            body["location_id"] = location.id
+        return post_json(self.client, f"/api/sales/{self.sale.id}/settle", body, **bearer(user, self.salon))
+
+    def _till(self, location, day=None):
+        """La cassa di un giorno: i tre conti dell'incassato devono dire lo stesso numero."""
+        day = day or self.today
+        ids = {location.id} if location is not None else None
+        summary = day_summary(self.salon, day, ids)
+        register = day_register(self.salon, day, ids)
+        totals = method_totals(self.salon, *day_bounds(day), ids)
+        self.assertEqual(sum(register["by_method"].values()), summary["cash_in"])
+        self.assertEqual(totals["cash_in"], summary["cash_in"])
+        return summary
+
+    def test_the_reception_settles_a_bill_of_the_other_location(self):
+        res = self._settle(self.centro_user)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(Decimal(res.json()["amount_due"]), Decimal("0.00"))
+        self.assertEqual(self.sale.payments.latest("id").location, self.centro)
+
+        centro, nord, everywhere = self._till(self.centro), self._till(self.nord), self._till(None)
+        # Centro: 50 e 10 (senza sede) venduti lì, più i 60 del conto di Nord
+        self.assertEqual((centro["total"], centro["settled"], centro["cash_in"]), (60, 60, 120))
+        # Nord: il venduto resta tutto suo, i 60 non sono entrati nel suo cassetto
+        self.assertEqual((nord["total"], nord["due_left"], nord["settled"], nord["cash_in"]), (180, 60, 0, 120))
+        self.assertEqual((everywhere["due_left"], everywhere["settled"], everywhere["cash_in"]), (0, 0, 230))
+        row = next(p for p in day_register(self.salon, self.today, {self.centro.id})["payments"] if p["location_id"])
+        self.assertEqual((row["sale_id"], row["is_settlement"], row["amount"]), (self.sale.id, True, Decimal("60.00")))
+
+    def test_a_bill_of_yesterday_leaves_the_till_of_yesterday_alone(self):
+        yesterday = timezone.now() - dt.timedelta(days=1)
+        Sale.objects.filter(pk=self.sale.pk).update(created_at=yesterday)
+        Payment.objects.filter(sale=self.sale).update(created_at=yesterday)
+        self.assertEqual(self._settle(self.centro_user, amount="25.00").status_code, 200)
+
+        day = timezone.localdate(yesterday)
+        nord = self._till(self.nord, day)
+        self.assertEqual((nord["total"], nord["due_left"], nord["cash_in"]), (100, 60, 40))
+        self.assertEqual(self._till(self.nord)["settled"], 0)
+        self.assertEqual(self._till(self.centro)["settled"], 25)
+        self.assertEqual(self._till(None)["settled"], 25)
+
+    def test_who_sees_every_location_says_where_the_money_goes(self):
+        self.assertEqual(self._settle(self.all_user, amount="10.00").status_code, 200)
+        self.assertIsNone(self.sale.payments.latest("id").location, "senza dirlo, la sede della vendita")
+        self.assertEqual(self._settle(self.all_user, amount="10.00", location=self.nord).status_code, 200)
+        self.assertIsNone(self.sale.payments.latest("id").location)
+        self.assertEqual(self._settle(self.all_user, amount="10.00", location=self.centro).status_code, 200)
+        self.assertEqual(self.sale.payments.latest("id").location, self.centro)
+        log = ActivityLog.objects.filter(type="sale.settled").latest("id")
+        self.assertEqual(log.location, self.centro)
+        self.assertIn(f"del conto #{self.sale.id} di Nord, restano € 30.00", log.summary)
+
+    def test_the_till_must_be_one_of_hers(self):
+        self.assertEqual(self._settle(self.centro_user, location=self.nord).status_code, 403)
+        # con due sedi sue, e nessuna è quella del conto, non si può indovinare
+        self.centro_user.memberships.get().locations.add(Location.objects.create(salon=self.salon, name="Sud"))
+        res = self._settle(self.centro_user)
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("scegli in quale sede", res.json()["detail"])
+        self.assertEqual(self._settle(self.centro_user, location=self.centro).status_code, 200)
+
+    def test_the_bill_of_a_closed_location_is_paid_in_the_open_one(self):
+        Location.objects.filter(pk=self.nord.pk).update(closed_at=timezone.now())
+        self.assertEqual(self._settle(self.all_user).status_code, 200)
+        self.assertEqual(self.sale.payments.latest("id").location, self.centro)
+
+    def test_a_correction_never_moves_the_money_to_another_till(self):
+        self.assertEqual(self._settle(self.centro_user).status_code, 200)
+        owner = User.objects.create_user(email="titolare@parlour.it", password="x")
+        Membership.objects.create(user=owner, salon=self.salon, is_owner=True)
+        there = self.sale.payments.latest("id")
+
+        def correct(**body):
+            url = f"/api/sales/{self.sale.id}/correct-payments"
+            return post_json(self.client, url, {"reason": "Era carta", **body}, **bearer(owner, self.salon))
+
+        res = correct(payments=[{"method": "card", "amount": "100.00"}])
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("sedi diverse", res.json()["detail"])
+        res = correct(payment_ids=[there.id], payments=[
+            {"method": "card", "amount": "35.00"}, {"method": "cash", "amount": "25.00"},
+        ])
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._till(self.centro)["cash_in"], 120)
+        self.assertEqual(self._till(self.nord)["cash_in"], 120)

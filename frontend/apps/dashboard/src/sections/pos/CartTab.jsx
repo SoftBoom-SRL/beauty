@@ -264,7 +264,8 @@ export default function CartTab({ onGoHistory }) {
             <ClientPicker value={clientSel} onChange={changeClient} t={t} />
             {/* conti che la cliente ha lasciato da saldare: si pagano da qui, a parte */}
             {clientSel && (
-              <DuesBanner key={clientSel.id} clientId={clientSel.id} enabled={canSell} t={t} lang={lang} fireToast={fireToast} style={{ marginTop: 10 }} />
+              <DuesBanner key={clientSel.id} clientId={clientSel.id} enabled={canSell} salon={salon} cashLocation={posLocationParams(salon, locationId)}
+                t={t} lang={lang} fireToast={fireToast} style={{ marginTop: 10 }} />
             )}
           </div>
 

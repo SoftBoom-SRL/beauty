@@ -31,7 +31,7 @@ from common.utils import salon_get
 from apps.agenda.models import Appointment
 from apps.agenda.schemas import AppointmentOut
 from apps.clients.models import Client
-from apps.core.services import log_activity
+from apps.core.services import log_activity, open_locations
 
 from . import corrections, notes, reports, serializers, stripe_service, stripe_webhooks
 from .checkout import checkout_appointment, other_visits_to_cash
@@ -177,12 +177,38 @@ def delete_sales_note(request, note_id: int):
 @router.post("/{int:sale_id}/settle", auth=staff_auth, response=SaleDetailOut)
 def settle(request, sale_id: int, data: SettleIn):
     """Paga (tutto o in parte) quanto resta da saldare di una vendita: i pagamenti
-    hanno la data di adesso, ed è oggi che la cassa li conta."""
+    hanno la data di adesso, ed è oggi che la cassa li conta. Un conto si salda
+    in qualunque sede, anche se chi chiama non vede quella della vendita: il
+    denaro entra nella cassa della sede che incassa (`location_id`)."""
     ctx = request.auth
     require_scope(ctx, "sales")
-    visible_or_404(ctx, salon_get(Sale, ctx, sale_id))  # 404 fuori dal salone o dalle sue sedi
-    sale = settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user)
+    sale = salon_get(Sale, ctx, sale_id)
+    location = _settling_location(ctx, sale, data.location_id)
+    sale = settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user, location=location)
     return serializers.sale_detail(sale)
+
+
+def _settling_location(ctx, sale, location_id):
+    """La sede che incassa un saldo (None = quella della vendita).
+
+    Il debito è della cliente col salone: la reception di Prati lo vede in cassa
+    e nella scheda anche quando il conto è di Africano, ma «Salda adesso»
+    rispondeva 404, e con più conti aperti si fermava a metà dopo averne già
+    incassati alcuni (03-05 della revisione del 22/12/2026). Senza una sede
+    detta dalla richiesta, chi non vede quella della vendita (o la trova chiusa)
+    incassa nella sua, se è una sola.
+    """
+    location = requested_location(ctx, location_id)
+    if location is not None or sale.location_id is None:
+        return location
+    mine = [place for place in open_locations(ctx.salon) if can_see_location(ctx, place.id)]
+    if any(place.id == sale.location_id for place in mine):
+        return None
+    if len(mine) == 1:
+        return mine[0]
+    if can_see_location(ctx, sale.location_id):
+        return None
+    raise HttpError(422, "Questo conto è di un'altra sede: scegli in quale sede incassi il saldo")
 
 
 @router.post("/{int:sale_id}/void", auth=staff_auth, response=VoidOut)

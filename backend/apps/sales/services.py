@@ -338,12 +338,13 @@ def _left_due(
     return gap.quantize(CENT)
 
 
-def _record_payments(salon, sale: Sale, payments: list[dict], *, at) -> None:
+def _record_payments(salon, sale: Sale, payments: list[dict], *, at, location=None) -> None:
     """Scrive i pagamenti della vendita, scalando le gift card usate; `at` è quando arriva il denaro.
 
     Al conto i pagamenti prendono la data della vendita: un incasso a cavallo
     della mezzanotte finiva con la vendita in un giorno e il denaro nell'altro.
-    Un saldo pagato dopo (`settle_sale`) prende la sua.
+    Un saldo pagato dopo (`settle_sale`) prende la sua, e `location` è la sede
+    che lo incassa, quando non è quella della vendita.
     """
     for payment in payments:
         amount = Decimal(str(payment.get("amount") or 0)).quantize(CENT)
@@ -360,11 +361,12 @@ def _record_payments(salon, sale: Sale, payments: list[dict], *, at) -> None:
             # sempre, senza il parametro.
             sessions = int(payment.get("sessions") or 1)
             extra = {"sessions": sessions} if sessions > 1 else {}
-            if sale.location_id:
-                extra["location"] = sale.location_id  # per il registro attività
+            place = location.id if location is not None else sale.location_id
+            if place:
+                extra["location"] = place  # per il registro attività
             card = redeem_gift_card(salon, code, amount, **extra)
         Payment.objects.create(
-            sale=sale, method=payment["method"], amount=amount, gift_card=card, created_at=at
+            sale=sale, method=payment["method"], amount=amount, gift_card=card, created_at=at, location=location
         )
 
 
@@ -617,7 +619,7 @@ def finalize_sale(
     return sale
 
 
-def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sale:
+def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None, location=None) -> Sale:
     """Incassa quanto resta da saldare di una vendita (`Sale.amount_due`), tutto o in parte.
 
     La cliente che aveva lasciato 60 € da pagare torna dopo una settimana e li
@@ -625,6 +627,11 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
     cassa, e il riepilogo lo conta qui), e il dovuto della vendita scende. Il
     venduto resta quello del giorno della vendita. Pagare più di quanto resta
     è un errore: la differenza non sarebbe di nessun conto.
+
+    `location` è la sede che incassa. Il debito è della cliente col salone, non
+    con una sede: chi aveva lasciato 60 € ad Africano li paga dove si trova, e
+    il denaro sta nella cassa di lì (`Payment.location`). None, o la sede della
+    vendita: come sempre.
 
     Stessi lock delle altre scritture di cassa: il salone, poi la riga della
     vendita, riletta sotto lock. Due postazioni che saldano lo stesso conto
@@ -646,7 +653,9 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
             raise HttpError(
                 422, f"Il pagamento supera quanto resta da saldare (€ {sale.amount_due})"
             )
-        _record_payments(salon, sale, payments, at=timezone.now())
+        if location is not None and location.id == sale.location_id:
+            location = None
+        _record_payments(salon, sale, payments, at=timezone.now(), location=location)
         left = sale.amount_due - paid_total
         # Il centesimo di tolleranza vale come al conto: 59,99 su 60 chiude il debito.
         sale.amount_due = Decimal("0.00") if left <= PAYMENT_TOLERANCE else left.quantize(CENT)
@@ -654,12 +663,14 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
         paid = paid_total.quantize(CENT)
         client_label = f" — {sale.client.full_name}" if sale.client_id else ""
         left_label = f", restano € {sale.amount_due}" if sale.amount_due > 0 else ", saldato"
+        from_label = f" di {sale.location.name}" if location is not None and sale.location_id else ""
         log_activity(
             salon,
             "sale.settled",
-            f"Saldo € {paid} del conto #{sale.id}{left_label}{client_label}",
+            f"Saldo € {paid} del conto #{sale.id}{from_label}{left_label}{client_label}",
             actor=actor,
-            location=sale.location_id,
+            # Il registro lo legge chi ha in cassa quel denaro.
+            location=location.id if location is not None else sale.location_id,
             payload={
                 "sale_id": sale.id,
                 "amount": str(paid),
