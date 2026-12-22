@@ -3,6 +3,7 @@
 // prenotazione è partita da un clic in agenda, l'operatrice e l'ora
 // richieste, con la «x» per toglierle.
 import { Avatar, Icon, timeLabel, todayStr } from '@youty/shared';
+import DateInput from '../../parts/DateInput.jsx';
 
 export default function DateBar({ date, dateLabel, shiftDate, setDate, choose, req, reqOp, setReq, setShowAll, setItems, t }) {
   return (
@@ -11,7 +12,7 @@ export default function DateBar({ date, dateLabel, shiftDate, setDate, choose, r
       <label style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', cursor: 'pointer' }}>
         <span className="t-meta" style={{ fontSize: 9.5 }}>{t('Data', 'Date')}</span>
         <span style={{ fontWeight: 700, fontSize: 14, textTransform: 'capitalize', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dateLabel}</span>
-        <input type="date" value={date} min={todayStr()} onChange={(e) => { if (e.target.value) { setDate(e.target.value); choose(null, null, false); } }} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
+        <DateInput value={date} min={todayStr()} onPick={(day) => { setDate(day); choose(null, null, false); }} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
       </label>
       <button type="button" className="dk-iconbtn" style={{ width: 30, height: 30, borderRadius: 8 }} onClick={() => shiftDate(1)} aria-label={t('Giorno successivo', 'Next day')}><Icon name="chevR" size={15} /></button>
       {req && (req.startMin != null || reqOp) && (

@@ -11,6 +11,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { toastApiError, Icon, timeLabel, minutesOfDay, fmtDateIt, todayStr, toDateStr } from '@youty/shared';
 import DkPanel from '../../../ui/DkPanel.jsx';
+import DateInput from '../parts/DateInput.jsx';
 import { aStartMin, isoAtMin, hmToMin } from '../lib.js';
 import { apptVersion, slotReassignment } from './rules.js';
 import { withForceRetry } from '../lib/retry.js';
@@ -133,7 +134,7 @@ export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireTo
           <div className="t-meta" style={{ fontSize: 9.5, marginBottom: 1 }}>{t('Nuova data', 'New date')}</div>
           <div style={{ fontWeight: 700, fontSize: 13.5 }}>{fmtDateIt(date)}</div>
         </div>
-        <input type="date" value={date} min={todayStr()} onChange={(e) => setDate(e.target.value || todayStr())} style={{ border: '1px solid var(--hair)', borderRadius: 8, padding: '6px 8px', fontSize: 12.5, fontFamily: 'var(--sans)', outline: 'none', cursor: 'pointer', color: 'var(--ink)' }} />
+        <DateInput value={date} min={todayStr()} onPick={setDate} aria-label={t('Nuova data', 'New date')} style={{ border: '1px solid var(--hair)', borderRadius: 8, padding: '6px 8px', fontSize: 12.5, fontFamily: 'var(--sans)', outline: 'none', cursor: 'pointer', color: 'var(--ink)' }} />
       </div>
       {mates.length > 0 && (
         <label data-move-stay="" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 16, padding: '10px 14px', borderRadius: 12, border: '1.5px solid ' + (together ? 'var(--clay)' : 'var(--hair)'), cursor: 'pointer' }}>

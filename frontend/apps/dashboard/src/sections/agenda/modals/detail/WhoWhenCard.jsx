@@ -7,6 +7,7 @@
 import { Avatar, Icon, fmtDateIt, fmtDur, timeLabel } from '@youty/shared';
 import { groupOperatorMark, initialsOf, LAST_START_MIN, operatorMarkMeta } from '../../lib.js';
 import { pillVars } from '../../../../ui/colorTools.js';
+import DateInput from '../../parts/DateInput.jsx';
 
 export default function WhoWhenCard({
   appt, o, col, t, lang, canMove, movingBusy, stepMin, startMin, endMin, dateStr, timeDraft, setTimeDraft, commitTime,
@@ -60,7 +61,7 @@ export default function WhoWhenCard({
           <div className="t-meta" style={{ fontSize: 10, color: 'var(--ink-2)', opacity: 0.7 }}>{t('Giorno', 'Day')}</div>
           <button className="dk-iconbtn" onClick={() => shiftViewDate(-1)} title={t('Giorno prima', 'Previous day')} aria-label={t('Giorno prima', 'Previous day')}
             style={{ width: 26, height: 26, borderRadius: 8, background: 'rgba(255,255,255,0.65)', border: 'none' }}><Icon name="chevL" size={13} /></button>
-          <input type="date" value={viewDate} onChange={(e) => showDate(e.target.value)}
+          <DateInput value={viewDate} onPick={showDate}
             aria-label={t('Giorno da guardare', 'Day to look at')}
             style={{ border: '1px solid rgba(17,24,39,0.18)', borderRadius: 9, padding: '4px 7px', fontSize: 12.5, fontFamily: 'var(--sans)', fontWeight: 600, outline: 'none', background: 'var(--surface)', color: 'var(--ink)', cursor: 'pointer' }} />
           <button className="dk-iconbtn" onClick={() => shiftViewDate(1)} title={t('Giorno dopo', 'Next day')} aria-label={t('Giorno dopo', 'Next day')}

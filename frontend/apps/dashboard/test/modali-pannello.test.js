@@ -171,6 +171,16 @@ test('un altro giorno sfogliato dal pannello: «Sposta a …» alla stessa ora, 
   assert.deepEqual(g.props.onShowDate.calls.at(-1), [DAY]);
 });
 
+test('il giorno scelto nel campo del pannello: l\'agenda di fianco lo mostra', async () => {
+  const g = setup();
+  await settle(g);
+  find(g.m.tree, (el) => el.type?.name === 'DateInput').props.onPick(plus(6));
+  g.render();
+  assert.deepEqual(g.props.onShowDate.calls.at(-1), [plus(6)]);
+  assert.equal(find(g.m.tree, (el) => el.type?.name === 'DateInput').props.value, plus(6));
+  assert.ok(g.button('Sposta a'));
+});
+
 test('un evento live sulla visita: il pannello si rilegge e mostra la versione nuova', async () => {
   const g = setup();
   await settle(g);

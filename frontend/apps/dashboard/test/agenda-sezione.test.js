@@ -269,11 +269,12 @@ test('«Vai a una data» scritta a tastiera non salta al 1902', async () => {
   g.render();
   const pop = find(g.m.tree, (el) => el.type?.name === 'JumpPopover');
   assert.ok(pop);
-  const input = find(pop.type(pop.props), (el) => el.type === 'input' && el.props.type === 'date');
-  input.props.onChange({ target: { value: '0002-10-01' } });   // primo tasto dell'anno
+  const field = find(pop.type(pop.props), (el) => el.type?.name === 'DateInput');
+  const input = mount(field.type, field.props);
+  input.tree.props.onChange({ target: { value: '0002-10-01' } });   // primo tasto dell'anno
   g.render();
   assert.equal(g.dg().props.date, TODAY, 'nessun salto');
-  input.props.onChange({ target: { value: plus(10) } });
+  input.tree.props.onChange({ target: { value: plus(10) } });
   g.render();
   await ready(g);
   assert.equal(g.dg().props.date, plus(10));
