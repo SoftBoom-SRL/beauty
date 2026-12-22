@@ -25,7 +25,7 @@ export {
 
 export {
   clampZoom, zoomStep, clampWidth, widthStep, fitColumns, slotStep, openApptIdOf, hoverPlacement, avoidRect, HOVER_CARD_W, weekLayout, GRID_LINE_STYLE, GRID_DAY, gridRange, dayGridRange,
-  weekGridRange, firstScrollMin, openingFor, gridMarks, visibleMarks, closedIntervals,
+  weekGridRange, firstScrollMin, openingFor, gridMarks, visibleMarks, closedIntervals, resizeGripPx,
 } from './lib/grid.js';
 
 export { moveIsNoop, ghostBlockAt, moveHereTarget, explainSlot, awayAt, awayPlace, awayLabel } from './lib/slots.js';

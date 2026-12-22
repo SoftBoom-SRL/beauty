@@ -1,12 +1,13 @@
 // PauseBlock — una pausa in vista giorno: tratteggiata, si sposta, si
 // allunga e si toglie. Senza hook, come ItemBlock.
 import { Icon, timeLabel } from '@youty/shared';
-import { DK_START, GRAB_CSS, PXM, TONE_BORDER, laneCss } from '../lib.js';
+import { DK_START, GRAB_CSS, PXM, TONE_BORDER, laneCss, resizeGripPx } from '../lib.js';
 
 /* ---------- pause (break) block — hatched, movable, resizable ---------- */
 export default function PauseBlock({ p, g0 = DK_START, startMin, dur, dragging, tone, pxm = PXM, t, canWrite, onDown, onResizeDown, onRemove }) {
   const bh = dur * pxm;
   const bCompact = bh < 44;
+  const grip = resizeGripPx(bh, 9);
   return (
     <div
       onPointerDown={(e) => onDown(e)}
@@ -30,8 +31,8 @@ export default function PauseBlock({ p, g0 = DK_START, startMin, dur, dragging, 
           <Icon name="x" size={12} color="var(--pewter-500, #6F6E74)" />
         </button>
       )}
-      {canWrite && !dragging && (
-        <div className="dk-resize-handle" onPointerDown={onResizeDown} title={t('Ridimensiona', 'Resize')} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 9, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS }}>
+      {canWrite && !dragging && grip > 0 && (
+        <div className="dk-resize-handle" onPointerDown={onResizeDown} title={t('Ridimensiona', 'Resize')} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: grip, cursor: 'ns-resize', display: 'grid', placeItems: 'center', ...GRAB_CSS }}>
           <div style={{ width: 26, height: 3, borderRadius: 99, background: 'var(--pewter-500, #6F6E74)' }} />
         </div>
       )}
