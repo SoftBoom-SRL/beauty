@@ -395,7 +395,8 @@ def automation_visits(request, start: str, end: str):
     {whatsapp, email, sms, phone: bool}, tutti true se la cliente non ha mai
     scelto, e `marketing_whatsapp` / `marketing_email` / `marketing_sms` /
     `marketing_phone`: consenso E canale, pronti da usare). Le vendite al banco
-    non ci sono.
+    non ci sono. Una visita con il conto annullato e rifatto passa una volta sola,
+    leggendo finestre uguali una dopo l'altra.
     Uso tipico: ogni ora, la finestra dell'ora appena passata, per mandare la
     richiesta di recensione a chi è alla prima visita.
     """

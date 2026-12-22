@@ -130,6 +130,31 @@ class VoidSaleTests(TestCase):
         account.refresh_from_db()
         self.assertEqual(account.points, 0)
 
+    def _completed(self) -> list:
+        """I `visit.completed` che partono o sono partiti: la vendita di cui parlano."""
+        events = OutboxEvent.objects.filter(event_type="visit.completed")
+        return [e.payload["sale_id"] for e in events.exclude(status=OutboxEvent.Status.SUPERSEDED).order_by("id")]
+
+    def test_un_conto_rifatto_non_chiede_due_recensioni(self):
+        """03-03 e 05-08: partivano due `visit.completed`, entrambi «prima visita»."""
+        # annullato prima che l'evento partisse: parte solo quello del conto buono
+        self._void(self._checkout())
+        self.assertEqual(self._completed(), [])
+        again = self._checkout()
+        self.assertEqual(self._completed(), [again.id])
+        # già partito: il conto rifatto non ne manda un altro
+        OutboxEvent.objects.filter(event_type="visit.completed", status="pending").update(status="sent")
+        self._void(again)
+        self._checkout()
+        self.assertEqual(self._completed(), [again.id])
+
+    def test_un_evento_gia_tentato_puo_essere_arrivato(self):
+        sale = self._checkout()
+        OutboxEvent.objects.filter(event_type="visit.completed").update(attempts=1)
+        self._void(sale)
+        self._checkout()
+        self.assertEqual(self._completed(), [sale.id])
+
     def _points_program(self, **fields):
         return LoyaltyProgram.objects.create(**{
             "salon": self.salon, "name": "Punti", "type": LoyaltyProgram.Type.POINTS,

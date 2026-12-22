@@ -958,7 +958,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   prima) senza restituire a nessuna più di quanto ha versato. Dopo la vendita la
   principale è `closed` e le altre `closed` con `paid_in_sale` = la vendita, ognuna
   col suo `appointment.closed`. `visit.completed` è uno solo, per la visita
-  principale, con i servizi di tutto il conto.
+  principale, con i servizi di tutto il conto, e uno solo per visita: annullando il conto
+  si ritira quello ancora in coda, e rifacendolo non se ne manda un altro se il primo è
+  già partito (`visit_completed.py`).
 - GET `/checkout/{appointment_id}/other-visits` (scope sales) → [AppointmentOut]: le
   altre visite aperte della cliente nello stesso giorno, ancora da incassare (la
   sezione «Altre visite oggi» della cassa).

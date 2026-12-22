@@ -20,7 +20,7 @@ from apps.agenda.models import Appointment
 from apps.agenda.services.messages import _event_payload
 from apps.clients.fields import birthday_on
 from apps.clients.models import Client
-from apps.core.models import Salon
+from apps.core.models import ActivityLog, Salon
 from apps.core.services import log_activity
 
 from .voice import hash_key
@@ -92,6 +92,24 @@ def upcoming(salon, start: str, end: str) -> list[dict]:
     return [_event_payload(a) for a in appointments]
 
 
+def _already_read(salon, first, last) -> set[int]:
+    """Le visite già lette in una finestra di prima, con un conto che poi è stato annullato.
+
+    Chi chiama legge una finestra dopo l'altra, tutte uguali (di solito l'ora
+    appena passata): una visita è già uscita se, quando il suo primo conto è
+    stato annullato, la finestra in cui era stato chiuso era finita. Rifatto il
+    conto, usciva di nuovo, e la richiesta di recensione partiva due volte
+    (05-08 della revisione del 22/12/2026).
+    """
+    voided = ActivityLog.objects.filter(salon=salon, type="sale.voided", created_at__lt=last)
+    read = set()
+    for payload, voided_at in voided.values_list("payload", "created_at"):
+        closed_at = parse_datetime(payload.get("created_at") or "")
+        if closed_at and (closed_at - first) // (last - first) != (voided_at - first) // (last - first):
+            read.update(payload.get("appointment_ids") or [])
+    return read
+
+
 def visits(salon, start: str, end: str) -> list[dict]:
     """Visite incassate (conti di appuntamenti) chiuse in [start, end), con `first_visit`.
 
@@ -99,6 +117,7 @@ def visits(salon, start: str, end: str) -> list[dict]:
     arriva solo a Yourang, e n8n (che non riceve i webhook del salone) non
     aveva modo di sapere chi era alla prima visita per mandarle la richiesta
     di recensione. Le vendite al banco (prodotti, caparre) non sono visite.
+    Come l'evento, una visita passa una volta sola (`_already_read`).
     """
     from apps.sales.models import Sale  # lazy: le vendite non servono al resto del modulo
 
@@ -110,6 +129,7 @@ def visits(salon, start: str, end: str) -> list[dict]:
             salon=salon, kind=Sale.Kind.CHECKOUT, client__isnull=False,
             created_at__gte=first, created_at__lt=last,
         )
+        .exclude(appointment_id__in=_already_read(salon, first, last))
         .select_related("client", "client__contact_client")
         .prefetch_related("lines__service")
         .order_by("created_at", "id")

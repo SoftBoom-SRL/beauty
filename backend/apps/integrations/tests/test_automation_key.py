@@ -10,6 +10,7 @@ from apps.agenda.models import Appointment
 from apps.agenda.tests.base import RealShiftsTestBase
 from apps.clients.models import Client
 from apps.core.models import Salon
+from apps.core.services import log_activity
 from apps.integrations import automation_key
 from common.testing import aware
 
@@ -268,6 +269,27 @@ class AutomationVisitsTest(RealShiftsTestBase):
         [row] = self.fetch(aware(self.day, 9), aware(self.day, 11)).json()
         self.assertEqual(row["sale_id"], first.id)
         self.assertIs(row["first_visit"], True)
+
+    def test_a_redone_bill_passes_only_once(self):
+        """05-08: letta ogni ora, una visita con il conto annullato e rifatto usciva due volte."""
+        def voided(appointment, closed_at, voided_at):
+            log = log_activity(self.salon, "sale.voided", "Vendita annullata", payload={
+                "appointment_ids": [appointment.id], "created_at": closed_at.isoformat(),
+            })
+            type(log).objects.filter(pk=log.pk).update(created_at=voided_at)
+
+        visit = self.book(self.anna, self.giulia, aware(self.day, 9), [(self.cut30, 30, 0)])
+        redone = self.sale(self.anna, aware(self.day, 11, 20), appointment=visit)
+        hour = aware(self.day, 11), aware(self.day, 12)
+        # Annullato e rifatto nella stessa ora: passa adesso, con il conto buono.
+        voided(visit, aware(self.day, 11, 5), aware(self.day, 11, 15))
+        self.assertEqual([r["sale_id"] for r in self.fetch(*hour).json()], [redone.id])
+        # Annullato prima che l'ora del primo conto finisse: nessuno l'ha ancora letta.
+        voided(visit, aware(self.day, 9, 40), aware(self.day, 9, 50))
+        self.assertEqual([r["sale_id"] for r in self.fetch(*hour).json()], [redone.id])
+        # Chiuso alle 10:50 e annullato alle 11:10: è uscita nella lettura delle 11.
+        voided(visit, aware(self.day, 10, 50), aware(self.day, 11, 10))
+        self.assertEqual(self.fetch(*hour).json(), [])
 
     def test_key_window_and_salon_are_checked(self):
         self.sale(self.anna, aware(self.day, 10))

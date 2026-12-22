@@ -100,6 +100,7 @@ Le app, con i moduli di dominio principali:
   per risorsa.
 - **sales** — cassa. `services.py` (l'unico che scrive vendite, righe e
   pagamenti), `checkout.py` (chiusura del conto di un appuntamento),
+  `visit_completed.py` (l'evento `visit.completed`, uno per visita),
   `deposits.py` (la caparra vista dalla cassa), `unowed_payments.py` (le caparre
   pagate e non dovute, restituite una volta sola), `stripe_service.py` (il
   gateway Stripe: tutte e sole le chiamate a Stripe), `stripe_webhooks.py`

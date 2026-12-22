@@ -25,6 +25,7 @@ from ninja.errors import HttpError
 from apps.agenda.models import Appointment
 from apps.core.services import log_activity
 
+from . import visit_completed
 from .models import Payment, Sale, SaleLine
 
 _VOIDABLE_LINES = {SaleLine.LineType.SERVICE, SaleLine.LineType.PRODUCT}
@@ -307,6 +308,7 @@ def void_sale(salon, sale_id: int, *, actor=None, from_shop: bool = False) -> di
         reverse_loyalty(sale)
         for visit in visits:
             _reopen(visit, sale, actor)
+        visit_completed.withdraw(salon, visits)
 
         client_label = f" — {sale.client.full_name}" if sale.client else ""
         log_activity(
