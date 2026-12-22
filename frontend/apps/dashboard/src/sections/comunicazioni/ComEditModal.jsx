@@ -4,7 +4,7 @@
 // refetches the list on success.
 import React, { useEffect, useMemo, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
-import { DkModal, DkSeg } from '../../ui/index.js';
+import { DkConfirm, DkModal, DkSeg } from '../../ui/index.js';
 import { useDash } from '../../ctx.jsx';
 import { comStatusMeta, comWhenLabel, dtLocalToIso, isPastSchedule, isoToDtLocal, nowDtLocal, sentMessage } from './helpers.js';
 import { clientsApi } from '../../api/clients.js';
@@ -39,6 +39,7 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
   const [scheduledAt, setScheduledAt] = useState(isoToDtLocal(comm?.scheduled_at));
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
 
   /* ---- client picker (audience_type === 'clients') ---- */
   const [cq, setCq] = useState('');
@@ -160,6 +161,8 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
     }
   };
 
+  /* Si chiede prima: al primo clic spariva anche una campagna programmata, e
+   * alla sua data non partiva niente (come 11-20 della revisione del 22/12/2026). */
   const del = async () => {
     if (isNew || deleting) return;
     setDeleting(true);
@@ -170,12 +173,14 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
     } catch (err) {
       toastApiError(err, fireToast, t);
       setDeleting(false);
+      setConfirmDel(false);
     }
   };
 
   const statusMeta = !isNew ? comStatusMeta(comm.status, t) : null;
 
   return (
+    <React.Fragment>
     <DkModal
       open
       onClose={onClose}
@@ -185,7 +190,7 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
       foot={
         <React.Fragment>
           {!isNew && canWrite && (
-            <button className="dk-btn dk-btn--ghost" style={{ marginRight: 'auto', color: 'var(--danger)' }} onClick={del} disabled={deleting}>
+            <button className="dk-btn dk-btn--ghost" style={{ marginRight: 'auto', color: 'var(--danger)' }} onClick={() => setConfirmDel(true)} disabled={deleting}>
               <Icon name="x" size={16} color="var(--danger)" />{t('Elimina', 'Delete')}
             </button>
           )}
@@ -348,5 +353,15 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
         </div>
       </div>
     </DkModal>
+    <DkConfirm open={confirmDel} busy={deleting} onClose={() => setConfirmDel(false)} onConfirm={del}
+      title={t('Eliminare la comunicazione?', 'Delete this communication?')}
+      message={`«${comm?.title || ''}»`}
+      detail={wasScheduled
+        ? t(`È programmata per ${comWhenLabel(comm.scheduled_at, 'it')}: non partirà più, e il testo non si recupera.`, `It is scheduled for ${comWhenLabel(comm.scheduled_at, 'en')}: it will not go out, and the text cannot be recovered.`)
+        : sent
+          ? t('Chi l’ha già ricevuta la tiene: sparisce solo da questo elenco.', 'Whoever already received it keeps it: it only leaves this list.')
+          : t('La bozza non si recupera.', 'The draft cannot be recovered.')}
+      confirmLabel={t('Elimina', 'Delete')} cancelLabel={t('Indietro', 'Back')} />
+    </React.Fragment>
   );
 }

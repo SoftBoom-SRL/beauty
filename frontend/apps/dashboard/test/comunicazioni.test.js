@@ -114,9 +114,10 @@ function modal(Comp, props, answers = {}) {
     return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
   };
   globalThis.__dash = { t: it, lang: 'it', clientCategories: [{ id: 3, name: 'VIP' }], hasScope: () => true, fireToast: (x) => toasts.push(x.msg) };
-  globalThis.__api = { get: spy(() => Promise.resolve({ items: [] })), post: call('POST'), put: call('PUT') };
+  globalThis.__api = { get: spy(() => Promise.resolve({ items: [] })), post: call('POST'), put: call('PUT'), del: call('DEL') };
   const m = mount(Comp, { onClose() {}, ...props });
-  const button = (label) => find(m.tree.props.foot, (el) => el.type === 'button' && textOf(el) === label);
+  const foot = () => find(m.tree, (el) => el.type?.name === 'DkModal').props.foot;
+  const button = (label) => find(foot(), (el) => el.type === 'button' && textOf(el) === label);
   return { m, calls, toasts, button, press: async (label) => { button(label).props.onClick(); await tick(); m.render(); } };
 }
 
@@ -185,6 +186,24 @@ test('11-03: «Invia…» da una bozza, poi «Annulla»: si torna all’editor s
     s.m.render();
     assert.deepEqual([sending(), editor()], [undefined, undefined]);
   } finally { s.m.unmount(); }
+});
+
+test('«Elimina» chiede prima, e dice che la programmata non partirà (come 11-20)', async () => {
+  const gone = [];
+  const e = modal(ComEditModal, { comm: scheduled, onSaved() {}, onSend() {}, onDeleted: (id) => gone.push(id) });
+  try {
+    const named = (name) => find(e.m.tree, (el) => el.type?.name === name).props;
+    await e.press('Elimina');
+    assert.equal(named('DkConfirm').open, true);
+    assert.match(named('DkConfirm').detail, /È programmata per .*non partirà più/);
+    assert.deepEqual(e.calls, []);
+    named('DkConfirm').onClose();
+    e.m.render();
+    assert.equal(named('DkConfirm').open, false);
+    await e.press('Elimina');
+    await named('DkConfirm').onConfirm();
+    assert.deepEqual([e.calls, gone], [[['DEL', '/7', undefined]], [7]]);
+  } finally { e.m.unmount(); }
 });
 
 test('11-05: prima di inviare si legge quante la riceveranno, e a nessuno non si invia', async () => {

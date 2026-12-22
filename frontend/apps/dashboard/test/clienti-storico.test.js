@@ -147,6 +147,37 @@ test('note della cliente non caricate: si dice, e si riprova; non è «Nessuna n
   m.unmount();
 });
 
+test('una nota, o una sua foto, si elimina solo dopo la conferma (come 11-20)', async () => {
+  const { NoteCard } = await loadComponent('apps/dashboard/src/sections/clienti/NoteBits.jsx');
+  installDom();
+  const deleted = [];
+  globalThis.__api = { del: async (url) => { deleted.push(url); } };
+  globalThis.__dash = { t: (it) => it, lang: 'it', fireToast: spy() };
+  const note = { id: 5, text: 'Allergica all’acetone', visibility: 'private', created_at: '2026-12-18T10:00:00+01:00', attachments: [{ id: 8, name: 'mani.jpg', url: '/x', size: 10, is_image: true }] };
+  const props = { note, clientId: 7, canWrite: true, onChanged: spy(), onDeleted: spy() };
+  const m = mount(NoteCard, props);
+  const confirm = () => find(m.tree, (x) => x.type?.name === 'DkConfirm').props;
+  const x = () => find(m.tree, (el) => el.type === 'button' && el.props.title === 'Elimina nota').props;
+  x().onClick();
+  m.render();
+  assert.deepEqual([confirm().open, confirm().message, deleted], [true, '«Allergica all’acetone»', []]);
+  assert.match(confirm().detail, /anche il suo allegato/);
+  confirm().onClose();
+  m.render();
+  assert.equal(confirm().open, false);
+  find(m.tree, (el) => el.type?.name === 'AttachmentGrid').props.onRemove(note.attachments[0]);
+  m.render();
+  assert.deepEqual([confirm().title, confirm().message], ['Eliminare l’allegato?', 'mani.jpg']);
+  await confirm().onConfirm();
+  m.render();
+  assert.deepEqual([deleted, props.onChanged.calls[0][0].attachments, props.onDeleted.calls], [['/api/clients/7/notes/5/attachments/8'], [], []]);
+  x().onClick();
+  m.render();
+  await confirm().onConfirm();
+  assert.deepEqual([deleted.at(-1), props.onDeleted.calls], ['/api/clients/7/notes/5', [[note]]]);
+  m.unmount();
+});
+
 test('visita di una sede che chi guarda non vede: quando, che cosa e dove, senza importi né gesti (04-04)', async () => {
   // dalla scheda della cliente uscivano importo, metodo e nota interna di una visita che aperta per id dà 404
   const items = [{ id: 1, service_name: 'Gel', operator_name: 'Marta Neri', duration_min: 60 }];

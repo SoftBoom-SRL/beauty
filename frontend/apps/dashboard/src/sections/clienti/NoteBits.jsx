@@ -5,6 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon, mediaUrl, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
+import DkConfirm from '../../ui/DkConfirm.jsx';
 import { dateTimeLabel, inputCss } from './helpers.js';
 import { clientNotesApi } from '../../api/clients.js';
 
@@ -166,16 +167,30 @@ export function NoteCard({ note, clientId, canWrite, onChanged, onDeleted, compa
       onChanged?.(n); fireToast({ msg: t('Allegati aggiunti', 'Attachments added'), icon: 'check' });
     } catch (err) { toastErr(err); } finally { setBusy(false); }
   };
-  const removeAttachment = async (a) => {
-    try { await clientNotesApi.removeAttachment(clientId, note.id, a.id); onChanged?.({ ...note, attachments: note.attachments.filter((x) => x.id !== a.id) }); }
-    catch (err) { toastErr(err); }
-  };
+  /* Nota e foto non si recuperano: si chiede prima. La «x» della nota sta
+   * accanto alla matita, e bastava un tocco sbagliato (come 11-20 della revisione
+   * del 22/12/2026). */
+  const [asking, setAsking] = useState(null);   // 'note' | l'allegato da togliere
   const remove = async () => {
-    try { await clientNotesApi.remove(clientId, note.id); onDeleted?.(note); fireToast({ msg: t('Nota eliminata', 'Note deleted'), icon: 'x' }); }
-    catch (err) { toastErr(err); }
+    const attachment = asking === 'note' ? null : asking;
+    setBusy(true);
+    try {
+      if (attachment) {
+        await clientNotesApi.removeAttachment(clientId, note.id, attachment.id);
+        setAsking(null);
+        onChanged?.({ ...note, attachments: note.attachments.filter((x) => x.id !== attachment.id) });
+      } else {
+        await clientNotesApi.remove(clientId, note.id);
+        setAsking(null);
+        onDeleted?.(note);
+        fireToast({ msg: t('Nota eliminata', 'Note deleted'), icon: 'x' });
+      }
+    } catch (err) { toastErr(err); setAsking(null); } finally { setBusy(false); }
   };
+  const files = note.attachments?.length || 0;
 
   return (
+    <React.Fragment>
     <div className="dk-card" style={{ padding: compact ? '10px 12px' : 14, boxShadow: 'none', border: '1px solid ' + (shared ? 'color-mix(in srgb, var(--clay) 35%, var(--hair))' : 'var(--hair)'), opacity: busy ? 0.7 : 1 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
         <div style={{ width: 28, height: 28, borderRadius: 8, flexShrink: 0, display: 'grid', placeItems: 'center', background: shared ? 'var(--clay-tint)' : 'var(--paper-2)' }}>
@@ -196,7 +211,7 @@ export function NoteCard({ note, clientId, canWrite, onChanged, onDeleted, compa
             note.text ? <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink-2)', whiteSpace: 'pre-wrap' }}>{note.text}</div>
               : <div className="t-sm" style={{ color: 'var(--muted-2)', fontStyle: 'italic' }}>{t('Solo allegati', 'Attachments only')}</div>
           )}
-          {note.attachments?.length > 0 && <div style={{ marginTop: 10 }}><AttachmentGrid attachments={note.attachments} onRemove={canWrite ? removeAttachment : null} size={compact ? 64 : 84} /></div>}
+          {note.attachments?.length > 0 && <div style={{ marginTop: 10 }}><AttachmentGrid attachments={note.attachments} onRemove={canWrite ? setAsking : null} size={compact ? 64 : 84} /></div>}
           <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
             <span>{note.author_name || t('Sistema', 'System')} · {dateTimeLabel(note.created_at, lang)}</span>
             <button type="button" onClick={canWrite ? toggleVisibility : undefined} title={canWrite ? t('Cambia visibilità', 'Toggle visibility') : ''} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 99, fontSize: 11, fontWeight: 700, cursor: canWrite ? 'pointer' : 'default', background: shared ? 'var(--clay-tint)' : 'var(--paper-2)', color: shared ? 'var(--clay-ink)' : 'var(--muted)', border: 'none' }}>
@@ -209,10 +224,18 @@ export function NoteCard({ note, clientId, canWrite, onChanged, onDeleted, compa
             <input ref={fileRef} type="file" multiple accept={ACCEPT} onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} style={{ display: 'none' }} />
             <button type="button" className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} title={t('Aggiungi foto o documento', 'Add photo or document')} onClick={() => fileRef.current?.click()}><Icon name="camera" size={13} /></button>
             <button type="button" className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} title={t('Modifica testo', 'Edit text')} onClick={() => setEditing(true)}><Icon name="edit" size={13} /></button>
-            <button type="button" className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} title={t('Elimina nota', 'Delete note')} onClick={remove}><Icon name="x" size={13} /></button>
+            <button type="button" className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} title={t('Elimina nota', 'Delete note')} onClick={() => setAsking('note')}><Icon name="x" size={13} /></button>
           </div>
         )}
       </div>
     </div>
+    <DkConfirm open={!!asking} busy={busy} onClose={() => setAsking(null)} onConfirm={remove}
+      title={asking === 'note' ? t('Eliminare la nota?', 'Delete this note?') : t('Eliminare l’allegato?', 'Delete this attachment?')}
+      message={asking === 'note' ? (note.text ? `«${note.text.length > 120 ? note.text.slice(0, 120) + '…' : note.text}»` : t('Solo allegati', 'Attachments only')) : asking?.name}
+      detail={asking !== 'note' || !files ? t('Non si recupera.', 'It cannot be recovered.')
+        : files === 1 ? t('Con la nota si elimina anche il suo allegato. Non si recupera.', 'Its attachment is deleted with the note. It cannot be recovered.')
+          : t(`Con la nota si eliminano anche i suoi ${files} allegati. Non si recupera.`, `Its ${files} attachments are deleted with the note. It cannot be recovered.`)}
+      confirmLabel={t('Elimina', 'Delete')} cancelLabel={t('Indietro', 'Back')} />
+    </React.Fragment>
   );
 }

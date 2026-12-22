@@ -18,6 +18,7 @@ const { default: ImpostazioniSection } = await loadComponent('apps/dashboard/src
     'RolesDrawer.jsx', 'PasswordDrawer.jsx', 'PaymentsDrawer.jsx', 'ReasonsDrawer.jsx'],
 });
 const { default: PaymentsDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/PaymentsDrawer.jsx');
+const { default: DepositRules } = await loadComponent('apps/dashboard/src/sections/impostazioni/DepositRules.jsx');
 const { CopyField } = await loadComponent('apps/dashboard/src/sections/impostazioni/lib.jsx');
 
 const t = (it) => it;
@@ -255,4 +256,36 @@ test('11-09: la quota a zero scelta dal titolare resta zero; 30, 25 e 10 si prop
   globalThis.__dash.settings = { flexible_enabled: true, flexible_reward_pct: 0, flexible_window_min: 30 };
   const page = mount(BookingsOptimPage, { onBack: () => {} });
   assert.deepEqual(findAll(page.tree, (el) => el.type?.name === 'AoStepper').map((el) => el.props.value), [30, 0]);
+});
+
+test('regole deposito: la «x» chiede prima di eliminare (11-20 della revisione del 22/12/2026)', async () => {
+  installDom();
+  const rule = { id: 4, name: 'A rischio', conditions: { op: 'and', rules: [{ field: 'reliability', cmp: 'lt', value: 60 }] }, amount_type: 'pct', amount: '30.00', priority: 0, active: true };
+  const deleted = [];
+  let list = () => Promise.resolve([rule]);
+  globalThis.__api = { get: () => list(), del: async (url) => { deleted.push(url); } };
+  const fireToast = spy();
+  globalThis.__dash = { t, lang: 'it', session: { is_owner: true }, clientCategories: cats, fireToast };
+  const m = mount(DepositRules, {});
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); m.render(); };
+  const named = (name) => findAll(m.tree, (el) => el.type?.name === name).map((el) => el.props);
+  await settle();
+  named('RuleCard')[0].onDelete();
+  m.render();
+  const [ask] = named('DkConfirm');
+  assert.deepEqual([ask.open, ask.message, deleted], [true, '«A rischio» · Affidabilità < 60', []]);
+  ask.onClose();
+  m.render();
+  assert.deepEqual([named('DkConfirm')[0].open, named('RuleCard').length], [false, 1]);
+  // un'etichetta rinominata altrove fa rileggere: se la richiesta cade le regole restano
+  list = () => Promise.reject(new globalThis.__ApiError(0, 'Errore di rete'));
+  globalThis.__useLive([{ type: 'client_category.updated' }]);
+  await settle();
+  assert.equal(named('RuleCard').length, 1);
+  named('RuleCard')[0].onDelete();
+  m.render();
+  await named('DkConfirm')[0].onConfirm();
+  m.render();
+  assert.deepEqual([deleted, named('RuleCard').length, named('DkConfirm')[0].open], [['/api/core/deposit-rules/4'], 0, false]);
+  m.unmount();
 });

@@ -3,6 +3,7 @@
 // { op: 'and'|'or', rules: [{ field, cmp, value }] } + amount_type pct|fixed.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, Toggle, NumInput, fmtEurNoFree, toastApiError } from '@youty/shared';
+import DkConfirm from '../../ui/DkConfirm.jsx';
 import DkSeg from '../../ui/DkSeg.jsx';
 import { useDash, useLive } from '../../ctx.jsx';
 import { DkCondRow, amountForType, depositFields, ruleSentence, inputCss, LockNote } from './lib.jsx';
@@ -16,11 +17,14 @@ export default function DepositRules({ drafts }) {
   const [rules, setRules] = useState(null);   // null = loading
   const [openId, setOpenId] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(null);   // la regola da eliminare
+  const [deleting, setDeleting] = useState(false);
   const fields = depositFields(clientCategories, t, lang);
 
+  // una rilettura che cade lascia le regole a video, con le bozze aperte
   const load = useCallback(async () => {
     try { setRules(await depositRulesApi.list()); }
-    catch (err) { toastApiError(err, fireToast, t); setRules([]); }
+    catch (err) { toastApiError(err, fireToast, t); setRules((l) => l || []); }
   }, [fireToast, t]);
   useEffect(() => { if (isOwner) load(); }, [isOwner, load]);
   /* Rinominare un'etichetta riscrive sul server le condizioni che la citano:
@@ -61,13 +65,19 @@ export default function DepositRules({ drafts }) {
     } catch (err) { toastApiError(err, fireToast, t); return null; }
   };
 
-  const del = async (id) => {
+  /* La «x» sta accanto alla freccia che apre la regola: un tocco sbagliato la
+   * eliminava, e le prenotazioni nuove non chiedevano più la caparra (11-20
+   * della revisione del 22/12/2026). */
+  const del = async () => {
+    const { id } = confirmDel;
+    setDeleting(true);
     try {
       await depositRulesApi.remove(id);
       setRules((l) => l.filter((r) => r.id !== id));
       if (openId === id) setOpenId(null);
+      setConfirmDel(null);
       fireToast({ msg: t('Regola eliminata', 'Rule deleted'), icon: 'x' });
-    } catch (err) { toastApiError(err, fireToast, t); }
+    } catch (err) { toastApiError(err, fireToast, t); } finally { setDeleting(false); }
   };
 
   return (
@@ -90,7 +100,7 @@ export default function DepositRules({ drafts }) {
           {rules.map((r) => (
             <RuleCard key={r.id} rule={r} fields={fields} open={openId === r.id}
               onToggleOpen={() => setOpenId(openId === r.id ? null : r.id)}
-              onSave={(payload) => save(r.id, payload)} onDelete={() => del(r.id)}
+              onSave={(payload) => save(r.id, payload)} onDelete={() => setConfirmDel(r)}
               drafts={drafts} t={t} lang={lang} fireToast={fireToast} />
           ))}
           {!rules.length && <div className="t-sm" style={{ color: 'var(--muted-2)', padding: '10px 2px' }}>{t('Nessuna regola. Creane una per proporre acconti in automatico.', 'No rules yet. Create one to suggest deposits automatically.')}</div>}
@@ -101,6 +111,13 @@ export default function DepositRules({ drafts }) {
         <Icon name="info" size={13} color="var(--muted-2)" style={{ marginTop: 1, flexShrink: 0 }} />
         <span>{t('Vince la prima regola attiva in ordine di priorità (0 = più alta); le clienti con "deposito sempre" usano comunque la prima regola attiva. L’acconto resta modificabile sul singolo appuntamento.', 'The first active rule by priority wins (0 = highest); clients flagged "always deposit" use the first active rule anyway. The deposit can still be changed on each appointment.')}</span>
       </div>
+
+      <DkConfirm open={!!confirmDel} busy={deleting} onClose={() => setConfirmDel(null)} onConfirm={del}
+        title={t('Eliminare la regola?', 'Delete this rule?')}
+        message={confirmDel ? `«${confirmDel.name}» · ${ruleSentence(confirmDel.conditions, fields, t, lang)}` : ''}
+        detail={t('Le prenotazioni nuove non chiederanno più questa caparra; quelle già prese restano come sono. Per fermarla solo per un po’ basta l’interruttore.',
+          'New bookings will no longer ask for this deposit; existing ones stay as they are. To stop it only for a while, use the switch.')}
+        confirmLabel={t('Elimina', 'Delete')} cancelLabel={t('Indietro', 'Back')} />
     </div>
   );
 }
