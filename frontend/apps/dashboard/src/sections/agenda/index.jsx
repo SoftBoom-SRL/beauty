@@ -60,7 +60,7 @@ const NAV_LABELS = {
 export default function AgendaSection() {
   const {
     t, lang, operators, services, serviceCategories, hasScope,
-    openModal, modal, fireToast, opColors, setOpColor, opPalette,
+    openModal, leaveModal, modal, fireToast, opColors, setOpColor, opPalette,
     setTab, deepLink, setDeepLink, showRevenue, live, setAgendaPick, setAgendaDate, settings, session, locationId,
     toastProps, salon, locations, location,
   } = useDash();
@@ -203,21 +203,23 @@ export default function AgendaSection() {
   }, [pickMode, canWrite, noWrite, setAgendaPick, openNewAppt]);
 
   /* Dettaglio di un appuntamento, da qualunque punto dell'agenda.
-   * `extraMutate`: la vista settimana ricarica anche la sua griglia. */
-  const openApptDetail = (a, extraMutate) => {
+   * `extraMutate`: la vista settimana ricarica anche la sua griglia.
+   * `fromSearch`: scelto dalla ricerca in alto, l'agenda va al suo giorno. */
+  const openApptDetail = (a, extraMutate, { fromSearch = false } = {}) => {
     if (!a) return;
-    if (pickMode) {
-      fireToast({ msg: t('Prenotazione in corso: scegli uno spazio libero, o chiudila per aprire questo appuntamento', 'Booking in progress: pick a free space, or close it to open this appointment'), icon: 'info' });
-      return;
-    }
     /* In settimana il giorno «scelto» non si vede: aprendo un appuntamento di
      * giovedì con la sezione ferma su lunedì, l'ombra compariva su lunedì, alla
      * stessa ora, senza niente che dicesse perché. Qui il giorno scelto diventa
      * quello dell'appuntamento: l'ombra compare solo quando si sfoglia davvero
      * un altro giorno dal pannello — che quel giorno lo mostra. */
-    if (calView === 'week') {
+    const goToItsDay = () => {
       const day = toDateStr(a.start);
-      if (day && day !== dateRef.current) setDate(day);
+      if ((fromSearch || calView === 'week') && day && day !== dateRef.current) setDate(day);
+    };
+    if (pickMode) {
+      if (fromSearch) goToItsDay();
+      fireToast({ msg: t('Prenotazione in corso: scegli uno spazio libero, o chiudila per aprire questo appuntamento', 'Booking in progress: pick a free space, or close it to open this appointment'), icon: 'info' });
+      return;
     }
     /* Già aperto sulla stessa visita (un secondo clic sul blocco): riaprirlo
      * rimontava il pannello e buttava servizi e nota non ancora salvati
@@ -225,14 +227,20 @@ export default function AgendaSection() {
      * rinfresca solo la copia che muove l'ombra e «Sposta qui». */
     const cur = modalRef.current;
     if (cur?.name === 'apptdetail' && cur.props?.appointment?.id === a.id) {
+      goToItsDay();
       reloadOpenAppt(a.id);
       return;
     }
-    openModal('apptdetail', {
-      appointment: a,
-      onMutate: () => { refetchAllRef.current(); extraMutate?.(); reloadOpenAppt(a.id); },
-      onShowDate: setDate,
-    }, { locationId: a.location_id });   // l'agenda va nella sede della visita, finché il pannello è aperto
+    // il giorno cambia insieme al pannello: se quello aperto ha una nota non
+    // salvata e si sceglie di restarci, l'agenda dietro resta dov'era
+    leaveModal(() => {
+      goToItsDay();
+      openModal('apptdetail', {
+        appointment: a,
+        onMutate: () => { refetchAllRef.current(); extraMutate?.(); reloadOpenAppt(a.id); },
+        onShowDate: setDate,
+      }, { locationId: a.location_id });   // l'agenda va nella sede della visita, finché il pannello è aperto
+    });
   };
 
   /* Appuntamento scelto dalla ricerca della barra in alto (deepLink
@@ -245,13 +253,9 @@ export default function AgendaSection() {
     if (id == null) return;
     setDeepLink(null);
     getAppointment(id)
-      .then((a) => {
-        const day = toDateStr(a.start);
-        if (day) setDate(day);
-        openApptDetailRef.current(a);
-      })
+      .then((a) => openApptDetailRef.current(a, null, { fromSearch: true }))
       .catch((err) => toastApiError(err, fireToast, t));
-  }, [deepLink, setDeepLink, setDate, fireToast, t]);
+  }, [deepLink, setDeepLink, fireToast, t]);
 
   /* ---- torna indietro (bottone «Indietro», ⌘Z, «Annulla» degli avvisi) ---- */
   const { undoing, undoLast, undoMark, undoAfter } = useUndo({

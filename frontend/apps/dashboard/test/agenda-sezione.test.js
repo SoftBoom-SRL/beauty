@@ -78,7 +78,7 @@ function setup({ modal = null, undo = [], rows = null, storage = {}, dash = {}, 
   let modalSeq = 0;
   globalThis.__dash = {
     t: (x) => x, lang: 'it', operators: OPS, services: [], serviceCategories: [], hasScope: () => true,
-    openModal: spy(), modal, fireToast: spy(), opColors: {}, setOpColor: spy(), opPalette: [],
+    openModal: spy(), leaveModal: (go) => go(), modal, fireToast: spy(), opColors: {}, setOpColor: spy(), opPalette: [],
     setTab: spy(), setDeepLink: spy(), showRevenue: false, setAgendaPick: spy(), setAgendaDate: spy(),
     settings: { slot_interval_min: 15 }, session: { is_owner: true }, locationId: null, toastProps: { onDone: spy() },
     live: { subscribe: (fn) => { liveFn = fn; return () => {}; } },
@@ -192,6 +192,25 @@ test('in settimana aprendo un appuntamento il giorno scelto diventa il suo: nien
   await ready(g);
   assert.equal(g.wv().props.ghostDate, THU);
   assert.equal(g.wv().props.ghost, null, 'nessuna ombra sul giorno che la sezione aveva prima');
+});
+
+test('con una nota da salvare nel pannello, il giorno cambia solo quando si va davvero sull\'altra visita (09-13)', async () => {
+  const g = setup();
+  await ready(g);
+  const thuSara = { ...sara, id: 43, start: isoAtMin(THU, 15 * 60) };
+  g.state.appts[43] = thuSara;
+  let go = null;
+  g.dash.leaveModal = (next) => { go = next; };       // il pannello aperto sta chiedendo che fare
+  g.dash.deepLink = 'appt:43';                        // scelta dalla ricerca in alto
+  g.render();
+  g.dash.deepLink = null;
+  await ready(g);
+  assert.equal(g.dg().props.date, TODAY, 'l\'agenda dietro resta dov\'era');
+  assert.equal(g.dash.openModal.calls.length, 0);
+  go();
+  await ready(g);
+  assert.equal(g.dg().props.date, THU);
+  assert.equal(g.openLast().appointment.id, 43);
 });
 
 test('un rilascio su un orario già passato prova senza forzare', async () => {
@@ -496,12 +515,14 @@ test('la sede con cui si aprono pannello e prenotazione: della visita, della ric
 test('una visita di un\'altra sede non si sposta con un clic qui: niente ombra né «Sposta qui» (09-03)', async () => {
   const salon = { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }] };
   const sonia = { ...sara, id: 44, location_id: 2, client: { id: 9, full_name: 'Sonia Ruggiero' } };
-  const g = setup({ dash: { locationId: 2, salon, deepLink: 'appt:44' } });
+  const g = setup({ dash: { locationId: 2, salon } });
   g.state.appts[44] = sonia;
+  g.dash.deepLink = 'appt:44';
+  g.render();
+  g.dash.deepLink = null;
   await ready(g);
   // aperta dalla ricerca: la sezione porta l'agenda nella sua sede
   assert.deepEqual(g.dash.openModal.calls.at(-1)[2], { locationId: 2 });
-  g.dash.deepLink = null;
   g.openLast().onShowDate(THU);
   await ready(g);
   assert.equal(g.dg().props.ghost?.id, 44);

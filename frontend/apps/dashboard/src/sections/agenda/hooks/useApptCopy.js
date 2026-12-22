@@ -14,7 +14,8 @@ import { useLatest } from './useLatest.js';
 /** Ritorna la copia (`appt`, `apptRef` per chi è in volo), la bozza (`note`,
  *  `editItems` con `mkEditItems`/`itemSeq` per le righe nuove, `addingSvc`,
  *  `rowDrafts`), la schermata (`flow`), `alive` (il pannello è ancora
- *  montato), `adopt(fresh, how, extra)`, `fetchFresh()` e `reload()`. */
+ *  montato), `hasDraft()` (c'è qualcosa di non salvato), `adopt(fresh, how,
+ *  extra)`, `fetchFresh()` e `reload()`. */
 export function useApptCopy({ appointment, t, fireToast, onClose }) {
   const [appt, setAppt] = useState(appointment);
   const [flow, setFlow] = useState(null); // 'reschedule' | 'noshow' | 'cancel'
@@ -53,6 +54,11 @@ export function useApptCopy({ appointment, t, fireToast, onClose }) {
   const draftRef = useRef(null);
   draftRef.current = { rows: editItems, note };
   const flowRef = useLatest(flow);
+  const isDraft = (d, base) => itemsSig(d.rows) !== itemsSig(base?.items) || d.note !== (base?.note || '');
+  /* Dalle ref, non dallo stato: subito dopo un salvataggio il pannello non si è
+   * ancora ridisegnato, e «Incassa» avrebbe chiesto se salvare quello che
+   * aveva appena salvato. */
+  const hasDraft = () => !!draftRef.current && isDraft(draftRef.current, apptRef.current);
   const cmdSeq = useRef(0);
   function adopt(fresh, how = 'mine', extra = {}) {
     if (!fresh) return;
@@ -71,7 +77,7 @@ export function useApptCopy({ appointment, t, fireToast, onClose }) {
       return;
     }
     const d = draftRef.current;
-    const wasDirty = itemsSig(d.rows) !== itemsSig(base?.items) || d.note !== (base?.note || '');
+    const wasDirty = isDraft(d, base);
     const r = rebaseDraft({ base, rows: d.rows, note: d.note, theirs: fresh });
     draftRef.current = { rows: r.rows, note: r.note };
     setEditItems(r.rows); setNote(r.note);
@@ -110,6 +116,7 @@ export function useApptCopy({ appointment, t, fireToast, onClose }) {
       if (!alive.current) return;
       if (err instanceof ApiError && err.status === 404) {
         fireToast({ msg: t('L’appuntamento non esiste più: è stato tolto con «Indietro» o da un’altra postazione', 'The appointment no longer exists: it was undone or removed from another workstation'), icon: 'info' });
+        draftRef.current = null;   // non c'è più dove salvarla: si chiude senza chiederlo
         onClose?.();
       }
     }
@@ -130,6 +137,6 @@ export function useApptCopy({ appointment, t, fireToast, onClose }) {
 
   return {
     appt, flow, setFlow, alive, note, setNote, editItems, setEditItems, mkEditItems, itemSeq, addingSvc, setAddingSvc,
-    rowDrafts, setRowDrafts, apptRef, adopt, fetchFresh, reload,
+    rowDrafts, setRowDrafts, apptRef, hasDraft, adopt, fetchFresh, reload,
   };
 }

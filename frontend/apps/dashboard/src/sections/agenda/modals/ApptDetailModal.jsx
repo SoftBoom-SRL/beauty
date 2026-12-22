@@ -29,6 +29,7 @@ import * as agendaApi from '../agendaApi.js';
 import RescheduleFlow from './RescheduleFlow.jsx';
 import { useApptCopy } from '../hooks/useApptCopy.js';
 import { useDepositActions } from '../hooks/useDepositActions.js';
+import { useLeaveGuard } from '../hooks/useLeaveGuard.js';
 import { useMoveFromPanel } from '../hooks/useMoveFromPanel.js';
 import DetailFooter from './detail/DetailFooter.jsx';
 import ClientMetaBar from './detail/ClientMetaBar.jsx';
@@ -45,6 +46,7 @@ import ServicesEditor from './detail/ServicesEditor.jsx';
 import ReasonPicker from './detail/ReasonPicker.jsx';
 import WhoCancels from './detail/WhoCancels.jsx';
 import StayCard from './detail/StayCard.jsx';
+import UnsavedDialog from './detail/UnsavedDialog.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 
 // Motivazioni predefinite: il titolare può sostituirle dalle Impostazioni
@@ -59,8 +61,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* la copia dell'appuntamento, le modifiche in sospeso e la schermata (useApptCopy) */
   const {
     appt, flow, setFlow, alive, note, setNote, editItems, setEditItems, mkEditItems, itemSeq, addingSvc, setAddingSvc,
-    rowDrafts, setRowDrafts, apptRef, adopt, fetchFresh, reload,
+    rowDrafts, setRowDrafts, apptRef, hasDraft, adopt, fetchFresh, reload,
   } = useApptCopy({ appointment, t, fireToast, onClose });
+  // servizi o nota non salvati: chi chiude o va altrove si sente chiedere che farne
+  const { asking, stay: stayHere, discard: leaveUnsaved, leave, leaveNow } = useLeaveGuard(
+    () => canWrite && !TERMINAL.includes(apptRef.current?.status) && hasDraft(),
+  );
   const [reason, setReason] = useState(null);
   const [reasonNote, setReasonNote] = useState('');
   // Annullamento: chi l'ha chiesto. La cliente che disdice al telefono (l'app
@@ -321,9 +327,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
    * lista vecchia rimetteva nella visita il servizio staccato in griglia
    * (pagato due volte) o cancellava quello aggiunto da una collega (13-03).
    * Il 412 (un'altra scrittura fra la rilettura e il salvataggio) non si
-   * forza mai: si ricarica e lo si dice. Ritorna true se ha salvato. */
-  async function saveChanges() {
-    if (savingItems || !editItems.length || !dirty) return false;
+   * forza mai: si ricarica e lo si dice. Ritorna true se ha salvato.
+   * `noteOnly`: la visita sta per essere annullata, e dei servizi in bozza non
+   * resta niente; la nota invece va nello storico della cliente. */
+  async function saveChanges({ noteOnly = false } = {}) {
+    const sendItems = itemsDirty && !noteOnly;
+    if (savingItems || (sendItems && !editItems.length) || !(sendItems || noteDirty)) return false;
     setSavingItems(true);
     try {
       const seen = apptRef.current;
@@ -331,7 +340,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       try {
         const fresh = await fetchFresh();
         if (!alive.current) return false;
-        const touched = (itemsDirty && itemsSig(fresh.items) !== itemsSig(seen.items))
+        const touched = (sendItems && itemsSig(fresh.items) !== itemsSig(seen.items))
           || (noteDirty && (fresh.note || '') !== (seen.note || ''))
           || TERMINAL.includes(fresh.status);
         if (touched) {
@@ -347,7 +356,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       const sentNote = note;
       const body = {
         ...(target.updated_at ? { expected_updated_at: target.updated_at } : {}),
-        ...(itemsDirty ? {
+        ...(sendItems ? {
           items: editItems.map((it) => ({
             ...(it.id != null ? { id: it.id } : {}),   // existing → id; new → omitted; omitted rows → removed
             service_id: it.service_id,
@@ -364,8 +373,8 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       // chiusura). Come in griglia non ci si ferma: si scrive lo stesso e lo si
       // dice nell'avviso. Il 400 (non abilitata al servizio) resta un no.
       const { res, forced } = await withForceRetry((force) => agendaApi.updateAppointment(target.id, force ? { ...body, force: true } : body));
-      if (alive.current) adopt(res, 'saved', { sentNote });
-      fireToast({
+      if (alive.current) adopt(res, noteOnly ? 'mine' : 'saved', { sentNote });
+      if (!noteOnly) fireToast({
         msg: t('Appuntamento aggiornato', 'Appointment updated') + (forced ? t(' · si sovrappone a un altro impegno', ' · overlaps another booking') : ''),
         icon: forced ? 'alert' : 'check',
       });
@@ -390,7 +399,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     return saveChanges();
   };
 
-  const openClient = () => { setSelClient(appt.client.id); setTab('clienti'); onClose(); };
+  const openClient = () => leave(() => { setSelClient(appt.client.id); setTab('clienti'); onClose(); });
   // i comandi del piede che toccano la bozza o cambiano schermata
   const discardDraft = () => { setEditItems(mkEditItems(appt.items)); setNote(appt.note || ''); };
   const openNoShow = () => { setFlow('noshow'); setReason(noShowReasons[0][0]); setReasonNote(''); };
@@ -430,8 +439,11 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
     setFlow('reschedule');
   };
 
-  /* cancel / no-show → then offer the freed slot to matching waitlist entries */
+  /* cancel / no-show → then offer the freed slot to matching waitlist entries.
+   * La nota scritta e non salvata si salva prima: si scriveva «ha l'influenza,
+   * richiama lunedì», si premeva «Cancella» e la nota spariva con il pannello. */
   async function destroy(kind) {
+    if (noteDirty && (!(await saveChanges({ noteOnly: true })) || !alive.current)) return;
     const reasons = kind === 'no-show' ? noShowReasons : cancelReasons;
     const label = (reasons.find((r) => r[0] === reason) || [])[1] || '';
     const fullReason = joinReason(label, reasonNote);
@@ -451,9 +463,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
       const wl = await agendaApi.getWaitlist();
       if (!alive.current) return;
       const matches = wlMatches(wl, freed);
-      if (matches.length) { openModal('freedslot', { appointment: freed, matches }, { locationId: freed.location_id }); return; }
+      if (matches.length) {
+        leaveNow(() => openModal('freedslot', { appointment: freed, matches }, { locationId: freed.location_id }));
+        return;
+      }
     } catch { /* ignore — just close */ }
-    if (alive.current) onClose();
+    if (alive.current) leaveNow(onClose);
   }
 
   /* visita incassata tolta dall'agenda: l'incasso resta in cassa e nello storico */
@@ -481,7 +496,16 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   };
 
   // motivazione e nota di no-show e annullamento (ReasonPicker)
-  const reasonProps = { reason, setReason, reasonNote, setReasonNote, t, session, onClose, setDeepLink, setTab };
+  const reasonProps = {
+    reason, setReason, reasonNote, setReasonNote, t,
+    onCustomise: session?.is_owner ? () => leave(() => { onClose(); setDeepLink('reasons'); setTab('impostazioni'); }) : null,
+  };
+  const unsaved = (
+    <UnsavedDialog open={asking} name={appt.client?.full_name || t('questa cliente', 'this client')} itemsDirty={itemsDirty} noteDirty={noteDirty}
+      busy={savingItems} t={t} onStay={stayHere} onDiscard={leaveUnsaved}
+      // salvato, si va da sé (useLeaveGuard); se non si può salvare si resta, e l'avviso dice perché
+      onSave={async () => { if (!(await saveFirst()) && alive.current) stayHere(); }} />
+  );
 
   /* ---- RESCHEDULE flow ---- */
   if (flow === 'reschedule') {
@@ -498,11 +522,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
         foot={
           <React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => setFlow(null)}>{t('Indietro', 'Back')}</button>
-            <button className="dk-btn dk-btn--danger-solid" disabled={busy} onClick={() => destroy('no-show')}>
+            <button className="dk-btn dk-btn--danger-solid" disabled={busy || savingItems} onClick={() => destroy('no-show')}>
               <Icon name="alert" size={16} color="#fff" />{t('Conferma no-show', 'Confirm no-show')}
             </button>
           </React.Fragment>
         }>
+        {unsaved}
         <div className="t-meta" style={{ marginBottom: 12 }}>{t('Cosa succederà', 'What will happen')}</div>
         <div style={{ padding: '16px 16px 14px', borderRadius: 14, background: 'var(--surface-2)', marginBottom: 18 }}>
           <FlowSteps steps={noShowSteps(appt, matchCount, t, lang)} />
@@ -519,11 +544,12 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
         foot={
           <React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => { setFlow(null); setReason(null); setReasonNote(''); }}>{t('Indietro', 'Back')}</button>
-            <button className="dk-btn dk-btn--danger-solid" disabled={!reason || busy} onClick={() => destroy('cancel')} style={{ opacity: reason ? 1 : 0.4 }}>
+            <button className="dk-btn dk-btn--danger-solid" disabled={!reason || busy || savingItems} onClick={() => destroy('cancel')} style={{ opacity: reason ? 1 : 0.4 }}>
               <Icon name="x" size={16} color="#fff" />{t('Conferma cancellazione', 'Confirm cancellation')}
             </button>
           </React.Fragment>
         }>
+        {unsaved}
         <WhoCancels appt={appt} cancelByClient={cancelByClient} setCancelByClient={setCancelByClient} cancelMinHours={cancelMinHours} t={t} />
         <div className="t-meta" style={{ marginBottom: 12 }}>{t('Cosa succederà', 'What will happen')}</div>
         <div style={{ padding: '16px 16px 14px', borderRadius: 14, background: 'var(--surface-2)', marginBottom: 18 }}>
@@ -550,6 +576,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           onRemoveFromAgenda={() => setConfirmRemove(true)}
         />
       )}>
+      {unsaved}
       <DkConfirm
         open={confirmRemove}
         busy={busy}
