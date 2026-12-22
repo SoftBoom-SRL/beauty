@@ -787,7 +787,7 @@ risposte in `presenters.py`.
   spostamento (nei match anche chi aspettava il servizio tolto o staccato). Se la
   caparra da pagare scende a 0 € diventa «nessuna», senza scadenza e con il link
   chiuso; il rilascio automatico non tocca le caparre richieste a 0 €.
-- GET `/appointments/{id}/margin` → stima margine: revenue = Σ item.price;
+- GET `/appointments/{id}/margin` (scope agenda e team: dentro c'è il costo orario) → stima margine: revenue = Σ item.price;
   supplier_cost/product_cost da Service (snapshot corrente); labor = Σ(duration/60 × operator.hourly_cost);
   → {revenue, supplier_cost, product_cost, labor_cost, margin, margin_pct}.
 - CRUD `/pauses` (scope agenda).

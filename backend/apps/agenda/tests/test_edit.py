@@ -318,6 +318,29 @@ class AppointmentEditApiTests(AgendaTestBase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertIn("margin", resp.json())
 
+    def test_the_margin_is_for_who_can_read_the_hourly_cost(self):
+        """Nella manodopera c'è la paga oraria di chi fa il servizio: la scheda
+        dell'operatrice la nasconde a chi non ha «team» (04-05 della revisione
+        del 22/12/2026)."""
+        from apps.accounts.models import Membership, Role, User
+
+        self.op1.hourly_cost = Decimal("23.50")
+        self.op1.save(update_fields=["hourly_cost"])
+        appointment = self._make(
+            [{"service_id": self.svc60.id, "operator_id": self.op1.id}]
+        )
+        for scopes, status in ((["agenda"], 403), (["agenda", "sales"], 403), (["agenda", "team"], 200)):
+            name = "-".join(scopes)
+            user = User.objects.create_user(email=f"{name}@theparlour.it", password="theparlour")
+            role = Role.objects.create(salon=self.salon, name=name, scopes=scopes)
+            Membership.objects.create(user=user, salon=self.salon, role=role)
+            auth = bearer(user, self.salon)
+            card = self.client.get(f"/api/staff/{self.op1.id}", **auth).json()
+            self.assertEqual(card["hourly_cost"] is not None, status == 200, name)
+            resp = self.client.get(f"/api/agenda/appointments/{appointment.id}/margin", **auth)
+            self.assertEqual(resp.status_code, status, name)
+        self.assertEqual(resp.json()["labor_cost"], "23.50")
+
 
 class StaleCopyEditTests(AgendaTestBase):
     """PUT appuntamento: niente più decisioni (e salvataggi) su una copia vecchia."""

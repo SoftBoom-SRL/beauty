@@ -421,9 +421,18 @@ def appointment_stay(request, appointment_id: int):
 
 @router.get("/appointments/{int:appointment_id}/margin", auth=staff_auth, response=MarginOut)
 def appointment_margin(request, appointment_id: int):
-    """Stima margine: ricavi meno costi fornitore/prodotto (listino corrente) e manodopera."""
+    """Stima margine: ricavi meno costi fornitore/prodotto (listino corrente) e manodopera.
+
+    Permessi «agenda» e «team»: dal costo del lavoro (e dal margine, per
+    differenza) si ricava il costo orario di chi fa il servizio, che è un dato
+    del personale.
+    """
     ctx = request.auth
     require_scope(ctx, "agenda")
+    # La scheda dell'operatrice nasconde il costo orario a chi non ha «team»;
+    # da qui lo leggeva chiunque avesse l'agenda (04-05 della revisione del
+    # 22/12/2026).
+    require_scope(ctx, "team")
     appointment = _get_appointment(ctx, appointment_id)
     return margin.appointment_margin(appointment)
 

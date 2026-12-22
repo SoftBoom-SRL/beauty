@@ -638,8 +638,10 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           {/* la nota lasciata dalla cliente prenotando: accanto, non dentro, la nota interna */}
           <ClientNoteCard appt={appt} t={t} />
 
-          {/* margin — behind a small toggle */}
-          <MarginSection showMargin={showMargin} setShowMargin={setShowMargin} margin={margin} t={t} lang={lang} />
+          {/* margin — behind a small toggle. Dentro c'è il costo orario di chi
+              fa il servizio: lo legge chi gestisce il personale (il server, senza
+              «team», risponde 403) */}
+          {hasScope('team') && <MarginSection showMargin={showMargin} setShowMargin={setShowMargin} margin={margin} t={t} lang={lang} />}
           {/* storico della visita — anche lui dietro un interruttore */}
           <HistorySection apptId={appt.id} version={appt.updated_at} t={t} lang={lang} fireToast={fireToast} />
         </div>
