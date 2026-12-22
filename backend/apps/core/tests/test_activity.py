@@ -517,6 +517,11 @@ class StreamTicketTests(_Member):
         self.membership.delete()
         self.assertEqual(self._stream(ticket).status_code, 403)
 
+    def test_a_role_taken_away_invalidates_the_ticket(self):
+        ticket = self._ticket()
+        self.role.delete()
+        self.assertEqual(self._stream(ticket).status_code, 403)
+
     def test_a_password_change_invalidates_the_ticket(self):
         ticket = self._ticket()
         self.user.set_password("nuova-password-456")

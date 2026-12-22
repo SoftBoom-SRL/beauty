@@ -125,11 +125,13 @@ export const API_URL = 'http://localhost:8000';
 export const mediaUrl = (path) => path;
 // La sessione dello staff: quella di globalThis.__session, che il test
 // imposta; applySession la sostituisce (la pagina dell'invito, il cambio
-// di titolarità). useT come quello vero ma con le frasi in italiano.
+// di titolarità) e refresh fa quello che dice globalThis.__refresh. useT come
+// quello vero ma con le frasi in italiano.
+export const LangProvider = ({ children }) => children;
 export const staffAuth = {
   getSession: () => globalThis.__session ?? null,
   applySession: (s) => { globalThis.__session = s; },
-  refresh: () => Promise.resolve(),
+  refresh: () => Promise.resolve(globalThis.__refresh?.()),
   subscribe: () => () => {},
   hasScope: () => true,
 };

@@ -132,12 +132,13 @@ const OPS = [
   { id: 11, first_name: 'Mara', last_name: 'Rizzo', user_id: null },
   { id: 12, first_name: 'Lina', last_name: 'Bianchi', user_id: 21 },
 ];
-function drawer({ invitations = [], created } = {}) {
+function drawer({ invitations = [], created, more = [] } = {}) {
   installDom();
   const calls = [];
   const members = [
     { id: 1, user: { id: 20, name: 'Sole Caputo', email: 'sole@x.it' }, role: null, is_owner: true, operator: null },
     { id: 2, user: { id: 21, name: 'Lina B', email: 'lina@x.it' }, role: ROLES[0], is_owner: false, operator: { id: 12, name: 'Lina Bianchi' } },
+    ...more,
   ];
   globalThis.__api = {
     get: (url) => Promise.resolve(url.endsWith('/members') ? members : url.endsWith('/roles') ? ROLES : invitations),
@@ -213,6 +214,16 @@ test('team: ogni membro ha la sua scheda Staff, e cambiarla libera quella di pri
   assert.deepEqual(calls.slice(-2), [['PUT', '/api/staff/12', { user_id: null }], ['PUT', '/api/staff/11', { user_id: 21 }]]);
   m.render();
   assert.equal(find(row(2), (el) => el.type === 'select').props.value, 11);
+});
+
+// 04-14 della revisione del 22/12/2026: chi entra con Yourang arriva senza ruolo,
+// e senza ruolo non le si apre niente. Chi gestisce il team deve accorgersene.
+test('team: chi non ha un ruolo è segnalata, il titolare no', async () => {
+  const { m } = drawer({ more: [{ id: 3, user: { id: 22, name: 'Nora V', email: 'nora@x.it' }, role: null, is_owner: false, operator: null }] });
+  await tick(); await tick(); m.render();
+  const warned = findAll(m.tree, (el) => el.props?.['data-member'] !== undefined)
+    .filter((row) => find(row, (el) => el.props?.['data-no-role'] !== undefined)).map((row) => row.props['data-member']);
+  assert.deepEqual(warned, [3]);
 });
 
 /* ---- la scheda dell'operatrice ---- */

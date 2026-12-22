@@ -2,6 +2,7 @@
 // polling di riserva. Lo usa DashboardProvider (ctx.jsx), che lo espone come
 // `live`; le sezioni ci si agganciano con `useLive(prefissi, fn)`.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { staffAuth } from '@youty/shared';
 import { activityApi } from '../api/core.js';
 import { createSeen } from '../liveSeen.js';
 
@@ -107,7 +108,12 @@ export function useLiveFeed(session) {
         booted.current = true;
         const list = bootstrap ? [] : (res.events || []);
         deliver(list, res.cursor);
-      } catch { /* silenzioso: riprova al prossimo giro */ } finally { inflight = false; }
+      } catch (err) {
+        /* Silenzioso: riprova al prossimo giro. Il feed lo legge chiunque sia nel
+         * team, quindi un 403 vuol dire che il ruolo non c'è più: rinnovata, la
+         * sessione lo dice e App.jsx mostra NoRolePage. */
+        if (err?.status === 403) await staffAuth.refresh();
+      } finally { inflight = false; }
     };
     const loop = () => { timer = setTimeout(async () => { await tick(); if (alive) loop(); }, streamOkRef.current ? LIVE_POLL_STREAM_MS : LIVE_POLL_MS); };
     tick(); loop();

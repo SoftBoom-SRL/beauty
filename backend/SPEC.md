@@ -184,15 +184,20 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 **Endpoint staff** (prefisso /api/auth)
 - POST `/staff/login` {email, password} → {access, refresh, user:{id,email,name}, salon:{id,name,slug}, scopes, is_owner}. Usa `common.auth.create_staff_tokens`. Se l'utente ha più membership prende la prima (v1 mono-salone).
 - POST `/staff/refresh` {refresh} → nuovi token (verifica typ staff_refresh).
-- GET `/me` (staff_auth) → utente + salone + scopes + is_owner.
+- GET `/me` (session_auth) → utente + salone + scopes + is_owner.
+- Senza ruolo né titolarità non si apre il salone: login, rinnovo e «Accedi con Yourang» danno la
+  sessione con `needs_role: true`, e con quella rispondono solo gli endpoint che riguardano chi chiama
+  (`common.auth.session_auth`: `/me`, `/staff/salons`, `/staff/switch-salon`, `/staff/password`,
+  `/staff/logout`, `/invitations/accept-session`). Tutto il resto, e lo stream live, dà 403 finché
+  chi gestisce il team non le dà un ruolo: basta quello, la sessione è la stessa.
 - Login, refresh, /me, accettazione invito e cambio salone portano anche `location_ids` (le sedi
   di cui si vedono i dati operativi, null = tutte) e `salons_count` (in quanti saloni entra
   l'utente: dove è titolare o ha un ruolo, più quello della sessione). Il login sceglie con
   `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
-- GET `/staff/salons` (staff_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
+- GET `/staff/salons` (session_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
   dove è titolare o ha un ruolo (più quello della sessione), nell'ordine della scelta al login
   (profilo Master).
-- POST `/staff/switch-salon` (staff_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
+- POST `/staff/switch-salon` (session_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
   salone; 404 se non ne fa parte (membership viva, utente attivo) o se lì non ha ruolo né
   titolarità («Nessun ruolo» non apre il salone). Con `refresh` la sessione di
   partenza si chiude come in un rinnovo (rotated, pochi secondi di tolleranza).

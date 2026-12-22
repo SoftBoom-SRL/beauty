@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 import jwt
 from django.conf import settings
+from ninja.errors import HttpError
 from ninja.security import HttpBearer
 
 from common.phone import phone_key
@@ -128,6 +129,14 @@ class ClientContext:
 
 
 class StaffAuth(HttpBearer):
+    """La sessione di un membro del salone. `without_role`: vale anche per chi
+    lì non ha un ruolo (né è titolare), che altrimenti riceve un 403 con quello
+    che gli manca; un 401 lo farebbe uscire e rientrare all'infinito."""
+
+    def __init__(self, *, without_role: bool = False):
+        super().__init__()
+        self.without_role = without_role
+
     def authenticate(self, request, token):
         payload = decode_token(token)
         if not payload or payload.get("typ") != "staff":
@@ -137,6 +146,7 @@ class StaffAuth(HttpBearer):
         # accounts.sessions, le stesse del rinnovo e dello stream live.
         from apps.accounts.sessions import (
             acts_as_owner,
+            can_enter,
             find_membership,
             membership_scopes,
             tv_matches,
@@ -151,6 +161,8 @@ class StaffAuth(HttpBearer):
         # al deploy.
         if not tv_matches(membership, payload.get("tv", 0)):
             return None
+        if not (self.without_role or can_enter(membership)):
+            raise HttpError(403, "Non hai ancora un ruolo in questo salone: chiedilo a chi lo gestisce")
         scopes = set(membership_scopes(membership))
         return StaffContext(
             user=membership.user,
@@ -191,4 +203,8 @@ class ClientAuth(HttpBearer):
 
 
 staff_auth = StaffAuth()
+# Solo per gli endpoint che riguardano chi chiama (chi sono, i miei saloni, la
+# password, l'uscita, l'invito): sono quelli che servono a chi un ruolo non ce
+# l'ha ancora.
+session_auth = StaffAuth(without_role=True)
 client_auth = ClientAuth()

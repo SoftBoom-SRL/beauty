@@ -10,7 +10,7 @@ from ninja.errors import HttpError
 
 from apps.core.services import log_activity
 from common import ratelimit
-from common.auth import create_staff_tokens, staff_auth
+from common.auth import create_staff_tokens, session_auth, staff_auth
 from common.permissions import location_reach, require_scope, require_within_my_locations, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
@@ -420,7 +420,7 @@ def accept_invitation(request, data: InvitationAcceptIn):
     return session_payload(membership, tokens)
 
 
-@router.post("/invitations/accept-session", auth=staff_auth, response=StaffAuthOut)
+@router.post("/invitations/accept-session", auth=session_auth, response=StaffAuthOut)
 def accept_invitation_with_session(request, data: InvitationTokenIn):
     """Accetta con la sessione già aperta (chi entra con Yourang non ha una
     password): l'email dell'account deve essere quella dell'invito. Risponde

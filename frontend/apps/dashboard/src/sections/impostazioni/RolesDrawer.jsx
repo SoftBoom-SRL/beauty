@@ -77,8 +77,8 @@ export default function RolesDrawer({ onClose }) {
     } catch (err) { toastApiError(err, fireToast, t); }
   };
 
-  /* Eliminare un ruolo partiva al primo clic: chi lo aveva restava senza
-   * alcun permesso (la membership perde il ruolo) e gli inviti in attesa con
+  /* Eliminare un ruolo partiva al primo clic: chi lo aveva restava fuori dal
+   * gestionale (la membership perde il ruolo) e gli inviti in attesa con
    * quel ruolo sparivano. Un clic su «Elimina ruolo» mentre si rinominava
    * «Front desk» lasciava la reception senza agenda né cassa (15-08). Ora si
    * chiede, dicendo chi e cosa si perde. */
@@ -113,15 +113,15 @@ export default function RolesDrawer({ onClose }) {
     if (!c) return '';
     if (c.members === null) return t('Controllo chi ha questo ruolo…', 'Checking who holds this role…');
     if (c.unknown) {
-      return t('Chi ha questo ruolo resterà senza alcun permesso finché non gliene assegni un altro, e gli inviti in attesa con questo ruolo verranno annullati.',
-        'Whoever holds this role will be left with no permissions until you assign another one, and pending invitations with this role will be cancelled.');
+      return t('Chi ha questo ruolo non entrerà più nel gestionale finché non gliene assegni un altro, e gli inviti in attesa con questo ruolo verranno annullati.',
+        'Whoever holds this role will be locked out of the app until you assign another one, and pending invitations with this role will be cancelled.');
     }
     const names = c.members.map((x) => x.user?.name || x.user?.email).filter(Boolean);
     const who = names.length > 3 ? names.slice(0, 3).join(', ') + '…' : names.join(', ');
     const parts = [];
     if (names.length) {
-      parts.push(t(`${names.length === 1 ? '1 persona lo ha' : names.length + ' persone lo hanno'} (${who}): ${names.length === 1 ? 'resterà' : 'resteranno'} senza alcun permesso finché non assegni un altro ruolo.`,
-        `${names.length === 1 ? '1 person holds it' : names.length + ' people hold it'} (${who}): they will have no permissions until you assign another role.`));
+      parts.push(t(`${names.length === 1 ? '1 persona lo ha' : names.length + ' persone lo hanno'} (${who}): non ${names.length === 1 ? 'entrerà' : 'entreranno'} più nel gestionale finché non assegni un altro ruolo.`,
+        `${names.length === 1 ? '1 person holds it' : names.length + ' people hold it'} (${who}): they will be locked out of the app until you assign another role.`));
     } else {
       parts.push(t('Nessun membro ha questo ruolo.', 'No member holds this role.'));
     }

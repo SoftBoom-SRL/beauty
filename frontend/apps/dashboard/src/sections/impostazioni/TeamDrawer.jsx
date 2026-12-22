@@ -276,6 +276,14 @@ export default function TeamDrawer({ onClose, onRoles }) {
                     </React.Fragment>
                   )}
                 </div>
+                {/* senza ruolo il server non le apre niente (04-14 della revisione del
+                  * 22/12/2026): è così chi entra con Yourang, finché non gliene si dà uno */}
+                {!m.is_owner && !m.role && (
+                  <div data-no-role className="t-sm" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, color: 'var(--warn)', fontWeight: 600 }}>
+                    <Icon name="alert" size={14} color="var(--warn)" />
+                    <span>{t('Senza un ruolo non entra nel gestionale: scegline uno.', 'Without a role they cannot use the app: choose one.')}</span>
+                  </div>
+                )}
                 {/* la sua scheda Staff: lega l'accesso alla colonna in agenda */}
                 <label data-member-operator style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, paddingTop: 9, borderTop: '1px solid var(--hair-2)' }}>
                   <Icon name="user" size={14} color="var(--muted)" />
