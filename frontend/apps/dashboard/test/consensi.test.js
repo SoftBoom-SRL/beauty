@@ -413,3 +413,32 @@ test('11-11: passando al cartaceo e ritorno il riquadro è vuoto, e senza una fi
   draw();
   assert.equal(ready(), true);
 });
+
+test('11-12: firmato l’ultimo modulo, o se la rilettura cade, il foglio della firma resta aperto', async () => {
+  installDom();
+  const missing = { missing: [{ document_id: 9, title_it: 'Consenso laser', version: 1, status: 'missing', service_ids: [3] }], has_alerts: false, health: null };
+  const checks = [() => Promise.resolve(missing), () => Promise.resolve({ missing: [], has_alerts: false, health: null }), () => Promise.reject(new Error('rete'))];
+  globalThis.__api = { get: spy((path) => {
+    if (path.endsWith('/check')) return checks.shift()();
+    return Promise.resolve(path === '/api/clients/7' ? { id: 7, full_name: 'Maria Russo', lang: 'it' } : { documents: [], health: NO_HEALTH });
+  }) };
+  globalThis.__dash = { t, lang: 'it', services: [{ id: 3, name_it: 'Laser' }], hasScope: () => true, fireToast() {} };
+  const props = { appt: { id: 41, updated_at: 'x', client: { id: 7, full_name: 'Maria Russo' } } };
+  const m = mount(ConsentAlert, props);
+  mounted.push(m);
+  const settle = async () => { await flush(); m.render(); };
+  const sheet = () => find(m.tree, (el) => el.type?.name === 'SignModal');
+  await settle();
+  click(m, 'Fai firmare');
+  await settle();
+  sheet().props.onDone();                                     // firmato: non manca più niente
+  m.render(); await settle();
+  assert.equal(textOf(m.tree), '');
+  assert.ok(sheet(), 'resta «Grazie, modulo firmato»');
+  props.appt = { ...props.appt, updated_at: 'y' };            // la visita cambia altrove, e la rilettura cade
+  m.render(); await settle();
+  assert.equal(checks.length, 0);
+  assert.ok(sheet(), 'la firma in corso non va persa');
+  sheet().props.onClose(); m.render();
+  assert.equal(sheet(), null);
+});
