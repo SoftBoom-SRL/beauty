@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  apptMinutes, apptPlaceLabel, depositDueMs, depositExpired, sameBooking,
+  apptMinutes, apptPlaceLabel, depositDueMs, depositExpired, sameBooking, underNotice,
 } from '../src/lib/appointments.js';
 import { svcMinutes } from '../src/lib/catalog.js';
 
@@ -24,6 +24,16 @@ test('caparra: senza scadenza o già pagata non scade', () => {
   assert.equal(depositExpired({ deposit_status: 'required', deposit_due_at: null }, now), false);
   assert.equal(depositExpired({ deposit_status: 'paid', deposit_due_at: '2026-09-23T10:30:00+02:00' }, now), false);
   assert.equal(depositDueMs(null), null);
+});
+
+// 12-10 e APP-06 (22/12/2026): lo stesso limite di `client_notice_ok` sul server.
+test('preavviso: a 24 ore esatte si può ancora, un attimo dopo no', () => {
+  const appt = { start: '2026-12-23T11:00:00+01:00' };
+  const dayBefore = Date.parse('2026-12-22T10:00:00Z');
+  assert.equal(underNotice(appt, 24, dayBefore), false);
+  assert.equal(underNotice(appt, 24, dayBefore + 1), true);
+  assert.equal(underNotice(appt, 48, dayBefore), true);
+  assert.equal(underNotice(appt, 0, dayBefore + 23 * 3600000), false);
 });
 
 // 09-07 (contratto C4): colore 60' + 40' di posa si leggeva «1h» nel listino

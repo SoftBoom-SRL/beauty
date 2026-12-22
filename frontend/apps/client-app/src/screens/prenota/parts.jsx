@@ -1,5 +1,6 @@
 // parts.jsx — i pezzi della prenotazione che servono a più passi.
 import { Icon, fmtDur, fmtEur } from '@youty/shared';
+import { CallSalon } from '../../components/CallSalon.jsx';
 import { catIcon, svcLangName } from '../../lib/catalog.js';
 import { STEP_INFO } from './steps.js';
 
@@ -56,19 +57,9 @@ export function NoAnswerNotice({ t }) {
  * prenotazione scelta resta dov'è: qui si spiega solo come sbloccarsi. */
 export function BlockedNotice({ t, brand }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 15, borderRadius: 'var(--r-md)', background: 'var(--danger-tint)', border: '1.5px solid var(--danger)' }}>
-      <div style={{ display: 'flex', gap: 10 }}>
-        <Icon name="alert" size={18} color="var(--danger)" />
-        <div style={{ fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)', flex: 1 }}>
-          {t('Questo numero è già in anagrafica: se hai ricevuto il codice, inseriscilo qui sotto. Se non ti arriva nulla la scheda potrebbe non essere attiva: contatta il salone per riattivarla — la prenotazione che hai scelto resta qui.',
-            'This number is already on file: if you got the code, enter it below. If nothing arrives your profile may not be active: contact the salon to reactivate it — the booking you picked stays here.')}
-        </div>
-      </div>
-      {brand.phone && (
-        <a href={`tel:${brand.phone}`} className="btn btn--brand press" style={{ textDecoration: 'none' }}>
-          <Icon name="phone" size={16} color="var(--brand-on)" />{t('Chiama il salone', 'Call the salon')}
-        </a>
-      )}
-    </div>
+    <CallSalon brand={brand} t={t}>
+      {t('Questo numero è già in anagrafica: se hai ricevuto il codice, inseriscilo qui sotto. Se non ti arriva nulla la scheda potrebbe non essere attiva: contatta il salone per riattivarla — la prenotazione che hai scelto resta qui.',
+        'This number is already on file: if you got the code, enter it below. If nothing arrives your profile may not be active: contact the salon to reactivate it — the booking you picked stays here.')}
+    </CallSalon>
   );
 }

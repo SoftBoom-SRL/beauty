@@ -1,8 +1,11 @@
-"""La prenotazione dall'app: mandata due volte fa una visita sola, e i servizi hanno anche il nome inglese."""
+"""La prenotazione dall'app: mandata due volte fa una visita sola, i servizi hanno anche il
+nome inglese, e la risposta dice se la conferma arriva su WhatsApp."""
 
 from unittest import mock
 
-from apps.core.models import OutboxEvent, SubmittedRequest
+from django.test import override_settings
+
+from apps.core.models import OutboxEvent, Salon, SubmittedRequest
 
 from ..models import Appointment
 from ..services import transitions
@@ -88,3 +91,33 @@ class ServiceNamesTests(RealShiftsTestBase):
         waiting = self.client.get("/api/agenda/client/waitlist", **self.client_auth()).json()
         for entry in (joined.json(), waiting[0]):
             self.assertEqual((entry["service_name"], entry["service_name_en"]), names)
+
+
+@override_settings(YOURANG_API_URL="https://yourang.example/events")
+class ConfirmationOnWhatsappTests(RealShiftsTestBase):
+    """«Ti abbiamo inviato la conferma su WhatsApp» lo leggevano tutte, anche chi non riceve
+    niente (12-10 della revisione del 22/12/2026)."""
+
+    def told(self, hour=18):
+        """La cliente prenota e poi sposta: che cosa dicono le due risposte."""
+        body = {"items": [{"service_id": self.cut30.id, "operator_id": None}], "start": aware(self.day, hour).isoformat()}
+        booked = self.post(BOOKINGS, body, self.client_auth())
+        self.assertEqual(booked.status_code, 200, booked.content)
+        moved = self.post(
+            f"{BOOKINGS}/{booked.json()['id']}/move", {"start": aware(self.day, 11).isoformat()}, self.client_auth(),
+        )
+        self.assertEqual(moved.status_code, 200, moved.content)
+        transitions.cancel_appointment(Appointment.objects.get(pk=booked.json()["id"]))
+        return booked.json()["confirmation_on_whatsapp"], moved.json()["confirmation_on_whatsapp"]
+
+    def test_only_when_the_message_leaves(self):
+        self.assertEqual(self.told(), (True, True))
+        for field in ("whatsapp_reminders", "wa"):
+            with self.subTest(field):
+                type(self.anna).objects.filter(pk=self.anna.pk).update(**{field: False})
+                self.assertEqual(self.told(), (False, False))
+                type(self.anna).objects.filter(pk=self.anna.pk).update(**{field: True})
+        with override_settings(YOURANG_API_URL=""):
+            self.assertEqual(self.told(), (False, False))
+        Salon.objects.filter(pk=self.salon.pk).update(is_demo=True)
+        self.assertEqual(self.told(), (False, False))

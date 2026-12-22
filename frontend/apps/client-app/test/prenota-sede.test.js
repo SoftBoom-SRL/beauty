@@ -110,9 +110,9 @@ test('con più sedi: si sceglie la sede e listino, operatrici, orari e prenotazi
     await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
     assert.deepEqual(bookingSent(post[0]), { items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600), location_id: 2 });
-    await reply(post[0], { id: 77, start: isoAtMin(today, 600), deposit_status: 'none', deposit_amount: '0.00', location: LOCS[1] });
+    await reply(post[0], { id: 77, start: isoAtMin(today, 600), deposit_status: 'none', deposit_amount: '0.00', location: LOCS[1], confirmation_on_whatsapp: true });
     s.render();
-    assert.match(text(s), /Fatto!.*Mare · Lungomare 5/);
+    assert.match(text(s), /Fatto!.*Ti arriva la conferma su WhatsApp.*Mare · Lungomare 5/);
   } finally { s.unmount(); delete globalThis.localStorage; }
 });
 

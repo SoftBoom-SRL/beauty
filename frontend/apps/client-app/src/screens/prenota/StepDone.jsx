@@ -2,7 +2,7 @@
 import { Icon, fmtEur, minutesOfDay, timeLabel } from '@youty/shared';
 import { DepositDue } from '../../components/DepositDue.jsx';
 import { SuccessScreen } from '../../components/SuccessScreen.jsx';
-import { apptPlaceLabel, apptServiceNames } from '../../lib/appointments.js';
+import { apptPlaceLabel, apptServiceNames, whereItIs } from '../../lib/appointments.js';
 import { fmtDayMed } from '../../lib/dates.js';
 
 export function renderDone(p) {
@@ -17,9 +17,12 @@ export function renderDone(p) {
     ? [t('Hai già prenotato', 'You are already booked'),
       t(`La prenotazione di prima era arrivata: ${what}, ${day} alle ${time}. Per un altro orario spostala dalle tue prenotazioni.`,
         `Your previous booking got through: ${what}, ${day} at ${time}. To change the time, move it from your bookings.`)]
-    : [t('Fatto!', 'All set!'),
-      t(`Appuntamento confermato per ${day} alle ${time}. Ti abbiamo inviato la conferma su WhatsApp 💫`,
-        `Appointment confirmed for ${day} at ${time}. We've sent your confirmation on WhatsApp 💫`)];
+    // «Confermato» sopra e «Per confermare serve una caparra» sotto si smentivano (12-10).
+    : depRequired
+      ? [t('Quasi fatto!', 'Almost there!'),
+        t(`Ti teniamo il posto per ${day} alle ${time}.`, `We’re holding your spot on ${day} at ${time}.`)]
+      : [t('Fatto!', 'All set!'),
+        t(`Appuntamento confermato per ${day} alle ${time}.`, `Appointment confirmed for ${day} at ${time}.`) + ' ' + whereItIs(booked, t)];
   return (
     <SuccessScreen brand={brand} title={title} text={text}>
       {/* con più sedi: in quale, con l'indirizzo (la manda il server) */}

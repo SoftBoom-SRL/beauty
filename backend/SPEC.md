@@ -904,6 +904,9 @@ risposte in `presenters.py`.
   resto è un altro o se la visita intanto è stata annullata. L'app la manda sempre, la
   ripete finché non ha una risposta, e prima di prenotare un altro orario controlla che
   quella rimasta senza risposta non ci sia (`screens/prenota/bookOnce.js`).
+  Nella risposta, e in quella di `/move`, `confirmation_on_whatsapp`: la conferma alla
+  cliente parte (`YOURANG_API_URL` c'è, il salone non è una demo, lei usa WhatsApp e non ha
+  spento i promemoria). L'app lo promette solo allora.
 - POST `/client/appointments/{id}/move` {start} → consentito solo se mancano ≥
   settings.CLIENT_MOVE_CANCEL_MIN_HOURS ore (altrimenti 400 con messaggio policy); rivalida slot.
 - POST `/client/appointments/{id}/cancel` → stessa policy; oltre il limite → 400

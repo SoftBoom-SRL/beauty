@@ -393,6 +393,10 @@ class ClientAppointmentOut(Schema):
     # mostra e la usa per «Indicazioni» e per il calendario. Con una sede sola
     # resta null e le schermate sono quelle di prima.
     location: Optional[ClientVisitLocationOut] = None
+    # Dopo la prenotazione e lo spostamento: la conferma le arriva su WhatsApp.
+    # Falso se i promemoria li ha spenti, se non usa WhatsApp, in un salone
+    # dimostrativo o se la consegna dei messaggi non è accesa.
+    confirmation_on_whatsapp: bool = False
 
 
 class SplitOut(Schema):

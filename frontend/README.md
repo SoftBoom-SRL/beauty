@@ -76,7 +76,8 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 e `useCart` del negozio online, `useHomeLocations` per gli orari della Home, …),
 `lib/` (funzioni pure: date nel fuso del salone, appuntamenti, catalogo,
 portafoglio, link, carrello in `shop.js`, orari delle sedi in `hours.js`),
-`components/` (`NotLoaded` al posto di un elenco che non è arrivato), `screens/` (la prenotazione è divisa per passi in
+`components/` (`NotLoaded` al posto di un elenco che non è arrivato, `CallSalon` al posto
+di quello che dall'app non si può fare), `screens/` (la prenotazione è divisa per passi in
 `screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
 nella Home solo se il salone l'ha aperto; `Consensi` è «Privacy e consensi»,
 aperta dentro il Profilo solo se il salone l'ha accesa in Impostazioni → Moduli

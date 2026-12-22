@@ -133,7 +133,9 @@ test('senza sessione: servizio, orario, dati, codice via SMS, prenotazione', asy
     assert.deepEqual(bookingSent(post[0]), { items: [{ service_id: 10, operator_id: 5 }], start: slotAt(today, 540).start });
     await reply(post[0], { id: 77, start: slotAt(today, 540).start, deposit_status: 'none', deposit_amount: '0.00' });
     s.render();
-    assert.match(text(s), /Fatto!Appuntamento confermato per .* alle 09:00\. Ti abbiamo inviato la conferma su WhatsApp/);
+    // La conferma su WhatsApp si promette solo se parte: chi ha spento i promemoria la aspettava (12-10).
+    assert.match(text(s), /Fatto!Appuntamento confermato per .* alle 09:00\. Lo trovi in «Prenotazioni»/);
+    assert.doesNotMatch(text(s), /WhatsApp/);
     await tap(s, 'Torna alla home');
     assert.deepEqual(views, [['home', undefined]]);
     assert.deepEqual(toasts, []);
@@ -190,7 +192,9 @@ test('con la sessione: regalo, orari personali, 409 e nuovo orario', async () =>
     assert.deepEqual(bookingSent(post[1]), { items: [{ service_id: 20, operator_id: null }], start: slotAt(today, 690).start });
     await reply(post[1], { id: 78, start: slotAt(today, 690).start, deposit_status: 'required', deposit_amount: '10.00' });
     s.render();
-    assert.match(text(s), /Fatto!.*Per confermare serve una caparra di €10,00, che verrà scalata dal totale\./);
+    // non «Appuntamento confermato» sopra e «Per confermare serve una caparra» sotto (12-10)
+    assert.match(text(s), /Quasi fatto!Ti teniamo il posto per .* alle 11:30\..*Per confermare serve una caparra di €10,00, che verrà scalata dal totale\./);
+    assert.doesNotMatch(text(s), /Appuntamento confermato|WhatsApp/);
     const dep = findAll(s.tree, (el) => el.type?.name === 'DepositDue');
     assert.equal(dep.length, 1);
     assert.equal(dep[0].props.appt.id, 78);

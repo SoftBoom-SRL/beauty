@@ -29,6 +29,14 @@ export function apptMinutes(appt) {
   return (appt?.services || []).reduce((sum, x) => sum + svcMinutes(x), 0);
 }
 
+/** Mancano meno di `minHours` ore (`brand.cancelMinHours`): dall'app non si sposta e
+ *  non si annulla più, il server risponde 400 (`client_notice_ok`) e si chiama il
+ *  salone. L'app lo scriveva e offriva lo stesso «Sì, annulla» (12-10 e APP-06 della
+ *  revisione del 22/12/2026). */
+export function underNotice(appt, minHours, now = Date.now()) {
+  return parseISO(appt.start).getTime() - now < Number(minHours) * 3600000;
+}
+
 const sortedIds = (ids) => ids.map(Number).sort((a, b) => a - b).join(',');
 
 /** L'appuntamento `appt` (dall'elenco della cliente) è proprio quello tentato:
@@ -47,6 +55,15 @@ export function sameBooking(appt, { start, serviceIds, locationId = null }) {
 /** I servizi di un appuntamento dell'elenco, «Taglio + Piega», nella lingua dell'app. */
 export function apptServiceNames(appt, lang) {
   return (appt.services || []).map((s) => inLang(s.name, s.name_en, lang)).join(' + ');
+}
+
+/** In coda a «Appuntamento confermato» e «Spostato!». La conferma su WhatsApp si promette
+ *  solo se parte (`confirmation_on_whatsapp` del server): la leggeva anche chi ha
+ *  spento i promemoria (12-10 della revisione del 22/12/2026). */
+export function whereItIs(appt, t) {
+  return appt?.confirmation_on_whatsapp
+    ? t('Ti arriva la conferma su WhatsApp 💫', 'You’ll get your confirmation on WhatsApp 💫')
+    : t('Lo trovi in «Prenotazioni» 💫', 'You’ll find it under “Bookings” 💫');
 }
 
 /** Dove si svolge la visita, «Mare · Lungomare 5»; '' se non lo si dice.

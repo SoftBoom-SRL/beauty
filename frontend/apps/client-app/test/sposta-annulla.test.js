@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isoAtMin, todayStr, toDateStr, addDays, parseISO } from '@youty/shared';
-import { calls, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text } from './fake-app.mjs';
+import { BRAND, calls, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text } from './fake-app.mjs';
 import { button, findAll, mount, textOf } from './load.mjs';
 
 const { default: Sposta } = await loadScreen('src/screens/Sposta.jsx');
@@ -57,9 +57,9 @@ test('Sposta: orari con le stesse operatrici e senza l\'appuntamento, poi il nuo
     await tap(s, 'Conferma nuovo orario');
     const post = pending('post', '/api/agenda/client/appointments/12/move');
     assert.deepEqual(post.map((c) => c.args), [[{ start: at(dayStr(1), 900) }]]);
-    await reply(post[0], { ok: true });
+    await reply(post[0], { ...APPT, start: at(dayStr(1), 900), confirmation_on_whatsapp: true });
     s.render();
-    assert.match(text(s), /Spostato!Ci vediamo .* alle 15:00\. Ti abbiamo inviato la conferma su WhatsApp/);
+    assert.match(text(s), /Spostato!Ci vediamo .* alle 15:00\. Ti arriva la conferma su WhatsApp/);
     await tap(s, 'Torna alla home');
     assert.deepEqual(views, [['home', undefined]]);
     assert.deepEqual(toasts, []);
@@ -167,20 +167,73 @@ test('Annulla senza appuntamento: si torna alle prenotazioni', async () => {
   } finally { s.unmount(); }
 });
 
-test('Annulla: l\'avviso dice la soglia del salone, e la caparra versata che si perde', async () => {
+// La visita fra `h` ore, con la caparra versata o no.
+const inHours = (h, extra = {}) => ({ ...APPT, start: new Date(Date.now() + h * 3600000).toISOString(), end: new Date(Date.now() + (h + 1) * 3600000).toISOString(), ...extra });
+const PAID = { deposit_status: 'paid', deposit_amount: '20.00' };
+const phone = (s) => findAll(s.tree, (el) => el.type === 'a').map((el) => el.props.href);
+
+test('Annulla in tempo: la domanda, e la caparra versata che torna indietro (12-10)', async () => {
+  // «Annullando a meno di 24h perderai il deposito»: lo leggeva chi era in tempo e la riceve indietro.
   fakeCtx({ viewParams: { appt: APPT } });
   let s = mount(Annulla);
-  assert.match(text(s), /Sei sicura di voler annullare\? A meno di 24h dall’appuntamento l’annullamento non è consentito dall’app\./);
-  assert.match(text(s), /Taglio \+ Colore.*10:00 · 1h 40m.*Sole/);
+  assert.match(text(s), /Sei sicura di voler annullare\?Taglio \+ Colore.*10:00 · 1h 40m.*Sole/);
+  assert.doesNotMatch(text(s), /caparra|24/);
   s.unmount();
-  fakeCtx({ viewParams: { appt: { ...APPT, deposit_status: 'paid', deposit_amount: '20.00' } }, brand: { name: 'X', type: 'serif', cancelMinHours: 48 } });
+  const { toasts } = fakeCtx({ viewParams: { appt: { ...APPT, ...PAID } } });
   s = mount(Annulla);
-  assert.match(text(s), /Annullando a meno di 48h dall'appuntamento perderai il deposito di €20,00 versato\. Sei sicura\?/);
-  assert.match(text(s), / · €20,00/);
+  try {
+    assert.match(text(s), /Sei sicura di voler annullare\? Sei in tempo: la caparra di €20,00 ti viene restituita\./);
+    assert.match(text(s), / · €20,00/);
+    await tap(s, 'Sì, annulla');
+    await reply(pending('post', '/api/agenda/client/appointments/12/cancel')[0], { ...APPT, ...PAID, status: 'cancelled', deposit_status: 'refund_due' });
+    s.render();
+    assert.match(text(s), /Appuntamento annullato.*La caparra di €20,00 ti viene restituita\./);
+    assert.deepEqual(toasts, []);
+  } finally { s.unmount(); }
+  fakeCtx({ viewParams: { appt: { ...APPT, deposit_status: 'required', deposit_amount: '20.00' } } });
+  s = mount(Annulla);
+  assert.match(text(s), /Sei sicura di voler annullare\? La caparra di €20,00 non sarà più da pagare\./);
   s.unmount();
 });
 
-test('Annulla: il POST senza corpo, poi «Prenota di nuovo»; 400 nel riquadro e nel toast', async () => {
+test('Annulla sotto il preavviso: il telefono del salone al posto di «Sì, annulla» (APP-06)', async () => {
+  // Il pulsante rosso restava acceso, e il server rispondeva sempre 400.
+  const LATE = /Mancano meno di 24 ore: dall’app non si può più annullare\. Contatta il salone/;
+  const cases = [
+    [inHours(23), BRAND, LATE, `tel:${BRAND.phone}`],
+    [inHours(23, PAID), BRAND, /Contatta il salone; la caparra di €20,00 potrebbe non essere restituita\./, `tel:${BRAND.phone}`],
+    [inHours(23, { location: { id: 2, name: 'Mare', address: '', phone: '+39 0586 1' } }), BRAND, LATE, 'tel:+39 0586 1'],
+    [inHours(47), { ...BRAND, cancelMinHours: 48 }, /Mancano meno di 48 ore/, `tel:${BRAND.phone}`],
+    [inHours(1), { ...BRAND, phone: '' }, LATE, undefined],
+  ];
+  for (const [appt, brand, want, tel] of cases) {
+    const { views } = fakeCtx({ viewParams: { appt }, brand });
+    const s = mount(Annulla);
+    try {
+      assert.match(text(s), want);
+      assert.throws(() => button(s.tree, 'Sì, annulla'), /0 trovati/);
+      assert.deepEqual(phone(s), tel ? [tel] : []);
+      await tap(s, 'Torna alla home');
+      assert.deepEqual([views, calls()], [[['home', undefined]], []]);
+    } finally { s.unmount(); }
+  }
+  fakeCtx({ viewParams: { appt: inHours(25) } });
+  const s = mount(Annulla);
+  try { button(s.tree, 'Sì, annulla'); } finally { s.unmount(); }
+});
+
+test('Sposta sotto il preavviso: niente orari da scegliere, si chiama il salone (APP-06)', async () => {
+  const { views } = fakeCtx({ viewParams: { appt: inHours(23) } });
+  const s = mount(Sposta);
+  try {
+    assert.match(text(s), /Taglio \+ Colore.*Mancano meno di 24 ore: dall’app non si può più spostare\. Contatta il salone\./);
+    assert.deepEqual([calls(), chips(s).length, phone(s)], [[], 0, [`tel:${BRAND.phone}`]]);
+    await tap(s, 'Torna alla home');
+    assert.deepEqual(views, [['home', undefined]]);
+  } finally { s.unmount(); }
+});
+
+test('Annulla: il POST senza corpo, poi «Prenota di nuovo»; il 400 nel riquadro e nel toast, e non si ritenta', async () => {
   const { views, toasts } = fakeCtx({ viewParams: { appt: APPT } });
   const s = mount(Annulla);
   try {
@@ -190,22 +243,28 @@ test('Annulla: il POST senza corpo, poi «Prenota di nuovo»; 400 nel riquadro e
     assert.match(text(s), /Annullamento…/);
     const post = pending('post', '/api/agenda/client/appointments/12/cancel');
     assert.deepEqual(post.map((c) => c.args), [[]]);
-    await fail(post[0], 400, 'Troppo tardi per annullare dall\'app');
+    await lost(post[0]);
     s.render();
-    assert.match(text(s), /Troppo tardi per annullare dall'app/);
-    assert.deepEqual(toasts, [{ msg: 'Troppo tardi per annullare dall\'app', icon: 'alert' }]);
+    assert.deepEqual(toasts, [{ msg: 'Errore di rete', icon: 'alert' }]);
     await tap(s, 'Sì, annulla');
-    await lost(pending('post', '/api/agenda/client/appointments/12/cancel')[1]);
-    s.render();
-    assert.deepEqual(toasts[1], { msg: 'Errore di rete', icon: 'alert' });
-    await tap(s, 'Sì, annulla');
-    await reply(pending('post', '/api/agenda/client/appointments/12/cancel')[2], { ok: true });
+    await reply(pending('post', '/api/agenda/client/appointments/12/cancel')[1], { ...APPT, status: 'cancelled' });
     s.render();
     assert.match(text(s), /Appuntamento annullatoCi dispiace non vederti! Prenota quando vuoi, ti aspettiamo/);
+    assert.doesNotMatch(text(s), /caparra/);
     await tap(s, 'Prenota di nuovo');
     await tap(s, 'Torna alla home');
     assert.deepEqual(views, [['prenota', undefined], ['home', undefined]]);
   } finally { s.unmount(); }
+  const again = fakeCtx({ viewParams: { appt: APPT } });
+  const r = mount(Annulla);
+  try {
+    await tap(r, 'Sì, annulla');
+    await fail(pending('post', '/api/agenda/client/appointments/12/cancel')[0], 400, 'Annullamento non consentito: contatta il salone');
+    r.render();
+    assert.match(text(r), /Annullamento non consentito: contatta il saloneChiama il salone/);
+    assert.deepEqual(again.toasts, [{ msg: 'Annullamento non consentito: contatta il salone', icon: 'alert' }]);
+    assert.throws(() => button(r.tree, 'Sì, annulla'), /0 trovati/);
+  } finally { r.unmount(); }
 });
 
 test('Annulla: «No, mantieni» e la freccia tornano alla home', async () => {

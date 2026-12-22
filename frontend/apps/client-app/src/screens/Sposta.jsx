@@ -2,12 +2,14 @@
 // with the SAME service items AND the same operators (the move keeps them), the
 // appointment itself excluded from the busy map, then
 // POST /api/agenda/client/appointments/{id}/move.
-// Il 400 del preavviso minimo (ore configurabili per salone) si mostra
-// inline (banner) + toast, con il testo che arriva dal server.
+// Sotto il preavviso del salone (ore configurabili) dall'app non si sposta: al posto
+// degli orari c'è il telefono. Se lo rifiuta il server (400) si mostra il suo testo,
+// riquadro e toast.
 import React from 'react';
 import { ApiError, Icon, fmtDur, fmtTime, minutesOfDay, timeLabel, toDateStr, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
 import { getAvailability, moveAppointment } from '../api/client.js';
+import { CallSalon } from '../components/CallSalon.jsx';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DayStrip } from '../components/DayStrip.jsx';
 import { Meta } from '../components/Meta.jsx';
@@ -17,7 +19,7 @@ import { StickyCta } from '../components/StickyCta.jsx';
 import { SuccessScreen } from '../components/SuccessScreen.jsx';
 import { toastSlotTaken } from '../lib/errors.js';
 import { useTodayKey } from '../hooks/useTodayKey.js';
-import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames, underNotice, whereItIs } from '../lib/appointments.js';
 import { nextDays, fmtDayMed } from '../lib/dates.js';
 
 export default function Sposta() {
@@ -29,7 +31,9 @@ export default function Sposta() {
   const [slotsFailed, setSlotsFailed] = React.useState(false);
   const [moving, setMoving] = React.useState(false);
   const [policyErr, setPolicyErr] = React.useState(null);
-  const [done, setDone] = React.useState(null); // new start ISO on success
+  const [done, setDone] = React.useState(null); // la visita spostata, come la rimanda il server
+  // Si sceglievano giorno e ora per sentirsi dire di no alla fine (APP-06).
+  const tooLate = !!appt && underNotice(appt, brand.cancelMinHours);
   const todayKey = useTodayKey();
   // ricalcolata quando cambia il giorno: vedi useTodayKey
   // eslint-disable-next-line react-hooks/exhaustive-deps -- todayKey è il motivo del ricalcolo
@@ -56,7 +60,7 @@ export default function Sposta() {
   const [reloads, setReloads] = React.useState(0);
 
   React.useEffect(() => {
-    if (!appt || done) return;
+    if (!appt || done || tooLate) return;
     let alive = true;
     setSlots(null);
     setSlotsFailed(false);
@@ -94,10 +98,11 @@ export default function Sposta() {
 
   /* success state */
   if (done) {
+    const day = fmtDayMed(done.start, lang);
+    const time = timeLabel(minutesOfDay(done.start));
     return (
       <SuccessScreen brand={brand} title={t('Spostato!', 'Rescheduled!')}
-        text={t(`Ci vediamo ${fmtDayMed(done, lang)} alle ${timeLabel(minutesOfDay(done))}. Ti abbiamo inviato la conferma su WhatsApp 💫`,
-          `See you ${fmtDayMed(done, lang)} at ${timeLabel(minutesOfDay(done))}. We've sent your confirmation on WhatsApp 💫`)}>
+        text={t(`Ci vediamo ${day} alle ${time}.`, `See you ${day} at ${time}.`) + ' ' + whereItIs(done, t)}>
         <button className="btn btn--brand press" style={{ marginTop: 26 }} onClick={() => setView('home')}>{t('Torna alla home', 'Back to home')}</button>
       </SuccessScreen>
     );
@@ -108,8 +113,8 @@ export default function Sposta() {
     setMoving(true);
     setPolicyErr(null);
     try {
-      await moveAppointment(appt.id, slot.start);
-      setDone(slot.start);
+      const moved = await moveAppointment(appt.id, slot.start);
+      setDone({ ...moved, start: slot.start });
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         setPolicyErr(err.message); // preavviso minimo — si mostra com'è, chiaro
@@ -127,27 +132,41 @@ export default function Sposta() {
     }
   };
 
+  const head = <ClientSubHead brand={brand} title={t('Sposta appuntamento', 'Reschedule')} onBack={() => setView('home')} />;
+  const recap = (
+    <div style={{ padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--brand-tint)', marginBottom: 16 }}>
+      <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--brand-ink)' }}>{apptServiceNames(appt, lang)}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 6 }}>
+        <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
+        <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />
+        {/* lo spostamento resta nella sede della visita: si dice quale */}
+        {apptPlaceLabel(appt) && <Meta icon="mapPin" text={apptPlaceLabel(appt)} />}
+      </div>
+    </div>
+  );
+
+  if (tooLate) {
+    return (
+      <div style={{ paddingBottom: 30 }}>
+        {head}
+        <div style={{ padding: '8px 22px' }}>
+          {recap}
+          <CallSalon appt={appt} brand={brand} t={t} style={{ marginBottom: 20 }}>
+            {t(`Mancano meno di ${brand.cancelMinHours} ore: dall’app non si può più spostare. Contatta il salone.`,
+              `It’s less than ${brand.cancelMinHours} hours away: you can’t reschedule from the app any more. Contact the salon.`)}
+          </CallSalon>
+          <button className="btn btn--ghost btn--block press" onClick={() => setView('home')}>{t('Torna alla home', 'Back to home')}</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
-      <ClientSubHead brand={brand} title={t('Sposta appuntamento', 'Reschedule')} onBack={() => setView('home')} />
+      {head}
       <div style={{ padding: '8px 22px' }}>
-        {/* current appointment recap */}
-        <div style={{ padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--brand-tint)', marginBottom: 16 }}>
-          <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--brand-ink)' }}>{apptServiceNames(appt, lang)}</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 6 }}>
-            <Meta icon="calendar" text={fmtDayMed(appt.start, lang)} />
-            <Meta icon="clock" text={fmtTime(appt.start) + ' · ' + fmtDur(apptMinutes(appt))} />
-            {/* lo spostamento resta nella sede della visita: si dice quale */}
-            {apptPlaceLabel(appt) && <Meta icon="mapPin" text={apptPlaceLabel(appt)} />}
-          </div>
-        </div>
-
-        {policyErr && (
-          <div style={{ display: 'flex', gap: 12, padding: 15, background: 'var(--danger-tint)', borderRadius: 'var(--r-md)', marginBottom: 16 }}>
-            <Icon name="alert" size={20} color="var(--danger)" />
-            <div style={{ fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)', flex: 1 }}>{policyErr}</div>
-          </div>
-        )}
+        {recap}
+        {policyErr && <CallSalon appt={appt} brand={brand} t={t} style={{ marginBottom: 16 }}>{policyErr}</CallSalon>}
 
         <div className="t-body" style={{ color: 'var(--muted)', marginBottom: 16 }}>
           {t('Scegli un nuovo orario. Mostriamo solo gli slot davvero disponibili.', 'Pick a new time. We only show slots that are actually free.')}

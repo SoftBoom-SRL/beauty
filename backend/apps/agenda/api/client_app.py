@@ -33,12 +33,22 @@ from ..schemas import (
 )
 # `appointments` è anche il nome dei queryset e `availability` quello di una
 # vista: i due moduli dei servizi si importano col suffisso.
-from ..services import app_booking, deposit_holds, transitions, waitlist
+from ..services import app_booking, deposit_holds, messages, transitions, waitlist
 from ..services import appointments as appointment_services
 from ..services import availability as availability_services
 from .params import _parse_day, _parse_items_param
 
 router = Router()
+
+
+def _confirmed(ctx, appointment) -> dict:
+    """La visita appena prenotata o spostata, e se la conferma parte su WhatsApp."""
+    return {
+        **_client_appointment_out(
+            appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
+        ),
+        "confirmation_on_whatsapp": messages.reach_the_client(ctx.salon, ctx.client),
+    }
 
 
 @router.get("/client/appointments", auth=client_auth)
@@ -177,10 +187,7 @@ def client_create_appointment(request, data: ClientAppointmentCreateIn):
     from apps.clients.blacklist import ensure_can_self_book  # lazy
 
     ensure_can_self_book(ctx.client)
-    appointment = app_booking.book_from_app(ctx.salon, ctx.client, data)
-    return _client_appointment_out(
-        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
-    )
+    return _confirmed(ctx, app_booking.book_from_app(ctx.salon, ctx.client, data))
 
 
 @router.post(
@@ -203,9 +210,7 @@ def client_move_appointment(request, appointment_id: int, data: ClientMoveIn):
         appointment, data.start, operator=operator, from_operator=from_operator, allow_past=False,
         location=availability_services._client_move_location(ctx.salon, appointment),
     )
-    return _client_appointment_out(
-        appointment, gift_index(ctx.salon, [ctx.client.id]), client_main_place(ctx.salon)
-    )
+    return _confirmed(ctx, appointment)
 
 
 @router.post(

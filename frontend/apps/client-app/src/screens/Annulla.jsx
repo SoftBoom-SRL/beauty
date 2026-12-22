@@ -1,15 +1,16 @@
-// Annulla.jsx — cancel confirmation with deposit-forfeit warning, then
-// POST /api/agenda/client/appointments/{id}/cancel. 400 policy errors are
-// surfaced inline + toast.
+// Annulla.jsx — cancel confirmation, then POST
+// /api/agenda/client/appointments/{id}/cancel. Sotto il preavviso del salone (o se
+// il server lo rifiuta, 400: riquadro e toast) al posto del pulsante c'è il telefono.
 import React from 'react';
 import { ApiError, Icon, fmtEur, fmtDur, fmtTime, depositMeta, toastApiError } from '@youty/shared';
 import { useApp } from '../ctx.jsx';
 import { cancelAppointment } from '../api/client.js';
+import { CallSalon } from '../components/CallSalon.jsx';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { Meta } from '../components/Meta.jsx';
 import { MissingAppt } from '../components/MissingAppt.jsx';
 import { SuccessScreen } from '../components/SuccessScreen.jsx';
-import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
+import { apptMinutes, apptPlaceLabel, apptServiceNames, underNotice } from '../lib/appointments.js';
 import { fmtDayMed } from '../lib/dates.js';
 
 export default function Annulla() {
@@ -17,7 +18,7 @@ export default function Annulla() {
   const appt = viewParams?.appt || null;
   const [busy, setBusy] = React.useState(false);
   const [policyErr, setPolicyErr] = React.useState(null);
-  const [done, setDone] = React.useState(false);
+  const [done, setDone] = React.useState(null);   // la visita annullata, come la rimanda il server
 
   if (!appt) {
     return (
@@ -26,28 +27,47 @@ export default function Annulla() {
     );
   }
 
+  const depAmt = Number(appt.deposit_amount || 0);
+  const depPaid = appt.deposit_status === 'paid' && depAmt > 0;
+  const depDue = appt.deposit_status === 'required' && depAmt > 0;
+  const dep = fmtEur(depAmt, lang);
+
   if (done) {
     return (
       <SuccessScreen brand={brand} muted title={t('Appuntamento annullato', 'Appointment cancelled')}
         text={t('Ci dispiace non vederti! Prenota quando vuoi, ti aspettiamo 💫', 'Sorry to miss you! Book again anytime, we’ll be here 💫')}>
+        {['refund_due', 'refunding', 'refunded'].includes(done.deposit_status) && (
+          <div className="t-sm" style={{ color: 'var(--ink-2)', marginTop: 14, fontWeight: 700 }}>
+            {t(`La caparra di ${dep} ti viene restituita.`, `Your ${dep} deposit will be refunded.`)}
+          </div>
+        )}
         <button className="btn btn--brand press" style={{ marginTop: 26 }} onClick={() => setView('prenota')}>{t('Prenota di nuovo', 'Book again')}</button>
         <button className="press" style={{ marginTop: 12, fontSize: 14, fontWeight: 600, color: 'var(--muted)' }} onClick={() => setView('home')}>{t('Torna alla home', 'Back to home')}</button>
       </SuccessScreen>
     );
   }
 
-  const depAmt = Number(appt.deposit_amount || 0);
-  const depPaid = appt.deposit_status === 'paid' && depAmt > 0;
   const dm = depositMeta(appt.deposit_status, t);
-  const cancelMinH = brand.cancelMinHours;
+  /* Che cosa succede davvero (`cancel_appointment` sul server): in tempo la caparra
+   * versata si restituisce; sotto il preavviso dall'app non si annulla, e la disdetta
+   * che registra il salone può costarla. L'app diceva «annullando a meno di 24h
+   * perderai il deposito», e l'annullamento veniva rifiutato (12-10 e APP-06 della
+   * revisione del 22/12/2026). Le ore sono un'impostazione del salone: scriverle a
+   * mano faceva dire «24h» anche dove la regola era diversa. */
+  const minH = brand.cancelMinHours;
+  const tooLate = underNotice(appt, minH);
+  const refusal = policyErr || (tooLate && (depPaid
+    ? t(`Mancano meno di ${minH} ore: dall’app non si può più annullare. Contatta il salone; la caparra di ${dep} potrebbe non essere restituita.`,
+      `It’s less than ${minH} hours away: you can’t cancel from the app any more. Contact the salon; your ${dep} deposit may not be refunded.`)
+    : t(`Mancano meno di ${minH} ore: dall’app non si può più annullare. Contatta il salone.`,
+      `It’s less than ${minH} hours away: you can’t cancel from the app any more. Contact the salon.`)));
 
   const confirm = async () => {
     if (busy) return;
     setBusy(true);
     setPolicyErr(null);
     try {
-      await cancelAppointment(appt.id);
-      setDone(true);
+      setDone((await cancelAppointment(appt.id)) || {});
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         setPolicyErr(err.message); // preavviso minimo non rispettato — contatta il salone
@@ -64,25 +84,16 @@ export default function Annulla() {
     <div style={{ paddingBottom: 30 }}>
       <ClientSubHead brand={brand} title={t('Annulla appuntamento', 'Cancel')} onBack={() => setView('home')} />
       <div style={{ padding: '8px 22px' }}>
-        {/* deposit / policy warning */}
-        <div style={{ display: 'flex', gap: 12, padding: 16, background: 'var(--danger-tint)', borderRadius: 'var(--r-md)', marginBottom: 20 }}>
-          <Icon name="alert" size={22} color="var(--danger)" />
-          <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink-2)', flex: 1 }}>
-            {/* Le ore di preavviso sono un'impostazione del salone: scriverle a
-              * mano faceva dire all'app «24h» anche dove la regola era diversa,
-              * e la cliente scopriva la soglia vera solo dal rifiuto. */}
-            {depPaid
-              ? t(`Annullando a meno di ${cancelMinH}h dall'appuntamento perderai il deposito di ${fmtEur(depAmt, lang)} versato. Sei sicura?`,
-                  `Cancelling within ${cancelMinH}h of the appointment forfeits your ${fmtEur(depAmt, lang)} deposit. Are you sure?`)
-              : t(`Sei sicura di voler annullare? A meno di ${cancelMinH}h dall’appuntamento l’annullamento non è consentito dall’app.`,
-                  `Are you sure you want to cancel? Within ${cancelMinH}h of the appointment, cancelling from the app isn’t allowed.`)}
-          </div>
-        </div>
-
-        {policyErr && (
-          <div style={{ display: 'flex', gap: 12, padding: 15, background: 'var(--danger-tint)', borderRadius: 'var(--r-md)', marginBottom: 20, border: '1.5px solid var(--danger)' }}>
-            <Icon name="alert" size={20} color="var(--danger)" />
-            <div style={{ fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)', flex: 1 }}>{policyErr}</div>
+        {refusal ? (
+          <CallSalon appt={appt} brand={brand} t={t} style={{ marginBottom: 20 }}>{refusal}</CallSalon>
+        ) : (
+          <div style={{ display: 'flex', gap: 12, padding: 16, background: 'var(--danger-tint)', borderRadius: 'var(--r-md)', marginBottom: 20 }}>
+            <Icon name="alert" size={22} color="var(--danger)" />
+            <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink-2)', flex: 1 }}>
+              {t('Sei sicura di voler annullare?', 'Are you sure you want to cancel?')}
+              {depPaid && ' ' + t(`Sei in tempo: la caparra di ${dep} ti viene restituita.`, `You’re in time: your ${dep} deposit will be refunded.`)}
+              {depDue && ' ' + t(`La caparra di ${dep} non sarà più da pagare.`, `You won’t have to pay the ${dep} deposit any more.`)}
+            </div>
           </div>
         )}
 
@@ -103,11 +114,13 @@ export default function Annulla() {
           )}
         </div>
 
-        <button className="btn btn--block press" disabled={busy} style={{ background: 'var(--danger)', color: '#fff', opacity: busy ? 0.6 : 1 }} onClick={confirm}>
-          {busy ? t('Annullamento…', 'Cancelling…') : t('Sì, annulla', 'Yes, cancel')}
-        </button>
+        {!refusal && (
+          <button className="btn btn--block press" disabled={busy} style={{ background: 'var(--danger)', color: '#fff', opacity: busy ? 0.6 : 1 }} onClick={confirm}>
+            {busy ? t('Annullamento…', 'Cancelling…') : t('Sì, annulla', 'Yes, cancel')}
+          </button>
+        )}
         <button className="btn btn--ghost btn--block press" style={{ marginTop: 10 }} onClick={() => setView('home')}>
-          {t('No, mantieni', 'No, keep it')}
+          {refusal ? t('Torna alla home', 'Back to home') : t('No, mantieni', 'No, keep it')}
         </button>
       </div>
     </div>
