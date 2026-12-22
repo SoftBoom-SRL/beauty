@@ -8,22 +8,19 @@
 // pagamenti in anticipo, sedute dei pacchetti) stanno in cima: è la prima cosa
 // da sapere quando chiama o arriva.
 import React, { useEffect, useRef, useState } from 'react';
-import { cleanAmount, Icon, numberField, ProgressBar, fmtEurNoFree, toastApiError } from '@youty/shared';
+import { Icon, ProgressBar, fmtEurNoFree } from '@youty/shared';
 import { DkModal } from '../../../ui/index.js';
 import { useDash, useLive } from '../../../ctx.jsx';
 import { QrGlyph } from '../components.jsx';
 import { dateLabel, rewardLabel } from '../helpers.js';
 import { couponsApi, giftCardsApi, loyaltyApi } from '../../../api/marketing.js';
-import { vipBonusCents } from '../../fedelta/vipBonus.js';
 import {
   canTopUpCard, creditIcon, creditKind, creditOrigin, giverName, isOwnCredit, isRewardCard, ownsCredit, sessionsLabel, sessionsLeftText,
   splitClientCredits,
 } from '../../fedelta/credits.js';
 import { effectiveStatus, loyaltyProgress } from '../../fedelta/meta.js';
-import { posLocationParams } from '../../../app/locationAccess.js';
-import { centsToApi, payMethods, toCents } from '../../pos/lib.js';
-import ReceiptToggle from '../../pos/ReceiptToggle.jsx';
 import CardMovements from './CardMovements.jsx';
+import CardTopUp from './CardTopUp.jsx';
 import ExclusiveCardBox from './ExclusiveCardBox.jsx';
 
 /** Carta a importo intestata alla cliente stessa: il suo credito prepagato («carta VIP»). */
@@ -126,9 +123,7 @@ function LoadFailed({ msg, onRetry, t }) {
 }
 
 export default function WalletTab({ c }) {
-  const { t, lang, services, fireToast, hasScope, settings, salon, locationId } = useDash();
-  // Ricarica della carta a importo («carta VIP»): importo, metodo, scontrino.
-  const [topUp, setTopUp] = useState({ amt: '', method: 'card', receipt: true, busy: false });
+  const { t, lang, services, fireToast, hasScope } = useDash();
   const [coupons, setCoupons] = useState(null);   // null = in caricamento · FAILED · []
   const [gifts, setGifts] = useState(null);
   const [loyalty, setLoyalty] = useState(null);   // [{ program, points } | { program, failed }]
@@ -191,23 +186,10 @@ export default function WalletTab({ c }) {
   const canTopUp = (g) => hasScope('sales') && canTopUpCard(g, c.id);
   // Modifica manuale del saldo: è della cassa come la ricarica, ma senza incasso.
   const canAdjust = (g) => hasScope('sales') && isOwnCredit(g, c.id);
-  const doTopUp = async (g) => {
-    const cents = toCents(topUp.amt);
-    if (!(cents > 0)) { fireToast({ msg: t('Indica quanto ricaricare', 'Enter the top-up amount'), icon: 'alert' }); return; }
-    setTopUp((s) => ({ ...s, busy: true }));
-    try {
-      const card = await giftCardsApi.topUp(g.id, {
-        amount: centsToApi(cents), method: topUp.method, receipt_issued: topUp.receipt, ...posLocationParams(salon, locationId),
-      });
-      fireToast({ msg: t(`Ricaricata: saldo ${fmtEurNoFree(card.balance, 'it')}`, `Topped up: balance ${fmtEurNoFree(card.balance, 'en')}`), icon: 'check' });
-      setGiftView(card);
-      setTopUp({ amt: '', method: topUp.method, receipt: true, busy: false });
-      retry();
-    } catch (err) {
-      toastApiError(err, fireToast, t);
-      setTopUp((s) => ({ ...s, busy: false }));
-    }
-  };
+  /* La carta dopo una ricarica o una modifica del saldo. Se intanto la finestra
+   * si è chiusa, o ne mostra un'altra, resta com'è: una risposta lenta la
+   * riapriva da sola. */
+  const cardChanged = (card) => { setGiftView((cur) => (cur?.id === card.id ? card : cur)); retry(); };
 
   return (
     <div style={{ maxWidth: 660 }}>
@@ -418,38 +400,10 @@ export default function WalletTab({ c }) {
               </div>
             ))}
           </div>
-          {canTopUp(giftView) && (
-            <div data-top-up style={{ borderTop: '1px solid var(--hair)', paddingTop: 14, marginTop: 4 }}>
-              <div className="t-meta" style={{ marginBottom: 8 }}>{t('Ricarica', 'Top up')}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--hair)', borderRadius: 9, padding: '7px 9px', background: 'var(--surface)' }}>
-                  <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-                  <input type="text" inputMode="decimal" value={topUp.amt} placeholder={numberField('0.00', lang)} aria-label={t('Importo della ricarica', 'Top-up amount')}
-                    onChange={(e) => setTopUp((s) => ({ ...s, amt: cleanAmount(e.target.value, lang) }))}
-                    style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: 70 }} />
-                </div>
-                {payMethods(t).filter(([k]) => k !== 'gift_card').map(([k, l]) => (
-                  <button key={k} type="button" className="dk-pill" aria-pressed={topUp.method === k} onClick={() => setTopUp((s) => ({ ...s, method: k }))}
-                    style={{ padding: '6px 11px', fontSize: 12.5, fontWeight: 700, background: topUp.method === k ? 'var(--info)' : undefined, borderColor: topUp.method === k ? 'var(--info)' : undefined, color: topUp.method === k ? '#fff' : undefined }}>{l}</button>
-                ))}
-              </div>
-              {/* il bonus della carta VIP (Impostazioni), detto prima di ricaricare */}
-              {vipBonusCents(settings?.gift_card_bonus_rules, topUp.amt) > 0 && (
-                <div data-vip-bonus="" className="t-sm" style={{ marginTop: 8, color: 'var(--ok)', fontWeight: 700 }}>
-                  {t(`+ bonus ${fmtEurNoFree(vipBonusCents(settings.gift_card_bonus_rules, topUp.amt) / 100, 'it')} di credito (in cassa solo il pagato)`, `+ ${fmtEurNoFree(vipBonusCents(settings.gift_card_bonus_rules, topUp.amt) / 100, 'en')} bonus credit (only what is paid goes in the register)`)}
-                </div>
-              )}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
-                <div style={{ flex: 1 }}><ReceiptToggle value={topUp.receipt} onChange={(receipt) => setTopUp((s) => ({ ...s, receipt }))} t={t} /></div>
-                <button className="dk-btn dk-btn--clay" disabled={topUp.busy} onClick={() => doTopUp(giftView)}>
-                  <Icon name="plus" size={16} color="#fff" />{t('Ricarica', 'Top up')}
-                </button>
-              </div>
-            </div>
-          )}
+          {canTopUp(giftView) && <CardTopUp card={giftView} onDone={cardChanged} />}
           {giftView.gift_service_id == null && (
             <CardMovements card={giftView} canAdjust={canAdjust(giftView)} t={t} lang={lang} fireToast={fireToast}
-              onAdjusted={(card) => { setGiftView(card); retry(); }} />
+              onAdjusted={cardChanged} />
           )}
         </DkModal>
       )}

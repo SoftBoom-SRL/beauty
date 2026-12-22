@@ -415,15 +415,42 @@ test('Exclusive Card: se un’altra postazione l’ha appena iscritta, il riquad
 });
 
 test('ricarica della carta VIP dalla scheda cliente: incassa la sede attiva', async () => {
-  const { default: WalletTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/WalletTab.jsx', { stubs: ['CardMovements.jsx', 'ExclusiveCardBox.jsx'] });
-  const get = (path) => (path.startsWith('/api/marketing/gift-cards') ? { items: [VIP] } : path.includes('loyalty') ? [] : { items: [] });
-  const { m, posts } = await cassa(WalletTab, { c: { id: MARIA } }, { get });
-  find(m.tree, (el) => el.type === 'div' && el.props.onClick && textOf(el).includes('Credito prepagato')).props.onClick();
-  m.render();
-  find(m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Importo della ricarica').props.onChange({ target: { value: '1.200' } });
+  const { default: CardTopUp } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/CardTopUp.jsx');
+  const onDone = spy();
+  const { m, posts } = await cassa(CardTopUp, { card: VIP, onDone }, { get: () => [] });
+  const amount = () => find(m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Importo della ricarica').props;
+  amount().onChange({ target: { value: '1.200' } });
   m.render();
   clic(m, 'Ricarica');
   assert.deepEqual(posts, [['/api/marketing/gift-cards/9/top-up', { amount: '1200.00', method: 'card', receipt_issued: true, location_id: 2 }]]);
+  await tick();
+  m.render();
+  assert.deepEqual([onDone.calls.length, onDone.calls[0][0].id, amount().value], [1, 9, '']);
+});
+
+test('portafoglio: una risposta lenta della carta di prima non riapre la finestra, né la cambia', async () => {
+  const { default: WalletTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/WalletTab.jsx', { stubs: ['CardMovements.jsx', 'ExclusiveCardBox.jsx', 'CardTopUp.jsx'] });
+  const other = { ...VIP, id: 10, code: 'VIP987654321', balance: '15.00' };
+  const get = (path) => (path.startsWith('/api/marketing/gift-cards') ? { items: [VIP, other] } : path.includes('loyalty') ? [] : { items: [] });
+  const { m } = await cassa(WalletTab, { c: { id: MARIA } }, { get });
+  const open = (code) => { find(m.tree, (el) => el.type === 'div' && el.props.onClick && textOf(el).includes(code)).props.onClick(); m.render(); };
+  const box = () => find(m.tree, (el) => el.type?.name === 'DkModal');
+  const topUp = () => find(m.tree, (el) => el.type?.name === 'CardTopUp').props;
+  open(VIP.code);
+  assert.equal(topUp().card.id, 9);
+  const { onDone } = topUp();
+  onDone({ ...VIP, balance: '90.00' });
+  m.render();
+  assert.equal(topUp().card.balance, '90.00', 'la carta aperta si aggiorna');
+  box().props.onClose();
+  m.render();
+  onDone({ ...VIP, balance: '140.00' });
+  m.render();
+  assert.equal(box(), null, 'la finestra chiusa resta chiusa');
+  open(other.code);
+  onDone({ ...VIP, balance: '190.00' });
+  m.render();
+  assert.deepEqual([topUp().card.id, topUp().card.balance], [10, '15.00']);
 });
 
 test('Promozioni: la carta «da pagare» e quella venduta adesso le incassa la sede attiva', async () => {
