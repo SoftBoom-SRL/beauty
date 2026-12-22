@@ -12,7 +12,7 @@ import {
   centsToApi, centsToEur, emptyPayments, inputCss, methodLabel, money, opName, paymentsError, resolvePayments,
   saleDateLabel, toCents,
 } from './lib.js';
-import { lineGrossCents, paidLater, saleLineLabel, saleRefunds } from './history.js';
+import { lineGrossCents, paidLater, saleLineIcon, saleLineLabel, saleRefunds } from './history.js';
 import { salesApi } from '../../api/sales.js';
 import NoReceiptBadge from './NoReceiptBadge.jsx';
 import SettlingTill from './SettlingTill.jsx';
@@ -157,7 +157,6 @@ export default function HistoryTab() {
   }
 
   const kpi = data?.kpi || { revenue: 0, count: 0, items_count: 0, due_total: 0 };
-  const lineIcon = (lt) => (lt === 'gift_card' ? 'gift' : lt === 'service' ? 'scissors' : lt === 'package' ? 'tag' : 'box');
 
   return (
     <div style={{ maxWidth: 900 }}>
@@ -279,7 +278,7 @@ export default function HistoryTab() {
                         {det.lines.map((l, j) => (
                           <div key={l.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '9px 0', borderTop: j ? '1px solid var(--hair)' : 'none' }}>
                             <span style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 13.5, fontWeight: 600, minWidth: 0 }}>
-                              <Icon name={lineIcon(l.line_type)} size={15} color="var(--muted)" />
+                              <Icon name={saleLineIcon(l.line_type)} size={15} color="var(--muted)" />
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {saleLineLabel(l, det, { services, lang, t })}
                                 {l.qty > 1 ? ' × ' + l.qty : ''}

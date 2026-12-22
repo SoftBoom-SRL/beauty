@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { dueLocationNames, lineGrossCents, paidLater, saleLineLabel, saleRefunds } from '../src/sections/pos/history.js';
+import { dueLocationNames, lineGrossCents, paidLater, saleLineIcon, saleLineLabel, saleRefunds } from '../src/sections/pos/history.js';
 
 const t = (it) => it;
 const services = [{ id: 12, name_it: 'Piega', name_en: 'Blow-dry' }];
@@ -30,6 +30,19 @@ test('riga senza servizio: caparra o addebito del no-show, non «Servizio #»', 
 test('prodotti e gift card come prima', () => {
   assert.equal(saleLineLabel({ line_type: 'product', product_id: 3, product_name: 'Shampoo' }, checkout, { t }), 'Shampoo');
   assert.equal(saleLineLabel({ line_type: 'gift_card', gift_card_code: 'GC-1' }, checkout, { t }), 'Gift card · GC-1');
+});
+
+test('quota Exclusive Card e spedizione di un ordine online: non sono caparre (10-05)', () => {
+  // così le dà l'API: vendita «pos» senza visita
+  const pos = { kind: 'pos', appointment_id: null, deposit_appointment_id: null };
+  const card = { line_type: 'membership', service_id: null, service_name: '' };
+  assert.equal(saleLineLabel(card, { ...pos, lines: [card] }, { t }), 'Exclusive Card');
+  assert.equal(saleLineIcon('membership'), 'star');
+  const shipping = { line_type: 'service', service_id: null, service_name: '' };
+  const order = { ...pos, lines: [{ line_type: 'product', product_id: 3, product_name: 'Shampoo' }, shipping] };
+  assert.equal(saleLineLabel(shipping, order, { t }), 'Spedizione');
+  // la caparra è una vendita di una riga sola
+  assert.equal(saleLineLabel(shipping, { ...pos, deposit_appointment_id: 7, lines: [shipping] }, { t }), 'Caparra');
 });
 
 test('importo di riga prima del buono, con o senza coupon_share', () => {
