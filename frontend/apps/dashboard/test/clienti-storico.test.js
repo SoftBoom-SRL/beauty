@@ -128,6 +128,25 @@ test('una rilettura che cade lascia lo storico a video; alla prima lettura si di
   first.unmount();
 });
 
+test('note della cliente non caricate: si dice, e si riprova; non è «Nessuna nota»', async () => {
+  const { default: NotesTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/NotesTab.jsx');
+  installDom();
+  let down = true;
+  globalThis.__api = { get: () => (down ? Promise.reject(new globalThis.__ApiError(0, 'Errore di rete')) : Promise.resolve([{ id: 1, text: 'Allergica all’acetone', visibility: 'private', attachments: [] }])) };
+  globalThis.__dash = { t: (it) => it, lang: 'it', fireToast: spy(), hasScope: () => true };
+  const m = mount(NotesTab, { clientId: 7 });
+  const settle = async () => { await new Promise((r) => setImmediate(r)); m.render(); };
+  await settle();
+  const empty = () => find(m.tree, (x) => x.type?.name === 'EmptyState')?.props;
+  assert.equal(empty().title, 'Note non caricate');
+  down = false;
+  empty().onAction();
+  m.render();
+  await settle();
+  assert.deepEqual([empty(), find(m.tree, (x) => x.type?.name === 'NoteCard').props.note.id], [undefined, 1]);
+  m.unmount();
+});
+
 test('visita di una sede che chi guarda non vede: quando, che cosa e dove, senza importi né gesti (04-04)', async () => {
   // dalla scheda della cliente uscivano importo, metodo e nota interna di una visita che aperta per id dà 404
   const items = [{ id: 1, service_name: 'Gel', operator_name: 'Marta Neri', duration_min: 60 }];
