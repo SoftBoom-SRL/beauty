@@ -623,7 +623,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
   location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
   (mai quelle per un aggiuntivo, di chi il posto l'ha già preso o della cliente stessa della
-  visita). Si annuncia solo il tempo dentro l'orario dell'operatrice
+  visita; per ogni pezzo liberato solo i servizi che quell'operatrice fa e che ci stanno con la
+  durata della sede, `_services_that_fit`). Si annuncia solo il tempo dentro l'orario dell'operatrice
   quel giorno nella sede della visita (`staff.services.shift_windows` con la sede: turni di
   quella sede e senza sede, orario del giorno, assenze, orari della sede): una visita rimasta
   fuori turno dopo un «conferma comunque», o messa in una sede dove quel giorno lei non

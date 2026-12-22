@@ -14,7 +14,7 @@ from common.testing import bearer, client_bearer, post_json
 from ..models import WaitlistEntry
 from ..services.appointments import create_appointment
 from ..services.transitions import cancel_appointment
-from .base import AgendaTestBase, MessagesTestBase, _aware
+from .base import AgendaTestBase, MessagesTestBase, RealShiftsTestBase, _aware
 
 
 class WaitlistTests(AgendaTestBase):
@@ -204,6 +204,65 @@ class OncePlacedTests(MessagesTestBase):
         self._bea_books(17)
         self.assertEqual(self._lists()[0], [])
         self.assertNotEqual(at_mare.id, at_centro.id)
+
+
+class FreedPieceForWhoCanUseItTests(RealShiftsTestBase):
+    """01-04 della revisione del 22/12/2026: il pezzo liberato si propone solo a chi ci può stare."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        # Giulia fa tutto, Marta solo la manicure
+        cls.marta.services.set([cls.man60])
+
+    def _waits(self, service, **fields):
+        return WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=service, **fields).id
+
+    def _visit(self, items, hour=10, **kwargs):
+        return create_appointment(
+            self.salon, self.anna, [{"service_id": s.id, "operator_id": op.id} for s, op in items],
+            _aware(self.day, hour), via="dashboard", **kwargs,
+        )
+
+    def _freed_by_cancelling(self, visit):
+        """{operatrice: chi viene avvisata} dopo aver annullato la visita di Anna."""
+        cancel_appointment(visit)
+        return {
+            e.payload["operator_id"]: e.payload["matching_waitlist"]
+            for e in OutboxEvent.objects.filter(event_type="slot.freed", payload__appointment_id=visit.id)
+        }
+
+    def test_each_piece_is_offered_only_for_what_that_operator_does(self):
+        cut, manicure = self._waits(self.cut30), self._waits(self.man60)
+        freed = self._freed_by_cancelling(self._visit([(self.cut30, self.giulia), (self.man60, self.marta)]))
+        # nei 30' di Giulia la manicure (60') non ci sta; Marta il taglio non lo fa
+        self.assertEqual(freed, {self.giulia.id: [cut], self.marta.id: [manicure]})
+
+    def test_the_duration_is_the_one_of_the_location(self):
+        from apps.catalog.models import ServiceLocationOverride
+        from apps.core.models import Location
+
+        Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        mare = Location.objects.create(salon=self.salon, name="Mare")
+        entry = self._waits(self.cut30, location=mare)
+        at_ten, at_noon, at_two = (
+            self._visit([(self.cut30, self.giulia)], hour, location=mare) for hour in (10, 12, 14)
+        )
+        self.assertEqual(self._freed_by_cancelling(at_ten), {self.giulia.id: [entry]})
+        # a Mare il taglio passa a 60': i 30' della visita presa prima non bastano più
+        row = ServiceLocationOverride.objects.create(service=self.cut30, location=mare, duration_min=60)
+        self.assertEqual(self._freed_by_cancelling(at_noon), {self.giulia.id: []})
+        # e dove il servizio non si prenota più, non si propone
+        row.duration_min, row.available = None, False
+        row.save()
+        self.assertEqual(self._freed_by_cancelling(at_two), {self.giulia.id: []})
+
+    def test_a_service_nobody_is_set_for_is_offered_as_before(self):
+        """Chi usa solo l'agenda, senza dire chi fa cosa, non smette di avvisare la lista d'attesa."""
+        self.cut30.operators.clear()
+        entry = self._waits(self.cut30)
+        visit = self._visit([(self.cut30, self.giulia)], any_operator=True)
+        self.assertEqual(self._freed_by_cancelling(visit), {self.giulia.id: [entry]})
 
 
 class WaitlistByLocationTests(MessagesTestBase):

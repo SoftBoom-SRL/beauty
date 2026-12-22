@@ -12,7 +12,7 @@ l'intera visita, un cambio di colonna libera l'operatrice di partenza, e
 import datetime as dt
 from collections import defaultdict
 
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.services import automation_delay_seconds, emit_event, held_events, supersede_events
@@ -180,11 +180,39 @@ def _next_minute():
     return rounded if rounded == now else rounded + dt.timedelta(minutes=1)
 
 
+def _services_that_fit(service_ids, operator_id, minutes: int, place) -> list[int]:
+    """I servizi, fra questi, che chi viene avvisata può prenotare davvero in quel pezzo.
+
+    Li deve fare l'operatrice che si è liberata, e ci devono stare con la durata
+    di quella sede, posa compresa. Annullata una visita con taglio (Giulia) e
+    manicure (Marta), anche il tempo di Marta veniva proposto a chi aspettava un
+    taglio, che lei non fa; e i 30' liberati a Mare a chi aspetta un taglio che a
+    Mare ne dura 60 (01-04 della revisione del 22/12/2026). Fuori anche i servizi
+    in pausa e quelli che lì non si prenotano. Un servizio senza nessuna
+    operatrice impostata resta com'era, come chi non ha turni in `_within_shifts`.
+    """
+    from apps.catalog.models import Service  # lazy
+    from apps.catalog.services import overrides_for_location, terms_for  # lazy
+
+    services = Service.objects.filter(pk__in=service_ids, active=True, is_addon=False)
+    fitting = []
+    for service in services.prefetch_related("operators", overrides_for_location(place)):
+        terms = terms_for(service, place)
+        able = {op.id for op in service.operators.all()}
+        if (
+            terms.available
+            and terms.duration_min + service.soak_min <= minutes
+            and (not able or operator_id is None or operator_id in able)
+        ):
+            fitting.append(service.id)
+    return fitting
+
+
 def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since=None, services_before=()):
     """Accoda (trattenuto) `slot.freed` per un pezzo di agenda liberato.
 
     Compatibili: voci attive per un servizio della visita, con quell'operatrice
-    o nessuna, e un servizio che nel pezzo ci sta (posa compresa). Con `since`
+    o nessuna, e un servizio che nel pezzo ci sta (`_services_that_fit`). Con `since`
     solo chi si è messa in lista dopo quell'istante; se non c'è nessuno non
     parte niente. `services_before` sono i servizi che la visita aveva prima
     del gesto: togliendo o staccando la piega, chi aspettava proprio una piega
@@ -203,12 +231,13 @@ def _emit_freed_slot(appointment: Appointment, operator_id, start, end, *, since
     place = visit_location(appointment)
     matching = (
         still_waiting(appointment.salon, WaitlistEntry.Status.ACTIVE)
-        .filter(service_id__in=service_ids, service__is_addon=False, client__blacklisted_at__isnull=True)
+        .filter(
+            service_id__in=_services_that_fit(service_ids, operator_id, minutes, place),
+            client__blacklisted_at__isnull=True,
+        )
         .exclude(client_id=appointment.client_id)
         .filter(Q(operator__isnull=True) | Q(operator_id=operator_id))
         .filter(Q(location__isnull=True) | Q(location_id=place.id if place else None))
-        .annotate(needed=F("service__duration_min") + F("service__soak_min"))
-        .filter(needed__lte=minutes)
     )
     if since is not None:
         matching = matching.filter(created_at__gte=since)
