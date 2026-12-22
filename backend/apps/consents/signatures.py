@@ -68,7 +68,10 @@ def decode_signature_png(value: str) -> bytes:
     from PIL import Image, UnidentifiedImageError
 
     try:
-        with Image.open(io.BytesIO(data)) as img:
+        # Solo il lettore PNG: è un'immagine che arriva da fuori, e senza elenco
+        # Pillow prova tutti i formati che conosce, dove stanno quasi tutte le
+        # sue falle.
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as img:
             img.verify()
             width, height = img.size
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError):

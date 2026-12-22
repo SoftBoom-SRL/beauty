@@ -27,14 +27,14 @@ import { locationParams } from '../../app/locationAccess.js';
 const GRANULARITY = { month: 'day', quarter: 'week', year: 'month' };
 
 export default function InsightSection() {
-  const { t, lang, hasScope, clientCategories, fireToast, setDrawer, locations = [] } = useDash();
+  const { t, lang, hasScope, clientCategories, fireToast, setDrawer, allLocations = [] } = useDash();
 
   /* Il permesso «Analisi dati» si assegnava dall'editor dei ruoli ma la sezione
    * restava del solo titolare: la Manager a cui era stato dato trovava
    * «Funzione riservata al titolare». Ora vale come sul server (C11); hasScope
    * include già il titolare. */
   if (!hasScope('insights')) return <OwnerLock t={t} />;
-  return <InsightOwner t={t} lang={lang} clientCategories={clientCategories} fireToast={fireToast} setDrawer={setDrawer} locations={locations} />;
+  return <InsightOwner t={t} lang={lang} clientCategories={clientCategories} fireToast={fireToast} setDrawer={setDrawer} locations={allLocations} />;
 }
 
 /* ---------------- lock state (senza il permesso «Analisi dati») ---------------- */
@@ -58,7 +58,8 @@ function OwnerLock({ t }) {
 function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locations }) {
   const [period, setPeriod] = useState('month');
   /* Sede delle analisi: null = tutte (i numeri di sempre). Il filtro e il
-   * confronto si vedono solo con più di una sede (fra quelle che si vedono). */
+   * confronto si vedono solo con più di una sede (fra quelle che si vedono,
+   * comprese le chiuse: `useDash().allLocations`). */
   const multiLocation = locations.length > 1;
   const [locId, setLocId] = useState(null);
   const activeLocId = multiLocation && locations.some((l) => l.id === locId) ? locId : null;

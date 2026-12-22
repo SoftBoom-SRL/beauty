@@ -15,8 +15,8 @@ from django.db.models import Prefetch
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from apps.core.models import Location
-from apps.core.services import default_location
+from apps.core.services import default_location, open_locations
+from common.permissions import open_location
 from common.utils import salon_get
 
 from .models import Cabin, Package, PackageItem, Service, ServiceCategory, ServiceLocationOverride
@@ -201,7 +201,7 @@ def clean_location_prices(ctx, rows: list[dict]) -> list[dict]:
     """
     cleaned, seen = [], set()
     for row in rows:
-        location = salon_get(Location, ctx, row["location_id"])
+        location = open_location(ctx, row["location_id"])
         if location.id in seen:
             raise HttpError(400, "Una sede compare due volte nei prezzi per sede")
         seen.add(location.id)
@@ -234,7 +234,10 @@ def set_location_prices(service: Service, rows: list[dict]) -> bool:
     with transaction.atomic():
         current = {
             row.location_id: row
-            for row in ServiceLocationOverride.objects.select_for_update().filter(service=service)
+            # le sedi chiuse no: chi salva non le vede, e se riaprono ritrovano il loro listino
+            for row in ServiceLocationOverride.objects.select_for_update(of=("self",)).filter(
+                service=service, location__closed_at__isnull=True
+            )
         }
         wanted = {row["location"].id: row for row in rows}
         changed = False
@@ -280,10 +283,10 @@ def clean_addon_for(ctx, ids) -> list[Service]:
 
 
 def public_location(salon, location_id):
-    """La sede chiesta da un endpoint pubblico: None se non indicata, 404 se non è del salone."""
+    """La sede chiesta da un endpoint pubblico: None se non indicata, 404 se non è una sede aperta del salone."""
     if location_id is None:
         return None
-    location = Location.objects.filter(salon=salon, id=location_id).first()
+    location = open_locations(salon).filter(id=location_id).first()
     if location is None:
         raise HttpError(404, "Sede non trovata")
     return location

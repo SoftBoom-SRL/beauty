@@ -22,9 +22,7 @@ from django.db import transaction
 from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
-from apps.core.models import Location
-from common.permissions import can_see_location, location_q, require_location
-from common.utils import salon_get
+from common.permissions import can_see_location, location_q, open_location, require_location
 
 from .models import Absence, Operator, ShiftOverride
 from .services import (
@@ -267,7 +265,7 @@ def override_location(ctx, operator: Operator, location_id):
     if location_id is None:
         return None
     require_location(ctx, location_id)
-    location = salon_get(Location, ctx, location_id)
+    location = open_location(ctx, location_id)
     if operator.location_id is not None and location.id != operator.location_id:
         raise HttpError(400, f"{operator.first_name} lavora solo nella sua sede")
     return location

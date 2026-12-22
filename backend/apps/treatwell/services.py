@@ -13,8 +13,8 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.catalog.models import Service
-from apps.core.models import ExternalRef, Location
-from apps.core.services import log_activity
+from apps.core.models import ExternalRef
+from apps.core.services import log_activity, open_locations
 from apps.staff.models import Operator
 from common.permissions import location_q
 
@@ -161,7 +161,7 @@ def set_location(conn, location_id, actor) -> None:
     salon = conn.salon
     location = None
     if location_id is not None:
-        location = Location.objects.filter(salon=salon, pk=location_id).first()
+        location = open_locations(salon).filter(pk=location_id).first()
         if location is None:
             raise HttpError(404, "Sede non trovata")
     if conn.location_id == (location.id if location else None):
@@ -197,10 +197,10 @@ def add_connection(salon, location_id, actor) -> TreatwellConnection:
     collegamento nasce scollegato e con le scritture spente; i suoi abbinamenti
     sono suoi (`ref_source`). Senza nessun collegamento, è il primo.
     """
-    location = Location.objects.filter(salon=salon, pk=location_id).first()
+    location = open_locations(salon).filter(pk=location_id).first()
     if location is None:
         raise HttpError(404, "Sede non trovata")
-    if Location.objects.filter(salon=salon).count() < 2:
+    if open_locations(salon).count() < 2:
         raise HttpError(400, "Si collega un'altra sede solo quando il salone ne ha più di una")
     from apps.agenda.services.locking import lock_salon  # lazy
 

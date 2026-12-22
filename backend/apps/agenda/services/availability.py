@@ -13,8 +13,7 @@ from django.conf import settings
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from apps.core.models import Location
-from apps.core.services import default_location
+from apps.core.services import default_location, open_locations
 from common.intervals import merge_intervals
 
 from ..models import Appointment
@@ -497,7 +496,7 @@ def booking_location(salon, location_id=None):
     """
     if location_id is None:
         return default_location(salon)
-    location = Location.objects.filter(salon=salon, pk=location_id).first()
+    location = open_locations(salon).filter(pk=location_id).first()
     if location is None:
         raise HttpError(404, "Sede non trovata")
     # Solo le sedi che l'app propone (`online_locations`): la predefinita e

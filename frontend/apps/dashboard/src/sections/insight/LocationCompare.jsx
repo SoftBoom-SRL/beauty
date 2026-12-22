@@ -58,7 +58,7 @@ export default function LocationCompare({ data, loading, error, onRetry, eur, t,
                 <td style={{ ...td, textAlign: 'left', paddingLeft: 0 }}>
                   <button type="button" onClick={() => onPick?.(r.id)} title={t('Guarda solo questa sede', 'Show only this location')}
                     style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', fontWeight: 700, fontSize: 13.5, color: 'var(--ink)', fontFamily: 'var(--sans)' }}>
-                    {r.name}{r.best && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99 }}>{t('prima', 'top')}</span>}
+                    {r.name}{r.closed && <span style={{ color: 'var(--muted)', fontWeight: 600 }}> {t('(chiusa)', '(closed)')}</span>}{r.best && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99 }}>{t('prima', 'top')}</span>}
                   </button>
                   <div style={{ height: 4, borderRadius: 99, background: 'var(--surface-2)', marginTop: 6, maxWidth: 160 }}>
                     <div style={{ width: r.share + '%', height: '100%', borderRadius: 99, background: 'var(--clay)' }} />

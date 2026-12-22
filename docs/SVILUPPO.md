@@ -43,8 +43,9 @@ Le app, con i moduli di dominio principali:
 
 - **core** — salone, sedi, impostazioni, regole della caparra, registro attività.
   `services.py` (`log_activity`, `emit_event`, `get_salon_by_slug`,
-  `default_location`, `location_delete_blocker`: quando una sede non si può
-  eliminare, per API e admin), `outbox.py` (consegna degli eventi a Yourang: claim,
+  `default_location`, `open_locations`, `location_delete_blocker`: quando una
+  sede non si può eliminare, per API e admin), `locations.py` (la sede con una
+  storia si chiude, quella vuota si elimina; si riapre), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle
   impostazioni), `views.py` (lo stream SSE), `demo.py` (cancellazione di un
@@ -181,6 +182,11 @@ Per le scritture su ciò che dà accesso a più sedi (membri, ruoli, inviti,
 operatrici, collegamenti Treatwell) chi è limitato passa da `require_within_my_locations`: tocca solo
 ciò che sta per intero nelle sue sedi, e «tutte» (vuoto, operatrice senza sede)
 non è mai dentro.
+
+Una sede con una storia non si elimina, si chiude (`Location.closed_at`). Le sedi
+fra cui si sceglie sono quelle di `core.services.open_locations(salon)`; la sede
+di una scrittura si legge con `open_location(ctx, id)` di `permissions.py` (400
+se è chiusa); chi legge lo storico le accetta tutte.
 
 ## 2. Regole che valgono ovunque
 

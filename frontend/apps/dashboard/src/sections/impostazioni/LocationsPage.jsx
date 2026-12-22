@@ -1,10 +1,13 @@
 // LocationsPage.jsx — sedi CRUD on /api/core/locations.
 // Reads: any staff. Writes: owner-only (lock state otherwise).
-// Deleting the only location → 400 from the API, surfaced as toast.
+// Eliminare una sede che ha già visite o vendite la chiude (il server lo dice
+// con `closed`): esce da ogni scelta, tiene la sua storia e si può riaprire da
+// qui sotto. Se non si può (ultima sede, operatrici o visite da fare lì…)
+// risponde 400 col motivo, mostrato nel toast.
 // Con più sedi, ogni sede segue gli orari di apertura del salone o ha i suoi
 // (`opening_hours_week`, logica in locationHours.js).
 import React, { useCallback, useEffect, useState } from 'react';
-import { Icon, PhoneInput, toastApiError } from '@youty/shared';
+import { Icon, PhoneInput, salonTzOpts, toastApiError } from '@youty/shared';
 import DkModal from '../../ui/DkModal.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import DkSeg from '../../ui/DkSeg.jsx';
@@ -26,10 +29,12 @@ export default function LocationsPage({ onBack }) {
     hoursMode: loc.opening_hours_week ? 'own' : 'salon',
     hoursTexts: hoursTexts(loc.opening_hours_week || settings?.opening_hours_week || {}),
   });
-  const withHours = !!edit && showLocationHours(list, edit);
+  const open = (list || []).filter((l) => !l.closed_at);
+  const closed = (list || []).filter((l) => l.closed_at);
+  const withHours = !!edit && showLocationHours(open, edit);
 
   const load = useCallback(async () => {
-    try { setList(await locationsApi.list()); }
+    try { setList(await locationsApi.list({ closed: true })); }
     catch (err) { toastApiError(err, fireToast, t); setList([]); }
   }, [fireToast, t]);
   useEffect(() => { load(); }, [load]);
@@ -57,8 +62,7 @@ export default function LocationsPage({ onBack }) {
     finally { setSaving(false); }
   };
 
-  // Eliminare una sede tocca operatrici e appuntamenti collegati: si chiede
-  // prima, perché partiva al primo clic e non si torna indietro.
+  // Partiva al primo clic: si chiede prima.
   const [confirmDel, setConfirmDel] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const del = async () => {
@@ -66,13 +70,27 @@ export default function LocationsPage({ onBack }) {
     if (!target || deleting) return;
     setDeleting(true);
     try {
-      await locationsApi.remove(target.id);
+      const res = await locationsApi.remove(target.id);
       await Promise.all([load(), reload.salon()]);
       setEdit(null);
       setConfirmDel(null);
-      fireToast({ msg: t('Sede eliminata', 'Location deleted'), icon: 'x' });
-    } catch (err) { toastApiError(err, fireToast, t); } // 400 "only one" → toast
+      fireToast(res?.closed
+        ? { msg: t('Sede chiusa: la sua storia resta nei conti', 'Location closed: its history stays in the books'), icon: 'check' }
+        : { msg: t('Sede eliminata', 'Location deleted'), icon: 'x' });
+    } catch (err) { toastApiError(err, fireToast, t); }
     finally { setDeleting(false); }
+  };
+
+  const [reopening, setReopening] = useState(null); // id della sede che si sta riaprendo
+  const reopen = async (loc) => {
+    if (reopening) return;
+    setReopening(loc.id);
+    try {
+      await locationsApi.reopen(loc.id);
+      await Promise.all([load(), reload.salon()]);
+      fireToast({ msg: t(`${loc.name} riaperta`, `${loc.name} reopened`), icon: 'check' });
+    } catch (err) { toastApiError(err, fireToast, t); }
+    finally { setReopening(null); }
   };
 
   return (
@@ -98,7 +116,7 @@ export default function LocationsPage({ onBack }) {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {list.map((l) => (
+          {open.map((l) => (
             <div key={l.id} className="dk-card dk-row" onClick={isOwner ? () => startEdit(l) : undefined}
               style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '15px 17px', boxShadow: 'none', border: '1px solid var(--hair)', cursor: isOwner ? 'pointer' : 'default' }}>
               <div style={{ width: 40, height: 40, borderRadius: 11, background: 'var(--clay-tint)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="mapPin" size={18} color="var(--clay-ink)" /></div>
@@ -116,7 +134,31 @@ export default function LocationsPage({ onBack }) {
               {isOwner && <Icon name="chevR" size={15} color="var(--faint)" />}
             </div>
           ))}
-          {!list.length && <div className="t-sm" style={{ color: 'var(--muted-2)', padding: '10px 2px' }}>{t('Nessuna sede.', 'No locations.')}</div>}
+          {!open.length && <div className="t-sm" style={{ color: 'var(--muted-2)', padding: '10px 2px' }}>{t('Nessuna sede.', 'No locations.')}</div>}
+          {closed.length > 0 && (
+            <div data-closed-locations style={{ marginTop: 14 }}>
+              <div className="t-meta" style={{ marginBottom: 4 }}>{t('Sedi chiuse', 'Closed locations')}</div>
+              <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 10 }}>
+                {t('Non si scelgono più, ma visite e incassi restano loro: in Cassa e in Analisi si possono ancora guardare.',
+                  'They can no longer be picked, but their visits and takings stay theirs: you can still view them in the Register and in Insights.')}
+              </div>
+              {closed.map((l) => (
+                <div key={l.id} data-closed-location={l.id} style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '11px 17px', border: '1px dashed var(--hair)', borderRadius: 14, marginBottom: 8 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink-2)' }}>{l.name}</div>
+                    <div className="t-sm" style={{ color: 'var(--muted)' }}>
+                      {t('chiusa il ', 'closed on ') + new Date(l.closed_at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'it-IT', salonTzOpts())}
+                    </div>
+                  </div>
+                  {isOwner && (
+                    <button type="button" className="dk-btn dk-btn--ghost" disabled={reopening === l.id} onClick={() => reopen(l)} style={{ padding: '6px 12px', fontSize: 12.5 }}>
+                      {t('Riapri', 'Reopen')}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -190,9 +232,10 @@ export default function LocationsPage({ onBack }) {
         onClose={() => setConfirmDel(null)}
         onConfirm={del}
         title={t('Eliminare la sede?', 'Delete this location?')}
-        message={t(`«${confirmDel?.name || ''}» verrà eliminata.`, `“${confirmDel?.name || ''}” will be deleted.`)}
-        detail={t('Le operatrici assegnate e gli appuntamenti di questa sede resteranno senza sede.',
-          'Stylists assigned here and this location’s appointments will be left without a location.')}
+        message={t(`«${confirmDel?.name || ''}» non si potrà più scegliere in agenda, in cassa e nell'app.`,
+          `“${confirmDel?.name || ''}” can no longer be picked in the calendar, the register and the app.`)}
+        detail={t('Se ci sono già state visite o vendite la sede viene chiusa: la sua storia resta nei conti e la puoi riaprire da questa pagina. Se è vuota viene eliminata.',
+          'If it already had visits or sales the location is closed: its history stays in the books and you can reopen it from this page. If it is empty it is deleted.')}
         confirmLabel={t('Elimina', 'Delete')}
         cancelLabel={t('Annulla', 'Cancel')}
       />

@@ -17,6 +17,20 @@ export function visibleLocations(locations, session) {
   return locations.filter((l) => allowed.has(l.id));
 }
 
+/** Le sedi aperte più quelle chiuse, segnate come tali: per le viste che leggono
+ *  lo storico (Cassa, Storico, Analisi, Performance), dove una sede chiusa si
+ *  può ancora guardare da sola. Tutto il resto sceglie fra `locations`. Senza
+ *  sedi chiuse è lo stesso array. */
+export function withClosedLocations(locations, closed, t) {
+  if (!closed?.length) return locations;
+  return [...locations, ...closed.map((l) => ({ ...l, name: `${l.name} ${t('(chiusa)', '(closed)')}` }))];
+}
+
+/** Quante sedi ha o ha avuto il salone, chiuse comprese. */
+export function siteCount(salon) {
+  return (salon?.locations?.length || 0) + (salon?.closed_locations?.length || 0);
+}
+
 /** Vero se la persona entra in più di un salone: solo allora c'è il selettore. */
 export function hasManySalons(session) {
   return Number(session?.salons_count || 1) > 1;
@@ -42,11 +56,16 @@ export function switchSalonBody(session, salonId) {
 /** Un clic su una sede nel selettore del membro. `current` vuoto = tutte le
  *  sedi: scegliendone una si passa a quella sola. L'ultima sede non si toglie
  *  con un clic (resterebbe «tutte», cioè di più): per tornare a tutte c'è la
- *  voce apposta. */
-export function toggleMemberLocation(current, id) {
+ *  voce apposta. `locations`, le sedi aperte: chi ha Nord e Mare, con Mare
+ *  chiusa, non si lascia con la sola Mare, dove non lavora più nessuno. */
+export function toggleMemberLocation(current, id, locations = null) {
   const ids = current || [];
   if (!ids.length) return [id];
-  if (ids.includes(id)) return ids.length === 1 ? ids : ids.filter((x) => x !== id);
+  if (ids.includes(id)) {
+    const left = ids.filter((x) => x !== id);
+    const usable = locations ? left.filter((x) => locations.some((l) => l.id === x)) : left;
+    return usable.length ? left : ids;
+  }
   return [...ids, id].sort((a, b) => a - b);
 }
 
@@ -61,10 +80,12 @@ export function lostLocations(current, next, locations) {
   return (locations || []).filter((l) => before.includes(l.id) && !after.has(l.id));
 }
 
-/** «Tutte le sedi», o i nomi delle sedi del membro (quelle che non esistono più si saltano). */
+/** «Tutte le sedi», o i nomi delle sedi del membro. Quelle chiuse si saltano;
+ *  se lo sono tutte lo si dice: «Tutte le sedi» sarebbe il contrario. */
 export function memberLocationsLabel(ids, locations, t) {
-  const names = (ids || []).map((id) => locations.find((l) => l.id === id)?.name).filter(Boolean);
-  return names.length ? names.join(', ') : t('Tutte le sedi', 'All locations');
+  if (!ids?.length) return t('Tutte le sedi', 'All locations');
+  const names = ids.map((id) => locations.find((l) => l.id === id)?.name).filter(Boolean);
+  return names.length ? names.join(', ') : t('Nessuna sede aperta', 'No open location');
 }
 
 /** Il parametro della sede per le chiamate delle analisi: niente se «tutte». */
@@ -76,9 +97,11 @@ export function locationParams(locationId) {
  *  di una sede. Con una sede sola la vendita resta senza sede, com'era: non
  *  serve a niente e non cambia i dati di chi non ha scelto le sedi. Vale per
  *  ogni incasso, anche fuori dal Banco (gift card, ricariche, Exclusive Card):
- *  una vendita senza sede entra nella cassa di tutte. */
+ *  una vendita senza sede entra nella cassa di tutte. Contano anche le sedi
+ *  chiuse: rimasta aperta solo Centro, gli incassi di oggi senza sede
+ *  comparirebbero anche nello storico di Mare. */
 export function posLocationParams(salon, locationId) {
-  return (salon?.locations?.length || 0) > 1 && locationId ? { location_id: locationId } : {};
+  return siteCount(salon) > 1 && locationId ? { location_id: locationId } : {};
 }
 
 /** Vero se la persona vede solo alcune sedi (profilo sede); il titolare mai. */

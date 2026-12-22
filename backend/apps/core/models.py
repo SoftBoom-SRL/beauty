@@ -83,6 +83,14 @@ class Location(TimeStampedModel):
     # da sole nel passo «Scegli la sede» dell'app. `db_default`: il codice di
     # prima, durante il deploy, crea sedi senza conoscere il campo.
     bookable_online = models.BooleanField(default=False, db_default=False)
+    # Quando è stata chiusa (null = aperta). Una sede con una storia non si
+    # elimina: le chiavi verso di lei sono SET_NULL e «senza sede» vuol dire «di
+    # tutte», così visite, incassi e operatrici della sede eliminata finivano
+    # addosso a tutte le altre, senza ritorno (08-01 della revisione del
+    # 22/12/2026). Chiusa (`core.locations`) esce da agenda, app e scelte, e la
+    # sua storia resta sua: chi elenca le sedi fra cui scegliere usa
+    # `services.open_locations`, chi legge lo storico le guarda tutte.
+    closed_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"{self.salon.name} · {self.name}"

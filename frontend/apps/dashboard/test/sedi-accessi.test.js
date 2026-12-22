@@ -7,8 +7,8 @@ import { afterEach, test } from 'node:test';
 
 import {
   canEditOperator, dashboardKey, defaultInviteLocations, hasManySalons, inviteLocationBody, isLocationLimited, locationParams,
-  lostLocations, memberLocationsLabel, posLocationParams, switchSalonBody, toggleMemberLocation, visibleLocations,
-  withinMyLocations,
+  lostLocations, memberLocationsLabel, posLocationParams, siteCount, switchSalonBody, toggleMemberLocation, visibleLocations,
+  withClosedLocations, withinMyLocations,
 } from '../src/app/locationAccess.js';
 import { compareRows, unassignedNote } from '../src/sections/insight/locationCompare.js';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
@@ -98,6 +98,23 @@ test('i parametri della sede: niente con «tutte», e la vendita al banco solo c
   assert.deepEqual(posLocationParams({ locations: LOCS }, 2), { location_id: 2 });
   assert.deepEqual(posLocationParams({ locations: LOCS }, null), {});
   assert.deepEqual(posLocationParams(null, 2), {});
+});
+
+test('una sede chiusa si guarda nello storico e basta (08-01 della revisione del 22/12/2026)', () => {
+  const mare = { id: 9, name: 'Mare', closed_at: '2026-12-22T10:00:00Z' };
+  assert.equal(withClosedLocations(LOCS, [], t), LOCS, 'senza sedi chiuse, lo stesso array');
+  assert.deepEqual(withClosedLocations(LOCS, [mare], t).map((l) => l.name), ['Centro', 'Nord', 'Sud', 'Mare (chiusa)']);
+  // rimasta aperta solo Centro, i suoi incassi devono dire la sede: senza, comparirebbero anche nello storico di Mare
+  const salon = { locations: [LOCS[0]], closed_locations: [mare] };
+  assert.equal(siteCount(salon), 2);
+  assert.deepEqual(posLocationParams(salon, 1), { location_id: 1 });
+  // chi aveva Nord e Mare non si lascia con la sola Mare
+  const both = [2, 9];
+  assert.equal(toggleMemberLocation(both, 2, LOCS), both);
+  assert.deepEqual(toggleMemberLocation([2, 3, 9], 2, LOCS), [3, 9]);
+  assert.equal(memberLocationsLabel([2, 9], LOCS, t), 'Nord');
+  assert.equal(memberLocationsLabel([9], LOCS, t), 'Nessuna sede aperta', 'mai «Tutte le sedi»');
+  assert.deepEqual(compareRows({ locations: [{ location_id: 9, name: 'Mare', revenue: '5', closed: true }] })[0].closed, true);
 });
 
 test('confronto sedi: quota sul venduto della prima, e la nota sui dati senza sede', () => {

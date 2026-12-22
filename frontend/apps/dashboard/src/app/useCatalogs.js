@@ -57,9 +57,10 @@ export function useCatalogs() {
 
   const settings = salon?.settings || null;
   const locations = salon?.locations || NO_LOCATIONS;
+  const closedLocations = salon?.closed_locations || NO_LOCATIONS;
 
   return {
-    salon, settings, locations, operators, services, serviceCategories, clientCategories,
+    salon, settings, locations, closedLocations, operators, services, serviceCategories, clientCategories,
     reload, bootLoad, booting, bootError,
   };
 }

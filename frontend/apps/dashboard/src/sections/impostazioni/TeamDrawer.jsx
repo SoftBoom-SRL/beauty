@@ -305,7 +305,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                       {locations.map((l) => {
                         const on = ids.includes(l.id);
                         return (
-                          <button key={l.id} type="button" data-location={l.id} disabled={!editable} onClick={() => { const next = toggleMemberLocation(ids, l.id); if (next !== ids) changeMemberLocations(m, next); }} style={pill(on, !editable)}>
+                          <button key={l.id} type="button" data-location={l.id} disabled={!editable} onClick={() => { const next = toggleMemberLocation(ids, l.id, locations); if (next !== ids) changeMemberLocations(m, next); }} style={pill(on, !editable)}>
                             {on && <Icon name="check" size={12} stroke={2.4} />}{l.name}
                           </button>
                         );

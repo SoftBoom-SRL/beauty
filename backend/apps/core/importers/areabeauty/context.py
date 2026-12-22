@@ -119,9 +119,9 @@ class ImportContext:
     @cached_property
     def location(self):
         """La sede del salone (quella predefinita), o None se il salone non ne ha."""
-        from apps.core.models import Location
+        from apps.core.services import default_location
 
-        return Location.objects.filter(salon=self.salon).order_by("-is_default", "id").first()
+        return default_location(self.salon)
 
     # --- date ---------------------------------------------------------------
     @staticmethod

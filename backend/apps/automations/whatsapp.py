@@ -53,9 +53,9 @@ LOCATION_FIELDS = ("location_name", "location_address")
 
 def offered_fields(salon) -> list[dict]:
     """I campi che il costruttore propone per i valori di un modello (it, en)."""
-    from apps.core.models import Location  # lazy, come i modelli dell'agenda
+    from apps.core.services import open_locations  # lazy, come i modelli dell'agenda
 
-    many = Location.objects.filter(salon=salon).count() > 1
+    many = open_locations(salon).count() > 1
     return [
         {"value": key, "label_it": it, "label_en": en}
         for key, (it, en) in PARAMETER_FIELDS.items()

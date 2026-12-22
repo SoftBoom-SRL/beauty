@@ -11,6 +11,7 @@ una modifica concorrente del ciclo).
 from typing import Optional
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -19,7 +20,7 @@ from apps.catalog.models import Service
 from apps.core.models import Location
 from apps.core.services import log_activity
 from common.intervals import merge_intervals
-from common.permissions import allowed_location_ids, require_location
+from common.permissions import allowed_location_ids, open_location, require_location
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color
 
@@ -80,6 +81,36 @@ def validate_operator_payload(payload: dict) -> None:
         raise HttpError(400, "Il costo orario non può essere negativo")
 
 
+def _operator_location(ctx, operator: Operator, location_id):
+    """La sede scritta sulla scheda: una aperta, o nessuna (= tutte).
+
+    La sede che l'operatrice ha già si accetta anche chiusa: la scheda archiviata
+    la rimanda com'è insieme agli altri campi, e non deve bloccarsi su quella.
+    """
+    if not location_id:
+        return None
+    if operator.pk is not None and location_id == operator.location_id:
+        return operator.location
+    return open_location(ctx, location_id)
+
+
+def working_at(location) -> list[str]:
+    """I nomi delle operatrici in servizio che lavorano in questa sede.
+
+    Quelle della sede e quelle che ci hanno un turno: una riga del pattern, o
+    l'orario di un giorno da oggi in poi. Chi è archiviata non conta: tiene la
+    sua sede, come la sua storia.
+    """
+    today = timezone.localdate()
+    here = (
+        Q(location=location)
+        | Q(shifts__location=location)
+        | Q(shift_overrides__location=location, shift_overrides__date__gte=today)
+    )
+    found = Operator.objects.filter(here, salon_id=location.salon_id, active=True).distinct()
+    return [operator.full_name for operator in found.order_by("order", "id")]
+
+
 def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
     """Applica `payload` (i soli campi da scrivere) e salva.
 
@@ -101,7 +132,7 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
     fields = []
     if "location_id" in payload:
         location_id = payload.pop("location_id")
-        operator.location = salon_get(Location, ctx, location_id) if location_id else None
+        operator.location = _operator_location(ctx, operator, location_id)
         fields.append("location")
         if operator.pk is not None:
             reject_shifts_elsewhere(operator, operator.location_id)
@@ -118,6 +149,10 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
     for name, value in payload.items():
         setattr(operator, name, value)
         fields.append(name)
+    # Riattivata dopo che la sua sede è stata chiusa: in agenda non comparirebbe
+    # da nessuna parte. Le si dà prima una sede aperta (o tutte).
+    if payload.get("active") and operator.location is not None and operator.location.closed_at is not None:
+        raise HttpError(400, f"La sede {operator.location.name} è chiusa: scegli un'altra sede per l'operatrice")
 
     # Abbassare `cycle_weeks` lasciava a database i turni delle settimane
     # scomparse: `_week_index` non li seleziona più da nessuna data, quindi
@@ -220,7 +255,9 @@ def shift_locations(operator: Operator, rows, ctx) -> list:
             out.append(None)
             continue
         if location_id not in by_id:
-            by_id[location_id] = salon_get(Location, ctx, location_id)
+            by_id[location_id] = (
+                salon_get(Location, ctx, location_id) if location_id in kept else open_location(ctx, location_id)
+            )
         if operator.location_id is not None and location_id != operator.location_id:
             raise HttpError(
                 400,

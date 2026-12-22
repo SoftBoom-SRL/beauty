@@ -455,6 +455,26 @@ class DeletedLocationTests(_TwoLocations):
         # lo storico resta: i movimenti di Mare restano senza sede
         self.assertEqual(StockMovement.objects.filter(location=None).count(), 2)
 
+    def test_la_merce_della_sede_chiusa_passa_alla_predefinita(self):
+        """Una sede con dei movimenti non si elimina, si chiude (08-01 della revisione del 22/12/2026)."""
+        self._enable()
+        transfer_stock(self.tinta, self.centro, self.mare, 2)
+        res = self.client.delete(f"/api/core/locations/{self.mare.id}", **self.owner)
+        self.assertEqual(res.json(), {"ok": True, "closed": True}, res.content)
+        self.assertEqual(self._level(self.tinta, self.centro), D("5"))
+        self.assertSumsMatch()
+        log = ActivityLog.objects.filter(type="stock.transferred").order_by("id").last()
+        self.assertIn("Sede Mare chiusa", log.summary)
+        # i movimenti di Mare restano di Mare, e la sua riga vuota non si mostra più
+        self.assertEqual(StockMovement.objects.filter(location=self.mare).count(), 2)
+        product = self.client.get(f"/api/inventory/products/{self.tinta.id}", **self.owner).json()
+        self.assertEqual([level["location_name"] for level in product["stock_levels"]], ["Centro"])
+        # il reso di una vecchia vendita di Mare rientra dove adesso c'è la merce
+        self.mare.refresh_from_db()
+        apply_movement(self.tinta, kind="load", qty=1, location=self.mare)
+        self.assertEqual(self._level(self.tinta, self.centro), D("6"))
+        self.assertSumsMatch()
+
     def test_dall_admin_si_escludono_le_sedi_eliminate_insieme(self):
         with mock.patch("apps.inventory.signals.move_out_of_deleted_location") as moved:
             Location.objects.filter(pk=self.mare.pk).delete()

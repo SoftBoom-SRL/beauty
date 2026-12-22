@@ -42,6 +42,7 @@ import { stayMateIds } from '../../agenda/lib/stay.js';
 import { salesApi } from '../../../api/sales.js';
 import { productsApi } from '../../../api/inventory.js';
 import { useResource } from '../../../hooks/useResource.js';
+import { siteCount } from '../../../app/locationAccess.js';
 import { servicesForSale } from '../../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, giftLabel, lineCents,
@@ -55,8 +56,8 @@ export default function SellModal({ appointment, onDone, onClose }) {
   const appt = appointment || null;
   // Un servizio aggiunto al check-out costa quanto nella sede della visita.
   const services = useMemo(
-    () => servicesForSale(allServices, salon?.locations?.length || 0, appt?.location_id),
-    [allServices, salon?.locations?.length, appt?.location_id],
+    () => servicesForSale(allServices, siteCount(salon), appt?.location_id),
+    [allServices, salon, appt?.location_id],
   );
   const canSell = hasScope('sales');
 

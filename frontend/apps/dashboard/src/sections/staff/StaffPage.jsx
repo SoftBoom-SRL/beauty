@@ -21,7 +21,7 @@ import SubTabs from '../../ui/SubTabs.jsx';
 /** `initialTab`: la linguetta con cui si apre (da «Turni del team», i turni);
  *  `onSwitch(id)`: passa a un'altra operatrice restando sulla stessa linguetta. */
 export default function StaffPage({ id, onBack, initialTab = null, onSwitch = null }) {
-  const { t, lang, services, serviceCategories, locations, fireToast, hasScope, showRevenue, setSelClient, setTab, opPalette, operators, session } = useDash();
+  const { t, lang, services, serviceCategories, locations, allLocations, fireToast, hasScope, showRevenue, setSelClient, setTab, opPalette, operators, session } = useDash();
   const canTeam = hasScope('team');
   const canPricing = hasScope('pricing'); // creare servizi dal profilo operatrice
   // null = importo non mandato dal server a chi non ha il permesso (C6)
@@ -162,7 +162,7 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
             </span>
           </div>
           <ShiftPattern weeks={weeks} setWeeks={setWeeks} onSave={saveShifts} saving={!!saving} canEdit={canTeam} t={t}
-            locations={locations} operatorLocationId={detail.location_id ?? null} />
+            locations={allLocations} operatorLocationId={detail.location_id ?? null} />
           <div>
             <div className="t-meta" style={{ marginBottom: 12 }}>{t('Calendario · turni e assenze', 'Calendar · shifts and time off')}</div>
             {absences == null

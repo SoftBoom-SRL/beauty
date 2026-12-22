@@ -16,7 +16,14 @@ from apps.core.models import Location
 from apps.core.services import emit_event, log_activity
 from common.auth import staff_auth
 from common.media import stored_upload_name
-from common.permissions import location_q, location_scope, require_location, require_owner, require_scope
+from common.permissions import (
+    location_q,
+    location_scope,
+    open_location,
+    require_location,
+    require_owner,
+    require_scope,
+)
 from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_SMALL_INT, validate_category_in
@@ -107,7 +114,7 @@ def _stock_location(ctx, location_id, what: str = "del movimento"):
         return None
     if not location_id:
         raise HttpError(422, f"Scegli la sede {what}")
-    location = salon_get(Location, ctx, location_id)
+    location = open_location(ctx, location_id)
     require_location(ctx, location.id)
     return location
 

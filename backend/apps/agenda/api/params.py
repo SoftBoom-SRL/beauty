@@ -87,8 +87,10 @@ def _get_visit_location(ctx, location_id) -> Location | None:
     mine = allowed_location_ids(ctx)
     if mine is None:
         return None
-    if len(mine) == 1:
-        return salon_get(Location, ctx, next(iter(mine)))
+    # una sede chiusa fra le sue non conta: lì non si prenota più
+    places = list(Location.objects.filter(salon=ctx.salon, id__in=mine, closed_at__isnull=True)[:2])
+    if len(places) == 1:
+        return places[0]
     raise HttpError(400, "Scegli la sede della visita")
 
 

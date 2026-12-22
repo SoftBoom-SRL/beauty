@@ -310,8 +310,19 @@ def get_salon_by_slug(slug: str) -> Salon:
     return salon
 
 
+def open_locations(salon):
+    """Le sedi aperte del salone: quelle fra cui si sceglie e in cui si lavora.
+
+    Una sede chiusa (`Location.closed_at`, vedi `core.locations`) resta a
+    database con la sua storia: chi elenca le sedi per prenotare, incassare,
+    assegnare o contare quante ce ne sono passa da qui; chi legge dati già
+    scritti (analisi, registro, movimenti) le guarda tutte.
+    """
+    return salon.locations.filter(closed_at__isnull=True)
+
+
 def default_location(salon):
-    """La sede su cui lavora l'app cliente: la predefinita, altrimenti la prima.
+    """La sede su cui lavora l'app cliente: la predefinita, altrimenti la prima aperta.
 
     Ricerca e prenotazione devono guardare la stessa: cercando su tutte le sedi
     e prenotando su quella predefinita, l'app proponeva orari di un'operatrice
@@ -321,7 +332,8 @@ def default_location(salon):
     pubbliche dello staff la importavano da `agenda.services` con un import
     pigro, e il branding pubblico ne aveva una copia.
     """
-    return salon.locations.filter(is_default=True).first() or salon.locations.first()
+    places = open_locations(salon)
+    return places.filter(is_default=True).first() or places.first()
 
 
 def online_locations(salon) -> list:
@@ -336,7 +348,7 @@ def online_locations(salon) -> list:
     main = default_location(salon)
     if main is None:
         return []
-    others = salon.locations.filter(bookable_online=True).exclude(pk=main.pk).order_by("id")
+    others = open_locations(salon).filter(bookable_online=True).exclude(pk=main.pk).order_by("id")
     return [main, *others]
 
 
@@ -355,15 +367,18 @@ def make_only_default_location(salon, location) -> None:
 
 
 def location_delete_blocker(location, *, deleting=()) -> str | None:
-    """Perché la sede non si può eliminare, o None se si può.
+    """Perché la sede non si può eliminare (o chiudere), o None se si può.
 
-    La regola unica di ogni punto che elimina sedi: l'API (`DELETE
-    /api/core/locations/{id}`, che risponde 400 con questo messaggio) e
-    l'admin di Django. Stava dentro l'endpoint, e da /admin/ la sede si
-    eliminava senza nessuno di questi controlli. Si ferma se:
-    - è l'ultima sede del salone (con `deleting`, gli id delle altre sedi
-      eliminate insieme dall'admin: tutte le sedi di un salone in un colpo
+    La regola unica di ogni punto che toglie sedi: l'API (`DELETE
+    /api/core/locations/{id}`, che risponde 400 con questo messaggio, sia che
+    la sede si chiuda sia che si elimini: vedi `core.locations`) e l'admin di
+    Django. Stava dentro l'endpoint, e da /admin/ la sede si eliminava senza
+    nessuno di questi controlli. Si ferma se:
+    - è l'ultima sede aperta del salone (con `deleting`, gli id delle altre
+      sedi eliminate insieme dall'admin: tutte le sedi di un salone in un colpo
       lasciavano il salone senza sede, e l'app clienti senza dove prenotare);
+    - è la predefinita: visite senza sede, app delle clienti, negozio online e
+      merce vanno lì, e quale prenda il suo posto lo decide il titolare;
     - è l'unica sede di qualche membro (o di un invito in attesa, vedi
       `accounts.team.members_only_in`), che resterebbe senza sedi, cioè con
       tutte: si chiede prima di assegnargliene un'altra, invece di allargarle
@@ -372,10 +387,13 @@ def location_delete_blocker(location, *, deleting=()) -> str | None:
     - è collegata a Treatwell (con qualunque collegamento: uno per sede), o ha
       cabine sue: senza sede tornerebbero «per tutte le sedi» (SET_NULL), le
       visite di ogni altra sede partirebbero verso la venue Treatwell di questa
-      e la sua cabina laser vincolerebbe anche le altre. Lo si decide prima.
+      e la sua cabina laser vincolerebbe anche le altre. Lo si decide prima;
+    - ci lavora qualcuna, o ci sono visite da fare: un'operatrice senza sede è
+      prenotabile in tutte, e chi ha un appuntamento lì riceverebbe nome e
+      indirizzo della predefinita (08-01 della revisione del 22/12/2026).
     """
     together = set(deleting) - {location.pk}
-    others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *together})
+    others = open_locations(location.salon).exclude(pk__in={location.pk, *together})
     if not others.exists():
         return "Il salone resterebbe senza sedi" if together else "Impossibile eliminare l'unica sede"
     from apps.accounts.team import members_only_in  # lazy: core non dipende dagli account
@@ -417,5 +435,30 @@ def location_delete_blocker(location, *, deleting=()) -> str | None:
         return (
             "Le cabine " + ", ".join(cabins) + " sono di questa sede: "
             "spostale in un'altra sede o eliminale (Servizi → Cabine) prima di eliminarla"
+        )
+    if location.is_default:
+        return (
+            "Questa è la sede predefinita: segna prima come predefinita un'altra sede "
+            "(Impostazioni → Sedi), poi eliminala"
+        )
+    from apps.staff.operators import working_at  # lazy: core non dipende dallo staff
+
+    staff = working_at(location)
+    if staff:
+        return (
+            "Lavorano in questa sede: " + ", ".join(staff)
+            + ". Da' loro un'altra sede e togli i turni che hanno qui (Staff) prima di eliminarla"
+        )
+    from apps.agenda.models import Appointment  # lazy: core non dipende dall'agenda
+
+    # Da oggi, non da adesso: la visita in corso va prima chiusa. Quelle rimaste
+    # aperte nei giorni passati no, c'è chi le lascia così a centinaia.
+    ahead = Appointment.objects.filter(
+        location=location, status__in=Appointment.OPEN_STATUSES, start__date__gte=timezone.localdate()
+    ).count()
+    if ahead:
+        return (
+            ("C'è 1 appuntamento da fare" if ahead == 1 else f"Ci sono {ahead} appuntamenti da fare")
+            + " in questa sede: annullali o riprendili in un'altra sede prima di eliminarla"
         )
     return None

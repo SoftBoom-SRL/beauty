@@ -221,11 +221,12 @@ export function shiftsFromWeeks(weeks, t) {
 }
 
 /** La scelta della sede per giorno nell'editor dei turni serve solo con più
- *  sedi e per chi gira fra le sedi (scheda «Tutte le sedi»); resta visibile
- *  anche se qualche giorno ha già una sede, per poterla togliere. */
+ *  sedi aperte e per chi gira fra le sedi (scheda «Tutte le sedi»); resta
+ *  visibile anche se qualche giorno ha già una sede, per poterla togliere:
+ *  anche una sede chiusa, quando torna al lavoro chi era stata archiviata lì. */
 export function showShiftLocations(locations, operatorLocationId, weeks) {
   if ((locations || []).length < 2) return false;
-  if (operatorLocationId == null) return true;
+  if (operatorLocationId == null && locations.filter((l) => !l.closed_at).length > 1) return true;
   return (weeks || []).some((w) => (w.days || []).some((d) => d.loc != null || isMixedDay(d)));
 }
 
@@ -265,9 +266,10 @@ export function dayOverrideBody(windows, note, force, place) {
 }
 
 /** Le sedi che si possono scegliere per un giorno: tutte per chi gira, la sua
- *  per chi è di una sede (più quella già scritta, se diversa). */
+ *  per chi è di una sede (più quella già scritta, se diversa). Una sede chiusa
+ *  solo se è quella già scritta: si toglie, non si mette. */
 export function shiftLocationOptions(locations, operatorLocationId, current = null) {
-  const all = locations || [];
+  const all = (locations || []).filter((l) => !l.closed_at || l.id === current);
   if (operatorLocationId == null) return all;
   return all.filter((l) => l.id === operatorLocationId || l.id === current);
 }

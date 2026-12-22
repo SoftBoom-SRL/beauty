@@ -30,7 +30,8 @@ export function serviceAt(service, locationId) {
 /** Tutto il listino come lo vede la sede. */
 export const servicesAt = (services, locationId) => (services || []).map((s) => serviceAt(s, locationId));
 
-/** Il listino della cassa: con più sedi, i prezzi della sede della vendita
+/** Il listino della cassa: con più sedi (`siteCount`, chiuse comprese: la sede
+ *  rimasta tiene i suoi prezzi), i prezzi della sede della vendita
  *  (quella attiva al banco, o quella della visita al check-out). Con una sede
  *  sola, o senza sede, il listino del salone com'era. Al banco una manicure a
  *  Nord (25 €) partiva col prezzo del salone (20 €) e si incassava meno. */

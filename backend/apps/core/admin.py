@@ -12,6 +12,7 @@ from .models import (
     Salon,
     SalonSettings,
 )
+from .locations import has_history
 from .services import (
     location_delete_blocker,
     make_only_default_location,
@@ -38,8 +39,11 @@ class SalonAdmin(ModelAdmin):
 
 @admin.register(Location)
 class LocationAdmin(ModelAdmin):
-    list_display = ("name", "salon", "is_default")
+    list_display = ("name", "salon", "is_default", "closed_at")
     list_filter = ("salon",)
+    # Si chiude e si riapre da Impostazioni → Sedi, che controlla visite,
+    # operatrici e merce: da qui sarebbe solo una data.
+    readonly_fields = ("closed_at",)
 
     def save_model(self, request, obj, form, change):
         # La sede predefinita è una sola anche da qui, come dall'API: segnando
@@ -56,6 +60,8 @@ class LocationAdmin(ModelAdmin):
         Le regole sono quelle dell'API (`location_delete_blocker`): da qui la
         sede si eliminava senza controlli, con le sue cabine che tornavano «per
         tutte le sedi» e i membri limitati a lei che si ritrovavano con tutte.
+        Una sede con una storia da qui non si elimina mai: dove l'API la chiude,
+        l'admin cancellerebbe la riga e darebbe i suoi dati a tutte le altre.
         Con un oggetto protetto Django mostra il motivo e non elimina niente,
         sia dalla pagina della sede sia dall'azione «elimina» sull'elenco.
         """
@@ -65,6 +71,11 @@ class LocationAdmin(ModelAdmin):
         blocked = []
         for loc in objs:
             reason = location_delete_blocker(loc, deleting=ids)
+            if reason is None and has_history(loc):
+                reason = (
+                    "ha già visite, vendite o altri dati, che eliminandola passerebbero a tutte le altre "
+                    "sedi: si chiude da Impostazioni → Sedi"
+                )
             if reason:
                 blocked.append(f"{loc.name}: {reason}")
         return deleted, model_count, perms_needed, [*protected, *blocked]

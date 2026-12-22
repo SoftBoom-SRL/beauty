@@ -41,12 +41,24 @@ in cui vivono le funzioni principali.
   senza sede. Il feed dal vivo (polling e stream SSE) consegna quelle delle altre sedi solo come
   segnale per ricaricare: `id`, `type` e `created_at`, con `summary` e `actor_name` vuoti,
   `actor_id` null e `payload` {}.
-  DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'unica di un
-  membro (o di un invito in attesa), quella collegata a Treatwell o quella di una cabina: senza sede tornerebbero
-  «tutte le sedi» in silenzio. La regola è `core.services.location_delete_blocker`, che
+  DELETE `/api/core/locations/{id}` risponde 400 con il motivo se la sede è l'ultima aperta o la
+  predefinita, l'unica di un membro (o di un invito in attesa), quella collegata a Treatwell, quella
+  di una cabina, o se lì lavorano operatrici o ci sono visite da fare (da oggi): senza sede
+  tornerebbero «tutte le sedi» in silenzio. La regola è `core.services.location_delete_blocker`, che
   vale anche per l'admin di Django (la sede bloccata compare fra gli oggetti protetti);
   eliminando più sedi insieme contano tutte: il salone deve tenerne una, e ogni membro o
   invito almeno una delle sue.
+- **Sede chiusa** (`Location.closed_at`, `core/locations.py`): se la sede ha una storia (una riga
+  qualsiasi che eliminandola resterebbe senza sede, cioè di tutte) quella DELETE la chiude invece di
+  eliminarla; la risposta è {ok, closed}. Chiusa non si prenota, non si incassa e non si assegna più
+  (400 «La sede … è chiusa» da `common.permissions.open_location`), esce da GET
+  `/api/core/locations` (`?closed=true` per averla, con `closed_at`) e da `locations` di GET
+  `/api/core/salon`, che la elenca in `closed_locations`; tiene visite, vendite, movimenti e registro.
+  I filtri di lettura (`location_id` di cassa, storico, analisi, performance) la accettano, e GET
+  `/api/insights/by-location` la mostra (`closed: true`) nei periodi in cui ha lavorato. La sua
+  merce passa alla sede predefinita e chi era in lista d'attesa per lei torna a «qualsiasi sede».
+  POST `/api/core/locations/{id}/reopen` (titolare) la riapre, non prenotabile dall'app. Chi elenca
+  le sedi fra cui scegliere usa `core.services.open_locations`, mai `salon.locations`.
 - **Orari di apertura per sede**: una sede può avere orari suoi
   (`SalonSettings.location_opening_hours` = {"<id sede>": settimana nel formato di
   `opening_hours_week`}; null o sede assente = quelli del salone). Si leggono e si

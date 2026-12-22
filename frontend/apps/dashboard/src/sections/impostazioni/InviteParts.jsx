@@ -57,7 +57,7 @@ export function InviteLocations({ ids, locations, limited, onChange, t }) {
         {locations.map((l) => {
           const on = list.includes(l.id);
           return (
-            <button key={l.id} type="button" data-invite-location={l.id} onClick={() => onChange(toggleMemberLocation(list, l.id))} style={pillCss(on)}>
+            <button key={l.id} type="button" data-invite-location={l.id} onClick={() => onChange(toggleMemberLocation(list, l.id, locations))} style={pillCss(on)}>
               {on && <Icon name="check" size={12} stroke={2.4} />}{l.name}
             </button>
           );
