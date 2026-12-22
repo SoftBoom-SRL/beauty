@@ -206,16 +206,17 @@ export default function ClientiSection() {
                 { label: t('Affidabilità', 'Reliability'), value: relFilt, set: setRelFilt, opts: [['all', t('Tutte', 'All')], ['good', t('Ottima', 'Excellent')], ['watch', t('Da seguire', 'Watch')], ['risk', t('A rischio', 'At risk')]] },
               ]} />
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
+            {/* i pulsanti su una riga e il conteggio sotto: insieme non stanno in 320 px, e «566 clienti» andava a capo */}
+            <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+              <button className="dk-btn dk-btn--ghost" style={{ flex: 1, height: 34, fontSize: 12.5, padding: '0 8px' }} onClick={() => openModal('bulkimport')}><Icon name="arrowDn" size={15} />{t('Importa', 'Import')}</button>
+              <button className="dk-btn dk-btn--ghost" style={{ flex: 1, height: 34, fontSize: 12.5, padding: '0 8px' }} disabled={exporting || !count} onClick={exportCsv}><Icon name="arrowUp" size={15} />{exporting ? t('Esporto…', 'Exporting…') : t('Esporta', 'Export')}</button>
+              <button className="dk-btn dk-btn--clay" style={{ flex: 1, height: 34, fontSize: 12.5, padding: '0 8px' }} onClick={() => openModal('newclient')}><Icon name="plus" size={15} color="#fff" />{t('Nuovo', 'New')}</button>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 10 }}>
               <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600 }}>
                 {items == null ? '…' : count} {t('clienti', 'clients')}{seg !== 'all' ? ' · ' + activeLabel : ''}
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                {(seg !== 'all' || relFilt !== 'all') && <button onClick={() => { setSeg('all'); setRelFilt('all'); }} style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'transparent', border: 'none' }}>{t('Azzera', 'Clear')}</button>}
-                <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} onClick={() => openModal('bulkimport')}><Icon name="arrowDn" size={15} />{t('Importa', 'Import')}</button>
-                <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} disabled={exporting || !count} onClick={exportCsv}><Icon name="arrowUp" size={15} />{exporting ? t('Esporto…', 'Exporting…') : t('Esporta', 'Export')}</button>
-                <button className="dk-btn dk-btn--clay" style={{ height: 34, fontSize: 12.5, padding: '0 13px' }} onClick={() => openModal('newclient')}><Icon name="plus" size={15} color="#fff" />{t('Nuovo', 'New')}</button>
-              </div>
+              {(seg !== 'all' || relFilt !== 'all') && <button onClick={() => { setSeg('all'); setRelFilt('all'); }} style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'transparent', border: 'none' }}>{t('Azzera', 'Clear')}</button>}
             </div>
           </div>
 

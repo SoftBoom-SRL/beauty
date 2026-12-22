@@ -153,8 +153,9 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
           <GroupedFilterMenu t={t} groups={filterGroups} />
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setScaricoOpen(true)} style={{ flexShrink: 0 }}><Icon name="arrowDn" size={16} />{t('Scarico manuale', 'Manual issue')}</button>}
           {canWrite && <button className="dk-btn dk-btn--ghost" onClick={() => setRestock(true)} style={{ flexShrink: 0 }}><Icon name="box" size={16} />{t('Carico merce', 'Receive stock')}</button>}
-          {isOwner && <button className="dk-btn dk-btn--ghost" onClick={() => setAlertsOpen(true)} style={{ flexShrink: 0 }} title={t('Avvisi di sotto scorta', 'Low-stock alerts')}><Icon name="bell" size={16} />{t('Avvisi', 'Alerts')}</button>}
-          {showSedi && <button className="dk-btn dk-btn--ghost" onClick={() => setSediOpen(true)} style={{ flexShrink: 0 }} title={t('Giacenze per sede', 'Stock by location')}><Icon name="mapPin" size={16} />{t('Sedi', 'Locations')}</button>}
+          {/* le due impostazioni del titolare con la sola icona: con le scritte la ricerca si riduceva a mezza parola */}
+          {isOwner && <button className="dk-iconbtn" onClick={() => setAlertsOpen(true)} style={{ flexShrink: 0 }} title={t('Avvisi di sotto scorta', 'Low-stock alerts')} aria-label={t('Avvisi di sotto scorta', 'Low-stock alerts')}><Icon name="bell" size={17} /></button>}
+          {showSedi && <button className="dk-iconbtn" onClick={() => setSediOpen(true)} style={{ flexShrink: 0 }} title={t('Giacenze per sede', 'Stock by location')} aria-label={t('Giacenze per sede', 'Stock by location')}><Icon name="mapPin" size={17} /></button>}
         </React.Fragment>} />
 
       {/* giacenze per sede: quale sede guarda la tabella (solo con l'interruttore acceso) */}
