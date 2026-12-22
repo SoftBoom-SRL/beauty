@@ -755,6 +755,8 @@ risposte in `presenters.py`.
   Con refund_due, fuori transazione si tenta il rimborso Stripe
   (sales.stripe_service.refund_deposit) e solo se riesce → refunded, altrimenti resta
   refund_due (conferma manuale: POST /appointments/{id}/deposit-refunded, scope sales).
+  Lo stesso quando la visita la annulla un altro gestionale (`services.external`). Un
+  rifiuto di Stripe si conta in `deposit_refunds`: il tentativo dopo ha una chiave nuova.
   Log, emit `appointment.cancelled` {…, reason, late, by_client}, free_slot_event.
 - PUT `/appointments/{id}` {items?, note?} (scope agenda) → modifica trattamenti (snapshot nuovi), log.
   `items[].duration_min` da 1 a 720; 0 solo per un aggiuntivo (vedi «Aggiuntivi»).
@@ -770,7 +772,8 @@ risposte in `presenters.py`.
   (`agenda.UndoEntry`, ultimi 20, finestra di 10 minuti, solo i propri).
   POST `/undo` {entry_id?} → rimette le cose com'erano (`agenda.undo.perform`):
   ripristina l'istantanea, cancella ciò che il gesto aveva creato e ferma i
-  messaggi non ancora partiti; 409 se nel frattempo qualcuno ha toccato le
+  messaggi non ancora partiti (su un annullamento o un no-show la caparra da pagare
+  ha un link nuovo, e il suo termine riparte); 409 se nel frattempo qualcuno ha toccato le
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
 - GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
@@ -998,15 +1001,23 @@ create_appointment collision → 409, cancel late → deposito forfeited.
 - POST `/stripe/webhook` (no auth) → firma OBBLIGATORIA (503 senza STRIPE_WEBHOOK_SECRET, 400 se non valida);
   payment_intent.succeeded con metadata.appointment_id e metadata.kind=deposit → deposit_status
   required→paid (una sola volta, importo ≥ caparra) + deposit_payment_intent_id + log;
-  kind=no_show non tocca la caparra (log sale.no_show_paid);
+  kind=no_show non tocca la caparra: registra la vendita della penale se la risposta
+  dell'addebito si era persa (log sale.no_show_paid). I suoi rimborsi, fatti dalla
+  dashboard di Stripe, stanno in `Appointment.no_show_refunds` ed escono dalla cassa del
+  giorno in cui avvengono (`SaleRefund`, log `sale.no_show_refunded`);
+  account.updated → lo stato dell'account del salone si rilegge da Stripe: gli eventi
+  arrivano anche in disordine, e uno vecchio spegneva i pagamenti;
   `deposit.paid` ha la stessa forma online e con l'incasso al banco: i campi
   dell'appuntamento, come gli altri eventi dell'agenda, più `amount`;
   setup_intent.succeeded → salva payment_method sul cliente.
-  Caparra pagata per un appuntamento che non c'è più → rimborso e una sola riga
-  `deposit.orphan_payment` (prima «in corso», poi l'esito; la chiamata a Stripe è
-  fuori dalla transazione). Mentre un'altra consegna sta rimborsando, 503 «Rimborso
-  della caparra in corso: riprova tra poco», così Stripe ritenta; una riga ferma
-  «in corso» da più di 10 minuti si riprende con la stessa chiave di idempotenza.
+  Caparra pagata e non dovuta (`sales.unowed_payments`) → rimborso intero e una sola
+  riga nel registro: `deposit.orphan_payment` (l'appuntamento non c'è più),
+  `deposit.duplicate_payment` (già pagata da un altro link), `deposit.payment_ignored`
+  (non più richiesta), `deposit.payment_mismatch` (meno della caparra). La riga è prima
+  «in corso», poi dice l'esito; la chiamata a Stripe è fuori dalla transazione. Mentre
+  un'altra consegna sta rimborsando, 503 «Rimborso della caparra in corso: riprova tra
+  poco», così Stripe ritenta; una riga ferma «in corso» da più di 10 minuti si riprende
+  con la stessa chiave di idempotenza.
 
 - Rettifiche (solo il titolare, `require_owner`):
   POST `/{id}/correct-payments` {payments:[{method, amount>0}], payment_ids?, reason} →
@@ -1746,7 +1757,7 @@ acceso ma per le clienti è chiuso.
   PaymentIntent e account Stripe, `checkout_url`/`checkout_expires_at`, `sale`
   OneToOne "sales.Sale" (related_name `shop_order`), istanti di ogni stato,
   `cancel_reason` (expired | out_of_stock | staff | payment_failed | checkout_failed |
-  replaced | stripe),
+  replaced | stripe | stripe_disconnected),
   `refund_id`/`refund_status` (l'ultimo rimborso), `stripe_refunds` JSON (tutti, uno per
   id Stripe, con le regole di `Appointment.deposit_refunds`). `ShopOrderLine`: nome, qty, prezzo e importo copiati
   al momento dell'ordine (listing e prodotto SET_NULL).
@@ -1763,7 +1774,11 @@ acceso ma per le clienti è chiuso.
   si teneva da sola, e ha un solo link pagabile. Il loro link su Stripe scade dopo il
   commit (`expire_shop_checkout`); se il nuovo ordine non nasce (409, 422) i vecchi
   restano come sono. Un pagamento arrivato intanto su un ordine sostituito si
-  rimborsa da solo, come per un ordine annullato.
+  rimborsa da solo, come per un ordine annullato. Prima di chiuderli si chiede a Stripe
+  se la cliente ne ha appena pagato uno (l'evento può essere ancora in viaggio): quello
+  si registra come pagato e resta. Due invii insieme (due schede): il secondo ordine
+  sostituisce il primo, e la richiesta del primo risponde 409 «Hai appena avviato un
+  altro pagamento: completa quello», senza lasciare aperto il suo link.
   Poi `stripe_service.create_shop_checkout` (account collegato del salone, metadata
   `kind=shop_order`, `shop_order_id`, `salon_id`, `acct` firmato, scadenza 31 minuti,
   righe in centesimi più la spedizione); se Stripe non crea la sessione l'ordine si
@@ -1795,6 +1810,9 @@ acceso ma per le clienti è chiuso.
   - Un rimborso già contato che Stripe fallisce (`refund.failed`) → `cancelled` con
     `refund_status=failed` e `refund_due`, log `shop.order_refund_failed`; vendita, merce
     e cassa restano come sono e il nuovo rimborso non le tocca due volte.
+- Stripe scollegato, dal gestionale o da Stripe (`orders.close_unpaid_orders`): gli
+  ordini in attesa si annullano (`stripe_disconnected`) e i loro link si chiudono, finché
+  l'account si raggiunge; uno appena pagato si registra come pagato.
 - Stati dal salone (`orders.set_status`): paid → ready → shipped (solo spedizioni) →
   completed (anche direttamente); eventi `shop.order_ready`, `shop.order_shipped`.
 - Annullo (`orders.cancel_order`): non pagato → `cancelled` (staff) e link chiuso su
