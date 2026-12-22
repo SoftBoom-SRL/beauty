@@ -169,7 +169,12 @@ def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
       l'omaggio contava come timbro — il premio arrivava ogni nove visite
       pagate invece che ogni dieci. Le carte premio sono quelle con
       paid_method="loyalty" (vedi _issue_reward); i buoni premio abbassano già
-      `sale.total`, e contano solo se il conto l'hanno pagato per intero.
+      `sale.total`.
+    - Nemmeno quello che il salone regala: un conto da 100 € con «Azzera il
+      residuo» dava 100 punti senza un euro incassato, e una manicure in
+      omaggio un timbro. L'abbuono si toglie, le righe omaggio non sono servizi,
+      e un conto in cui la cliente non ha pagato niente non è una visita (03-14
+      della revisione del 22/12/2026).
     - L'ordine del negozio online (`online_order`) non è una visita, come per
       le visite della scheda cliente (`clients.services._counter_visits`): la
       cliente l'ha pagato da casa. E la sua spedizione, che nella vendita è una
@@ -186,7 +191,7 @@ def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
             sold_cards += Decimal(str(line.amount))
         else:
             other_lines += 1
-            if line.line_type == "service" and not (online_order and line.service_id is None):
+            if line.line_type == "service" and not line.is_gift and not (online_order and line.service_id is None):
                 services += 1
     reward_paid = Decimal("0")
     reward_service_cards = set()
@@ -196,13 +201,12 @@ def _loyalty_basis(sale, *, online_order: bool = False) -> dict:
         reward_paid += Decimal(str(payment.amount))
         if payment.gift_card.gift_service_id:
             reward_service_cards.add(payment.gift_card_id)
-    reward_coupon = sale.coupons.filter(origin=Coupon.Origin.LOYALTY).exists()
-    paid = Decimal(str(sale.total)) - sold_cards - reward_paid
+    paid = Decimal(str(sale.total)) - sold_cards - reward_paid - Decimal(str(sale.written_off))
     return {
         "paid": paid,
         "only_gift_cards": gift_card_lines > 0 and other_lines == 0,
-        # Il conto l'ha pagato per intero un premio: non è una visita pagata.
-        "reward_only": (reward_paid > 0 or reward_coupon) and paid <= 0,
+        # Tutto omaggio, abbuonato o pagato da un premio: non è una visita pagata.
+        "nothing_paid": paid <= 0,
         # Ogni carta «servizio omaggio» spesa copre un servizio del conto.
         "services": max(0, services - len(reward_service_cards)),
         "visit": not online_order,
@@ -228,7 +232,7 @@ def _points_earned(sale, program, basis=None) -> int:
     if metric == LoyaltyProgram.EarnMetric.PER_EURO:
         paid = basis["paid"]
         return math.floor(paid * program.earn_ratio) if paid > 0 else 0
-    if basis["only_gift_cards"] or basis["reward_only"]:
+    if basis["only_gift_cards"] or basis["nothing_paid"]:
         return 0
     if metric == LoyaltyProgram.EarnMetric.PER_VISIT:
         if not basis.get("visit", True):

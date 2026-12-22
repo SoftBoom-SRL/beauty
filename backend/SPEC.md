@@ -1241,7 +1241,9 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   `validity_days` dalla vendita. La chiama la cassa per le righe «package».
 - `loyalty.accrue_loyalty(sale)`: se sale.client None → no-op. Per ogni programma attivo:
   account esistente o auto-creato se enrollment=auto; accrue per earn_metric
-  (per_euro: floor(total×ratio); per_visit: ratio; per_service: ratio×n righe servizio);
+  (per_euro: floor(pagato×ratio); per_visit: ratio; per_service: ratio×n righe servizio).
+  «Pagato» = totale meno carte e pacchetti venduti, premi spesi e abbuono
+  (`written_off`); le righe omaggio non sono servizi, e se il pagato è 0 niente visita;
   se points ≥ threshold → scala threshold + crea Coupon origin=loyalty
   (percent se discount_pct, altrimenti amount con value=reward_value) +
   emit `loyalty.reward` {client, program, coupon_code} + log.

@@ -610,6 +610,31 @@ class RewardSpentTests(_Base):
         self._sell([self._service_line(self.piega)], [], coupon_code=coupon.code)
         self.assertEqual(self._points(stamps), 0)
 
+    def test_what_the_salon_gives_away_earns_nothing(self):
+        """03-14 della revisione del 22/12/2026: 100 punti per 100 € abbuonati, un timbro per un omaggio."""
+        from apps.sales.services import finalize_sale
+
+        points = self._program(type="points", earn_metric="per_euro", threshold=1000)
+        visits = self._program(type="stamps", earn_metric="per_visit", threshold=10)
+        services = self._program(type="stamps", earn_metric="per_service", threshold=10)
+
+        def earned():
+            return [self._points(program) for program in (points, visits, services)]
+
+        def bill(lines, cash):
+            finalize_sale(
+                self.salon, kind="pos", client=self.client_obj, blocks=[{"lines": lines}],
+                payments=[{"method": "cash", "amount": cash}] if cash else [], write_off=True,
+            )
+
+        bill([self._service_line(self.piega)], None)  # 45 € tutti abbuonati
+        self.assertEqual(earned(), [0, 0, 0])
+        bill([{**self._service_line(self.manicure), "is_gift": True}], None)
+        self.assertEqual(earned(), [0, 0, 0])
+        # Piega pagata 40 € su 45 e manicure in omaggio: 40 punti, una visita, un servizio.
+        bill([self._service_line(self.piega), {**self._service_line(self.manicure), "is_gift": True}], "40.00")
+        self.assertEqual(earned(), [40, 1, 1])
+
     def test_a_paid_gift_card_bought_by_someone_else_still_earns(self):
         """Solo i premi sono esclusi: la carta regalata da un'amica è denaro vero."""
         points = self._program(type="points", earn_metric="per_euro")
