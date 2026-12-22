@@ -93,7 +93,7 @@ class PanelTests(TreatwellTestBase):
     def test_requests_reach_the_plugin_queue(self):
         res = post_json(self.client, "/api/treatwell/request", {"what": "import"}, **self.owner)
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(TreatwellConnection.objects.get(pk=self.conn.pk).pending_requests, [{"what": "import"}])
+        self.assertEqual([ask["what"] for ask in TreatwellConnection.objects.get(pk=self.conn.pk).pending_requests], ["import"])
         self.assertEqual(post_json(self.client, "/api/treatwell/request", {"what": "rm -rf"}, **self.owner).status_code, 400)
 
 

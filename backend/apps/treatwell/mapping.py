@@ -156,44 +156,77 @@ def _fold(text: str) -> str:
     return " ".join(strip_accents(text or "").casefold().split())
 
 
-def auto_match(salon, catalog: dict, *, source: str = SOURCE, location=None) -> dict:
+def _full_name(row: dict) -> tuple[str, str]:
+    """(nome di battesimo, cognome) di un'operatrice dell'elenco di Treatwell, confrontabili."""
+    name, first = _fold(row.get("name")), _fold(row.get("first_name"))
+    if not first or not name.startswith(first):
+        first = name.split(" ")[0]
+    return first, name[len(first):].strip()
+
+
+def _surnames_agree(a: str, b: str) -> bool:
+    """Uno dei due manca, o è l'iniziale dell'altro («Giulia R.»)?"""
+    a, b = sorted((a.rstrip("."), b.rstrip(".")), key=len)
+    return not a or a == b or (len(a) == 1 and b.startswith(a))
+
+
+def auto_match(salon, catalog: dict, *, source: str = SOURCE, location=None, seen: dict | None = None) -> dict:
     """Abbina per nome le operatrici e i servizi di Treatwell non ancora abbinati.
 
-    Solo abbinamenti senza dubbi: un nome che corrisponde a due record del
-    portale resta da scegliere a mano in dashboard. Ritorna i conteggi.
+    Solo abbinamenti senza dubbi: quello che può corrispondere a due record resta
+    da scegliere a mano in dashboard. Ritorna i conteggi. Il solo nome di
+    battesimo basta quando da una parte il cognome manca e non può essere
+    un'altra: con «Giulia Bianchi» e «Giulia Verdi» di là e una Giulia Rossi di
+    qua, le prenotazioni di tutte e due finivano nella sua colonna (06-25 della
+    revisione del 22/12/2026).
 
     `location` (le sedi collegate dopo la prima): le operatrici candidate sono
     quelle di quella sede o senza sede. La «Giulia» della venue di Monza non si
     abbina alla Giulia che lavora solo a Milano, e due Giulia (una per sede) non
-    fanno un nome dubbio.
+    fanno un nome dubbio. `seen`: l'elenco di prima, le cui voci si lasciano come
+    sono (vedi `catalog.save_catalog`).
     """
     found = {"staff": 0, "services": 0}
-    mapped = current(salon, STAFF, source=source)
-    by_name: dict[str, list[Operator]] = {}
+
+    def new_rows(kind, rows):
+        old = {row.get("id") for row in (seen or {}).get(rows) or []} | current(salon, kind, source=source).keys()
+        return [row for row in catalog.get(rows) or [] if row.get("id") not in old]
+
     operators = Operator.objects.filter(salon=salon)
     if location is not None:
         operators = operators.filter(Q(location=location) | Q(location__isnull=True))
+    operators = list(operators)
+    by_name: dict[str, list[Operator]] = {}
     for op in operators:
-        for key in {_fold(op.full_name), _fold(op.first_name)}:
-            if key:
-                by_name.setdefault(key, []).append(op)
-    for staff in catalog.get("staff") or []:
-        if staff.get("id") in mapped:
+        by_name.setdefault(_fold(op.full_name), []).append(op)
+    rest = []
+    for staff in new_rows(STAFF, "staff"):
+        candidates = by_name.get(_fold(staff.get("name")), [])
+        if len(candidates) == 1:
+            link(salon, STAFF, staff["id"], candidates[0], source=source)
+            found["staff"] += 1
+        elif not candidates:
+            rest.append(staff)
+    taken = set(current(salon, STAFF, source=source).values())
+
+    def alike(staff, op) -> bool:
+        first, last = _full_name(staff)
+        return bool(first) and first == _fold(op.first_name) and _surnames_agree(last, _fold(op.last_name))
+
+    for staff in rest:
+        candidates = [op for op in operators if alike(staff, op)]
+        if len(candidates) != 1 or candidates[0].id in taken:
             continue
-        candidates = by_name.get(_fold(staff.get("name"))) or by_name.get(_fold(staff.get("first_name")))
-        if candidates and len({op.id for op in candidates}) == 1:
+        if sum(alike(other, candidates[0]) for other in catalog.get("staff") or []) == 1:
             link(salon, STAFF, staff["id"], candidates[0], source=source)
             found["staff"] += 1
 
-    mapped = current(salon, SERVICE, source=source)
     services: dict[str, list[Service]] = {}
     for svc in Service.objects.filter(salon=salon, archived_at__isnull=True):
         services.setdefault(_fold(svc.name_it), []).append(svc)
-    for svc in catalog.get("services") or []:
-        if svc.get("id") in mapped:
-            continue
-        candidates = services.get(_fold(svc.get("name")))
-        if candidates and len(candidates) == 1:
+    for svc in new_rows(SERVICE, "services"):
+        candidates = services.get(_fold(svc.get("name")), [])
+        if len(candidates) == 1:
             link(salon, SERVICE, svc["id"], candidates[0], source=source)
             found["services"] += 1
     return found

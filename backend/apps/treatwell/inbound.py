@@ -82,6 +82,11 @@ class ApplyReport:
     unmapped_staff: set = field(default_factory=set)
     errors: list = field(default_factory=list)
 
+    @property
+    def changed(self) -> bool:
+        """È cambiato qualcosa in agenda?"""
+        return bool(self.created or self.updated or self.cancelled or self.linked)
+
     def as_dict(self) -> dict:
         return {
             "created": self.created,
@@ -637,7 +642,8 @@ def apply_changes(conn: TreatwellConnection, appointments: list[dict], cards: li
     `cards`: le clienti arrivate nello stesso annuncio (`driver.normalize_customer`).
     """
     report = _Arrivals(conn, cards).run(appointments)
-    if appointments:
+    if report.changed:
+        # Non a ogni lettura: le riletture ripassano anche ciò che qui c'era già.
         conn.last_change_at = timezone.now()
         conn.save(update_fields=["last_change_at", "updated_at"])
     note_unmapped_staff(conn, report.unmapped_staff)

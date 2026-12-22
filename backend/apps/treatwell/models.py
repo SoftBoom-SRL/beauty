@@ -69,7 +69,9 @@ class TreatwellConnection(TimeStampedModel):
     cursor = models.CharField(max_length=40, blank=True, default="")
     reference = models.JSONField(default=dict, blank=True)
     # Richieste della dashboard per il plugin ({"what": "import" | "catalog" |
-    # "resync"}), consegnate alla prossima occasione e poi tolte.
+    # "resync" | "reread", "at": quando, e dopo il primo tentativo "attempts" e
+    # "retry_at"}). Si tolgono quando sono servite, non quando si cominciano
+    # (06-23 della revisione del 22/12/2026; vedi `store.Store.take_request`).
     pending_requests = models.JSONField(default=list, blank=True)
     last_error = models.CharField(max_length=500, blank=True, default="")
     # Id delle operatrici di Treatwell che hanno prenotazioni rimaste fuori

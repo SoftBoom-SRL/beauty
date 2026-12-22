@@ -30,8 +30,9 @@ CLOSED = {"checked_out", "archived"}
 NOTE = "Prenotato da YouRang"
 CUSTOMER_PAGE = 2000
 CUSTOMER_FIELDS = "id,full_name,first_name,last_name,phone,email,blacklisted_at"
-# Per quanto vale la rubrica di Treatwell letta per cercare un numero.
+# Per quanto vale la rubrica di Treatwell letta per intero, e fino a quante clienti si chiedono una per una.
 CUSTOMERS_MAX_AGE = dt.timedelta(hours=6)
+CUSTOMERS_ONE_BY_ONE = 5
 RESYNC_WINDOW_DAYS = 14
 
 # Raccolte dei dati di riferimento e come le chiama Treatwell (synch.json e canale in tempo reale).
@@ -49,6 +50,9 @@ REFERENCE_KEYS = {
 # Il plugin non è entrato nel gestionale: la chiamata non è mai partita, e
 # finché nessuno rifà il login non parte nemmeno la prossima.
 LOGIN_CODES = {"NOT_LOGGED_IN", "BAD_CREDENTIALS", "LOGIN_FAILED"}
+# Oltre al login: il plugin se n'è andato o non risponde. Non è una chiamata che non
+# va, sono tutte, e quello che si stava facendo si riprende quando torna.
+GONE_CODES = LOGIN_CODES | {"DISCONNECTED", "TIMEOUT", "NO_TAB", "NO_RESPONSE"}
 
 
 class TreatwellError(Exception):
@@ -212,8 +216,9 @@ class Driver:
         self.venue_id = int(venue_id)
         self.ref = ref or {}
         self._days: dict[str, list] = {}   # le giornate lette dall'operazione in corso
+        self._customers: dict[int, dict] = {}   # la rubrica di Treatwell, per quel che se ne è letto
         self._phones: dict[str, dict] = {}   # numero → cliente di Treatwell
-        self._phones_at: dt.datetime | None = None
+        self._customers_at: dt.datetime | None = None   # l'ultima lettura intera
 
     def vp(self, suffix: str) -> str:
         return f"/venues/{self.venue_id}{suffix}"
@@ -409,20 +414,55 @@ class Driver:
     def remember_customers(self, customers) -> None:
         """Le clienti create o cambiate su Treatwell, annunciate dal canale in tempo reale."""
         for c in customers or []:
-            key = phone_key(c.get("phone") or "")
-            if key and c.get("id"):
-                self._phones.setdefault(key, c)
+            if not c.get("id"):
+                continue
+            before = self._customers.get(c["id"]) or {}
+            key, old = phone_key(c.get("phone") or ""), phone_key(before.get("phone") or "")
+            if old and old != key and self._phones.get(old) is before:
+                del self._phones[old]   # ha cambiato numero
+            self._customers[c["id"]] = c
+            if key:
+                holder = self._phones.get(key)
+                self._phones[key] = c if holder is None or holder["id"] == c["id"] else holder
+
+    async def _read_customers(self, *, fresh=False) -> None:
+        """Tutta la rubrica di Treatwell, al più ogni sei ore."""
+        now = timezone.now()
+        if fresh or self._customers_at is None or now - self._customers_at > CUSTOMERS_MAX_AGE:
+            rows = await self.all_customers()
+            self._customers, self._phones = {}, {}
+            self.remember_customers(rows)
+            self._customers_at = now
+
+    async def customers(self, ids) -> list[dict]:
+        """Le clienti con questi id, per le schede che qui non ci sono ancora.
+
+        L'annuncio di un appuntamento porta solo nome e telefono: che una cliente è
+        in lista nera lo dice la sua scheda (06-17 della revisione del 22/12/2026).
+        Poche si chiedono una per una, tante con la rubrica intera. Una che non si
+        riesce a leggere resta fuori: l'appuntamento non aspetta.
+        """
+        missing = [i for i in ids if i not in self._customers]
+        if len(missing) > CUSTOMERS_ONE_BY_ONE:
+            await self._read_customers()
+            missing = []
+        for customer_id in missing:
+            try:
+                data = await self.api("GET", self.vp(f"/customers/{customer_id}.json"))
+            except TreatwellError as exc:
+                if exc.code in GONE_CODES:
+                    raise
+                continue
+            card = data.get("customer") if isinstance(data, dict) else None
+            self.remember_customers([card] if card else [])
+        return [self._customers[i] for i in ids if i in self._customers]
 
     async def _customer_by_phone(self, phone: str, *, fresh=False) -> dict | None:
-        """La cliente di Treatwell con quel numero, dalla rubrica letta al più ogni sei ore."""
+        """La cliente di Treatwell con quel numero."""
         key = phone_key(phone or "")
         if not key:
             return None
-        now = timezone.now()
-        if fresh or self._phones_at is None or now - self._phones_at > CUSTOMERS_MAX_AGE:
-            self._phones = {}
-            self.remember_customers(await self.all_customers())
-            self._phones_at = now
+        await self._read_customers(fresh=fresh)
         return self._phones.get(key)
 
     async def _customer(self, customer: dict, done: Progress) -> dict:

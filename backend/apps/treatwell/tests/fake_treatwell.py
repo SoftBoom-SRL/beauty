@@ -10,8 +10,13 @@ giorno), la disdetta, i clienti. Le risposte hanno la busta di Treatwell
 
 import copy
 import datetime as dt
+import json
 import re
 
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+LONG_AGO = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
 VENUE = 27405
 GIULIA, MARTA = 162516, 79829
 MANICURE, TAGLIO = 681134, 681200
@@ -28,6 +33,7 @@ class FakeTreatwell:
         # `eseguita` la chiamata va a buon fine là e si perde solo la risposta.
         self.failures: list[list] = []
         self.hide_cancelled = False  # appointments.json senza i disdetti
+        self._changed: dict[tuple, dt.datetime] = {}   # quando è cambiato davvero, per synch.json
         # Quello che il canale in tempo reale annuncerebbe, in ordine.
         self.announced: list[dict] = []
         self._stamp = dt.datetime(2026, 12, 10, 10, tzinfo=dt.timezone(dt.timedelta(hours=1)))
@@ -65,8 +71,23 @@ class FakeTreatwell:
         a.update(changes)
         self._stamp += dt.timedelta(seconds=1)
         a["updated_at"] = self._stamp.isoformat()
+        self._changed["appointments", a["id"]] = timezone.now()
         self.announced.append(copy.deepcopy(a))
         return a
+
+    def add_customer(self, name, phone="", **fields) -> int:
+        """Una cliente nuova nella rubrica di Treatwell."""
+        cid = self._id()
+        first, _, last = name.partition(" ")
+        self.customers[cid] = {
+            "id": cid, "full_name": name, "first_name": first, "last_name": last, "phone": phone, "email": "", **fields,
+        }
+        self._changed["customers", cid] = timezone.now()
+        return cid
+
+    def packet(self, *appointment_ids) -> str:
+        """Il messaggio del canale in tempo reale che annuncia quegli appuntamenti."""
+        return json.dumps({"success": True, "data": {"appointments": [self.appointments[i] for i in appointment_ids]}})
 
     def news(self) -> list[dict]:
         """Gli annunci arrivati dall'ultima volta."""
@@ -140,13 +161,21 @@ class FakeTreatwell:
         m = re.fullmatch(rf"{v}/([a-z_]+)\.json", path)
         if method == "GET" and m and m.group(1) in simple:
             return self.ok({m.group(1): simple[m.group(1)]})
-        if method == "GET" and path in (f"{v}/appointments.json", f"{v}/synch.json"):
-            rows = [
-                a for a in self.appointments.values()
-                if not (self.hide_cancelled and path.endswith("/appointments.json") and a["state"] in ("canceled", "deleted"))
-            ]
+        if method == "GET" and path == f"{v}/appointments.json":
+            rows = [a for a in self.appointments.values() if not (self.hide_cancelled and a["state"] in ("canceled", "deleted"))]
             # Una risposta è una copia: chi l'ha letta non vede le modifiche fatte dopo.
-            return self.ok({"appointments": copy.deepcopy(rows), "customers": []})
+            return self.ok({"appointments": copy.deepcopy(rows)})
+        if method == "GET" and path == f"{v}/synch.json":
+            since = parse_datetime(query["updated_since"])
+
+            def changed(kind, rows):
+                return copy.deepcopy([row for row in rows.values() if self._changed.get((kind, row["id"]), LONG_AGO) >= since])
+
+            return self.ok({"appointments": changed("appointments", self.appointments), "customers": changed("customers", self.customers)})
+        m = re.fullmatch(rf"{v}/customers/(\d+)\.json", path)
+        if method == "GET" and m:
+            c = self.customers.get(int(m.group(1)))
+            return self.ok({"customer": copy.deepcopy(c)}) if c else {"status": 404, "data": {"errors": "not found"}}
         if method == "GET" and path == f"{v}/customers.json":
             rows = list(self.customers.values()) if int((query or {}).get("page", 1)) == 1 else []
             return self.ok({"customers": rows})
@@ -179,9 +208,8 @@ class FakeTreatwell:
             self.appointments[tw_id] = self.touch(a)
             return self.ok({"appointment": copy.deepcopy(a)})
         if method == "POST" and path == f"{v}/customers.json":
-            cid = self._id()
             c = body["customer"]
-            self.customers[cid] = {"id": cid, "full_name": c["full_name"], "phone": c.get("phone", ""), "first_name": "", "last_name": "", "email": c.get("email", "")}
+            cid = self.add_customer(c["full_name"], c.get("phone", ""), first_name="", last_name="", email=c.get("email", ""))
             return self.ok({"customer": self.customers[cid]})
         m = re.fullmatch(rf"{v}/customers/(\d+)/move_appointments\.json", path)
         if m and method == "PUT":

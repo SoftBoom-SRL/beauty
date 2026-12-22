@@ -520,7 +520,7 @@ class LimitedMemberWritesTests(LocationsTestBase):
             self.assertEqual(res.status_code, 200, (what, res.content))
         self.conn.refresh_from_db()
         self.assertFalse(self.conn.paired)
-        self.assertEqual(self.conn.pending_requests, [{"what": "import"}])
+        self.assertEqual(self.conn.pending_requests, [])  # scollegato: l'import chiesto non parte al prossimo collegamento
         self.assertEqual(mapping.local_for(self.salon, mapping.STAFF, GIULIA_TW), self.marta)
 
     def test_the_connection_of_another_location_stays_out_of_reach(self):
@@ -547,7 +547,7 @@ class LimitedMemberWritesTests(LocationsTestBase):
         self.conn.refresh_from_db()
         self.assertFalse(self.conn.paired)
         self.assertIsNone(self.conn.location_id)
-        self.assertEqual(self.conn.pending_requests, [{"what": "import"}])
+        self.assertEqual(self.conn.pending_requests, [])
         self.assertEqual(mapping.local_for(self.salon, mapping.STAFF, GIULIA_TW), self.marta)
         res = put_json(self.client, "/api/treatwell/location", {"location_id": self.mare.id}, **member)
         self.assertEqual(res.status_code, 409)  # scollegato qui sopra: niente da scegliere, come prima

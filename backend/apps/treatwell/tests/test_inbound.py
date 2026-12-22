@@ -39,6 +39,19 @@ class InboundTests(TreatwellTestBase):
         self.assertEqual(report["created"], 0)
         self.assertEqual(Appointment.objects.filter(salon=self.salon).count(), 1)
 
+    def test_the_last_change_is_the_last_one_that_changed_something(self):
+        """La lettura ogni quarto d'ora ripassa ciò che c'è già: il pannello diceva «ultima modifica» adesso."""
+        self.apply(tw_appointment(9001, date=self.day))
+        self.conn.refresh_from_db()
+        first = self.conn.last_change_at
+        self.assertIsNotNone(first)
+        self.apply(tw_appointment(9001, date=self.day), tw_appointment(9002, date=self.day, staff=55555))
+        self.conn.refresh_from_db()
+        self.assertEqual(self.conn.last_change_at, first)
+        self.apply(tw_appointment(9001, date=self.day, state="deleted", updated_at="2026-12-10T10:05:00+01:00"))
+        self.conn.refresh_from_db()
+        self.assertGreater(self.conn.last_change_at, first)
+
     def test_an_existing_customer_is_found_by_phone(self):
         self.apply(tw_appointment(9001, date=self.day, phone="333 0000001", name="Anna Rossi"))
         appt = Appointment.objects.get(treatwell_links__treatwell_id=9001)

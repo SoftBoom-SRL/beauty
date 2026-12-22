@@ -780,9 +780,16 @@ def retry(op: TreatwellOp) -> None:
 
 
 def unwritten(conn: TreatwellConnection) -> list[int]:
-    """Le visite future e confermate della sede che su Treatwell non ci sono."""
+    """Le visite future e confermate della sede che su Treatwell non ci sono.
+
+    Né loro né una uguale (stessa cliente, stessa operatrice, stessa ora): sono i
+    doppioni nati in agenda quando le prenotazioni di là non si riconoscevano
+    (06-12 della revisione del 22/12/2026), e l'orario là è già occupato una volta.
+    """
     there = TreatwellAppointment.objects.filter(
-        appointment=OuterRef("pk"), remote_state__in=ACTIVE_STATES, **conn.owned()
+        appointment__client=OuterRef("client"), appointment__operator=OuterRef("operator"),
+        appointment__start=OuterRef("start"), appointment__status=Appointment.Status.CONFIRMED,
+        salon_id=conn.salon_id, remote_state__in=ACTIVE_STATES, **conn.owned(),
     )
     visits = Appointment.objects.filter(
         mapping.served(conn), ~Exists(there), salon_id=conn.salon_id,
