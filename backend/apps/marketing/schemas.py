@@ -91,6 +91,9 @@ class GiftCardIn(Schema):
     sessions: int = 1
     # Credito portato dal gestionale di prima: pagata, ma senza incasso oggi.
     imported: bool = False
+    # La sede che incassa (con `paid`), come `location_id` di POST /api/sales/pos:
+    # senza, la vendita non ha sede e compare nella cassa di tutte.
+    location_id: Optional[int] = None
 
 
 class GiftCardOut(Schema):
@@ -163,7 +166,10 @@ class GiftCardListOut(Schema):
 
 
 class MarkPaidIn(Schema):
+    """Incasso di una carta «da pagare»: come paga la cliente, e in quale sede (`location_id`)."""
+
     method: str = Field(max_length=20)  # come GiftCardIn.paid_method
+    location_id: Optional[int] = None  # come GiftCardIn.location_id
 
 
 class CancelGiftCardIn(Schema):
@@ -194,11 +200,13 @@ class GiftCardMovementOut(Schema):
 
 
 class TopUpIn(Schema):
-    """Ricarica di una carta a importo: quanto si carica e come lo paga la cliente."""
+    """Ricarica di una carta a importo: quanto si carica, come lo paga la cliente
+    e in quale sede (`location_id`)."""
 
     amount: Decimal
     method: str = Field(max_length=20)
     receipt_issued: bool = True
+    location_id: Optional[int] = None  # come GiftCardIn.location_id
 
 
 # ---- Exclusive Card -----------------------------------------------------------
@@ -233,10 +241,12 @@ class ExclusiveQuoteOut(Schema):
 
 
 class ExclusiveSubscribeIn(Schema):
-    """Iscrizione o rinnovo: come paga la cliente la quota (non con gift card)."""
+    """Iscrizione o rinnovo: come paga la cliente la quota (non con gift card) e
+    in quale sede (`location_id`)."""
 
     method: str = Field(max_length=20)
     receipt_issued: bool = True
+    location_id: Optional[int] = None  # come GiftCardIn.location_id
 
 
 # ---- Fedeltà -----------------------------------------------------------------

@@ -16,7 +16,7 @@ import {
 import { MAX_SESSIONS, giftCardMissing, giftCardPayload, giftCardValueCents } from '../src/sections/fedelta/giftCardForm.js';
 import { sessionsText, validityDaysPayload, validityLabel } from '../src/sections/servizi/packages.js';
 import { usableGiftCards } from '../src/sections/agenda/modals/rules.js';
-import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './grid-harness.mjs';
+import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 setSalonTz('Europe/Rome');
 const t = (it) => it;
@@ -335,4 +335,71 @@ test('nuova prenotazione: «Pacchetto · 4/5 sedute» e «Già pagato» col prez
   m = await drawerWith([owned({ balance: '40.00', buyer_client_id: 9, buyer_name: 'Carla Ricci' })]);
   assert.equal(textOf(chipOf(m)), 'Regalo · da Carla');
   m.unmount();
+});
+
+/* ---- la sede che incassa (10-01 della revisione del 22/12/2026) ----------- */
+
+const DUE_SEDI = { id: 1, locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }] };
+const UNA_SEDE = { id: 1, locations: [{ id: 1, name: 'Prati' }] };
+
+/** Monta `Comp` con la sede 2 attiva e l'api finta: `posts` sono i POST partiti. */
+async function cassa(Comp, props, { salon = DUE_SEDI, get }) {
+  installDom();
+  const posts = [];
+  globalThis.__dash = {
+    t, lang: 'it', salon, locationId: 2, services: [], hasScope: () => true, fireToast: () => {},
+    settings: { exclusive_card: { enabled: true, product_discount_pct: 10 } },
+  };
+  globalThis.__api = {
+    get: async (path) => get(path),
+    post: async (path, body) => { posts.push([path, body]); return { ...VIP, expires_on: '2027-12-22' }; },
+  };
+  const m = mount(Comp, props);
+  await tick();
+  m.render();
+  return { m, posts };
+}
+const VIP = {
+  id: 9, code: 'VIP123456789', kind: 'prepaid', gift_service_id: null, recipient_client_id: MARIA, buyer_client_id: MARIA,
+  initial_value: '100.00', balance: '40.00', status: 'active', payment_status: 'paid', sessions_total: 1, sessions_left: 1,
+};
+const clic = (m, etichetta) => {
+  find(m.tree, (el) => el.type === 'button' && textOf(el).includes(etichetta)).props.onClick();
+  m.render();
+};
+
+test('Exclusive Card: la quota va nella cassa della sede attiva; con una sede sola non si dice', async () => {
+  const { default: ExclusiveCardBox } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/ExclusiveCardBox.jsx');
+  const get = () => ({ renewal: false, amount: '30.00', expires_on: '2027-12-22', membership: null });
+  for (const [salon, sede] of [[DUE_SEDI, { location_id: 2 }], [UNA_SEDE, {}]]) {
+    const { m, posts } = await cassa(ExclusiveCardBox, { clientId: MARIA, autoOpen: true }, { salon, get });
+    clic(m, 'Incassa');
+    assert.deepEqual(posts, [[`/api/marketing/exclusive-cards/client/${MARIA}/subscribe`, { method: 'card', receipt_issued: true, ...sede }]]);
+  }
+});
+
+test('ricarica della carta VIP dalla scheda cliente: incassa la sede attiva', async () => {
+  const { default: WalletTab } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/WalletTab.jsx', { stubs: ['CardMovements.jsx', 'ExclusiveCardBox.jsx'] });
+  const get = (path) => (path.startsWith('/api/marketing/gift-cards') ? { items: [VIP] } : path.includes('loyalty') ? [] : { items: [] });
+  const { m, posts } = await cassa(WalletTab, { c: { id: MARIA } }, { get });
+  find(m.tree, (el) => el.type === 'div' && el.props.onClick && textOf(el).includes('Credito prepagato')).props.onClick();
+  m.render();
+  find(m.tree, (el) => el.type === 'input' && el.props['aria-label'] === 'Importo della ricarica').props.onChange({ target: { value: '200' } });
+  m.render();
+  clic(m, 'Ricarica');
+  assert.deepEqual(posts, [['/api/marketing/gift-cards/9/top-up', { amount: '200.00', method: 'card', receipt_issued: true, location_id: 2 }]]);
+});
+
+test('Promozioni: la carta «da pagare» e quella venduta adesso le incassa la sede attiva', async () => {
+  const { default: GiftSub } = await loadComponent('apps/dashboard/src/sections/fedelta/GiftSub.jsx', { stubs: ['GiftCardModal.jsx'] });
+  const due = { ...VIP, id: 12, payment_status: 'unpaid', created_at: '2026-12-20T10:00:00Z' };
+  const { m, posts } = await cassa(GiftSub, {}, { get: () => ({ items: [due], total: 1, kpi: null }) });
+  clic(m, 'Segna pagata');
+  clic(m, 'Contanti');
+  assert.deepEqual(posts, [['/api/marketing/gift-cards/12/mark-paid', { method: 'cash', location_id: 2 }]]);
+  // la maschera «Nuova gift card» la riceve e la manda solo con un incasso
+  const conSede = { cashLocation: { location_id: 2 } };
+  assert.equal(giftCardPayload(form(conSede)).location_id, 2);
+  assert.ok(!('location_id' in giftCardPayload(form({ ...conSede, paid: false }))));
+  assert.ok(!('location_id' in giftCardPayload(form({ ...conSede, kind: 'prepaid', type: 'amount', value: 50, imported: true }))));
 });

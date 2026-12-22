@@ -23,7 +23,7 @@ from apps.sales.models import Sale
 from common import ratelimit
 from common.auth import client_auth, staff_auth
 from common.money import CENT
-from common.permissions import require_scope
+from common.permissions import requested_location, require_scope
 from common.schemas import OkOut
 from common.utils import salon_get
 
@@ -330,6 +330,7 @@ def create_gift_card_staff(request, data: GiftCardIn):
         kind=data.kind,
         sessions=data.sessions,
         imported=data.imported,
+        location=requested_location(ctx, data.location_id),
     )
 
 
@@ -340,7 +341,8 @@ def top_up_gift_card_staff(request, card_id: int, data: TopUpIn):
     require_scope(ctx, "sales")
     card = salon_get(GiftCard, ctx, card_id)
     return top_up_gift_card(
-        ctx.salon, card, data.amount, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued
+        ctx.salon, card, data.amount, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
+        location=requested_location(ctx, data.location_id),
     )
 
 
@@ -372,12 +374,15 @@ def gift_card_movements_staff(request, card_id: int):
 
 @router.post("/gift-cards/{int:card_id}/mark-paid", auth=staff_auth, response=GiftCardOut)
 def mark_gift_card_paid(request, card_id: int, data: MarkPaidIn):
+    """Incassa al banco una carta «da pagare», comprata dall'app o venduta senza incasso."""
     ctx = request.auth
     # Incassare è della cassa (vedi create_gift_card_staff): la carta comprata
     # dall'app la paga la cliente al banco, dove c'è chi ha `sales`.
     require_scope(ctx, "sales")
     card = salon_get(GiftCard, ctx, card_id)
-    return cash_gift_card(ctx.salon, card, method=data.method, actor=ctx.user)
+    return cash_gift_card(
+        ctx.salon, card, method=data.method, actor=ctx.user, location=requested_location(ctx, data.location_id)
+    )
 
 
 @router.post("/gift-cards/{int:card_id}/cancel", auth=staff_auth, response=GiftCardOut)
@@ -440,7 +445,8 @@ def subscribe_exclusive_card(request, client_id: int, data: ExclusiveSubscribeIn
     require_scope(ctx, "sales")
     client = _get_client(ctx, client_id)
     membership = exclusive.subscribe(
-        ctx.salon, client, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued
+        ctx.salon, client, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
+        location=requested_location(ctx, data.location_id),
     )
     return exclusive.membership_out(membership)
 

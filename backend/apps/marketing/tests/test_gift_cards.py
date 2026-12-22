@@ -529,6 +529,81 @@ class FrontDeskCashTests(GiftCardTestBase):
         self.assertEqual(card.payment_status, GiftCard.PaymentStatus.UNPAID)
 
 
+class CashLocationTests(GiftCardTestBase):
+    """10-01 e 03-04 della revisione del 22/12/2026: con due sedi l'incasso è di quella
+    dove si paga. Senza sede la vendita entrava nella cassa di tutte e due."""
+
+    def setUp(self):
+        from apps.core.models import Location, SalonSettings
+
+        super().setUp()
+        self.prati = Location.objects.create(salon=self.salon, name="Prati", is_default=True)
+        self.africano = Location.objects.create(salon=self.salon, name="Africano")
+        SalonSettings.objects.update_or_create(salon=self.salon, defaults={
+            "exclusive_card": {"enabled": True, "price": "30.00", "renewal_price": "25.00", "product_discount_pct": 10},
+        })
+
+    def _cash_in(self, location):
+        data = self._get("/api/sales/register", {"location_id": location.id})
+        return Decimal(data["cash_in"])
+
+    def _assert_only_at_prati(self, amount):
+        self.assertEqual((self._cash_in(self.prati), self._cash_in(self.africano)), (Decimal(amount), Decimal("0")))
+
+    def _pay(self, url, body, auth=None):
+        res = self._post(f"/api/marketing/{url}", {**body, "location_id": self.prati.id}, auth=auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def test_every_payment_goes_to_the_register_of_its_location(self):
+        from apps.core.models import ActivityLog
+
+        sold = self._pay("gift-cards", {"value": "100", "paid": True, "paid_method": "cash",
+                                        "recipient_client_id": self.sofia.id})
+        self._assert_only_at_prati("100")
+        self._pay(f"gift-cards/{sold['id']}/top-up", {"amount": "200", "method": "cash"})
+        self._assert_only_at_prati("300")
+        # la cliente che ha già la sua carta: la seconda è una ricarica della prima
+        again = self._pay("gift-cards", {"value": "50", "paid": True, "paid_method": "cash",
+                                         "buyer_client_id": self.sofia.id, "recipient_client_id": self.sofia.id})
+        self.assertEqual(again["id"], sold["id"])
+        self._assert_only_at_prati("350")
+        due = create_gift_card(self.salon, Decimal("40"), buyer_client=self.sofia)
+        self._pay(f"gift-cards/{due.id}/mark-paid", {"method": "cash"})
+        self._assert_only_at_prati("390")
+        self._pay(f"exclusive-cards/client/{self.sofia.id}/subscribe", {"method": "cash"})
+        self._assert_only_at_prati("420")
+        rows = ActivityLog.objects.filter(salon=self.salon, type__in=["giftcard.paid", "exclusive.subscribed"])
+        self.assertEqual({r.location_id for r in rows}, {self.prati.id})
+
+    def test_the_location_must_be_one_of_hers(self):
+        from apps.accounts.models import Membership
+        from apps.core.models import Location, Salon
+        from apps.sales.models import Sale
+
+        desk = self._staff("desk@parlour.it", ["sales"])
+        Membership.objects.get(user__email="desk@parlour.it").locations.set([self.africano])
+        due = create_gift_card(self.salon, Decimal("40"), buyer_client=self.sofia)
+        elsewhere = Location.objects.create(salon=Salon.objects.create(name="Altro", slug="altro"), name="Fuori")
+        for url, body in (
+            ("gift-cards", {"value": "100", "paid": True, "paid_method": "cash"}),
+            (f"gift-cards/{due.id}/mark-paid", {"method": "cash"}),
+            (f"exclusive-cards/client/{self.sofia.id}/subscribe", {"method": "cash"}),
+        ):
+            for location, status in ((self.prati, 403), (elsewhere, 404)):
+                res = self._post(f"/api/marketing/{url}", {**body, "location_id": location.id}, auth=desk)
+                self.assertEqual(res.status_code, status, (url, res.content))
+        self.assertFalse(Sale.objects.exists())
+
+    def test_without_a_location_the_sale_has_none(self):
+        """Com'era: una dashboard che non manda la sede (o un salone che ne ha una sola) incassa lo stesso."""
+        from apps.sales.models import Sale
+
+        res = self._post("/api/marketing/gift-cards", {"value": "100", "paid": True, "paid_method": "cash"})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(Sale.objects.get().location_id)
+
+
 class ExpiredListsTests(GiftCardTestBase):
     """C21: con status=active gli elenchi staff escludono le scadute."""
 

@@ -74,7 +74,9 @@ export function locationParams(locationId) {
 
 /** La sede di una vendita al banco: quella attiva, ma solo se il salone ha più
  *  di una sede. Con una sede sola la vendita resta senza sede, com'era: non
- *  serve a niente e non cambia i dati di chi non ha scelto le sedi. */
+ *  serve a niente e non cambia i dati di chi non ha scelto le sedi. Vale per
+ *  ogni incasso, anche fuori dal Banco (gift card, ricariche, Exclusive Card):
+ *  una vendita senza sede entra nella cassa di tutte. */
 export function posLocationParams(salon, locationId) {
   return (salon?.locations?.length || 0) > 1 && locationId ? { location_id: locationId } : {};
 }

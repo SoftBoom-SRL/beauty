@@ -20,7 +20,7 @@ from common.permissions import (
     allowed_location_ids,
     can_see_location,
     location_scope,
-    require_location,
+    requested_location,
     require_owner,
     require_scope,
     visible_or_404,
@@ -113,12 +113,7 @@ def pos_sale(request, data: PosIn):
     client = None
     if data.client_id:
         client = salon_get(Client, ctx, data.client_id)
-    location = None
-    if data.location_id:
-        from apps.core.models import Location  # lazy
-
-        location = salon_get(Location, ctx, data.location_id)
-        require_location(ctx, location.id)
+    location = requested_location(ctx, data.location_id)
     payload = data.dict()
     sale = finalize_sale(
         ctx.salon,
@@ -534,11 +529,7 @@ def create_cash_movement(request, data: CashMovementIn):
     ctx = request.auth
     require_scope(ctx, "sales")
     require_owner(ctx)
-    location = None
-    if data.location_id:
-        from apps.core.models import Location  # lazy
-
-        location = salon_get(Location, ctx, data.location_id)
+    location = requested_location(ctx, data.location_id)
     movement = corrections.record_cash_movement(
         ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
         location=location, actor=ctx.user,

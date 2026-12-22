@@ -359,6 +359,8 @@ def _record_payments(salon, sale: Sale, payments: list[dict], *, at) -> None:
             # sempre, senza il parametro.
             sessions = int(payment.get("sessions") or 1)
             extra = {"sessions": sessions} if sessions > 1 else {}
+            if sale.location_id:
+                extra["location"] = sale.location_id  # per il registro attività
             card = redeem_gift_card(salon, code, amount, **extra)
         Payment.objects.create(
             sale=sale, method=payment["method"], amount=amount, gift_card=card, created_at=at
@@ -400,7 +402,7 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
             card = load_onto_own_card(salon, own, data["unit_price"])
             line.gift_card = card
             line.save(update_fields=["gift_card"])
-            add_vip_bonus(salon, card, line.amount, actor=actor)
+            add_vip_bonus(salon, card, line.amount, actor=actor, location=sale.location_id)
             log_activity(
                 salon,
                 "giftcard.paid",
@@ -433,7 +435,7 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
     if card is not None and card.payment_status == card.PaymentStatus.PAID:
         # Il bonus della carta VIP sul pagato della riga (dopo sconto e
         # buono): la vendita resta quella, il credito sale del bonus.
-        add_vip_bonus(salon, card, line.amount, actor=actor)
+        add_vip_bonus(salon, card, line.amount, actor=actor, location=sale.location_id)
 
 
 def finalize_sale(
@@ -668,7 +670,7 @@ def settle_sale(salon, sale_id: int, payments: list[dict], *, actor=None) -> Sal
     return sale
 
 
-def record_gift_card_cashed(salon, card, *, method: str, actor=None):
+def record_gift_card_cashed(salon, card, *, method: str, actor=None, location=None):
     """Registra a cassa l'incasso di una gift card venduta fuori dal punto vendita.
 
     Le carte comprate dall'app cliente nascono «da pagare» e il salone le
@@ -678,21 +680,31 @@ def record_gift_card_cashed(salon, card, *, method: str, actor=None):
     scalato dall'incasso. Risultato: la carta faceva SPARIRE il suo valore dai
     conti invece di aggiungerlo.
 
+    `location` è la sede che incassa, come nella vendita al banco (lo stesso in
+    `record_gift_card_top_up` e `record_membership_sale`). Queste vendite
+    nascevano senza sede, e una vendita senza sede entra nella cassa di tutte:
+    200 € di ricarica presi a Prati risultavano anche nella cassa di Africano
+    (10-01 e 03-04 della revisione del 22/12/2026).
+
     Ritorna la Sale creata, o None se la carta risulta già collegata a una.
     """
     if SaleLine.objects.filter(gift_card=card).exists():
         return None  # già venduta al banco: sarebbe un doppio conteggio
-    return _gift_card_sale(salon, card, card.initial_value, method, actor, client=card.buyer_client)
+    return _gift_card_sale(
+        salon, card, card.initial_value, method, actor, client=card.buyer_client, location=location
+    )
 
 
-def record_gift_card_top_up(salon, card, amount, *, method: str, actor=None, receipt_issued=True):
+def record_gift_card_top_up(salon, card, amount, *, method: str, actor=None, receipt_issued=True, location=None):
     """La ricarica di una carta (la «carta VIP» con credito): una vendita al banco
     per l'importo caricato, così entra nella cassa del giorno e nei ricavi."""
     client = card.recipient_client or card.buyer_client
-    return _gift_card_sale(salon, card, amount, method, actor, client=client, receipt_issued=receipt_issued)
+    return _gift_card_sale(
+        salon, card, amount, method, actor, client=client, receipt_issued=receipt_issued, location=location
+    )
 
 
-def record_membership_sale(salon, client, amount, *, method: str, actor=None, receipt_issued=True):
+def record_membership_sale(salon, client, amount, *, method: str, actor=None, receipt_issued=True, location=None):
     """L'iscrizione o il rinnovo della «Exclusive Card»: una vendita al banco di
     una riga `membership`, così la quota entra nella cassa del giorno e nei ricavi."""
     amount = Decimal(str(amount)).quantize(CENT)
@@ -702,7 +714,7 @@ def record_membership_sale(salon, client, amount, *, method: str, actor=None, re
         method = Payment.Method.OTHER
     with transaction.atomic():
         sale = Sale.objects.create(
-            salon=salon, kind=Sale.Kind.POS, client=client, total=amount,
+            salon=salon, location=location, kind=Sale.Kind.POS, client=client, total=amount,
             created_by=actor, receipt_issued=receipt_issued,
         )
         SaleLine.objects.create(
@@ -712,7 +724,7 @@ def record_membership_sale(salon, client, amount, *, method: str, actor=None, re
     return sale
 
 
-def _gift_card_sale(salon, card, amount, method, actor, *, client, receipt_issued=True):
+def _gift_card_sale(salon, card, amount, method, actor, *, client, receipt_issued=True, location=None):
     amount = Decimal(str(amount)).quantize(CENT)
     if amount <= 0:
         return None
@@ -721,6 +733,7 @@ def _gift_card_sale(salon, card, amount, method, actor, *, client, receipt_issue
     with transaction.atomic():
         sale = Sale.objects.create(
             salon=salon,
+            location=location,
             kind=Sale.Kind.POS,
             client=client,
             total=amount,

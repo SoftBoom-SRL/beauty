@@ -660,9 +660,9 @@ class LocationTests(_Member):
 # Che cosa, nel registro, ha sempre una sede: chi ne scrive una riga la dichiara
 # con `location=` (None compreso, quando la sede davvero non c'è).
 LOCATED_TYPES = (
-    "appointment.", "cabin.", "coupon.redeemed", "deposit.", "hr.", "loyalty.reward", "operator.", "order.received",
-    "pause.", "sale.", "sales_note.", "shop.order_", "stock.csv_loaded", "stock.sold", "stock.transferred",
-    "treatwell.", "waitlist.",
+    "appointment.", "cabin.", "coupon.redeemed", "deposit.", "exclusive.", "giftcard.paid", "giftcard.redeemed", "hr.",
+    "loyalty.reward", "operator.", "order.received", "pause.", "sale.", "sales_note.", "shop.order_", "stock.csv_loaded",
+    "stock.sold", "stock.transferred", "treatwell.", "waitlist.",
 )
 
 

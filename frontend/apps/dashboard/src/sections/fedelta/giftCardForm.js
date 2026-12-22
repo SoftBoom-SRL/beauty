@@ -68,6 +68,8 @@ export function giftCardPayload(f, today) {
     paid_method: !f.imported && f.paid ? f.paidMethod : '',
     // Credito già versato nel gestionale di prima: spendibile, ma non è un incasso di oggi.
     ...(f.imported ? { imported: true } : {}),
+    // la sede che incassa (posLocationParams), come per una vendita al banco
+    ...(!f.imported && f.paid ? f.cashLocation : {}),
     delivery_date: !prepaid && f.scheduled && f.deliveryDate ? f.deliveryDate : null,
     // oggi in salone + n mesi (senza sforare a fine mese), alle 23:59 del salone
     expires_at: f.expiryMonths ? expiryInMonthsIso(f.expiryMonths, today) : null,

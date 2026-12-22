@@ -1216,9 +1216,14 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   valore diventa prezzo × sedute). prepaid = acquirente e destinataria la stessa
   cliente (422 senza cliente o con due clienti diverse); package → 422 (nasce solo
   dalla vendita del pacchetto in cassa).
-  POST `/gift-cards/{id}/mark-paid` {method}. `paid_method`/`method` è uno dei metodi
+  POST `/gift-cards/{id}/mark-paid` {method, location_id?}. `paid_method`/`method` è uno dei metodi
   della cassa (`cash`, `card`, `other`, `gift_card`; "" = non indicato), al massimo
   20 caratteri; altrimenti 422 «Metodo di pagamento non valido».
+  Ogni incasso fuori dal Banco (POST `/gift-cards` pagata, `/top-up`, `/mark-paid`,
+  `/exclusive-cards/client/{id}/subscribe`) prende `location_id`, la sede che incassa, con le
+  regole di POST `/api/sales/pos`: 404 se non è del salone, 403 se chi chiama non la vede.
+  Senza, la vendita non ha sede e conta nella cassa di tutte: con più sedi la dashboard
+  manda quella attiva.
 - In agenda (`appt.gifts`, `agenda.presenters._gifts_out`) ogni trattamento già pagato
   che copre un servizio della visita: {gift_card_id, code, service_id, service_name,
   balance, from_name, kind, sessions_total, sessions_left, session_value, package_name,

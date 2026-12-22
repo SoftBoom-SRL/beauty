@@ -8,6 +8,7 @@ from django.http import Http404
 from ninja.errors import HttpError
 
 from common.auth import LOCATIONS_UNREAD
+from common.utils import salon_get
 
 SCOPES = [
     "agenda",        # Agenda
@@ -86,6 +87,18 @@ def require_location(ctx, location_id) -> None:
     """403 se la sede chiesta non è fra quelle di chi chiama (None = nessuna sede: passa)."""
     if not can_see_location(ctx, location_id):
         raise HttpError(403, "Non hai accesso a questa sede")
+
+
+def requested_location(ctx, location_id):
+    """La sede che una richiesta indica (facoltativa): 404 se non è del salone,
+    403 se chi chiama non la vede, None se la richiesta non la dice."""
+    if not location_id:
+        return None
+    from apps.core.models import Location  # lazy: common non dipende dalle app
+
+    location = salon_get(Location, ctx, location_id)
+    require_location(ctx, location.id)
+    return location
 
 
 def visible_or_404(ctx, obj, field: str = "location_id"):

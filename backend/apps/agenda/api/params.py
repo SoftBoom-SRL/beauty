@@ -8,7 +8,7 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.core.models import Location
-from common.permissions import allowed_location_ids, require_location, visible_or_404
+from common.permissions import allowed_location_ids, requested_location, visible_or_404
 from common.utils import salon_get
 
 from ..models import Appointment
@@ -69,11 +69,7 @@ def _parse_items_param(raw: str) -> list[dict]:
 
 def _get_location(ctx, location_id) -> Location | None:
     """La sede indicata (404 se non è del salone, 403 se chi chiama non la vede); None senza."""
-    if not location_id:
-        return None
-    location = salon_get(Location, ctx, location_id)
-    require_location(ctx, location.id)
-    return location
+    return requested_location(ctx, location_id)
 
 
 def _get_visit_location(ctx, location_id) -> Location | None:
