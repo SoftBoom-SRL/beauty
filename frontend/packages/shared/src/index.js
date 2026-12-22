@@ -34,6 +34,10 @@ export {
 //   onChange={(e) => setAmt(cleanAmount(e.target.value, lang))} … amountText(amt)
 export { amountText, cleanAmount, numberField } from './amount.js';
 
+// La dichiarazione di salute mentre la si scrive (logica pura): la bozza, che cosa
+// salvare, e che cosa fare se nel frattempo è cambiata altrove.
+export { healthBody, healthDraft, healthForm, rebaseHealth, writeHealth } from './health.js';
+
 // Etichette bilingui (logica pura): nameIn(servizio, lang) → name_en o name_it;
 // nomi di mesi (0 = gennaio) e giorni (0 = lunedì, come l'API).
 export {

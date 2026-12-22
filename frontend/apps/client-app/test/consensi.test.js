@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import { loadModule } from './load.mjs';
 import {
-  appSignBody, asksHealthAtSigning, channelRows, consentsEntryVisible, docText, healthChanges, healthForm, signProblem, signedList, toSign,
+  appSignBody, asksHealthAtSigning, channelRows, consentsEntryVisible, docText, signProblem, signedList, toSign,
 } from '../src/lib/consents.js';
 
 const SHARED = `
@@ -69,13 +69,6 @@ test('i canali: accesi finché la cliente non li spegne, fermi senza consenso', 
   assert.ok(channelRows({ marketing: false, channels: [] }, t).every((r) => r.disabled));
 });
 
-test('la dichiarazione: solo i campi cambiati, con la data della copia', () => {
-  const saved = { allergies: 'Nichel', pregnancy: '', updated_at: '2026-12-01T10:00:00.000Z' };
-  assert.equal(healthChanges(healthForm(saved), saved), null);
-  assert.deepEqual(healthChanges({ ...healthForm(saved), contraindications: ' Pacemaker ' }, saved),
-    { contraindications: 'Pacemaker', expected_updated_at: '2026-12-01T10:00:00.000Z' });
-});
-
 test('si firma solo col disegno (o la spunta, se il modulo non chiede la firma)', () => {
   assert.equal(signProblem({ requires_signature: true }, { valid: false }, t), 'Firma nel riquadro col dito');
   assert.equal(signProblem({ requires_signature: true }, { valid: true }, t), '');
@@ -99,11 +92,11 @@ test('il testo nella lingua della cliente, con l’italiano come ripiego', () =>
 
 /* ---- gli schermi veri (test/fake-app.mjs) ---------------------------------- */
 
-const { fakeCtx, loadScreen, pending, reply, tap, text, calls: netCalls } = await import('./fake-app.mjs');
-const { findAll, mount } = await import('./load.mjs');
+const { fail, fakeCtx, loadScreen, pending, reply, tap, text, calls: netCalls } = await import('./fake-app.mjs');
+const { findAll, mount, textOf } = await import('./load.mjs');
 // Nel Profilo la pagina dei consensi è un componente muto: si guarda che si apra.
 const { default: Profilo } = await loadScreen('src/screens/Profilo.jsx', ['Consensi.jsx']);
-const { default: Consensi, SignedDoc } = await loadScreen('src/screens/Consensi.jsx');
+const { default: Consensi, DocSign, HealthForm, SignedDoc } = await loadScreen('src/screens/Consensi.jsx');
 const byName = (s, name) => findAll(s.tree, (el) => el.type?.name === name);
 
 test('senza interruttore il Profilo è quello di prima: nessuna voce «Privacy e consensi»', async () => {
@@ -211,5 +204,61 @@ test('la sua firma si vede: l’immagine si chiede al dominio dell’API', async
     const [img] = findAll(s.tree, (el) => el.type === 'img');
     // relativa, la chiedeva al dominio dell'app (che risponde con la sua pagina)
     assert.equal(img.props.src, 'https://api.test/media/consent_signatures/1/7/a.png?t=abc');
+  } finally { s.unmount(); }
+});
+
+/* ---- la dichiarazione cambiata dal salone (11-02 della revisione del 22/12/2026) ---- */
+
+const LATEX = { ...EMPTY_HEALTH, declared: true, allergies: 'Lattice', updated_at: '2026-12-22T09:00:00.000Z' };
+const area = (s, label) => findAll(findAll(s.tree, (el) => el.type === 'label' && textOf(el).startsWith(label)), (el) => el.type === 'textarea')[0];
+const write = (s, label, value) => { area(s, label).props.onChange({ target: { value } }); s.render(); };
+/** Lo schermo figlio con il `refresh` del genitore: la copia nuova arriva dalle props. */
+function mountHealth(Comp, props, fresh) {
+  const all = { onBack() {}, ...props, refresh: async () => { all.health = fresh; } };
+  return mount(Comp, all);
+}
+
+test('salva la dichiarazione mentre il salone la cambia: si rilegge, e quello che ha scritto resta', async () => {
+  const { toasts } = fakeCtx({ client: { first_name: 'Giada' } });
+  let saved = 0;
+  const s = mountHealth(HealthForm, { health: EMPTY_HEALTH, onSaved: () => { saved += 1; } }, LATEX);
+  try {
+    write(s, 'Farmaci', 'Eutirox');
+    write(s, 'Allergie', 'Nichel');
+    await tap(s, 'Salva');
+    const [put] = pending('put', '/api/consents/client/health');
+    assert.deepEqual(put.args, [{ allergies: 'Nichel', medications: 'Eutirox', expected_updated_at: null }]);
+    await fail(put, 412, 'La dichiarazione è cambiata nel frattempo: ricarica la scheda');
+    s.render(); s.render();
+    assert.equal(saved, 0);
+    assert.match(toasts.at(-1).msg, /il salone ha aggiornato queste informazioni: controlla e salva di nuovo/);
+    assert.deepEqual([area(s, 'Farmaci').props.value, area(s, 'Allergie').props.value], ['Eutirox', 'Nichel']);
+    assert.match(text(s), /Il salone ha scritto: Lattice/);
+    await tap(s, 'Salva');
+    assert.equal(pending('put', '/api/consents/client/health')[1].args[0].expected_updated_at, LATEX.updated_at);
+  } finally { s.unmount(); }
+});
+
+test('firma con la dichiarazione che ha davanti; se è cambiata la ricontrolla senza rifirmare', async () => {
+  const { toasts } = fakeCtx({ client: { first_name: 'Giada', last_name: 'Neri' } });
+  let signed = 0;
+  const s = mountHealth(DocSign, { id: 3, health: EMPTY_HEALTH, onSigned: () => { signed += 1; } }, LATEX);
+  try {
+    await reply(pending('get', '/api/consents/client/documents/3')[0], { id: 3, kind: 'informed', title_it: 'Laser', body_it: 'Testo', warnings_it: '', requires_signature: true });
+    s.render();
+    byName(s, 'SignaturePad')[0].props.onChange({ valid: true, png: 'data:image/png;base64,AA' });
+    s.render();
+    await tap(s, 'Firma');
+    const [post] = pending('post', '/api/consents/client/signatures');
+    assert.deepEqual(post.args[0].health, { expected_updated_at: null });
+    await fail(post, 412, 'La dichiarazione è cambiata nel frattempo: ricarica la scheda');
+    s.render(); s.render();
+    assert.match(toasts.at(-1).msg, /controllale e tocca di nuovo «Firma»/);
+    assert.equal(area(s, 'Allergie').props.value, 'Lattice');
+    await tap(s, 'Firma');
+    const again = pending('post', '/api/consents/client/signatures')[1];
+    assert.deepEqual([again.args[0].health, again.args[0].signature_png], [{ expected_updated_at: LATEX.updated_at }, 'data:image/png;base64,AA']);
+    await reply(again, { id: 1 });
+    assert.equal(signed, 1);
   } finally { s.unmount(); }
 });

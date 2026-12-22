@@ -105,6 +105,7 @@ def sign_document(
     user_agent: str = "",
     appointment=None,
     health: dict | None = None,
+    health_copy=health_rules.ANY_COPY,
     content_hash: str | None = None,
 ) -> ConsentSignature:
     """Registra la firma della cliente su `document` (la versione in uso).
@@ -120,7 +121,12 @@ def sign_document(
       cartaceo (la firma è sul foglio, conservato dal salone).
     - Senza firma disegnata serve l'accettazione esplicita (`accepted`).
     - `health`: la dichiarazione di salute confermata insieme alla firma; si
-      salva prima, così la firma ne porta la copia.
+      salva prima, così la firma ne porta la copia. `health_copy`: quella che
+      la cliente aveva davanti (`health.check_copy`): se nel frattempo è
+      cambiata, 412 e la firma non si registra. Vale anche quando non ha
+      cambiato niente: firmando conferma quello che ha letto, e nella firma
+      finirebbe un'allergia scritta da altri che lei non ha visto (11-02 della
+      revisione del 22/12/2026).
     """
     if document.salon_id != salon.id or client.salon_id != salon.id:
         raise HttpError(404, "Modulo non trovato")
@@ -143,9 +149,11 @@ def sign_document(
         _check_signable(document, content_hash)
         if health:
             health_rules.update_health(
-                salon, client, health, actor=actor, source="signature"
+                salon, client, health, actor=actor, source="signature", copy=health_copy
             )
         profile = health_rules.profile_of(client)
+        if not health:
+            health_rules.check_copy(profile, health_copy)
         signature = ConsentSignature(
             salon=salon,
             client=client,

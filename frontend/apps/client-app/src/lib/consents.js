@@ -1,9 +1,9 @@
 // consents.js — logica pura di «Privacy e consensi» (provata in
 // test/consensi.test.js): cosa c'è da firmare, i canali con il loro stato,
-// la dichiarazione di salute da salvare, quando si può firmare.
+// quando si può firmare. La bozza della dichiarazione di salute è in
+// @youty/shared (health.js), la stessa della dashboard.
 
 export const CHANNELS = ['whatsapp', 'email', 'sms', 'phone'];
-const HEALTH_FIELDS = ['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy', 'notes'];
 const KIND_ORDER = { privacy: 0, informed: 1, other: 2, marketing: 3 };
 
 /** La voce «Privacy e consensi» nel Profilo: solo se il salone l'ha accesa
@@ -48,22 +48,6 @@ export function channelRows(preferences, t) {
     on: byChannel[channel] ? byChannel[channel].allowed !== false : true,
     disabled: !main,
   }));
-}
-
-/** Il modulo della dichiarazione (tutti i campi, mai undefined). */
-export const healthForm = (health) => Object.fromEntries(HEALTH_FIELDS.map((f) => [f, (health && health[f]) || '']));
-
-/** Solo i campi cambiati (null se niente), con la data della copia da cui si parte. */
-export function healthChanges(form, health) {
-  const before = healthForm(health);
-  const body = {};
-  for (const f of HEALTH_FIELDS) {
-    const value = f === 'pregnancy' ? (form[f] || '') : (form[f] || '').trim();
-    if (value !== (before[f] || '').trim()) body[f] = value;
-  }
-  if (!Object.keys(body).length) return null;
-  if (health?.updated_at) body.expected_updated_at = health.updated_at;
-  return body;
 }
 
 /** '' se si può firmare, altrimenti cosa manca. */

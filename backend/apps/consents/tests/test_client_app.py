@@ -52,6 +52,18 @@ class ClientAppTests(ConsentsTestCase):
         self.assertIsNone(detail["ip"])
         self.assertIsNone(detail["user_agent"])
 
+    def test_her_signature_stops_if_the_salon_changed_the_declaration(self):
+        doc = self.make_doc()
+        self.appointment([self.laser])
+        self.put(f"/api/consents/clients/{self.client_obj.id}/health", {"allergies": "Lattice"})
+        res = self.post("/api/consents/client/signatures", {
+            "document_id": doc.id, "signature_png": png_data_url(),
+            "health": {"allergies": "Nichel", "expected_updated_at": None},
+        }, auth=self.client_auth)
+        self.assertEqual(res.status_code, 412, res.content)
+        self.assertFalse(ConsentSignature.objects.exists())
+        self.assertEqual(self.overview()["health"]["allergies"], "Lattice")
+
     def test_she_cannot_read_another_clients_signature_nor_an_archived_document(self):
         other = Client.objects.create(salon=self.salon, first_name="Marta", phone="+393339998888")
         doc = self.make_doc(kind="privacy", service_ids=[])

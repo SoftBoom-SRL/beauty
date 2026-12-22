@@ -1879,9 +1879,12 @@ quello. Il lato staff non dipende dagli interruttori.
   `accepted`; 409 se la versione non è più in uso o se `content_hash`, l'impronta
   del testo mostrato, non è più quella del modulo, corretto sul posto nel
   frattempo; la riga del modulo è bloccata durante la firma, come durante la
-  modifica); POST `/clients/{id}/signatures/{sid}/revoke` {reason}.
-- PUT `/clients/{id}/health` {campi…, expected_updated_at?} (412 se la copia è
-  vecchia); GET `/clients/{id}/health/revisions`.
+  modifica; 412 se `health.expected_updated_at` non è più la copia salvata, anche
+  senza altri campi: firmando si conferma la dichiarazione che si ha davanti);
+  POST `/clients/{id}/signatures/{sid}/revoke` {reason}.
+- PUT `/clients/{id}/health` {campi…, expected_updated_at?} (la data della copia da
+  cui si parte, null = non c'era ancora una dichiarazione: 412 se nel frattempo è
+  cambiata; assente = non si confronta); GET `/clients/{id}/health/revisions`.
 - PUT `/clients/{id}/preferences` {marketing?, channels?: {canale: bool}}.
 - GET `/appointments/{id}/check` (scope `agenda` o `clients`) → {missing:
   [{document_id, title_it/en, version, status missing|outdated, service_ids}],
@@ -1904,7 +1907,8 @@ quello. Il lato staff non dipende dagli interruttori.
 - GET `/client/documents/{id}` (in uso e attivo, o una versione che ha firmato),
   GET `/client/signatures/{id}`, POST `/client/signatures` {document_id, lang,
   signer_name, signature_png | accepted, health?, content_hash?} (`health` con
-  la dichiarazione spenta → 400; `content_hash` come per lo staff → 409), PUT `/client/preferences` {marketing?, channels?}, PUT
+  la dichiarazione spenta → 400; `content_hash` come per lo staff → 409, e la
+  copia della dichiarazione → 412), PUT `/client/preferences` {marketing?, channels?}, PUT
   `/client/health` (404 se la dichiarazione dall'app è spenta).
 
 ## 13d. apps/shop — negozio online (vetrina, ordini, pagamento con Stripe)

@@ -5,7 +5,7 @@ from unittest import mock
 
 from apps.core.models import ActivityLog, OutboxEvent
 
-from ..models import ConsentEvent, ConsentSignature
+from ..models import ConsentEvent, ConsentSignature, HealthProfile
 from .base import ConsentsTestCase, png_data_url
 
 
@@ -109,6 +109,33 @@ class SignatureTests(ConsentsTestCase):
         self.put(f"/api/consents/clients/{self.client_obj.id}/health", {"allergies": "Nichel, lattice"})
         detail = self.get(f"/api/consents/clients/{self.client_obj.id}/signatures/{res.json()['id']}").json()
         self.assertEqual(detail["health_snapshot"]["allergies"], "Nichel")
+
+    def test_a_declaration_changed_meanwhile_stops_the_signature(self):
+        """11-02 della revisione del 22/12/2026: la firma non diceva quale
+        dichiarazione la cliente aveva davanti. Se intanto ne arrivava un'altra,
+        si firmava senza averla vista, e quella finiva nella copia della firma."""
+        doc = self.make_doc()
+        health_url = f"/api/consents/clients/{self.client_obj.id}/health"
+        seen = self.put(health_url, {"medications": "Eutirox"}).json()["updated_at"]
+        newer = self.put(health_url, {"allergies": "Lattice"}).json()["updated_at"]
+        # con una modifica, e anche senza toccare niente: firmando si conferma ciò che si è letto
+        for health in ({"allergies": "Nichel", "expected_updated_at": seen}, {"expected_updated_at": seen},
+                       {"expected_updated_at": None}):
+            res = self.sign(doc, health=health)
+            self.assertEqual(res.status_code, 412, res.content)
+        self.assertFalse(ConsentSignature.objects.exists())
+        self.assertEqual(HealthProfile.objects.get().allergies, "Lattice")
+        # riletta la versione nuova, si firma e la copia è quella
+        res = self.sign(doc, health={"expected_updated_at": newer})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["health_snapshot"]["allergies"], "Lattice")
+        self.assertEqual(res.json()["health_snapshot"]["medications"], "Eutirox")
+
+    def test_confirming_an_empty_declaration_does_not_create_one(self):
+        res = self.sign(self.make_doc(), health={"expected_updated_at": None})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["health_snapshot"], {})
+        self.assertFalse(HealthProfile.objects.exists())
 
     def test_an_appointment_of_another_client_is_refused(self):
         from apps.clients.models import Client

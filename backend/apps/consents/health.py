@@ -75,11 +75,27 @@ def clean_health(data: dict) -> dict:
     return cleaned
 
 
-def update_health(salon, client: Client, data: dict, *, actor=None, source: str, expected_updated_at=None) -> HealthProfile:
+# Chi scrive non ha detto quale copia aveva davanti: non si confronta niente.
+ANY_COPY = object()
+
+
+def check_copy(profile, copy) -> None:
+    """412 se la dichiarazione non è più la copia che chi scrive aveva davanti.
+
+    `copy` è la data di quella copia; None = non c'era ancora una dichiarazione,
+    e chi compila la prima mentre la cliente la dà dall'app non la sovrascrive.
+    """
+    if copy is ANY_COPY:
+        return
+    if _millis(profile.updated_at if profile else None) != _millis(copy):
+        raise HttpError(412, "La dichiarazione è cambiata nel frattempo: ricarica la scheda")
+
+
+def update_health(salon, client: Client, data: dict, *, actor=None, source: str, copy=ANY_COPY) -> HealthProfile:
     """Scrive i campi presenti in `data` e ne lascia la revisione. Ritorna la dichiarazione.
 
-    `expected_updated_at`: la data della copia che l'operatrice aveva davanti.
-    Se nel frattempo la cliente l'ha cambiata dall'app, la sua versione non si
+    `copy`: la copia che l'operatrice aveva davanti (`check_copy`). Se nel
+    frattempo la cliente l'ha cambiata dall'app, la sua versione non si
     sovrascrive al buio: 412, si rilegge.
     """
     values = clean_health(data)
@@ -88,12 +104,9 @@ def update_health(salon, client: Client, data: dict, *, actor=None, source: str,
         # simultanei non devono crearne due (il OneToOne darebbe 500).
         Client.objects.select_for_update().filter(pk=client.pk).first()
         profile = HealthProfile.objects.filter(client=client).first()
+        check_copy(profile, copy)
         if profile is None:
-            if expected_updated_at is not None:
-                raise HttpError(412, "La dichiarazione è cambiata nel frattempo: ricarica la scheda")
             profile = HealthProfile(salon=salon, client=client)
-        elif expected_updated_at is not None and _millis(profile.updated_at) != _millis(expected_updated_at):
-            raise HttpError(412, "La dichiarazione è cambiata nel frattempo: ricarica la scheda")
         changed = [name for name, value in values.items() if getattr(profile, name) != value]
         if not changed and profile.pk:
             return profile

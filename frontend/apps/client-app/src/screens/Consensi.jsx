@@ -7,7 +7,9 @@
 // lì), che mostra la voce solo se il salone l'ha accesa. Dati da
 // /api/consents/client/… (api/consents.js); logica pura in lib/consents.js.
 import React from 'react';
-import { Icon, SignaturePad, Toggle, fmtTime, mediaUrl, toastApiError } from '@youty/shared';
+import {
+  Icon, SignaturePad, Toggle, fmtTime, healthBody, healthDraft, mediaUrl, rebaseHealth, toastApiError, writeHealth,
+} from '@youty/shared';
 import { useApp } from '../ctx.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
@@ -16,7 +18,7 @@ import {
   getConsentDocument, getConsentSignature, getConsents, signConsent, updateConsentPreferences, updateHealth,
 } from '../api/consents.js';
 import {
-  appSignBody, asksHealthAtSigning, channelRows, docText, healthChanges, healthForm, promosOff, signProblem, signedList, toSign,
+  appSignBody, asksHealthAtSigning, channelRows, docText, promosOff, signProblem, signedList, toSign,
 } from '../lib/consents.js';
 
 const fieldCss = {
@@ -29,6 +31,7 @@ const HEALTH_LABELS = (t) => ({
   sensitivities: t('Sensibilità (pelle, prodotti…)', 'Sensitivities (skin, products…)'),
   contraindications: t('Controindicazioni o patologie', 'Contraindications or conditions'),
   medications: t('Farmaci che assumi', 'Medications you take'),
+  pregnancy: t('Gravidanza o allattamento', 'Pregnancy or breastfeeding'),
   notes: t('Altro da sapere', 'Anything else'),
 });
 const PREGNANCY = (t) => [
@@ -45,6 +48,9 @@ export default function Consensi({ onBack }) {
   const [open, setOpen] = React.useState(null); // { kind: 'doc' | 'sig' | 'health', id? }
   const [busy, setBusy] = React.useState(false);
   const reload = () => setTick((n) => n + 1);
+  // La dichiarazione è cambiata mentre lei la scriveva: si rilegge sotto lo
+  // schermo aperto, che la prende (`useHealthDraft`) senza perdere niente.
+  const refresh = async () => setData(await getConsents());
 
   const setPrefs = async (body, okMsg) => {
     if (busy) return;
@@ -58,11 +64,11 @@ export default function Consensi({ onBack }) {
   };
 
   if (open?.kind === 'doc') {
-    return <DocSign id={open.id} health={data?.health} onBack={() => setOpen(null)} onSigned={() => { setOpen(null); reload(); }} />;
+    return <DocSign id={open.id} health={data?.health} refresh={refresh} onBack={() => setOpen(null)} onSigned={() => { setOpen(null); reload(); }} />;
   }
   if (open?.kind === 'sig') return <SignedDoc id={open.id} onBack={() => setOpen(null)} />;
   if (open?.kind === 'health') {
-    return <HealthForm health={data?.health} onBack={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); }} />;
+    return <HealthForm health={data?.health} refresh={refresh} onBack={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); }} />;
   }
 
   const pending = toSign(data?.documents);
@@ -174,16 +180,64 @@ export default function Consensi({ onBack }) {
   );
 }
 
-/* Leggere e firmare un modulo. */
-function DocSign({ id, health, onBack, onSigned }) {
+/* La bozza della dichiarazione. Se il salone la cambia mentre lei scrive, le voci
+ * che non ha toccato prendono il valore nuovo e le sue restano (health.js di
+ * @youty/shared): 11-02 della revisione del 22/12/2026. */
+function useHealthDraft(health) {
+  const [draft, setDraft] = React.useState(() => healthDraft(health));
+  React.useEffect(() => { setDraft((d) => rebaseHealth(d, health)); }, [health]);
+  return [draft, (field, value) => setDraft((d) => writeHealth(d, field, value))];
+}
+
+/* I campi della dichiarazione, alla firma e nella sua pagina. */
+function HealthInputs({ draft, onWrite, fields, t }) {
+  const labels = HEALTH_LABELS(t);
+  const pregnancy = PREGNANCY(t);
+  return (
+    <React.Fragment>
+      {draft.news.length > 0 && (
+        <div data-news role="status" style={{ display: 'flex', gap: 10, padding: '12px 14px', background: 'var(--warn-tint)', borderRadius: 'var(--r-md)', marginBottom: 14 }}>
+          <Icon name="alert" size={18} color="var(--warn)" />
+          <div className="t-sm" style={{ lineHeight: 1.45 }}>
+            {t('Nel frattempo il salone ha aggiornato', 'Meanwhile the salon updated')}: {draft.news.map((f) => labels[f]).join(', ')}. {t('Controlla prima di proseguire.', 'Check before you go on.')}
+          </div>
+        </div>
+      )}
+      {fields.map((f) => {
+        const other = draft.theirs[f];
+        return (
+          <label key={f} style={{ display: 'block', marginBottom: 12 }}>
+            <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{labels[f]}</div>
+            {f === 'pregnancy' ? (
+              <select value={draft.form[f]} onChange={(e) => onWrite(f, e.target.value)} style={fieldCss}>
+                {pregnancy.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            ) : (
+              <textarea rows={2} maxLength={2000} value={draft.form[f]} placeholder={t('Nessuna', 'None')} onChange={(e) => onWrite(f, e.target.value)} style={fieldCss} />
+            )}
+            {other !== undefined && (
+              <div data-theirs className="t-sm" style={{ color: 'var(--warn)', fontWeight: 600, marginTop: 4, whiteSpace: 'pre-wrap' }}>
+                {other
+                  ? t('Il salone ha scritto', 'The salon wrote') + ': ' + (f === 'pregnancy' ? (pregnancy.find(([v]) => v === other) || [])[1] : other)
+                  : t('Il salone ha svuotato questo campo', 'The salon cleared this field')}
+              </div>
+            )}
+          </label>
+        );
+      })}
+    </React.Fragment>
+  );
+}
+
+/* Leggere e firmare un modulo (esportato per i test). */
+export function DocSign({ id, health, refresh, onBack, onSigned }) {
   const { t, lang, brand, client, fireToast } = useApp();
   const { data: doc } = useApiData(() => getConsentDocument(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
   const [pad, setPad] = React.useState({ valid: false, png: null });
   const [accepted, setAccepted] = React.useState(false);
   const [name, setName] = React.useState([client?.first_name, client?.last_name].filter(Boolean).join(' '));
-  const [hForm, setHForm] = React.useState(() => healthForm(health));
+  const [draft, onWrite] = useHealthDraft(health);
   const [busy, setBusy] = React.useState(false);
-  const labels = HEALTH_LABELS(t);
 
   const submit = async () => {
     if (busy) return;
@@ -191,13 +245,18 @@ function DocSign({ id, health, onBack, onSigned }) {
     if (problem) { fireToast({ msg: problem, icon: 'info' }); return; }
     setBusy(true);
     try {
-      const changes = asksHealthAtSigning(doc, health) ? healthChanges(hForm, health) : null;
-      if (changes) delete changes.expected_updated_at;
-      await signConsent(appSignBody(doc, { lang, name, png: pad.png, accepted, health: changes }));
+      // La data della dichiarazione che ha davanti parte sempre: firmando la conferma.
+      const declared = asksHealthAtSigning(doc, health) ? healthBody(draft, { always: true }) : null;
+      await signConsent(appSignBody(doc, { lang, name, png: pad.png, accepted, health: declared }));
       fireToast({ msg: t('Grazie, modulo firmato', 'Thank you, form signed'), icon: 'check' });
       onSigned();
     } catch (err) {
-      toastApiError(err, fireToast, t);
+      if (err?.status === 412) {
+        await refresh().then(
+          () => fireToast({ msg: t('Le informazioni sulla tua salute sono cambiate: controllale e tocca di nuovo «Firma»', 'Your health information has changed: check it and tap “Sign” again'), icon: 'info' }),
+          (e) => toastApiError(e, fireToast, t),
+        );
+      } else toastApiError(err, fireToast, t);
       if (err?.status === 409) onBack();   // il modulo è stato aggiornato: si rilegge
     } finally { setBusy(false); }
   };
@@ -224,18 +283,7 @@ function DocSign({ id, health, onBack, onSigned }) {
             {asksHealthAtSigning(doc, health) && (
               <div style={{ marginBottom: 16 }}>
                 <div className="t-meta" style={{ marginBottom: 8 }}>{t('Conferma o aggiorna', 'Confirm or update')}</div>
-                {['allergies', 'sensitivities', 'contraindications', 'medications'].map((f) => (
-                  <label key={f} style={{ display: 'block', marginBottom: 10 }}>
-                    <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{labels[f]}</div>
-                    <textarea rows={2} maxLength={2000} value={hForm[f]} placeholder={t('Nessuna', 'None')} onChange={(e) => setHForm((h) => ({ ...h, [f]: e.target.value }))} style={fieldCss} />
-                  </label>
-                ))}
-                <label style={{ display: 'block' }}>
-                  <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{t('Gravidanza o allattamento', 'Pregnancy or breastfeeding')}</div>
-                  <select value={hForm.pregnancy} onChange={(e) => setHForm((h) => ({ ...h, pregnancy: e.target.value }))} style={fieldCss}>
-                    {PREGNANCY(t).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </label>
+                <HealthInputs draft={draft} onWrite={onWrite} t={t} fields={['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy']} />
               </div>
             )}
 
@@ -292,16 +340,15 @@ export function SignedDoc({ id, onBack }) {
   );
 }
 
-/* La dichiarazione di salute. */
-function HealthForm({ health, onBack, onSaved }) {
+/* La dichiarazione di salute (esportata per i test). */
+export function HealthForm({ health, refresh, onBack, onSaved }) {
   const { t, brand, fireToast } = useApp();
-  const [form, setForm] = React.useState(() => healthForm(health));
+  const [draft, onWrite] = useHealthDraft(health);
   const [busy, setBusy] = React.useState(false);
-  const labels = HEALTH_LABELS(t);
 
   const save = async () => {
     if (busy) return;
-    const body = healthChanges(form, health);
+    const body = healthBody(draft);
     if (!body) { onBack(); return; }
     setBusy(true);
     try {
@@ -309,8 +356,14 @@ function HealthForm({ health, onBack, onSaved }) {
       fireToast({ msg: t('Grazie, salvato', 'Thank you, saved'), icon: 'check' });
       onSaved();
     } catch (err) {
-      toastApiError(err, fireToast, t);
-      if (err?.status === 412) onSaved();   // cambiata dal salone nel frattempo: si rilegge
+      // 412: l'ha cambiata il salone nel frattempo. Si rilegge restando qui: prima
+      // la pagina si chiudeva e quello che lei aveva scritto andava perso.
+      if (err?.status === 412) {
+        await refresh().then(
+          () => fireToast({ msg: t('Nel frattempo il salone ha aggiornato queste informazioni: controlla e salva di nuovo', 'Meanwhile the salon updated this information: check it and save again'), icon: 'info' }),
+          (e) => toastApiError(e, fireToast, t),
+        );
+      } else toastApiError(err, fireToast, t);
     } finally { setBusy(false); }
   };
 
@@ -321,19 +374,8 @@ function HealthForm({ health, onBack, onSaved }) {
         <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 14, lineHeight: 1.5 }}>
           {t('Le vede solo il personale del salone, per fare i trattamenti in sicurezza. Puoi aggiornarle quando vuoi.', 'Only the salon staff can see them, to carry out treatments safely. You can update them any time.')}
         </div>
-        {['allergies', 'sensitivities', 'contraindications', 'medications', 'notes'].map((f) => (
-          <label key={f} style={{ display: 'block', marginBottom: 12 }}>
-            <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{labels[f]}</div>
-            <textarea rows={2} maxLength={2000} value={form[f]} placeholder={t('Nessuna', 'None')} onChange={(e) => setForm((h) => ({ ...h, [f]: e.target.value }))} style={fieldCss} />
-          </label>
-        ))}
-        <label style={{ display: 'block', marginBottom: 18 }}>
-          <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{t('Gravidanza o allattamento', 'Pregnancy or breastfeeding')}</div>
-          <select value={form.pregnancy} onChange={(e) => setForm((h) => ({ ...h, pregnancy: e.target.value }))} style={fieldCss}>
-            {PREGNANCY(t).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-        <button className="btn btn--brand btn--block press" aria-disabled={busy} onClick={save}>{t('Salva', 'Save')}</button>
+        <HealthInputs draft={draft} onWrite={onWrite} t={t} fields={['allergies', 'sensitivities', 'contraindications', 'medications', 'notes', 'pregnancy']} />
+        <button className="btn btn--brand btn--block press" style={{ marginTop: 6 }} aria-disabled={busy} onClick={save}>{t('Salva', 'Save')}</button>
       </div>
     </div>
   );

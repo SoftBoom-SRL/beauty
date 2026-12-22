@@ -1,5 +1,5 @@
 // Il mondo finto in cui girano gli schermi dell'app cliente nei test: un
-// '@youty/shared' con gli aiuti puri veri (format, labels, phone, apiErrors,
+// '@youty/shared' con gli aiuti puri veri (format, health, labels, phone, apiErrors,
 // ui/meta) e api/clientAuth finti, il contesto finto (useApp) e un'API che
 // risponde quando lo dice la prova (ogni chiamata aspetta la sua risposta).
 // Non è un file di test: lo importano i *.test.js.
@@ -28,6 +28,7 @@ globalThis.__net = net;
 const SHARED = `
 import * as apiErrors from ${at('apiErrors.js')};
 export * from ${at('format.js')};
+export * from ${at('health.js')};
 export * from ${at('labels.js')};
 export { isPlausiblePhone } from ${at('phone.js')};
 export { statusMeta, depositMeta } from ${at('ui/meta.js')};

@@ -1,12 +1,12 @@
 // consents.js — logica pura della scheda «Moduli e salute» e degli avvisi in
 // agenda (provata in test/consensi.test.js): etichette di moduli, canali e
 // fonti, stato della cliente rispetto a un modulo, la dichiarazione di salute
-// in evidenza, il corpo dei salvataggi, cosa manca per poter firmare.
+// in evidenza, il corpo della firma, cosa manca per poter firmare. La bozza
+// della dichiarazione che si sta scrivendo è in @youty/shared (health.js).
 import { mediaUrl } from '@youty/shared';
 import { dateLabel } from './helpers.js';
 
 export const CHANNELS = ['whatsapp', 'email', 'sms', 'phone'];
-export const HEALTH_FIELDS = ['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy', 'notes'];
 
 export const kindLabel = (kind, t) => ({
   privacy: t('Informativa privacy', 'Privacy notice'),
@@ -133,26 +133,6 @@ export function healthAlerts(health, t) {
     out.push({ field: 'pregnancy', label: healthFieldLabel('pregnancy', t), text: pregnancyLabel(health.pregnancy, t) });
   }
   return out;
-}
-
-/** Il modulo della dichiarazione a partire da quella salvata (tutti i campi, mai undefined). */
-export const healthForm = (health) => Object.fromEntries(HEALTH_FIELDS.map((f) => [f, (health && health[f]) || '']));
-
-/**
- * Il corpo del salvataggio: solo i campi cambiati, più la data della copia da
- * cui si parte (se l'app l'ha cambiata nel frattempo il server risponde 412,
- * non sovrascrive). null se non è cambiato niente.
- */
-export function healthBody(form, health) {
-  const before = healthForm(health);
-  const body = {};
-  for (const f of HEALTH_FIELDS) {
-    const value = f === 'pregnancy' ? (form[f] || '') : (form[f] || '').trim();
-    if (value !== (before[f] || '').trim()) body[f] = value;
-  }
-  if (!Object.keys(body).length) return null;
-  if (health?.updated_at) body.expected_updated_at = health.updated_at;
-  return body;
 }
 
 /**

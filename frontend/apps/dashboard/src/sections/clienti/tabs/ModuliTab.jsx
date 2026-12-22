@@ -4,18 +4,19 @@
 // firmare, consenso tolto dopo la firma) e «Fai firmare» a schermo intero, le
 // firme raccolte (testo della versione firmata, immagine, data, ora e modalità;
 // revoca). Dati da GET /api/consents/clients/{id}; logica pura in ../consents.js.
-import React, { useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import React, { useEffect, useState } from 'react';
+import { Icon, healthBody, healthDraft, rebaseHealth, toastApiError, writeHealth } from '@youty/shared';
 import DkModal from '../../../ui/DkModal.jsx';
 import DkConfirm from '../../../ui/DkConfirm.jsx';
 import { useDash, useLive } from '../../../ctx.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { clientConsentsApi } from '../../../api/consents.js';
 import { dateTimeLabel } from '../helpers.js';
+import HealthFields from '../HealthFields.jsx';
 import SignModal from '../SignModal.jsx';
 import {
-  docStatus, docStatusMeta, docText, healthAlerts, healthBody, healthFieldLabel, healthForm, kindLabel,
-  pregnancyLabel, pregnancyOptions, revokeConsequence, signChannelLabel, signatureImageSrc, withdrawnNote,
+  docStatus, docStatusMeta, docText, healthAlerts, healthFieldLabel, kindLabel,
+  pregnancyLabel, revokeConsequence, signChannelLabel, signatureImageSrc, withdrawnNote,
 } from '../consents.js';
 
 const fieldCss = {
@@ -37,7 +38,7 @@ export default function ModuliTab({ c }) {
   });
 
   const [signing, setSigning] = useState(null);     // { documentId? }
-  const [editHealth, setEditHealth] = useState(null); // modulo in modifica
+  const [editHealth, setEditHealth] = useState(null); // la bozza che si sta scrivendo (healthDraft)
   const [savingHealth, setSavingHealth] = useState(false);
   const [revisions, setRevisions] = useState(null);
   const [viewing, setViewing] = useState(null);     // dettaglio di una firma
@@ -47,6 +48,9 @@ export default function ModuliTab({ c }) {
   // doppio clic mandava due revoche, con un toast d'errore dopo quello di successo).
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [revoking, setRevoking] = useState(false);
+  // La cliente dichiara un'allergia dall'app mentre qui si scrive: la bozza
+  // aperta la prende (vedi `rebaseHealth`), non la cancella al salvataggio.
+  useEffect(() => { if (data) setEditHealth((d) => d && rebaseHealth(d, data.health)); }, [data]);
 
   if (loading && !data) {
     return <div style={{ maxWidth: 680, display: 'flex', flexDirection: 'column', gap: 12 }}>{[0, 1, 2].map((i) => <div key={i} className="skel" style={{ height: 90, borderRadius: 14 }} />)}</div>;
@@ -56,7 +60,7 @@ export default function ModuliTab({ c }) {
   const alerts = healthAlerts(health, t);
 
   const saveHealth = async () => {
-    const body = healthBody(editHealth, health);
+    const body = healthBody(editHealth);
     if (!body) { setEditHealth(null); return; }
     setSavingHealth(true);
     try {
@@ -66,9 +70,12 @@ export default function ModuliTab({ c }) {
       setRevisions(null);
       reload();
     } catch (err) {
-      toastApiError(err, fireToast, t);
-      // 412: la cliente l'ha cambiata dall'app nel frattempo → si rilegge.
-      if (err?.status === 412) { setEditHealth(null); reload(); }
+      if (err?.status === 412) {
+        // Cambiata nel frattempo (la cliente dall'app, una collega): si rilegge e
+        // quello che si è scritto resta. Prima il modulo si chiudeva e andava perso.
+        fireToast({ msg: t('Nel frattempo la dichiarazione è cambiata: controllala e salva di nuovo', 'The declaration has changed meanwhile: check it and save again'), icon: 'info' });
+        reload();
+      } else toastApiError(err, fireToast, t);
     } finally { setSavingHealth(false); }
   };
 
@@ -112,20 +119,8 @@ export default function ModuliTab({ c }) {
       <div className="dk-card" style={{ padding: '14px 16px', boxShadow: 'none', border: '1px solid var(--hair)', marginBottom: 22 }}>
         {editHealth ? (
           <React.Fragment>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 }}>
-              {['allergies', 'sensitivities', 'contraindications', 'medications', 'notes'].map((f) => (
-                <label key={f} style={{ display: 'block' }}>
-                  <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{healthFieldLabel(f, t)}</div>
-                  <textarea rows={2} maxLength={2000} value={editHealth[f]} onChange={(e) => setEditHealth((h) => ({ ...h, [f]: e.target.value }))} style={fieldCss} />
-                </label>
-              ))}
-              <label style={{ display: 'block' }}>
-                <div className="t-sm" style={{ fontWeight: 600, marginBottom: 4 }}>{healthFieldLabel('pregnancy', t)}</div>
-                <select value={editHealth.pregnancy} onChange={(e) => setEditHealth((h) => ({ ...h, pregnancy: e.target.value }))} style={fieldCss}>
-                  {pregnancyOptions(t).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                </select>
-              </label>
-            </div>
+            <HealthFields draft={editHealth} onWrite={(f, v) => setEditHealth((d) => writeHealth(d, f, v))} t={t} inputStyle={fieldCss} minWidth={240}
+              fields={['allergies', 'sensitivities', 'contraindications', 'medications', 'notes', 'pregnancy']} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
               <button className="dk-btn dk-btn--ghost" onClick={() => setEditHealth(null)}>{t('Annulla', 'Cancel')}</button>
               <button className="dk-btn dk-btn--clay" aria-disabled={savingHealth} onClick={savingHealth ? undefined : saveHealth}><Icon name="check" size={16} color="#fff" />{t('Salva', 'Save')}</button>
@@ -152,7 +147,7 @@ export default function ModuliTab({ c }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
               {health.updated_at && <span className="t-sm" style={{ color: 'var(--muted-2)', flex: 1 }}>{t('Aggiornata il', 'Updated on')} {dateTimeLabel(health.updated_at, lang)}{health.updated_by_name ? ' · ' + health.updated_by_name : ''}</span>}
               {health.updated_at && <button className="dk-btn dk-btn--ghost" style={{ height: 32, fontSize: 12.5 }} onClick={loadRevisions}><Icon name="clock" size={14} />{revisions ? t('Nascondi storico', 'Hide history') : t('Storico', 'History')}</button>}
-              {canWrite && <button className="dk-btn dk-btn--soft" style={{ height: 32, fontSize: 12.5, marginLeft: health.updated_at ? 0 : 'auto' }} onClick={() => setEditHealth(healthForm(health))}><Icon name="edit" size={14} />{health.declared ? t('Modifica', 'Edit') : t('Compila', 'Fill in')}</button>}
+              {canWrite && <button className="dk-btn dk-btn--soft" style={{ height: 32, fontSize: 12.5, marginLeft: health.updated_at ? 0 : 'auto' }} onClick={() => setEditHealth(healthDraft(health))}><Icon name="edit" size={14} />{health.declared ? t('Modifica', 'Edit') : t('Compila', 'Fill in')}</button>}
             </div>
             {revisions && (
               <div style={{ marginTop: 10, borderTop: '1px solid var(--hair)', paddingTop: 8 }}>

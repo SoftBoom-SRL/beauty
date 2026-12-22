@@ -88,6 +88,9 @@ logica pura in `lib/consents.js`), `theme.js`.
 `clientAuth.js` (sessioni), `salon.js`, `i18n.jsx`, `format.js` (date nel fuso
 del salone, euro, durate), `amount.js` (importi scritti a mano), `labels.js` (`nameIn`, mesi e giorni), `phone.js`,
 `clipboard.js` (`copyText`: copia negli appunti con un ripiego, e dice se è riuscita),
+`health.js` (la dichiarazione di salute: bozza, corpo da mandare con la copia letta,
+e la bozza riportata su una dichiarazione cambiata intanto; i campi della dashboard
+sono in `sections/clienti/HealthFields.jsx`),
 `brandColor.js` (`onColor`: il testo sopra il colore del brand, per l'app cliente e l'anteprima nella dashboard),
 `ui/` (Icon, NumInput, PhoneInput, primitive, metadati degli stati,
 `useToastHost`), `styles/base.css`. Ogni nome esportato da `index.js` va
