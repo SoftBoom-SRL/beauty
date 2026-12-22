@@ -201,9 +201,9 @@ def _import_one(salon, clients: _Clients, visit: dict, location) -> tuple:
         operator=resolved[0].operator,
         start=visit["start"],
         note=visit["note"],
-        # ponytail: nessuna origine «import» fra le CreatedVia (vorrebbe una
-        # migrazione): da aggiungere se l'agenda dovrà distinguere le importate.
-        created_via=Appointment.CreatedVia.DASHBOARD,
+        # L'origine dice che la conferma non è nostra: la leggono anche le
+        # automazioni WhatsApp (`messages.confirmed_elsewhere`).
+        created_via=Appointment.CreatedVia.IMPORT,
         forced=forced,
     )
     _write_items(appointment, resolved)

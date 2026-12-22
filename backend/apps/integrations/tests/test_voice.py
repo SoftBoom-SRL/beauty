@@ -10,6 +10,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.agenda.models import Appointment
+from apps.agenda.services.messages import confirmed_elsewhere
 from apps.agenda.tests.base import RealShiftsTestBase
 from apps.catalog.models import Service
 from apps.clients.models import Client
@@ -228,6 +229,8 @@ class VoiceBookingTests(VoiceTestBase):
         self.assertEqual(appointment.client.phone, "+393451112233")
         self.assertEqual((appointment.client.first_name, appointment.client.last_name), ("Carla", "Neri"))
         self.assertTrue(OutboxEvent.objects.filter(event_type="appointment.created").exists())
+        # La conferma la mandiamo noi, anche con l'automazione «Appuntamento creato».
+        self.assertFalse(Appointment.objects.filter(confirmed_elsewhere(), pk=appointment.pk).exists())
 
     def test_finds_an_existing_client_by_phone_written_differently(self):
         data = self.book_call(customer_phone="333 000 0001", customer_name="Anna Rossi")

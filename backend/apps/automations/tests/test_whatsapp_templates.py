@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Membership, Role, User
 from apps.agenda.models import Appointment, AppointmentService
+from apps.agenda.services.importer import import_visits
 from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, Salon
@@ -213,6 +214,70 @@ class RunTests(WhatsAppAutomationTestBase):
         with patch(SEND) as send:
             self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["sent"], 1)
         send.assert_called_once()
+
+
+class ConfirmedElsewhereTests(WhatsAppAutomationTestBase):
+    """05-01 della revisione del 22/12/2026: «nuovo appuntamento» solo a chi ha prenotato qui.
+
+    Il giro guardava soltanto la data di creazione. Portando l'agenda dal
+    gestionale di prima, o collegando Treatwell, entro cinque minuti ogni
+    cliente riceveva la conferma di una visita che conosceva da settimane.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.automation("appointment_created", offset_direction="after", offset_value=0)
+        Automation.objects.update(created_at=timezone.now() - dt.timedelta(days=1))
+
+    def _sent(self, now) -> int:
+        with patch(SEND) as send:
+            run(now)
+        return send.call_count
+
+    def _import(self, start, count=3):
+        self.operator.services.add(self.service)
+        result = import_visits(self.salon, [
+            {
+                "first_name": f"Cliente{n}", "last_name": "Importata", "phone": f"+39333555000{n}", "email": "",
+                "start": start + dt.timedelta(hours=n), "note": "",
+                "items": [{
+                    "service_id": self.service.id, "operator_id": self.operator.id,
+                    "duration_min": 60, "price": None,
+                }],
+            }
+            for n in range(count)
+        ])
+        self.assertEqual((result["created"], result["errors"]), (count, []))
+
+    def test_importing_an_agenda_writes_to_nobody(self):
+        self._import(timezone.now() + dt.timedelta(days=3))
+        self.assertEqual(self._sent(timezone.now() + dt.timedelta(minutes=5)), 0)
+        self.assertFalse(AutomationSend.objects.exists())
+
+    def test_the_reminder_reaches_the_imported_clients_too(self):
+        Automation.objects.all().delete()
+        self.automation()  # 24 ore prima
+        start = timezone.now() + dt.timedelta(hours=24, minutes=2)
+        self._import(start, count=1)
+        self.assertEqual(self._sent(timezone.now() + dt.timedelta(minutes=5)), 1)
+
+    def test_only_visits_born_on_another_system_are_left_out(self):
+        via = Appointment.CreatedVia
+        for created_via, event_id, expected in (
+            (via.DASHBOARD, "", 1),
+            (via.APP, "", 1),
+            # presa al telefono dall'assistente vocale: nasce qui
+            (via.YOURANG, "", 1),
+            (via.YOURANG, "ev-1", 0),
+            (via.TREATWELL, "", 0),
+            (via.IMPORT, "", 0),
+        ):
+            with self.subTest(created_via=created_via, event_id=event_id):
+                appointment = self.appointment(timezone.now() + dt.timedelta(days=3))
+                Appointment.objects.filter(pk=appointment.pk).update(
+                    created_via=created_via, yourang_event_id=event_id
+                )
+                self.assertEqual(self._sent(timezone.now() + dt.timedelta(minutes=1)), expected)
 
 
 class TemplateApiTests(WhatsAppAutomationTestBase):

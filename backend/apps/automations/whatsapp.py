@@ -200,6 +200,7 @@ def due_at(automation: Automation, appointment) -> dt.datetime:
 def _candidates(automation: Automation, now: dt.datetime):
     """Appuntamenti per cui l'automazione può scattare ora (finestra larga, poi `due_at`)."""
     from apps.agenda.models import Appointment  # lazy
+    from apps.agenda.services.messages import confirmed_elsewhere  # lazy
 
     lookback = LOOKBACK[automation.event]
     delta = _signed_offset(automation)
@@ -209,7 +210,13 @@ def _candidates(automation: Automation, now: dt.datetime):
         salon_id=automation.salon_id, removed_from_agenda_at__isnull=True
     ).select_related("client", "operator", "salon", "location")
     if automation.event == Automation.Event.APPOINTMENT_CREATED:
-        qs = qs.filter(created_at__range=(lo, hi)).exclude(status__in=Appointment.INACTIVE_STATUSES)
+        # Non chi la conferma l'ha già avuta da un altro sistema: importare
+        # un'agenda scriveva «nuovo appuntamento» a tutte le clienti.
+        qs = (
+            qs.filter(created_at__range=(lo, hi))
+            .exclude(status__in=Appointment.INACTIVE_STATUSES)
+            .exclude(confirmed_elsewhere())
+        )
     elif automation.event == Automation.Event.APPOINTMENT_UPCOMING:
         qs = qs.filter(start__range=(lo, hi + slack), status__in=Appointment.OPEN_STATUSES)
     else:

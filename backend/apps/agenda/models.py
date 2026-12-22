@@ -45,6 +45,8 @@ class Appointment(TimeStampedModel):
         # Arrivato da Treatwell Pro (apps.treatwell): la reception l'ha preso
         # là, qui occupa lo slot perché app e assistente non lo propongano.
         TREATWELL = "treatwell", "Gestionale esterno"
+        # Portato dal file del gestionale di prima (services/importer.py).
+        IMPORT = "import", "Importato da un altro gestionale"
 
     # Stati che NON occupano lo slot in agenda.
     INACTIVE_STATUSES = (Status.CANCELLED, Status.NO_SHOW)

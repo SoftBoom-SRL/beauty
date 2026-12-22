@@ -574,7 +574,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   deposit_status TextChoices: none / required / paid / refund_due / refunded / forfeited,
   deposit_payment_intent_id / no_show_payment_intent_id (PaymentIntent Stripe, per rimborso e idempotenza),
   deposit_amount Decimal default 0, note text blank, flexible bool default False,
-  created_via dashboard/app default dashboard, cancel_reason char blank,
+  created_via dashboard/app/yourang/treatwell/import default dashboard, cancel_reason char blank,
   cancelled_late bool default False, created_at/updated_at.
   property `total_duration_min` (somma items), property `end` (start + durata),
   property `total_price`.
@@ -717,7 +717,7 @@ risposte in `presenters.py`.
   items:[{service_id,operator_id,duration_min,price?}]}], location_id?} (scope agenda) → visite di un
   altro gestionale, già abbinate a listino e staff (`services/importer.py`). Cliente per telefono (senza
   numero: email, poi nome), creata se manca. Durata e prezzo del file; nessuna caparra e nessun evento
-  verso Yourang; fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
+  verso Yourang (`created_via=import`); fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
   clients_created, errors, warnings}; log `appointment.imported`.
 - POST `/appointments/{id}/move` {start, operator_id?} (scope agenda) → rivalida slot,
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
@@ -1292,6 +1292,11 @@ sedute, pacchetti venduti, già pagato dallo staff, KPI e portafoglio (`test_cre
   operator, salon, location_name, location_address (la sede della visita; la
   principale per una visita senza sede). Questi due si offrono solo ai saloni con
   più sedi: con una sola l'elenco è quello di prima.
+- Invio diretto (`automations.whatsapp.run`, comando `run_automations` ogni 5 minuti): una regola con
+  modello parte per `appointment_created`, `appointment_upcoming` e `visit_completed`. «Appuntamento
+  creato» vale solo per le visite prese qui (banco, app, assistente vocale): quelle importate da un file,
+  arrivate da Treatwell o prenotate su Yourang la conferma l'hanno già avuta
+  (`agenda.services.messages.confirmed_elsewhere`). Il promemoria e il «dopo la visita» valgono per tutte.
 - GET `/events-catalog` (static): [{value, label_it, label_en}] per gli event sopra +
   operatori cmp disponibili + campi filtro standard (reliability, categories, total_spent,
   visits, noshow_count) — serve al costruttore UI.
