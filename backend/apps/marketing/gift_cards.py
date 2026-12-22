@@ -14,7 +14,7 @@ ancora qualcosa da dare, saldo o sedute (agenda, caparra, portafoglio).
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import DecimalField, F, Q, Sum, Value
+from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -424,6 +424,12 @@ def redeem_gift_card(salon, code, amount, sessions=1, *, location=None):
     return card
 
 
+def _total_of(rows, field: str):
+    """La somma di `field` sulle righe di ogni carta (`gift_card`), in una sottoquery."""
+    per_card = rows.filter(gift_card=OuterRef("pk")).order_by().values("gift_card")
+    return Subquery(per_card.annotate(t=Sum(field)).values("t"))
+
+
 def gift_card_kpis(qs) -> dict:
     """I KPI dell'elenco, sulle carte filtrate: {sold_total, redeemed_total, outstanding}."""
     # «Venduto» è il denaro davvero incassato: le carte ancora da pagare non
@@ -432,10 +438,25 @@ def gift_card_kpis(qs) -> dict:
     # Le carte annullate (create per errore) restano fuori da tutti e tre: il
     # saldo azzerato le farebbe contare per intero come «già riscattato».
     live = ~Q(status=GiftCard.Status.CANCELLED)
-    sold = (
-        Q(payment_status=GiftCard.PaymentStatus.PAID)
-        & ~Q(paid_method__in=NOT_CASHED_METHODS)
-        & live
+    paid = Q(payment_status=GiftCard.PaymentStatus.PAID) & live
+    # Quanto è stato incassato lo dicono le righe di vendita della carta,
+    # ricariche comprese. Si sommava il valore iniziale, che ci mette dentro
+    # anche il bonus della carta VIP e le modifiche del saldo (500 € pagati
+    # contavano 600), saltando per intero la carta importata dal gestionale di
+    # prima: ricaricata di 500 € contava zero (03-07 della revisione del
+    # 22/12/2026). Senza righe (le sedute di un pacchetto, le carte vendute
+    # prima che l'incasso fosse una vendita) vale il valore di partenza.
+    zero = Value(Decimal("0"), output_field=GiftCard._meta.get_field("balance"))
+    qs = qs.annotate(
+        _cashed=_total_of(SaleLine.objects.all(), "amount"),
+        _adjusted=Coalesce(_total_of(GiftCardAdjustment.objects.all(), "delta"), zero),
+    ).annotate(
+        _sold=Case(
+            When(_cashed__isnull=False, then=F("_cashed")),
+            When(paid_method__in=NOT_CASHED_METHODS, then=zero),
+            default=F("initial_value") - F("_adjusted"),
+            output_field=DecimalField(max_digits=12, decimal_places=2),
+        )
     )
     # «Da spendere» è il credito che il salone deve ancora onorare: solo carte
     # attive, pagate e non scadute.
@@ -445,7 +466,7 @@ def gift_card_kpis(qs) -> dict:
         & not_expired_q(timezone.now())
     )
     return qs.aggregate(
-        sold_total=Coalesce(Sum("initial_value", filter=sold), _ZERO),
+        sold_total=Coalesce(Sum("_sold", filter=paid), _ZERO),
         redeemed_total=Coalesce(
             Sum(
                 F("initial_value") - F("balance"),
@@ -789,8 +810,11 @@ def gift_card_movements(card) -> list[dict]:
     """Lo storico della carta, dal più vecchio: carichi, utilizzi, modifiche, annullamento.
 
     - `load`: la carta venduta o ricaricata in cassa (le righe di vendita della
-      carta); se non ne ha (importata, premio fedeltà, creata a mano) la sua
-      emissione è `issued`, col valore di partenza.
+      carta).
+    - `issued`: il valore con cui è nata, se non è passato dalla cassa (carta
+      importata, premio fedeltà, creata a mano). C'è anche se poi la carta è
+      stata ricaricata: con gli 80 € portati dal gestionale di prima e 500
+      caricati qui, lo storico ne faceva vedere 500 e il saldo era 580.
     - `use`: i pagamenti fatti con la carta (negativi).
     - `adjust`: le modifiche manuali, col motivo.
     - `cancel`: l'annullamento, col motivo.
@@ -804,8 +828,12 @@ def gift_card_movements(card) -> list[dict]:
         rows.append({"at": line.sale.created_at, "kind": "load", "amount": line.amount,
                      "note": "", "sale_id": line.sale_id})
     adjustments = list(card.adjustments.select_related("created_by"))
-    if not loads:
-        issued = card.initial_value - sum((a.delta for a in adjustments), Decimal("0.00"))
+    issued = (
+        card.initial_value
+        - sum((line.amount for line in loads), Decimal("0.00"))
+        - sum((a.delta for a in adjustments), Decimal("0.00"))
+    )
+    if issued or not loads:
         rows.append({"at": card.created_at, "kind": "issued", "amount": issued, "note": "", "sale_id": None})
     for payment in Payment.objects.filter(gift_card=card).order_by("created_at", "id"):
         rows.append({"at": payment.created_at, "kind": "use", "amount": -payment.amount,

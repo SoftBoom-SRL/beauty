@@ -158,7 +158,7 @@ export default function GiftSub() {
       ) : (
         <div className="dk-card" style={{ display: 'flex', alignItems: 'stretch', gap: 0, padding: '16px 6px', marginBottom: 18, boxShadow: 'none', border: '1px solid var(--hair)' }}>
           {[
-            [t('Valore venduto', 'Sold value'), fmtEurNoFree(kpi?.sold_total || 0, lang), 'var(--ink)', t('totale card emesse', 'total cards issued')],
+            [t('Valore venduto', 'Sold value'), fmtEurNoFree(kpi?.sold_total || 0, lang), 'var(--ink)', t('incassato, ricariche comprese', 'cashed in, top-ups included')],
             [t('Già riscattato', 'Already redeemed'), fmtEurNoFree(kpi?.redeemed_total || 0, lang), 'var(--muted)', t('valore consumato', 'value consumed')],
             [t('Da riscattare', 'Outstanding'), fmtEurNoFree(kpi?.outstanding || 0, lang), 'var(--clay-ink)', t('saldo da onorare', 'balance to honour')],
           ].map(([l, v, c, sub], i) => (

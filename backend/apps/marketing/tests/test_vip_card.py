@@ -155,6 +155,34 @@ class VipBonusTests(GiftCardTestBase):
         self.assertEqual(sale.total, Decimal("500.00"))
         self.assertEqual(card.balance, Decimal("600.00"))
 
+    def test_what_was_sold_is_what_was_cashed(self):
+        """03-07: «Valore venduto» contava il bonus e saltava le carte importate, ricariche comprese."""
+        kpi = lambda: self._get("/api/marketing/gift-cards")["kpi"]  # noqa: E731
+        self._sell(value="500.00", recipient_client_id=_client(self.salon, "Laura", "+393339998877").id)
+        self.assertEqual(Decimal(kpi()["sold_total"]), Decimal("500.00"))   # non 600
+
+        imported = self._sell(value="80.00", imported=True, paid=False, paid_method="")
+        self.assertEqual(Decimal(kpi()["sold_total"]), Decimal("500.00"))
+        self._top_up(imported, "500.00", "cash")
+        self._post(f"/api/marketing/gift-cards/{imported.id}/adjust", {"amount": "-30.00", "note": "Era di più"})
+        self.assertEqual(Decimal(kpi()["sold_total"]), Decimal("1000.00"))
+        self.assertEqual(self._cash_in(), Decimal("1000.00"))
+        self.assertEqual(Decimal(kpi()["outstanding"]), Decimal("1250.00"))   # 600 + 80 + 600 − 30
+
+    def test_the_history_of_an_imported_card_adds_up_to_its_balance(self):
+        card = self._sell(value="80.00", imported=True, paid=False, paid_method="")
+        self._top_up(card, "500.00", "cash")
+        redeem_gift_card(self.salon, card.code, Decimal("30"))
+        card.refresh_from_db()
+        moves = [(m["kind"], Decimal(m["amount"])) for m in self._get(f"/api/marketing/gift-cards/{card.id}/movements")]
+        self.assertEqual(moves[0], ("issued", Decimal("80.00")))
+        self.assertEqual(sorted(moves[1:]), [("adjust", Decimal("100.00")), ("load", Decimal("500.00"))])
+        self.assertEqual(sum(amount for _kind, amount in moves) - 30, card.balance)
+        # la carta venduta in cassa non ha niente di suo oltre il carico e il bonus
+        sold = self._sell(value="500.00", recipient_client_id=_client(self.salon, "Laura", "+393339998877").id)
+        kinds = [m["kind"] for m in self._get(f"/api/marketing/gift-cards/{sold.id}/movements")]
+        self.assertEqual(sorted(kinds), ["adjust", "load"])
+
     def test_the_rules_are_saved_in_order_and_validated(self):
         put = lambda rules: self.client.put(  # noqa: E731
             "/api/core/settings", json.dumps({"gift_card_bonus_rules": rules}),

@@ -1227,7 +1227,8 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   `initial_value` si sposta di `delta`. Riga `GiftCardAdjustment` + log `giftcard.adjusted`.
   Endpoint POST `/gift-cards/{id}/adjust` {amount? (+/−) | new_balance?, note} (scope sales)
   e GET `/gift-cards/{id}/movements` → [{at, kind issued|load|use|adjust|cancel, amount,
-  note, by, sale_id}] dal più vecchio (`gift_cards.gift_card_movements`).
+  note, by, sale_id}] dal più vecchio (`gift_cards.gift_card_movements`; `issued` = la
+  parte del valore iniziale non passata dalla cassa: carta importata, premio).
 - `credits.create_package_credits(salon, *, package, client, amount, sale=None, line=None,
   paid_method="", actor=None, expires_at=None)`: una carta kind=package per servizio del
   pacchetto (sedute = qty), importo diviso in proporzione al listino, scadenza
@@ -1257,8 +1258,9 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   di un'altra, o senza cliente, 422 «Coupon riservato a un altro cliente:
   intestalo alla vendita» (come in cassa).
 - GET `/gift-cards?status=&payment_status=&kind=&q=&client_id=` + KPI {sold_total,
-  redeemed_total, outstanding} sulle carte filtrate; `q` cerca anche trattamento e
-  pacchetto. Ogni carta porta kind, sessions_total, sessions_left, session_value,
+  redeemed_total, outstanding} sulle carte filtrate (`sold_total` = quanto è stato incassato:
+  le righe di vendita delle carte, ricariche comprese e bonus esclusi); `q` cerca anche
+  trattamento e pacchetto. Ogni carta porta kind, sessions_total, sessions_left, session_value,
   package_id, package_name.
   POST `/gift-cards` (creazione/vendita manuale: se paid → vendita in cassa e log
   incasso) con `kind` gift | prepaid e `sessions` (1–100, solo con gift_service_id: il
