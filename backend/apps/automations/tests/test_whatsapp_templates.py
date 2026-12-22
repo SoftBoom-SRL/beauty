@@ -195,6 +195,33 @@ class RunTests(WhatsAppAutomationTestBase):
         self.assertEqual(counts["skipped"], 1)
         self.assertEqual(AutomationSend.objects.get().error, "messaggi WhatsApp disattivati dalla cliente")
 
+    def test_a_client_without_a_number_is_reached_through_her_contact(self):
+        """05-10 della revisione del 22/12/2026: la visita della bambina la segue la mamma."""
+        mother, mia = self.client_obj, Client.objects.create(
+            salon=self.salon, first_name="Mia", last_name="Ricci", phone="", contact_client=self.client_obj,
+        )
+        automation = self.automation()
+        self.client_obj = mia
+
+        def sent(category="UTILITY", child=None, holder=None):
+            Appointment.objects.all().delete()
+            Automation.objects.filter(pk=automation.pk).update(template_category=category)
+            Client.objects.filter(pk=mia.pk).update(**{"wa": True, "whatsapp_reminders": True, **(child or {})})
+            Client.objects.filter(pk=mother.pk).update(**{"wa": True, "whatsapp_reminders": True, **(holder or {})})
+            self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+            with patch(SEND) as send:
+                run(timezone.now() + dt.timedelta(minutes=10))
+            return [(call.args[0], call.args[3][0]) for call in send.call_args_list]
+
+        self.assertEqual(sent(), [("+393331112222", "Mia")])
+        # Il numero è della mamma: vale anche ciò che ha scelto lei.
+        self.assertEqual(sent(holder={"whatsapp_reminders": False}), [])
+        self.assertEqual(sent(holder={"wa": False}), [])
+        self.assertEqual(sent(child={"whatsapp_reminders": False}), [])
+        yes = {"consents": {"marketing": True}}
+        self.assertEqual(sent("MARKETING", child=yes, holder={"consents": {"marketing": False}}), [])
+        self.assertEqual(len(sent("MARKETING", child=yes, holder=yes)), 1)
+
     def test_marketing_template_needs_marketing_consent(self):
         self.automation(template_category="MARKETING")
         self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))

@@ -231,7 +231,7 @@ def _candidates(automation: Automation, now: dt.datetime):
     lo, hi = now - lookback - delta - slack, now - delta + slack
     qs = Appointment.objects.filter(
         salon_id=automation.salon_id, removed_from_agenda_at__isnull=True
-    ).select_related("client", "operator", "salon", "location")
+    ).select_related("client__contact_client", "operator", "salon", "location")
     if automation.event == Automation.Event.APPOINTMENT_CREATED:
         # Non chi la conferma l'ha già avuta da un altro sistema: importare
         # un'agenda scriveva «nuovo appuntamento» a tutte le clienti.
@@ -289,27 +289,36 @@ def send_key(automation: Automation, appointment) -> str:
 
 
 def skip_reason(automation: Automation, client) -> str:
-    """Perché questa cliente non deve ricevere il messaggio ("" = la riceve)."""
+    """Perché questa cliente non deve ricevere il messaggio ("" = la riceve).
+
+    Chi non ha un numero suo (la bambina) riceve a quello di chi la
+    rappresenta, come conferme e link della caparra: qui si guardava solo il
+    suo telefono e il promemoria era «nessun numero WhatsApp» (05-10 della
+    revisione del 22/12/2026). Il numero però è dell'altra persona: se lei non
+    usa WhatsApp, o ha spento quei messaggi, non li riceve nemmeno per conto di
+    un'altra.
+    """
     from apps.clients.services import client_facts  # lazy
     from common.conditions import evaluate
     from common.phone import is_real_number, normalize_phone
 
     if not client.is_active:
         return "cliente archiviata"
-    phone = normalize_phone(client.phone or "")
-    if not client.wa or not phone or not is_real_number(phone):
+    people = [client] if client.phone or client.contact_client is None else [client, client.contact_client]
+    phone = normalize_phone(client.contact_phone)
+    if not all(p.wa for p in people) or not phone or not is_real_number(phone):
         return "nessun numero WhatsApp"
-    if not client.whatsapp_reminders:
+    if not all(p.whatsapp_reminders for p in people):
         return "messaggi WhatsApp disattivati dalla cliente"
-    if automation.template_category == "MARKETING" and not (client.consents or {}).get("marketing"):
-        return "nessun consenso marketing"
     if automation.template_category == "MARKETING":
         from apps.consents.preferences import channel_allowed  # lazy
 
+        if not all((p.consents or {}).get("marketing") for p in people):
+            return "nessun consenso marketing"
         # Il consenso principale c'è, ma la cliente può aver spento WhatsApp
         # per il marketing (apps.consents): senza preferenze registrate il
         # canale segue il consenso principale, come sempre.
-        if not channel_allowed(client, "whatsapp"):
+        if not all(channel_allowed(p, "whatsapp") for p in people):
             return "marketing su WhatsApp revocato dalla cliente"
     if not evaluate(automation.conditions, client_facts(client)):
         return "condizioni non soddisfatte"
@@ -412,7 +421,7 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
         return
     try:
         client_api.send_whatsapp_template(
-            normalize_phone(appointment.client.phone),
+            normalize_phone(appointment.client.contact_phone),
             automation.template_name,
             automation.template_language,
             parameter_values(automation, appointment),
