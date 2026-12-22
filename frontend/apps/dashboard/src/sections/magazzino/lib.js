@@ -1,6 +1,7 @@
 // lib.js — Magazzino: API-enum metadata + pure helpers shared by the sub-tabs.
 import { amountText, fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
 import { parseCsvLines } from '../clienti/importCsv.js';
+import { escHtml as esc, openPrint } from '../../ui/print.js';
 
 /* ---- stock_state (server-computed: low / warning / ok) ---- */
 export const STOCK_META = {
@@ -151,16 +152,15 @@ export function restockRowsBody(lines) {
 }
 
 /* ---- Order PDF export ----
- * Reimplemented WITHOUT dependencies: opens a print-friendly HTML window
- * (window.open + @page print CSS) — the browser's print dialog saves it as PDF.
- * Returns false when the popup was blocked. */
+ * Without dependencies: a print-friendly HTML window (ui/print.js), and the
+ * browser's print dialog saves it as PDF. Returns false when the popup was
+ * blocked. */
 export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
   const tt = (it, en) => (lang === 'en' ? en : it);
   const loc = lang === 'en' ? 'en-GB' : 'it-IT';
   const eur = (n) => '€' + fmtNumber(num(n), lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // la data del buono è quella del salone, non del dispositivo che stampa
   const today = new Date().toLocaleDateString(loc, salonTzOpts({ day: '2-digit', month: 'long', year: 'numeric' }));
-  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let net = 0;
   let vat = 0;
   let unknown = 0;
@@ -186,7 +186,7 @@ export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
   const contact = supplier
     ? (supplier.order_method === 'whatsapp' ? (supplier.phone || supplier.email) : (supplier.email || supplier.phone))
     : '';
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${tt('Ordine', 'Order')} — ${esc(order.supplier_name)}</title><style>
+  const css = `
     @page { size: A4; margin: 22mm; }
     body { font-family: Inter, -apple-system, system-ui, sans-serif; color: #2C2C2F; font-size: 13px; }
     h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: .04em; text-transform: uppercase; }
@@ -203,18 +203,12 @@ export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
     .tot { margin-top: 18px; margin-left: auto; width: 240px; }
     .tot .row { display: flex; justify-content: space-between; padding: 5px 0; }
     .tot .grand { border-top: 2px solid #1F1F21; margin-top: 4px; padding-top: 8px; font-size: 17px; font-weight: 800; }
-  </style></head><body>
+  `;
+  const body = `
     <div class="head"><div><h1>${esc(salonName || '')}</h1><div class="muted">${tt("Buono d'ordine", 'Purchase order')} · ${today}</div></div><div class="muted r">${tt('Rif.', 'Ref.')} PO-${order.id}</div></div>
     <div class="to"><div class="lbl">${tt('Fornitore', 'Supplier')}</div><div class="name">${esc(order.supplier_name)}</div>${contact ? '<div class="muted">' + esc(contact) + '</div>' : ''}</div>
     <table><thead><tr><th>${tt('Prodotto', 'Product')}</th><th class="r">${tt('Quantità', 'Qty')}</th><th class="r">${tt('Prezzo un.', 'Unit price')}</th><th class="r">IVA</th><th class="r">${tt('Totale', 'Total')}</th></tr></thead><tbody>${rows}</tbody></table>
     ${unknown ? '<div class="muted" style="margin-top:10px">' + esc(tt(`${unknown} righe senza prezzo a catalogo: da concordare con il fornitore, non incluse nei totali.`, `${unknown} lines with no catalogue price: to be agreed with the supplier, not included in the totals.`)) + '</div>' : ''}
-    <div class="tot"><div class="row"><span class="muted">${tt('Imponibile', 'Net')}</span><span>${eur(net)}</span></div><div class="row"><span class="muted">IVA</span><span>${eur(vat)}</span></div><div class="row grand"><span>${tt('Totale', 'Total')}</span><span>${eur(round2(net + vat))}</span></div></div>
-    <script>window.onload = function () { setTimeout(function () { window.print(); }, 250); };</script>
-  </body></html>`;
-  const w = window.open('', '_blank');
-  if (w) {
-    w.document.write(html);
-    w.document.close();
-  }
-  return !!w;
+    <div class="tot"><div class="row"><span class="muted">${tt('Imponibile', 'Net')}</span><span>${eur(net)}</span></div><div class="row"><span class="muted">IVA</span><span>${eur(vat)}</span></div><div class="row grand"><span>${tt('Totale', 'Total')}</span><span>${eur(round2(net + vat))}</span></div></div>`;
+  return openPrint({ title: `${tt('Ordine', 'Order')} — ${order.supplier_name}`, css, body });
 }

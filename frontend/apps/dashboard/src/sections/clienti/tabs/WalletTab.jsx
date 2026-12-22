@@ -11,14 +11,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Icon, ProgressBar, fmtEurNoFree } from '@youty/shared';
 import { DkModal } from '../../../ui/index.js';
 import { useDash, useLive } from '../../../ctx.jsx';
-import { QrGlyph } from '../components.jsx';
 import { dateLabel, rewardLabel } from '../helpers.js';
 import { couponsApi, giftCardsApi, loyaltyApi } from '../../../api/marketing.js';
 import {
   canTopUpCard, creditIcon, creditKind, creditOrigin, giverName, isOwnCredit, isRewardCard, ownsCredit, sessionsLabel, sessionsLeftText,
   splitClientCredits,
 } from '../../fedelta/credits.js';
+import CardQr from '../../fedelta/CardQr.jsx';
 import { effectiveStatus, loyaltyProgress } from '../../fedelta/meta.js';
+import { canPrintCard, printCard } from '../../fedelta/printCard.js';
 import CardMovements from './CardMovements.jsx';
 import CardTopUp from './CardTopUp.jsx';
 import ExclusiveCardBox from './ExclusiveCardBox.jsx';
@@ -123,7 +124,7 @@ function LoadFailed({ msg, onRetry, t }) {
 }
 
 export default function WalletTab({ c }) {
-  const { t, lang, services, fireToast, hasScope } = useDash();
+  const { t, lang, services, fireToast, hasScope, salon } = useDash();
   const [coupons, setCoupons] = useState(null);   // null = in caricamento · FAILED · []
   const [gifts, setGifts] = useState(null);
   const [loyalty, setLoyalty] = useState(null);   // [{ program, points } | { program, failed }]
@@ -322,7 +323,7 @@ export default function WalletTab({ c }) {
             const isBuyer = g.buyer_client_id === c.id;
             return (
               <div key={g.id} className="dk-card dk-row" onClick={() => setGiftView(g)} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', boxShadow: 'none', border: '1px solid var(--hair)', borderLeft: '3px solid ' + (spent ? 'var(--faint)' : 'var(--ok)'), opacity: spent ? 0.62 : 1, cursor: 'pointer' }}>
-                <QrGlyph code={g.code} />
+                <CardQr code={g.code} size={52} t={t} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontWeight: 700, fontSize: 15 }}>{isCredit(g) ? t('Credito prepagato', 'Prepaid credit') : isBuyer ? t('Acquistata · da regalare', 'Bought · to gift') : t('Ricevuta in regalo', 'Received as a gift')}</span>
@@ -365,10 +366,10 @@ export default function WalletTab({ c }) {
         <DkModal open onClose={() => setGiftView(null)} title={viewTreatment && viewKind !== 'gift' ? creditOrigin(giftView, t) : 'Gift card'} sub={giftView.code} width={420}
           foot={<React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => setGiftView(null)}>{t('Chiudi', 'Close')}</button>
-            {giftView.status === 'active' && <button className="dk-btn dk-btn--clay" onClick={() => fireToast({ msg: t('QR pronto per la stampa', 'QR ready to print'), icon: 'check' })}><Icon name="barcode" size={16} color="#fff" />{t('Stampa QR', 'Print QR')}</button>}
+            {canPrintCard(giftView) && <button className="dk-btn dk-btn--clay" onClick={() => printCard({ card: giftView, salonName: salon?.name, t, lang, fireToast })}><Icon name="barcode" size={16} color="#fff" />{t('Stampa', 'Print')}</button>}
           </React.Fragment>}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '6px 0 16px' }}>
-            <QrGlyph code={giftView.code} size={160} />
+            <CardQr code={giftView.code} size={160} t={t} />
             <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 13, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--muted)', background: 'var(--paper-2)', padding: '4px 12px', borderRadius: 8 }}>{giftView.code}</span>
             <div className="t-num" style={{ fontSize: 32, color: giftView.status === 'active' ? 'var(--ok)' : 'var(--muted-2)', lineHeight: 1 }}>{fmtEurNoFree(giftView.balance, lang)}</div>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, padding: '4px 12px', borderRadius: 99, color: giftView.status === 'active' ? 'var(--ok)' : 'var(--muted)', background: giftView.status === 'active' ? 'var(--ok-tint)' : 'var(--paper-2)' }}>

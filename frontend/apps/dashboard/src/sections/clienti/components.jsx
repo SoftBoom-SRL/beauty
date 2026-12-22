@@ -57,19 +57,6 @@ export function ProfStat({ label, value, hint = null }) {
   );
 }
 
-/* Deterministic decorative QR glyph for gift-card codes (ported QrGlyph). */
-export function QrGlyph({ code, size = 44 }) {
-  let h = 0; for (let i = 0; i < code.length; i++) h = (h * 31 + code.charCodeAt(i)) >>> 0;
-  const cells = [];
-  for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) { h = (h * 1103515245 + 12345) >>> 0; if ((h >> 16) % 5 < 2 || (x < 2 && y < 2) || (x > 4 && y < 2) || (x < 2 && y > 4)) cells.push([x, y]); }
-  const u = size / 7;
-  return (
-    <svg width={size} height={size} style={{ display: 'block', borderRadius: 6, background: '#fff', border: '1px solid var(--hair)', flexShrink: 0 }} aria-hidden="true">
-      {cells.map(([x, y], i) => <rect key={i} x={x * u + 1.5} y={y * u + 1.5} width={u - 3} height={u - 3} rx={1} fill="var(--ink)" />)}
-    </svg>
-  );
-}
-
 /* Confirm dialog (local — the registry has no generic confirm modal). */
 export function ConfirmModal({ title, sub, body, confirmLabel, danger = true, busy, onConfirm, onClose, t }) {
   return (
