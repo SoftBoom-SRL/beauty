@@ -6,7 +6,8 @@
 // Con altri appuntamenti della stessa permanenza (`stay`, GET …/stay) si
 // spostano anche loro, dello stesso scarto (POST /move-stay): prima si
 // riprogrammava un appuntamento per volta (Beauty Boutique, 11/2026).
-// `busy`/`setBusy` sono del pannello, che resta aperto sotto.
+// `busy`/`setBusy` sono del pannello, che resta aperto sotto; `place` la sede
+// della visita, nei saloni con più d'una: gli orari sono i suoi.
 import React, { useEffect, useRef, useState } from 'react';
 import { toastApiError, Icon, timeLabel, minutesOfDay, fmtDateIt, todayStr, toDateStr } from '@youty/shared';
 import DkPanel from '../../../ui/DkPanel.jsx';
@@ -17,7 +18,7 @@ import { movableStayMates } from '../lib/stay.js';
 import * as agendaApi from '../agendaApi.js';
 
 /* ---- Riprogramma: pick a new slot via availability, then POST /move ---- */
-export default function RescheduleFlow({ appt, stay, t, lang, fireToast, busy, setBusy, onBack, onClose, onDone, onMutate }) {
+export default function RescheduleFlow({ appt, stay, place = '', t, lang, fireToast, busy, setBusy, onBack, onClose, onDone, onMutate }) {
   const [manual, setManual] = useState('');
   const mates = movableStayMates(appt, stay);
   const [together, setTogether] = useState(true);   // spostare anche gli altri della permanenza
@@ -117,7 +118,7 @@ export default function RescheduleFlow({ appt, stay, t, lang, fireToast, busy, s
   const anyRecommended = (slots || []).some((s) => s.recommended) && (slots || []).some((s) => s.recommended === false);
 
   return (
-    <DkPanel onClose={onClose} title={t('Riprogramma', 'Reschedule')} sub={`${appt.client?.full_name} · ${t('attuale', 'currently')} ${fmtDateIt(apptDay, { weekday: false })} ${timeLabel(aStartMin(appt))}`}
+    <DkPanel onClose={onClose} title={t('Riprogramma', 'Reschedule')} sub={`${appt.client?.full_name} · ${t('attuale', 'currently')} ${fmtDateIt(apptDay, { weekday: false })} ${timeLabel(aStartMin(appt))}${place ? ' · ' + place : ''}`}
       foot={
         <React.Fragment>
           <button className="dk-btn dk-btn--ghost" onClick={onBack}>{t('Indietro', 'Back')}</button>

@@ -451,6 +451,32 @@ test('la sede con cui si aprono pannello e prenotazione: della visita, della ric
   assert.deepEqual([opened()[0], opened()[2]], ['newappt', { locationId: 2 }]);
 });
 
+test('una visita di un\'altra sede non si sposta con un clic qui: niente ombra né «Sposta qui» (09-03)', async () => {
+  const salon = { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }] };
+  const sonia = { ...sara, id: 44, location_id: 2, client: { id: 9, full_name: 'Sonia Ruggiero' } };
+  const g = setup({ dash: { locationId: 2, salon, deepLink: 'appt:44' } });
+  g.state.appts[44] = sonia;
+  await ready(g);
+  // aperta dalla ricerca: la sezione porta l'agenda nella sua sede
+  assert.deepEqual(g.dash.openModal.calls.at(-1)[2], { locationId: 2 });
+  g.dash.deepLink = null;
+  g.openLast().onShowDate(THU);
+  await ready(g);
+  assert.equal(g.dg().props.ghost?.id, 44);
+  const menu = () => { g.dg().props.onSlotMenu(1, 16 * 60, 300, 300, { ok: true, code: 'ok', label: 'Disponibile' }); g.render(); };
+  menu();
+  assert.ok(g.button('Sposta qui Sonia'));
+  // col pannello aperto si passa a Prati dalla barra
+  globalThis.__dash.locationId = 1;
+  g.render();
+  await ready(g);
+  assert.equal(g.dg().props.ghost, null);
+  menu();
+  assert.equal(g.button('Sposta qui'), null);
+  assert.match(textOf(find(g.m.tree, (el) => el.props?.['data-open-place'] === '')), /Sonia è prenotata nella sede Africano: qui non si può spostare/);
+  assert.ok(g.button('Nuovo appuntamento'));
+});
+
 test('il filtro «Team» vale anche in settimana, senza l\'interruttore dei turni', async () => {
   const g = setup();
   await ready(g);

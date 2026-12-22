@@ -147,6 +147,18 @@ test('prenotazione di gruppo: anche qui, e cambiando sede chi non c\'è non rest
 const wait = (fn) => { const real = globalThis.setTimeout; globalThis.setTimeout = (f) => { f(); return 0; }; try { fn(); } finally { globalThis.setTimeout = real; } };
 const ILARIA = { id: 5, client_id: 225, client_name: 'Ilaria Colonna', service_id: 5, service_name: 'Pedicure', operator_id: null, status: 'active', preference: 'any', location_id: AFRICANO, location_name: 'Africano', created_at: at(600) };
 
+test('pannello: con più sedi dice dov\'è la visita, anche in una chiusa', async () => {
+  const g = setup(ApptDetailModal, { appointment: visit({ location_id: AFRICANO }) }, { salon: SALON });
+  const sub = () => find(g.m.tree, (el) => el.type?.name === 'DkPanel').props.sub;
+  assert.match(sub(), /10:00–10:30 · Africano$/);
+  globalThis.__dash.salon = { locations: [SALON.locations[0]], closed_locations: [SALON.locations[1]] };
+  g.m.render();
+  assert.match(sub(), / · Africano$/);
+  globalThis.__dash.salon = { locations: [SALON.locations[1]] };
+  g.m.render();
+  assert.match(sub(), /10:00–10:30$/);
+});
+
 test('«Proponi» prenota nella sede chiesta dalla cliente, non in quella che si guarda', async () => {
   const g = setup(WaitlistModal, {}, { salon: SALON });
   globalThis.__api.get = () => Promise.resolve([ILARIA, { ...ILARIA, id: 6, client_name: 'Rita Neri', location_id: null, location_name: '' }]);

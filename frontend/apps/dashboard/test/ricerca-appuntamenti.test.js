@@ -6,6 +6,9 @@ import { test } from 'node:test';
 import { setSalonTz } from '@youty/shared';
 
 import { apptIdOf, apptLink, hitDetail, hitWhen, shouldSearch } from '../src/shell/apptSearch.js';
+import { installDom, loadComponent, mount, textOf, tick } from './grid-harness.mjs';
+
+const { default: ApptSearchResults } = await loadComponent('apps/dashboard/src/shell/ApptSearchResults.jsx');
 
 test('si cerca da 2 caratteri, spazi esclusi', () => {
   assert.equal(shouldSearch(''), false);
@@ -32,6 +35,26 @@ test("giorno e ora sono quelli del salone, non del dispositivo", () => {
   } finally {
     setSalonTz('Europe/Rome');
   }
+});
+
+test('il dettaglio dice la sede, nei saloni con più d’una (09-03 della revisione del 22/12/2026)', async () => {
+  const salon = { locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }], closed_locations: [] };
+  const hit = { id: 7, start: '2026-11-18T09:30:00Z', client: { full_name: 'Sonia Ruggiero' }, services: ['Manicure'], operator_name: 'Sara Neri', location_id: 2 };
+  installDom();
+  globalThis.__api = { get: () => Promise.resolve([hit]) };
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => { fn(); return 0; };       // l'attesa fra una lettera e l'altra
+  const texts = [];
+  try {
+    for (const s of [salon, { locations: [salon.locations[1]] }]) {
+      const m = mount(ApptSearchResults, { q: 'Sonia', onPick: () => {}, salon: s, t: (it) => it, lang: 'it' });
+      await tick();
+      texts.push(textOf(m.render()));
+      m.unmount();
+    }
+  } finally { globalThis.setTimeout = real; }
+  assert.match(texts[0], /Manicure · Sara Neri · Africano$/);
+  assert.match(texts[1], /Manicure · Sara Neri$/);
 });
 
 test('il dettaglio elenca i servizi e poi l’operatrice', () => {

@@ -260,7 +260,8 @@ class LocationAccessTests(RealShiftsTestBase):
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.limited)
         self.assertEqual(res.json(), [])
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.everywhere)
-        self.assertEqual([h["id"] for h in res.json()], [self.in_nord.id])
+        # con la sede: guardando il Centro la ricerca apriva la visita di Nord senza dirlo
+        self.assertEqual([(h["id"], h["location_id"]) for h in res.json()], [(self.in_nord.id, self.nord.id)])
 
     def test_the_search_finds_her_visit_after_many_elsewhere(self):
         """01-06 della revisione del 22/12/2026: il limite si applicava prima del filtro per sede."""

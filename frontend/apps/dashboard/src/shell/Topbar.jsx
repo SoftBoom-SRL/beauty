@@ -39,7 +39,7 @@ const TITLES = {
 const POPOVER_AWAY = { event: 'pointerdown', capture: true, escape: true };
 
 export default function Topbar() {
-  const { t, lang, tab, setTab, search, setSearch, openModal, modal, session, live, agendaDate, setDeepLink, hasScope } = useDash();
+  const { t, lang, salon, tab, setTab, search, setSearch, openModal, modal, session, live, agendaDate, setDeepLink, hasScope } = useDash();
   /* In agenda si prenota sul giorno che si ha davanti; altrove il drawer decide
    * da sé (oggi). */
   const openBooking = useCallback(
@@ -110,7 +110,7 @@ export default function Topbar() {
             placeholder={canSeeAgenda ? t('Cerca clienti o appuntamenti…', 'Search clients or appointments…') : t('Cerca clienti…', 'Search clients…')} />
           {search && <button onClick={() => { setSearch(''); setApptOpen(false); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
         </div>
-        {canSeeAgenda && apptOpen && <ApptSearchResults q={search} onPick={pickAppt} t={t} lang={lang} />}
+        {canSeeAgenda && apptOpen && <ApptSearchResults q={search} onPick={pickAppt} salon={salon} t={t} lang={lang} />}
       </div>
 
       {/* notifications */}

@@ -12,6 +12,7 @@ import {
   visibleDayRows, restingIds, hiddenIdsOf, locationOperators, itemBlocks, HOVER_CLEAR_DAY, LIVE_DEBOUNCE_DAY_MS,
 } from './lib.js';
 import { useEscLayer } from '../../ui/layers.js';
+import { locationName } from '../../app/locationAccess.js';
 import { apptIdOf } from '../../shell/apptSearch.js';
 import { getAppointment } from './agendaApi.js';
 import { useClickAway } from '../../hooks/useClickAway.js';
@@ -61,7 +62,7 @@ export default function AgendaSection() {
     t, lang, operators, services, serviceCategories, hasScope,
     openModal, modal, fireToast, opColors, setOpColor, opPalette,
     setTab, deepLink, setDeepLink, showRevenue, live, setAgendaPick, setAgendaDate, settings, session, locationId,
-    toastProps, locations, location,
+    toastProps, salon, locations, location,
   } = useDash();
   const canWrite = hasScope('agenda');
   const noWrite = useCallback(() => fireToast({ msg: t('Il tuo ruolo non ha il permesso “agenda”: puoi solo consultare', 'Your role lacks the “agenda” permission: read only'), icon: 'lock' }), [fireToast, t]);
@@ -271,10 +272,16 @@ export default function AgendaSection() {
   // bersaglio, altrimenti nessuno immagina di poterci lasciare sopra un blocco.
   const [dragOn, setDragOn] = useState(false);
 
+  /* L'appuntamento aperto si sposta con un clic solo nella sua sede. Di solito
+   * l'agenda è già lì (openApptDetail); non lo è se si è cambiata sede dalla
+   * barra col pannello aperto, o se la sua è chiusa: «Sposta qui» dava la visita
+   * di Africano a un'operatrice di Prati lasciandola ad Africano, e in griglia
+   * non compariva da nessuna parte (09-03 della revisione del 22/12/2026). */
+  const apptIsHere = !openAppt || openAppt.location_id == null || openAppt.location_id === locationId;
   /* Ombra dell'appuntamento aperto: mentre dal pannello si sfogliano i
    * giorni, si vede dove andrebbe a finire — alla sua ora, nella colonna di
    * chi lo fa. Sul suo giorno non serve: lì c'è il blocco vero, cerchiato. */
-  const ghostAppt = openAppt && toDateStr(openAppt.start) !== date ? openAppt : null;
+  const ghostAppt = openAppt && apptIsHere && toDateStr(openAppt.start) !== date ? openAppt : null;
 
   /* ---- toolbar helpers ---- */
   const MONTHS = lang === 'en' ? MONTHS_EN : MONTHS_IT;
@@ -447,6 +454,7 @@ export default function AgendaSection() {
       {slotMenu && (
         <SlotMenu
           slotMenu={slotMenu} setSlotMenu={setSlotMenu} operators={operators} openAppt={openAppt} date={date} t={t}
+          openPlace={apptIsHere ? null : locationName(salon, openAppt.location_id)}
           onMoveHere={moveOpenApptHere} onNewAppt={openNewAppt} onAddBreak={addBreak}
         />
       )}

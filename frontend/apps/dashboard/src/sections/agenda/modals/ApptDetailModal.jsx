@@ -15,6 +15,7 @@ import FlowSteps from '../FlowSteps.jsx';
 import { useDash } from '../../../ctx.jsx';
 import { serviceColor } from '../../../ui/palette.js';
 import { bookableAt, servicesAt } from '../../../app/locationPrices.js';
+import { placeName } from '../../../app/locationAccess.js';
 import {
   aStartMin, aEndMin, wlMatches, noShowSteps, cancelSteps, lateCancel, hmToMin, slotStep, LAST_START_MIN,
   isAddonRow, isAddonService, insertAddonRow, removeRowWithAddons, setRowOperator, prevTimedIndex, nextTimedIndex,
@@ -53,7 +54,7 @@ const CANCEL_REASONS = [['cliente', 'Richiesta cliente', 'Client request'], ['sa
 const customReasons = (list, fallback) => (Array.isArray(list) && list.length ? list.map((r, i) => ['c' + i, r, r]) : fallback);
 
 export default function ApptDetailModal({ appointment, onMutate, onClose, onShowDate }) {
-  const { t, lang, operators, opColors, services, serviceCategories, settings, session, fireToast, openModal, setTab, setDeepLink, setSelClient, hasScope } = useDash();
+  const { t, lang, salon, operators, opColors, services, serviceCategories, settings, session, fireToast, openModal, setTab, setDeepLink, setSelClient, hasScope } = useDash();
   const canWrite = hasScope('agenda');
   /* la copia dell'appuntamento, le modifiche in sospeso e la schermata (useApptCopy) */
   const {
@@ -166,6 +167,9 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   // del salone può essere quello dopo (appuntamento delle 23:30).
   const dateStr = toDateStr(appt.start);
   const terminal = TERMINAL.includes(appt.status);
+  // con più sedi si dice dov'è: aperta dalla ricerca può non essere questa (09-03)
+  const place = placeName(salon, appt.location_id);
+  const atPlace = place ? ' · ' + place : '';
 
   /* ---- editable services (only when live + can write) ---- */
   const itemsEditable = !terminal && canWrite;
@@ -482,7 +486,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* ---- RESCHEDULE flow ---- */
   if (flow === 'reschedule') {
     return (
-      <RescheduleFlow appt={appt} stay={stay} t={t} lang={lang} fireToast={fireToast} busy={busy} setBusy={setBusy}
+      <RescheduleFlow appt={appt} stay={stay} place={place} t={t} lang={lang} fireToast={fireToast} busy={busy} setBusy={setBusy}
         onBack={() => setFlow(null)} onClose={onClose} onDone={onClose} onMutate={onMutate} />
     );
   }
@@ -490,7 +494,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* ---- NO-SHOW flow ---- */
   if (flow === 'noshow') {
     return (
-      <DkPanel onClose={onClose} title={t('Segna no-show', 'Mark no-show')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}`}
+      <DkPanel onClose={onClose} title={t('Segna no-show', 'Mark no-show')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}${atPlace}`}
         foot={
           <React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => setFlow(null)}>{t('Indietro', 'Back')}</button>
@@ -511,7 +515,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
   /* ---- CANCEL flow ---- */
   if (flow === 'cancel') {
     return (
-      <DkPanel onClose={onClose} title={t('Cancella appuntamento', 'Cancel appointment')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}`}
+      <DkPanel onClose={onClose} title={t('Cancella appuntamento', 'Cancel appointment')} sub={`${appt.client?.full_name} · ${timeLabel(startMin)}${atPlace}`}
         foot={
           <React.Fragment>
             <button className="dk-btn dk-btn--ghost" onClick={() => { setFlow(null); setReason(null); setReasonNote(''); }}>{t('Indietro', 'Back')}</button>
@@ -535,7 +539,7 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
    * e il blocco su cui si sta intervenendo è evidenziato, così non si perde mai
    * di vista il contesto (a schermo stretto il pannello prende tutto). */
   return (
-    <DkPanel onClose={onClose} title={appt.client?.full_name} sub={`${fmtDateIt(dateStr)} · ${timeLabel(startMin)}–${timeLabel(endMin)}`}
+    <DkPanel onClose={onClose} title={appt.client?.full_name} sub={`${fmtDateIt(dateStr)} · ${timeLabel(startMin)}–${timeLabel(endMin)}${atPlace}`}
       foot={(
         <DetailFooter
           appt={appt} t={t} itemsEditable={itemsEditable} dirty={dirty} itemsDirty={itemsDirty} noteDirty={noteDirty}

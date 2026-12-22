@@ -5,12 +5,13 @@
 // Boutique, 11/2026). Un clic apre l'appuntamento in agenda.
 import { useEffect, useState } from 'react';
 import { Icon } from '@youty/shared';
+import { placeName } from '../app/locationAccess.js';
 import { searchAppointments } from '../sections/agenda/agendaApi.js';
 import { hitDetail, hitWhen, shouldSearch } from './apptSearch.js';
 
 const DEBOUNCE_MS = 250;
 
-export default function ApptSearchResults({ q, onPick, t, lang }) {
+export default function ApptSearchResults({ q, onPick, salon, t, lang }) {
   const [state, setState] = useState({ q: '', hits: [], loading: false });
   useEffect(() => {
     if (!shouldSearch(q)) { setState({ q: '', hits: [], loading: false }); return undefined; }
@@ -39,7 +40,7 @@ export default function ApptSearchResults({ q, onPick, t, lang }) {
             <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {h.client.full_name} · <span className="t-num" style={{ fontWeight: 600 }}>{hitWhen(h, lang)}</span>
             </div>
-            <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{hitDetail(h)}</div>
+            <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{hitDetail(h, placeName(salon, h.location_id))}</div>
           </div>
           <Icon name="chevR" size={13} color="var(--muted-2)" />
         </button>

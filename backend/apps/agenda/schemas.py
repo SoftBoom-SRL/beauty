@@ -334,6 +334,8 @@ class AppointmentHitOut(Schema):
     operator_name: str
     # I servizi della visita, nell'ordine dell'agenda: «Manicure · Pedicure».
     services: list[str]
+    # La sede della visita (null = senza sede): la ricerca è su tutte.
+    location_id: int | None
 
 
 class ClientOperatorOut(Schema):
