@@ -31,3 +31,9 @@ export function openInvites(invitations, now = Date.now()) {
 /** Le schede Staff che un accesso può collegare: le libere e quella sua. */
 export const linkableOperators = (operators, userId = null) => (operators || [])
   .filter((o) => o.active !== false && (o.user_id == null || o.user_id === userId));
+
+/** Il ruolo del supporto lo dà solo «Accedi con Yourang»: il server rifiuta di
+ *  assegnarlo a mano (400), quindi qui non si offre. Resta nel menu solo per
+ *  chi ce l'ha già (`currentId`), o il menu mostrerebbe un ruolo sbagliato. */
+export const handAssignable = (roles, currentId = null) => (roles || [])
+  .filter((r) => r.id === currentId || !(r.is_system && r.name === 'Supporto Yourang'));

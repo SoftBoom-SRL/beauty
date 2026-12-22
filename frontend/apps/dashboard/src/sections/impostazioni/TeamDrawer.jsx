@@ -20,7 +20,7 @@ import DkConfirm from '../../ui/DkConfirm.jsx';
 import { useDash } from '../../ctx.jsx';
 import { inputCss, LockNote } from './lib.jsx';
 import { InviteLocations, ShareLink, deliveryLine, roleSummary } from './InviteParts.jsx';
-import { linkableOperators, openInvites } from './invites.js';
+import { handAssignable, linkableOperators, openInvites } from './invites.js';
 import {
   canEditOperator, defaultInviteLocations, inviteLocationBody, lostLocations, memberLocationsLabel,
   toggleMemberLocation, withinMyLocations,
@@ -261,7 +261,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                         title={canTouch(m) ? undefined : t('Il suo ruolo dà permessi che tu non hai: può cambiarlo solo il titolare (o chi li ha tutti).', 'Their role grants permissions you do not hold: only the owner (or someone holding them all) can change it.')}
                         style={{ border: '1px solid var(--hair)', borderRadius: 9, outline: 'none', fontSize: 13, fontWeight: 600, padding: '7px 10px', fontFamily: 'var(--sans)', background: 'var(--surface)', cursor: canTouch(m) ? 'pointer' : 'default', flexShrink: 0, color: 'var(--ink)', opacity: canTouch(m) ? 1 : 0.6 }}>
                         <option value="">{t('Nessun ruolo', 'No role')}</option>
-                        {roles.map((r) => (
+                        {handAssignable(roles, m.role?.id).map((r) => (
                           <option key={r.id} value={r.id} disabled={!canAssign(r) && m.role?.id !== r.id}>
                             {r.name}{canAssign(r) ? '' : ' · ' + t('non assegnabile', 'not assignable')}
                           </option>
@@ -402,7 +402,7 @@ export default function TeamDrawer({ onClose, onRoles }) {
                 <input value={inv.email} onChange={(e) => setInv((f) => ({ ...f, email: e.target.value }))} type="email" placeholder="email@salone.it" style={{ ...inputCss, width: '100%', boxSizing: 'border-box', marginBottom: 10 }} />
                 <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 5 }}>{t('Ruolo: che cosa potrà fare', 'Role: what they can do')}</div>
                 <select value={inv.role_id ?? ''} onChange={(e) => setInv((f) => ({ ...f, role_id: Number(e.target.value) }))} style={{ ...inputCss, width: '100%', fontWeight: 600, cursor: 'pointer', marginBottom: 5 }}>
-                  {roles.map((r) => (
+                  {handAssignable(roles).map((r) => (
                     <option key={r.id} value={r.id} disabled={!canAssign(r)}>
                       {r.name}{canAssign(r) ? '' : ' · ' + t('non assegnabile', 'not assignable')}
                     </option>

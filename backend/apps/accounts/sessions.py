@@ -58,6 +58,11 @@ def membership_scopes(membership) -> list:
 SUPPORT_ROLE = "Supporto Yourang"
 
 
+def is_support_role(role) -> bool:
+    """Il ruolo di sistema del supporto: lo dà solo «Accedi con Yourang» (integrations.login)."""
+    return role is not None and role.is_system and role.name == SUPPORT_ROLE
+
+
 def is_support_email(email: str) -> bool:
     """Un dominio della lista (yourang.ai) o un indirizzo intero (nome@gmail.com)."""
     email = email.lower()
@@ -73,15 +78,16 @@ def acts_as_owner(membership) -> bool:
     Yourang, cessione…): il collega entrato dopo il cliente si fermava a
     «Funzione riservata al titolare». Serve il ruolo di sistema E un'email dei
     domini del supporto: il salone che assegna quel ruolo a una dipendente non
-    la fa titolare.
+    la fa titolare. E l'email dev'essere dimostrata (`User.email_proven`): un
+    invito crea un account con l'indirizzo che si scrive, e un
+    «inventato@» del dominio del supporto non è un collega di Yourang (04-02
+    della revisione del 22/12/2026).
     """
     if membership.is_owner:
         return True
-    role = membership.role
     return (
-        role is not None
-        and role.is_system
-        and role.name == SUPPORT_ROLE
+        is_support_role(membership.role)
+        and membership.user.email_proven
         and is_support_email(membership.user.email)
     )
 

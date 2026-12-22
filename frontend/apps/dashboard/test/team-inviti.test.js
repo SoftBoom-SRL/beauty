@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { inviteText, linkableOperators, mailtoLink, openInvites, whatsappLink } from '../src/sections/impostazioni/invites.js';
+import { handAssignable, inviteText, linkableOperators, mailtoLink, openInvites, whatsappLink } from '../src/sections/impostazioni/invites.js';
 import { find, findAll, installDom, loadComponent, mount, spy, textOf, tick } from './grid-harness.mjs';
 
 const { default: InvitePage, tokenFromPath } = await loadComponent('apps/dashboard/src/InvitePage.jsx');
@@ -34,6 +34,15 @@ test('il link e il messaggio da mandare a mano', () => {
   const ops = [{ id: 1, user_id: null }, { id: 2, user_id: 9 }, { id: 3, user_id: 7 }, { id: 4, user_id: null, active: false }];
   assert.deepEqual(linkableOperators(ops, 9).map((o) => o.id), [1, 2], 'le libere e la sua');
   assert.equal(tokenFromPath('/invito/1f2e-3d'), '1f2e-3d');
+});
+
+// Revisione 22/12 (04-02): quel ruolo vale quanto la titolarità e lo dà solo
+// «Accedi con Yourang». Il server lo rifiuta, qui non si offre.
+test('il ruolo del supporto non si offre fra quelli da assegnare', () => {
+  const roles = [{ id: 1, name: 'Manager', is_system: true }, { id: 2, name: 'Supporto Yourang', is_system: true }, { id: 3, name: 'Banco', is_system: false }];
+  assert.deepEqual(handAssignable(roles).map((r) => r.id), [1, 3]);
+  assert.deepEqual(handAssignable(roles, 1).map((r) => r.id), [1, 3]);
+  assert.deepEqual(handAssignable(roles, 2).map((r) => r.id), [1, 2, 3], 'chi ce l\'ha già lo vede nel suo menu');
 });
 
 /* ---- la pagina dell'invito ---- */

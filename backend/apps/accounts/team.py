@@ -17,7 +17,7 @@ from common.permissions import (
     within_my_locations,
 )
 
-from .sessions import membership_location_ids, user_out
+from .sessions import SUPPORT_ROLE, is_support_role, membership_location_ids, user_out
 
 
 def role_out(role) -> dict | None:
@@ -96,6 +96,26 @@ def require_grantable(ctx, scopes) -> None:
             403,
             "Non puoi assegnare permessi che non hai: " + ", ".join(missing),
         )
+
+
+def require_assignable(role) -> None:
+    """Il ruolo «Supporto Yourang» non si assegna a mano, nemmeno dal titolare.
+
+    Con un'email dei domini del supporto vale le funzioni del titolare
+    (`sessions.acts_as_owner`): lo dà solo l'accesso con un'identità Yourang
+    verificata. Assegnato da qui, una responsabile con tutti i permessi si
+    invitava con un indirizzo inventato del dominio e si ritrovava titolare
+    (04-02 della revisione del 22/12/2026).
+    """
+    if is_support_role(role):
+        raise HttpError(400, f"Il ruolo «{SUPPORT_ROLE}» non si assegna a mano: arriva con «Accedi con Yourang»")
+
+
+def require_free_role_name(name: str) -> None:
+    """«Supporto Yourang» è riservato: al primo accesso del supporto il ruolo con
+    quel nome riceve tutti i permessi, e con lui chi ce l'aveva già."""
+    if name.strip().lower() == SUPPORT_ROLE.lower():
+        raise HttpError(400, "Questo nome è riservato: scegline un altro")
 
 
 def require_can_touch_role(ctx, role) -> None:

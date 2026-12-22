@@ -9,7 +9,7 @@ import { useDash } from '../../ctx.jsx';
 import { invitationsApi, membersApi, rolesApi } from '../../api/team.js';
 import { staffApi } from '../../api/staff.js';
 import { InviteLocations, ShareLink, deliveryLine, roleSummary } from '../impostazioni/InviteParts.jsx';
-import { openInvites } from '../impostazioni/invites.js';
+import { handAssignable, openInvites } from '../impostazioni/invites.js';
 import { defaultInviteLocations, inviteLocationBody, isLocationLimited } from '../../app/locationAccess.js';
 import { inputCss } from './lib.js';
 
@@ -132,7 +132,7 @@ export default function AccessCard({ operator, onLinked = () => {} }) {
         <div data-invite-form style={{ display: 'grid', gridTemplateColumns: '1fr 200px', gap: 10, alignItems: 'start' }}>
           <input type="email" value={inv.email} onChange={(e) => setInv((f) => ({ ...f, email: e.target.value }))} placeholder={t('la sua email', 'their email')} style={inputCss} />
           <select value={inv.role_id ?? ''} onChange={(e) => setInv((f) => ({ ...f, role_id: Number(e.target.value) }))} style={{ ...inputCss, cursor: 'pointer', fontWeight: 600 }}>
-            {data.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            {handAssignable(data.roles).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
           <div className="t-sm" style={{ gridColumn: '1 / -1', color: 'var(--muted-2)', fontSize: 11.5 }}>
             {t('Potrà: ', 'Can: ')}{roleSummary(data.roles.find((r) => r.id === inv.role_id), lang) || '—'}

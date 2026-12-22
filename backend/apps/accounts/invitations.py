@@ -31,6 +31,7 @@ from ninja.errors import HttpError
 from apps.core.services import emit_event, log_activity
 
 from .models import Invitation, Membership, User, default_invitation_expiry
+from .team import require_assignable
 
 logger = logging.getLogger("youty.accounts")
 
@@ -267,6 +268,7 @@ def _join(invitation, user) -> Membership:
     )
     if locked is None:
         raise HttpError(400, "Invito non più valido")
+    require_assignable(invitation.role)
     membership = Membership.objects.filter(salon=invitation.salon, user=user).first()
     if membership is None:
         membership = Membership.objects.create(user=user, salon=invitation.salon, role=invitation.role)

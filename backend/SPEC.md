@@ -186,7 +186,9 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   (o tutte, o il titolare) → 403; non modifica né elimina un ruolo che ha chi vede altre sedi
   (membri o inviti in attesa) → 403; e gestisce (codice, link, rimando, annullo) solo gli
   inviti che stanno nelle sue sedi (`common.permissions.within_my_locations`).
-- CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400).
+- CRUD `/roles` (scope team; i ruoli is_system non sono eliminabili → 400). Il ruolo di sistema
+  «Supporto Yourang» lo dà solo «Accedi con Yourang» a un'email verificata dei domini del supporto:
+  assegnarlo a un membro o in un invito, o dare quel nome a un altro ruolo → 400.
 - POST `/invitations` {email, role_id, operator_id?, location_ids?} (scope team) → crea invito (annulla
   quello ancora aperto alla stessa email), manda la mail col link `<FRONTEND_ORIGIN>/invito/<token>`
   se la posta è configurata (API Mailgun con `MAILGUN_API_KEY`/`MAILGUN_DOMAIN`, o SMTP con `EMAIL_HOST`), `emit_event(salon,"team.invitation",{…, accept_url, email_sent})`

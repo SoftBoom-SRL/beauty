@@ -13,7 +13,7 @@ from importlib import import_module
 from unittest import mock
 
 from django.apps import apps as django_apps
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.core.models import Salon
@@ -22,6 +22,7 @@ from common.testing import bearer, post_json, put_json
 
 from ..models import Invitation, Membership, Role, User
 from ..services import ensure_default_roles
+from ..sessions import SUPPORT_ROLE
 
 
 class DefaultRolesTests(TestCase):
@@ -452,6 +453,67 @@ class SystemRoleTests(_TeamSetup):
         custom = Role.objects.create(salon=self.salon, name="Reception", scopes=["agenda"])
         res = self._put(custom, {"name": "Reception", "scopes": ["agenda", "clients"]}, self.hr)
         self.assertEqual(res.status_code, 200, res.content)
+
+
+@override_settings(YOURANG_SUPPORT_EMAIL_DOMAINS=["yourang.ai"])
+class SupportRoleTests(_TeamSetup):
+    """Revisione del 22/12, 04-02: il ruolo del supporto vale quanto la titolarità.
+
+    Una responsabile con tutti i permessi (ma non titolare) invitava con quel
+    ruolo un indirizzo inventato del dominio di Yourang, accettava lei dal link
+    che vedeva, e la sessione era da titolare.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.support = Role.objects.create(salon=self.salon, name=SUPPORT_ROLE, scopes=SCOPES, is_system=True)
+        everything = Role.objects.create(salon=self.salon, name="Tutto", scopes=SCOPES)
+        user = User.objects.create_user(email="resp@parlour.it", password="x-Segreta-1")
+        self.manager = Membership.objects.create(user=user, salon=self.salon, role=everything)
+        self.manager_auth = bearer(user, self.salon)
+
+    def test_nobody_invites_with_the_support_role(self):
+        for auth in (self.manager_auth, self.boss):
+            res = post_json(
+                self.client, "/api/auth/invitations",
+                {"email": "inventato@yourang.ai", "role_id": self.support.id}, **auth,
+            )
+            self.assertEqual(res.status_code, 400, res.content)
+            self.assertIn("non si assegna a mano", res.json()["detail"])
+        self.assertFalse(Invitation.objects.exists())
+
+    def test_nobody_gives_it_to_a_member(self):
+        res = post_json(self.client, f"/api/auth/members/{self.manager.id}/role", {"role_id": self.support.id}, **self.boss)
+        self.assertEqual(res.status_code, 400, res.content)
+        self.manager.refresh_from_db()
+        self.assertEqual(self.manager.role.name, "Tutto")
+
+    def test_an_invitation_with_that_role_made_before_opens_nothing_and_can_be_cancelled(self):
+        old = Invitation.objects.create(salon=self.salon, email="inventato@yourang.ai", role=self.support)
+        res = post_json(
+            self.client, "/api/auth/invitations/accept",
+            {"token": str(old.token), "password": "Cartellina-2026", "first_name": "F"},
+        )
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertFalse(User.objects.filter(email="inventato@yourang.ai").exists())
+        self.assertEqual(self.client.delete(f"/api/auth/invitations/{old.id}", **self.boss).status_code, 200)
+
+    def test_an_address_of_the_domain_nobody_proved_is_not_support(self):
+        fake = User.objects.create_user(email="inventato@yourang.ai", password="x-Segreta-1", email_proven=False)
+        Membership.objects.create(user=fake, salon=self.salon, role=self.support)
+        auth = bearer(fake, self.salon)
+        self.assertFalse(self.client.get("/api/auth/me", **auth).json()["is_owner"])
+        mine = f"/api/auth/members/{self.manager.id}/transfer-ownership"
+        self.assertEqual(post_json(self.client, mine, {}, **auth).status_code, 403)
+        User.objects.filter(pk=fake.pk).update(email_proven=True)
+        self.assertTrue(self.client.get("/api/auth/me", **auth).json()["is_owner"])
+
+    def test_the_name_of_the_role_is_reserved(self):
+        res = post_json(self.client, "/api/auth/roles", {"name": " supporto yourang ", "scopes": ["agenda"]}, **self.boss)
+        self.assertEqual(res.status_code, 400, res.content)
+        mine = Role.objects.create(salon=self.salon, name="Mio", scopes=["agenda"])
+        res = put_json(self.client, f"/api/auth/roles/{mine.id}", {"name": SUPPORT_ROLE, "scopes": ["agenda"]}, **self.boss)
+        self.assertEqual(res.status_code, 400, res.content)
 
 
 class OwnershipTransferTests(_TeamSetup):
