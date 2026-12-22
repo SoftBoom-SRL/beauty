@@ -1022,7 +1022,11 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   recipient_name?} (o a trattamento: gift_service_id, sessions, kind); pacchetto:
   line_type package con {package_id}.
   `location_id?` (facoltativo, 403 se non è fra le sedi del membro): la sede della vendita; senza
-  resta senza sede, com'era.
+  resta senza sede, com'era. Chi è limitato ad alcune sedi, senza, incassa nella sua se ne ha una
+  sola, altrimenti 400 «Scegli la sede che incassa» (una vendita senza sede sta nella cassa di
+  tutte); la stessa regola dell'agenda (`common.permissions.writing_location`), anche per la vendita
+  di gift card, le ricariche, `mark-paid`, l'Exclusive Card e il saldo di una vendita senza sede.
+  L'operatrice di una sede che non vede → 404.
 - Gli incassi mandati due volte (`core.once.record_once`): POST `/pos`, `/{id}/settle`,
   `/cash-movements`, e in /api/marketing POST `/gift-cards`, `/gift-cards/{id}/top-up`,
   `/exclusive-cards/client/{id}/subscribe` accettano `request_key` (≤ 64 caratteri, scelta da

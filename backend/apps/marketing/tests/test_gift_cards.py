@@ -602,6 +602,31 @@ class CashLocationTests(GiftCardTestBase):
                 self.assertEqual(res.status_code, status, (url, res.content))
         self.assertFalse(Sale.objects.exists())
 
+    def test_who_sees_one_location_cashes_there_even_without_saying_it(self):
+        """04-12: senza sede l'incasso di chi vede solo Africano entrava anche nella cassa di Prati."""
+        from apps.accounts.models import Membership
+
+        desk = self._staff("desk@parlour.it", ["sales", "marketing"])
+        locations = Membership.objects.get(user__email="desk@parlour.it").locations
+        locations.set([self.africano])
+        due = create_gift_card(self.salon, Decimal("40"), buyer_client=self.sofia)
+        payments = (
+            ("gift-cards", {"value": "100", "paid": True, "paid_method": "cash"}),
+            (f"gift-cards/{due.id}/mark-paid", {"method": "cash"}),
+            (f"gift-cards/{due.id}/top-up", {"amount": "10", "method": "cash"}),
+            (f"exclusive-cards/client/{self.sofia.id}/subscribe", {"method": "cash"}),
+        )
+        for url, body in payments:
+            res = self._post(f"/api/marketing/{url}", body, auth=desk)
+            self.assertEqual(res.status_code, 200, (url, res.content))
+        self.assertEqual((self._cash_in(self.prati), self._cash_in(self.africano)), (Decimal("0"), Decimal("180")))
+        # con due sedi la deve dire; una carta da pagare invece non è un incasso
+        locations.add(self.prati)
+        for url, body in payments:
+            self.assertEqual(self._post(f"/api/marketing/{url}", body, auth=desk).status_code, 400, url)
+        res = self._post("/api/marketing/gift-cards", {"value": "80", "paid": False}, auth=desk)
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_without_a_location_the_sale_has_none(self):
         """Com'era: una dashboard che non manda la sede (o un salone che ne ha una sola) incassa lo stesso."""
         from apps.sales.models import Sale

@@ -94,7 +94,8 @@ class GiftCardIn(SentOnceIn):
     # Credito portato dal gestionale di prima: pagata, ma senza incasso oggi.
     imported: bool = False
     # La sede che incassa (con `paid`), come `location_id` di POST /api/sales/pos:
-    # senza, la vendita non ha sede e compare nella cassa di tutte.
+    # senza, la vendita non ha sede e compare nella cassa di tutte (chi ne vede
+    # solo alcune incassa nella sua, se è una sola, altrimenti deve dirla).
     location_id: Optional[int] = None
 
 

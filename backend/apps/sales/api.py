@@ -19,11 +19,13 @@ from common.auth import client_auth, staff_auth
 from common.permissions import (
     allowed_location_ids,
     can_see_location,
+    location_q,
     location_scope,
     requested_location,
     require_owner,
     require_scope,
     visible_or_404,
+    writing_location,
 )
 from common.schemas import OkOut
 from common.utils import salon_get
@@ -109,13 +111,19 @@ def checkout_other_visits(request, appointment_id: int):
 
 @router.post("/pos", auth=staff_auth, response=SaleDetailOut)
 def pos_sale(request, data: PosIn):
-    """Vendita al banco, senza appuntamento."""
+    """Vendita al banco, senza appuntamento.
+
+    Chi vede solo alcune sedi incassa in una delle sue: senza `location_id` nella
+    sua, se è una sola, altrimenti 400. L'operatrice di una sede che non vede è
+    un 404, come in agenda.
+    """
     ctx = request.auth
     require_scope(ctx, "sales")
     client = None
     if data.client_id:
         client = salon_get(Client, ctx, data.client_id)
-    location = requested_location(ctx, data.location_id)
+    location = writing_location(ctx, data.location_id, "Scegli la sede che incassa")
+    _require_my_operators(ctx, data.blocks)
     payload = data.dict()
 
     def sell():
@@ -134,6 +142,21 @@ def pos_sale(request, data: PosIn):
         )
 
     return serializers.sale_detail(record_once(ctx.salon, "pos", data, sell, find=_sale_finder(ctx)))
+
+
+def _require_my_operators(ctx, blocks) -> None:
+    """404 se una vendita al banco è accreditata a un'operatrice di una sede che chi incassa non vede.
+
+    Nel conto di una visita no: l'operatrice è quella che ha fatto il servizio.
+    """
+    from apps.staff.models import Operator  # lazy
+
+    mine = allowed_location_ids(ctx)
+    ids = {block.operator_id for block in blocks if block.operator_id}
+    if mine is None or not ids:
+        return
+    if Operator.objects.filter(location_q(mine), salon=ctx.salon, id__in=ids).count() != len(ids):
+        raise HttpError(404, "Operatrice non trovata")
 
 
 def _sale_finder(ctx):
@@ -210,10 +233,13 @@ def _settling_location(ctx, sale, location_id):
     rispondeva 404, e con più conti aperti si fermava a metà dopo averne già
     incassati alcuni (03-05 della revisione del 22/12/2026). Senza una sede
     detta dalla richiesta, chi non vede quella della vendita (o la trova chiusa)
-    incassa nella sua, se è una sola.
+    incassa nella sua, se è una sola. Una vendita senza sede sta nella cassa di
+    tutte, e il saldo pure, tranne quando incassa chi ne vede solo alcune.
     """
+    if sale.location_id is None:
+        return writing_location(ctx, location_id, "Scegli in quale sede incassi il saldo")
     location = requested_location(ctx, location_id)
-    if location is not None or sale.location_id is None:
+    if location is not None:
         return location
     mine = [place for place in open_locations(ctx.salon) if can_see_location(ctx, place.id)]
     if any(place.id == sale.location_id for place in mine):

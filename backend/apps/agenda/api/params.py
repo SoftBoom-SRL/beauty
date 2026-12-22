@@ -8,7 +8,13 @@ from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
 from apps.core.models import Location
-from common.permissions import allowed_location_ids, can_see_location, requested_location, visible_or_404
+from common.permissions import (
+    allowed_location_ids,
+    can_see_location,
+    requested_location,
+    visible_or_404,
+    writing_location,
+)
 from common.utils import salon_get
 
 from ..models import Appointment
@@ -76,23 +82,11 @@ def _get_location(ctx, location_id) -> Location | None:
 def _get_visit_location(ctx, location_id) -> Location | None:
     """La sede di una visita nuova (prenotazione, import, ricerca degli orari).
 
-    Con `location_id` è `_get_location`. Senza, per chi vede tutte le sedi resta
-    None, come prima; per chi è limitato ad alcune sedi è la sua, se ne ha una
-    sola, altrimenti 400. Una visita senza sede compare in ogni sede e la
-    ricerca senza sede guarda le operatrici di tutte: con una chiamata fatta a
-    mano la receptionist di Nord prenotava (o importava) su un'operatrice di
-    Sud una visita che poi vedeva e gestiva da Nord (rilievo 18).
+    La regola è `common.permissions.writing_location`: chi è limitato ad alcune
+    sedi e non dice quale prenota nella sua, se è una sola. Vale anche per la
+    ricerca degli orari, che senza sede guarda le operatrici di tutte.
     """
-    if location_id:
-        return _get_location(ctx, location_id)
-    mine = allowed_location_ids(ctx)
-    if mine is None:
-        return None
-    # una sede chiusa fra le sue non conta: lì non si prenota più
-    places = list(Location.objects.filter(salon=ctx.salon, id__in=mine, closed_at__isnull=True)[:2])
-    if len(places) == 1:
-        return places[0]
-    raise HttpError(400, "Scegli la sede della visita")
+    return writing_location(ctx, location_id, "Scegli la sede della visita")
 
 
 def _get_appointment(ctx, appointment_id) -> Appointment:
