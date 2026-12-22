@@ -43,9 +43,14 @@ export const blockOperatorIds = (lines) => [...new Set((lines || []).map((l) => 
  * comprese, che nessuna carta copre (le carte coprono i servizi delle visite).
  * Le caparre detraibili sono quelle di tutte le visite del conto.
  *
+ * `pay`: il pagamento di adesso. Quello che si era già scelto per il resto del
+ * conto (carta, «Lascia da saldare») vale anche col dovuto nuovo: l'elenco delle
+ * altre visite arriva un istante dopo l'apertura, e chi aveva già toccato «Carta»
+ * si ritrovava «Contanti». Gli importi divisi a mano invece non tornano più.
+ *
  * → { lines, pay, depositCents }
  */
-export function checkoutState(lines, visits) {
+export function checkoutState(lines, visits, pay = null) {
   const list = (visits || []).filter(Boolean);
   const ids = new Set(list.map((v) => v.id));
   const kept = (lines || []).filter((l) => l.visit_id == null || ids.has(l.visit_id));
@@ -60,5 +65,15 @@ export function checkoutState(lines, visits) {
     if (l.visit_id == null) return l;
     return { ...l, unit_price: prices[i] != null ? centsToEur(prices[i]) : l.list_price };
   });
-  return { lines: priced, pay: rows ? { ...emptyPayments(), split: true, rows } : emptyPayments(), depositCents };
+  const byHand = pay && !pay.split && pay.method !== 'gift_card' ? pay : { ...emptyPayments(), method: restMethod(pay) };
+  if (!rows) return { lines: priced, pay: byHand, depositCents };
+  const paid = rows.map((r) => (r.method === 'gift_card' ? r : { ...r, method: byHand.method }));
+  return { lines: priced, pay: { ...emptyPayments(), split: true, rows: paid }, depositCents };
+}
+
+/* Con che cosa si paga il resto, tolte le carte regalo: il metodo dell'unica riga che
+ * non ne usa una. Di serie, i contanti. */
+function restMethod(pay) {
+  const rest = pay?.split ? pay.rows.filter((r) => r.method !== 'gift_card') : [];
+  return rest.length === 1 ? rest[0].method : 'cash';
 }
