@@ -24,6 +24,13 @@ export function toSign(documents) {
 /** Le firme valide, dalla più recente (le revocate non si mostrano come firmate). */
 export const signedList = (signatures) => (signatures || []).filter((s) => s.valid);
 
+/**
+ * Ha firmato il modulo marketing e poi ha spento le promozioni: la firma resta
+ * nello storico, ma «Firmato» da solo faceva credere che gli invii continuassero
+ * (07-08 della revisione del 22/12/2026).
+ */
+export const promosOff = (signature, preferences) => signature?.document_kind === 'marketing' && !!preferences && !preferences.marketing;
+
 export const channelLabel = (channel, t) => ({
   whatsapp: 'WhatsApp', email: 'Email', sms: 'SMS', phone: t('Telefonate', 'Phone calls'),
 }[channel] || channel);

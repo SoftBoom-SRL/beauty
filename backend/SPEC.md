@@ -1805,9 +1805,12 @@ quello. Il lato staff non dipende dagli interruttori.
   (409 su una versione non più in uso), DELETE `/documents/{id}` → {ok,
   archived} (mai firmato: eliminato; firmato: archiviato).
 - GET `/clients/{id}` → {documents: [{document_id, kind, title_it/en, version,
-  status signed|outdated|missing, …}], signatures, health, preferences, events,
-  app_enabled, app_health} (gli ultimi due: se la cliente può firmare e dare la
-  dichiarazione anche dall'app).
+  status signed|outdated|missing, consent_withdrawn, consent_withdrawn_at, …}],
+  signatures, health, preferences, events, app_enabled, app_health} (gli ultimi
+  due: se la cliente può firmare e dare la dichiarazione anche dall'app).
+  `consent_withdrawn`: ha firmato, ma il consenso privacy o marketing della
+  scheda è spento (tolto dalla scheda o dall'app); la firma non si tocca, è una
+  prova, e la dashboard ripropone il modulo.
 - GET `/clients/{id}/signatures/{sid}` (testo della versione firmata, immagine con
   URL firmato, health_snapshot, ip, user_agent); POST `/clients/{id}/signatures`
   {document_id, channel tablet|paper|staff, lang, signer_name, signature_png

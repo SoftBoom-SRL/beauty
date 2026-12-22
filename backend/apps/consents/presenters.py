@@ -6,7 +6,12 @@ sotto un prefisso riservato e senza token non si scarica.
 
 from common.media import signed_media_url
 
+from .checks import MISSING
 from .health import HEALTH_FIELDS, has_alerts
+from .models import ConsentDocument
+
+# I moduli che accendono un consenso della scheda (`Client.consents`).
+CARD_CONSENTS = (ConsentDocument.Kind.PRIVACY, ConsentDocument.Kind.MARKETING)
 
 
 def _user_name(user) -> str:
@@ -127,8 +132,16 @@ def event_out(event) -> dict:
     }
 
 
-def status_row(doc, status: str) -> dict:
-    """Un modulo in uso con lo stato della cliente (signed | outdated | missing)."""
+def status_row(doc, status: str, client) -> dict:
+    """Un modulo in uso con lo stato della cliente (signed | outdated | missing).
+
+    Privacy e marketing si spengono anche dalla scheda o dall'app, e la firma
+    resta: è una prova. Il modulo però risultava «Firmato» e basta, mentre gli
+    invii leggono un consenso spento, e a chi ci ripensava non si riproponeva:
+    `consent_withdrawn` lo dice (07-08 della revisione del 22/12/2026).
+    """
+    consents = client.consents or {}
+    withdrawn = status != MISSING and doc.kind in CARD_CONSENTS and not consents.get(doc.kind)
     return {
         "document_id": doc.id,
         "kind": doc.kind,
@@ -138,4 +151,6 @@ def status_row(doc, status: str) -> dict:
         "requires_signature": doc.requires_signature,
         "service_ids": sorted(s.id for s in doc.services.all()),
         "status": status,
+        "consent_withdrawn": withdrawn,
+        "consent_withdrawn_at": (consents.get(f"{doc.kind}_revoked_at") or None) if withdrawn else None,
     }

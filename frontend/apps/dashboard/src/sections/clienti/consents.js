@@ -3,6 +3,7 @@
 // fonti, stato della cliente rispetto a un modulo, la dichiarazione di salute
 // in evidenza, il corpo dei salvataggi, cosa manca per poter firmare.
 import { mediaUrl } from '@youty/shared';
+import { dateLabel } from './helpers.js';
 
 export const CHANNELS = ['whatsapp', 'email', 'sms', 'phone'];
 export const HEALTH_FIELDS = ['allergies', 'sensitivities', 'contraindications', 'medications', 'pregnancy', 'notes'];
@@ -57,9 +58,25 @@ export const signerOf = (mini, detail) => ({
   lang: detail?.lang || mini?.lang || 'it',
 });
 
-/** Stato della cliente rispetto alla versione in uso di un modulo. */
+/**
+ * Lo stato da mostrare per un modulo: privacy e marketing si spengono anche
+ * dalla scheda o dall'app e la firma resta. «Firmato» in verde diceva il
+ * contrario di quello che leggono gli invii, e a chi ci ripensava non si
+ * poteva più far firmare (07-08 della revisione del 22/12/2026).
+ */
+export const docStatus = (d) => (d?.status === 'signed' && d.consent_withdrawn ? 'withdrawn' : d?.status);
+
+/** «firmato, poi consenso tolto il 3 mar 2026», o '' se il consenso c'è. */
+export function withdrawnNote(d, t, lang) {
+  if (!d?.consent_withdrawn) return '';
+  const day = dateLabel(d.consent_withdrawn_at, lang);
+  return day ? t(`firmato, poi consenso tolto il ${day}`, `signed, then consent withdrawn on ${day}`) : t('firmato, poi consenso tolto', 'signed, then consent withdrawn');
+}
+
+/** Stato della cliente rispetto alla versione in uso di un modulo (`docStatus`). */
 export function docStatusMeta(status, t) {
   if (status === 'signed') return { label: t('Firmato', 'Signed'), color: 'var(--ok)', tint: 'var(--ok-tint)' };
+  if (status === 'withdrawn') return { label: t('Consenso tolto', 'Consent withdrawn'), color: 'var(--muted)', tint: 'var(--surface-2)' };
   if (status === 'outdated') return { label: t('Da rinnovare', 'To renew'), color: 'var(--warn)', tint: 'var(--warn-tint)' };
   return { label: t('Da firmare', 'To sign'), color: 'var(--muted)', tint: 'var(--surface-2)' };
 }

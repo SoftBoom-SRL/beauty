@@ -193,7 +193,7 @@ def client_consents(request, client_id: int):
     rows = checks.documents_for_client(client)
     current = app_settings.get_settings(ctx.salon)
     return {
-        "documents": [status_row(d, s) for d, s in rows],
+        "documents": [status_row(d, s, client) for d, s in rows],
         "signatures": [signature_out(s) for s in signatures.signatures_of(client)],
         "health": health_out(health.profile_of(client)),
         "preferences": preferences.preferences_out(client),
@@ -359,7 +359,7 @@ def client_overview(request):
     client = ctx.client
     rows = checks.documents_for_client(client, for_app=True)
     return {
-        "documents": [status_row(d, s) for d, s in rows],
+        "documents": [status_row(d, s, client) for d, s in rows],
         "signatures": [signature_out(s, for_client=True) for s in signatures.signatures_of(client)],
         "health": health_out(health.profile_of(client)) if app_settings.health_enabled(ctx.salon) else None,
         "preferences": preferences.preferences_out(client),

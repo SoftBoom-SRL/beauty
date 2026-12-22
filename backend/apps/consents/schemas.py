@@ -129,7 +129,10 @@ class ConsentDocumentRemoveOut(Schema):
 
 class ConsentStatusOut(Schema):
     """Un modulo in uso con lo stato della cliente: `signed` (versione in uso),
-    `outdated` (firmata una versione vecchia), `missing`."""
+    `outdated` (firmata una versione vecchia), `missing`.
+    `consent_withdrawn`: ha firmato (privacy o marketing), ma il consenso della
+    scheda è spento, perché tolto dopo dalla scheda o dall'app; la firma resta
+    valida come prova. `consent_withdrawn_at`: quando, se si sa."""
 
     document_id: int
     kind: str
@@ -139,6 +142,8 @@ class ConsentStatusOut(Schema):
     requires_signature: bool
     service_ids: list[int]
     status: str
+    consent_withdrawn: bool = False
+    consent_withdrawn_at: Optional[str] = None
 
 
 # ---- Salute (ingresso: serve anche alla firma) ------------------------------
