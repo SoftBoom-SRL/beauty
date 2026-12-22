@@ -936,7 +936,8 @@ risposte in `presenters.py`.
 **Endpoint pubblici della web app** (no auth, salone per slug)
 - GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default,
   opening_hours_week}]`: la predefinita per prima, poi le sedi `bookable_online`. Con
-  più di una l'app chiede «Scegli la sede». `opening_hours_week` sono gli orari propri
+  più di una l'app chiede «Scegli la sede»; lo sa da `multi_location` di
+  `/api/core/public/branding`, e senza l'elenco non prenota. `opening_hours_week` sono gli orari propri
   della sede (null = quelli del salone del branding): la Home li mostra. Tetto per IP
   come gli altri endpoint pubblici (120 ogni 5 minuti, poi 429).
 - GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come

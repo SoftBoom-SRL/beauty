@@ -2,11 +2,11 @@
 import { Icon, fmtEur, minutesOfDay, timeLabel } from '@youty/shared';
 import { DepositDue } from '../../components/DepositDue.jsx';
 import { SuccessScreen } from '../../components/SuccessScreen.jsx';
-import { apptServiceNames } from '../../lib/appointments.js';
+import { apptPlaceLabel, apptServiceNames } from '../../lib/appointments.js';
 import { fmtDayMed } from '../../lib/dates.js';
 
 export function renderDone(p) {
-  const { t, lang, brand, setView, fireToast, booked, alreadyBooked, location } = p;
+  const { t, lang, brand, setView, fireToast, booked, alreadyBooked } = p;
   const dep = Number(booked.deposit_amount || 0);
   const depRequired = booked.deposit_status === 'required' && dep > 0;
   const day = fmtDayMed(booked.start, lang);
@@ -21,11 +21,11 @@ export function renderDone(p) {
         `Appointment confirmed for ${day} at ${time}. We've sent your confirmation on WhatsApp 💫`)];
   return (
     <SuccessScreen brand={brand} title={title} text={text}>
-      {/* con più sedi: in quale, con l'indirizzo */}
-      {location && (
+      {/* con più sedi: in quale, con l'indirizzo (la manda il server) */}
+      {apptPlaceLabel(booked) && (
         <div className="t-sm" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12, color: 'var(--ink-2)', fontWeight: 600 }}>
           <Icon name="mapPin" size={15} color="var(--brand-ink)" />
-          {location.name}{location.address ? ' · ' + location.address : ''}
+          {apptPlaceLabel(booked)}
         </div>
       )}
       {depRequired && (

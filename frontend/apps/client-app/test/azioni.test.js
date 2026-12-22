@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { fail, fakeCtx, loadScreen, lost, pending, reply, tap, text, calls } from './fake-app.mjs';
+import { BRAND, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text, calls } from './fake-app.mjs';
 import { button, findAll, mount, settle, textOf } from './load.mjs';
 
 const { default: Profilo } = await loadScreen('src/screens/Profilo.jsx');
@@ -288,9 +288,10 @@ test('Aggiungersi alla lista d\'attesa: il servizio arrivato da Prenota, l\'orar
   } finally { t.unmount(); }
 });
 
+const LOCS = [{ id: 1, name: 'Centro', address: 'Via Roma 1', is_default: true }, { id: 2, name: 'Mare', address: 'Lungomare 5', is_default: false }];
+const CATS = [{ id: 1, name_it: 'Capelli', name_en: 'Hair', services: [{ id: 10, name_it: 'Taglio', price: '30.00', duration_min: 45 }] }];
+
 test('Lista d\'attesa con più sedi: si sceglie la sede, e listino e richiesta sono di quella (rilievo #1)', async () => {
-  const LOCS = [{ id: 1, name: 'Centro', address: 'Via Roma 1', is_default: true }, { id: 2, name: 'Mare', address: 'Lungomare 5', is_default: false }];
-  const CATS = [{ id: 1, name_it: 'Capelli', name_en: 'Hair', services: [{ id: 10, name_it: 'Taglio', price: '30.00', duration_min: 45 }] }];
   const services = (loc) => ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour', location_id: loc }, auth: false }];
   // arriva da Prenota, dove aveva scelto il Mare
   fakeCtx({ viewParams: { serviceId: 10, locationId: 2 } });
@@ -316,6 +317,25 @@ test('Lista d\'attesa con più sedi: si sceglie la sede, e listino e richiesta s
     s.render();
     s.render();
     assert.equal(button(s.tree, /Conferma richiesta/).props.disabled, true);
+  } finally { s.unmount(); }
+});
+
+test('Lista d\'attesa con più sedi e l\'elenco che non arriva: si richiede, e senza sede non si manda', async () => {
+  fakeCtx({ viewParams: { serviceId: 10 }, brand: { ...BRAND, multiLocation: true } });
+  const s = mount(WaitlistNew);
+  const send = () => button(s.tree, /Conferma richiesta/).props.disabled;
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], CATS);
+    await lost(pending('get', '/api/agenda/public/locations')[0]);
+    s.render();
+    assert.match(text(s), /SedeNon siamo riusciti a caricare le sedi\.RiprovaServizio/);
+    assert.equal(send(), true);
+    await tap(s, 'Riprova');
+    await reply(pending('get', '/api/agenda/public/locations')[1], LOCS);
+    s.render();
+    s.render();
+    assert.match(text(s), /SedeCentro.*Mare/);
+    assert.equal(send(), false);
   } finally { s.unmount(); }
 });
 

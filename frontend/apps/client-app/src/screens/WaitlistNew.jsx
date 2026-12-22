@@ -20,8 +20,9 @@ import { svcMinutes, svcLangName, catIcon } from '../lib/catalog.js';
 
 export default function WaitlistNew() {
   const { t, lang, brand, setView, viewParams, fireToast } = useApp();
-  const { locations, error: locError } = usePublicLocations(SALON_SLUG);
-  const multiLocation = !locError && hasLocationChoice(locations);
+  const { locations, error: locationsError, reload: reloadLocations } = usePublicLocations(SALON_SLUG);
+  // finché l'elenco non arriva lo dice il branding, come in Prenota
+  const multiLocation = locations ? hasLocationChoice(locations) : brand.multiLocation;
   const [locationId, setLocationId] = React.useState(null);
   React.useEffect(() => {
     // quella della prenotazione da cui si arriva, o dell'ultima volta, o la principale
@@ -82,22 +83,27 @@ export default function WaitlistNew() {
         {multiLocation && (
           <React.Fragment>
             <div className="t-meta" style={{ marginBottom: 11 }}>{t('Sede', 'Location')}</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
-              {locations.map((loc) => {
-                const on = chosenLocation === loc.id;
-                return (
-                  <button key={loc.id} className="press" onClick={() => setLocationId(loc.id)} aria-pressed={on}
-                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 14, borderRadius: 'var(--r-md)', textAlign: 'left', border: '1.5px solid ' + (on ? 'var(--brand)' : 'var(--hair)'), background: on ? 'var(--brand-tint)' : 'var(--paper-0)' }}>
-                    <Icon name="mapPin" size={18} color="var(--brand-ink)" />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: on ? 800 : 700, fontSize: 15 }}>{loc.name}</div>
-                      {loc.address && <div className="t-sm" style={{ color: 'var(--muted)' }}>{loc.address}</div>}
-                    </div>
-                    {on && <Icon name="check" size={18} color="var(--brand)" stroke={2.4} />}
-                  </button>
-                );
-              })}
-            </div>
+            {!locations && locationsError ? (
+              <NotLoaded what={t('le sedi', 'the locations')} onRetry={reloadLocations} t={t} style={{ marginBottom: 22 }} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
+                {!locations && <div className="skel" style={{ height: 64, borderRadius: 'var(--r-md)' }} />}
+                {(locations || []).map((loc) => {
+                  const on = chosenLocation === loc.id;
+                  return (
+                    <button key={loc.id} className="press" onClick={() => setLocationId(loc.id)} aria-pressed={on}
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 14, borderRadius: 'var(--r-md)', textAlign: 'left', border: '1.5px solid ' + (on ? 'var(--brand)' : 'var(--hair)'), background: on ? 'var(--brand-tint)' : 'var(--paper-0)' }}>
+                      <Icon name="mapPin" size={18} color="var(--brand-ink)" />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: on ? 800 : 700, fontSize: 15 }}>{loc.name}</div>
+                        {loc.address && <div className="t-sm" style={{ color: 'var(--muted)' }}>{loc.address}</div>}
+                      </div>
+                      {on && <Icon name="check" size={18} color="var(--brand)" stroke={2.4} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </React.Fragment>
         )}
 

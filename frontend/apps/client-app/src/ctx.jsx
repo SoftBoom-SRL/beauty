@@ -54,6 +54,7 @@ export function AppProvider({ children }) {
         // La soglia di preavviso è configurabile: se il branding non la espone
         // ancora si resta sul 24 di `makeBrand`, mai su un testo fisso.
         cancelMinHours: b.cancel_min_hours,
+        multiLocation: b.multi_location,
       }));
     } catch (err) {
       // Sotto «Impossibile caricare il salone» (App.jsx) il messaggio del

@@ -254,3 +254,7 @@ class PublicBrandingOut(Schema):
     # «24h» a codice fisso, e un salone con una soglia diversa prometteva alle
     # clienti una regola che il server poi non applicava.
     cancel_min_hours: int = 24
+    # Più di una sede prenotabile dall'app (`/api/agenda/public/locations`). L'app
+    # lo sa così anche quando l'elenco delle sedi non arriva: prima prenotava
+    # nella principale senza dirlo (12-04 della revisione del 22/12/2026).
+    multi_location: bool = False

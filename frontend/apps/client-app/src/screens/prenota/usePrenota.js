@@ -18,9 +18,9 @@ import { bookOnce, findSent, isUnknown } from './bookOnce.js';
 import { bookingBody } from './note.js';
 import { STEP } from './steps.js';
 
-/** `app`: t, lang, session e fireToast dal contesto. Restituisce quello che
+/** `app`: t, lang, brand, session e fireToast dal contesto. Restituisce quello che
  *  disegnano i passi (vedi index.jsx). */
-export function usePrenota({ t, lang, session, fireToast }) {
+export function usePrenota({ t, lang, brand, session, fireToast }) {
   /* La sede: solo con più sedi, e allora listino, operatrici, orari e
    * prenotazione sono quelli della sede scelta. Finché resta null le chiamate
    * sono quelle di sempre e il backend usa la sede principale: con una sede
@@ -28,28 +28,33 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const [locationId, setLocationId] = React.useState(null);
   const { cats, error: catError, reload: reloadCats } = usePublicServices(SALON_SLUG, locationId);
   const { operators, error: operatorsError, reload: reloadOperators } = usePublicOperators(SALON_SLUG, locationId);
-  const { locations, error: locError } = usePublicLocations(SALON_SLUG);
+  const { locations, error: locationsError, reload: reloadLocations } = usePublicLocations(SALON_SLUG);
   const [step, setStep] = React.useState(STEP.CHOICE);  // vedi steps.js
   const [locationConfirmed, setLocationConfirmed] = React.useState(false);
-  // Con un errore sulle sedi si prenota nella principale, come prima.
-  const multiLocation = !locError && hasLocationChoice(locations);
+  // Finché l'elenco non arriva lo dice il branding: con più sedi senza elenco non
+  // si va avanti. Prima, se la chiamata non riusciva, il passo spariva e la visita
+  // nasceva nella principale senza che nessuno schermo lo dicesse (12-04 della
+  // revisione del 22/12/2026).
+  const multiLocation = locations ? hasLocationChoice(locations) : brand.multiLocation;
   // Proposta: quella dell'ultima volta su questo telefono, o la principale.
   React.useEffect(() => {
     if (multiLocation && locationId === null) setLocationId(pickLocation(locations, recallLocation(SALON_SLUG)));
   }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps -- si propone una volta, quando arrivano
-  const location = multiLocation ? locations.find((l) => l.id === locationId) || null : null;
+  const location = (multiLocation && locations?.find((l) => l.id === locationId)) || null;
   const chooseLocation = (id) => setLocationId(id);
   const confirmLocation = () => {
     if (location) rememberLocation(SALON_SLUG, location.id);
     setLocationConfirmed(true);
     setStep(STEP.SERVICE);
   };
-  // «Prenota nell'app» porta alla sede solo con più sedi: con una sede sola (e
-  // finché le sedi non sono arrivate) si va ai servizi come sempre. Se le sedi
-  // arrivano quando la cliente è già ai servizi, si torna a chiedergliela.
+  // «Prenota nell'app» porta alla sede solo con più sedi: con una sede sola si va
+  // ai servizi come sempre. Se si scopre che sono più d'una quando la cliente è già
+  // più avanti (l'app era aperta da prima), si torna a chiedergliela: listino, orari
+  // e orario scelto erano della principale. E se intanto ne è rimasta una, si passa.
   const startBooking = () => setStep(multiLocation ? STEP.LOCATION : STEP.SERVICE);
   React.useEffect(() => {
-    if (multiLocation && !locationConfirmed && step === STEP.SERVICE) setStep(STEP.LOCATION);
+    if (multiLocation && !locationConfirmed && step >= STEP.SERVICE && step < STEP.DONE) setStep(STEP.LOCATION);
+    else if (!multiLocation && step === STEP.LOCATION) setStep(STEP.SERVICE);
   }, [multiLocation, locationConfirmed, step]);
   const [serviceIds, setServiceIds] = React.useState([]);
   const [dayIdx, setDayIdx] = React.useState(0);
@@ -183,6 +188,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   React.useEffect(() => { if (step === STEP.TIME) loadSlots(dayIdx); }, [step, dayIdx, loadSlots]);
   // «Riprova»: tutto quello che non è arrivato, perché di solito manca insieme.
   const retry = () => {
+    if (locationsError) reloadLocations();
     if (catError) reloadCats();
     if (operatorsError) reloadOperators();
     if (slotsFailed) loadSlots(dayIdx);
@@ -312,7 +318,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   };
 
   return {
-    step, setStep, startBooking, locations, multiLocation, location, chooseLocation, confirmLocation,
+    step, setStep, startBooking, locations, locationsFailed: !locations && !!locationsError, multiLocation, location, chooseLocation, confirmLocation,
     cats, catsFailed: !cats && !!catError, retry, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
     dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots, slotsFailed, operatorsFailed: !operators && !!operatorsError,
     booking, noAnswer, booked, alreadyBooked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
