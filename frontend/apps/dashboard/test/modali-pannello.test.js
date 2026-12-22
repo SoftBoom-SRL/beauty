@@ -253,6 +253,24 @@ test('salvataggio su una versione superata (412): mai forzare, si ricarica e si 
   assert.deepEqual(g.lastToast(), { msg: 'L’appuntamento è stato modificato da un’altra postazione', icon: 'alert' });
 });
 
+test('mentre si salva i servizi non si toccano: la risposta riscrive le righe (09-18)', async () => {
+  const g = setup();
+  await settle(g);
+  const editor = () => find(g.m.tree, (el) => el.type === 'fieldset');
+  assert.ok(find(editor(), (el) => el.props?.['aria-label'] === 'Ora di fine del servizio'), 'le righe dei servizi stanno lì dentro');
+  assert.equal(editor().props.disabled, false);
+  g.button('Bea', editor()).props.onClick();          // il taglio passa a Bea
+  g.render();
+  let saved;
+  g.state.onPut = () => new Promise((r) => { saved = r; });
+  g.footButton('Salva').props.onClick();
+  await settle(g);
+  assert.equal(editor().props.disabled, true);
+  saved({ ...visit(), updated_at: '2026-09-20T09:00:00.000000+00:00' });
+  await settle(g);
+  assert.equal(editor().props.disabled, false);
+});
+
 test('annullamento chiesto dalla cliente sotto le 24 ore: by_client e caparra trattenuta', async () => {
   const appt = visit({ start: new Date(Date.now() + 2 * 3600000).toISOString(), deposit_status: 'paid', deposit_amount: '20.00' });
   const g = setup(appt);

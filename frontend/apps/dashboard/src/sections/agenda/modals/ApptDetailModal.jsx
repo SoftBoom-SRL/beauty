@@ -641,16 +641,21 @@ export default function ApptDetailModal({ appointment, onMutate, onClose, onShow
           {!itemsEditable ? (
             <ServicesReadOnly appt={appt} operators={operators} t={t} lang={lang} />
           ) : (
-            <ServicesEditor
-              appt={appt} editItems={editItems} spans={spans} gaps={gaps} startMin={startMin} justAdded={justAdded} addedRef={addedRef}
-              addingSvc={addingSvc} setAddingSvc={setAddingSvc} addonFor={addonFor} setAddonFor={setAddonFor} editTotal={editTotal} itemsDirty={itemsDirty}
-              operators={operators} team={team} opColors={opColors} t={t} lang={lang}
-              catalog={{ svcOf, svcColor, eligibleOps, svcDisplayName, catalogSoak, activeServices, addonServices }}
-              rows={{
-                draftOf, setDraft, commitItemStart, commitItemEnd, setItemDuration, clampItemDuration, setItemOperator, setItemGap,
-                removeServiceItem, addServiceItem, addAddonItem,
-              }}
-            />
+            /* Fermo mentre si salva: la risposta riscrive le righe, e la durata
+               cambiata in quel momento tornava quella salvata senza un avviso
+               (09-18 della revisione del 22/12/2026). */
+            <fieldset disabled={savingItems} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <ServicesEditor
+                appt={appt} editItems={editItems} spans={spans} gaps={gaps} startMin={startMin} justAdded={justAdded} addedRef={addedRef}
+                addingSvc={addingSvc} setAddingSvc={setAddingSvc} addonFor={addonFor} setAddonFor={setAddonFor} editTotal={editTotal} itemsDirty={itemsDirty}
+                operators={operators} team={team} opColors={opColors} t={t} lang={lang}
+                catalog={{ svcOf, svcColor, eligibleOps, svcDisplayName, catalogSoak, activeServices, addonServices }}
+                rows={{
+                  draftOf, setDraft, commitItemStart, commitItemEnd, setItemDuration, clampItemDuration, setItemOperator, setItemGap,
+                  removeServiceItem, addServiceItem, addAddonItem,
+                }}
+              />
+            </fieldset>
           )}
 
         </div>
