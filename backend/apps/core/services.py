@@ -368,7 +368,7 @@ def online_locations(salon) -> list:
     return [main, *others]
 
 
-def make_only_default_location(salon, location) -> None:
+def make_only_default_location(salon, location, *, before) -> None:
     """La sede predefinita è UNA: le altre vanno azzerate nella stessa transazione.
 
     Chi legge fa `filter(is_default=True).first()` (`default_location`), che
@@ -376,10 +376,17 @@ def make_only_default_location(salon, location) -> None:
     seconda, la scelta del titolare veniva ignorata e dall'interfaccia non c'era
     modo di correggerla. La chiamano l'API delle sedi e l'admin: stava in
     core/api.py, e il salvataggio da /admin/ ne restava senza.
+
+    `before`: la `default_location` letta prima di salvare (None se non c'era).
+    Se perde il posto resta prenotabile online: il suo interruttore era spento
+    perché la predefinita lo è sempre, e scegliendone un'altra spariva dalla web
+    app senza che nessuno l'avesse deciso (11-04 della revisione del 22/12/2026).
     """
     Location.objects.filter(salon=salon, is_default=True).exclude(pk=location.pk).update(
         is_default=False
     )
+    if before is not None and before.pk != location.pk:
+        Location.objects.filter(pk=before.pk).update(bookable_online=True)
 
 
 def location_delete_blocker(location, *, deleting=()) -> str | None:

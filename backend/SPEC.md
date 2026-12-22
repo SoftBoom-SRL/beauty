@@ -920,7 +920,8 @@ risposte in `presenters.py`.
   `db_default`), scritto da POST/PUT `/api/core/locations` (facoltativo: se manca resta
   com'è) e letto in `LocationOut`. La predefinita si prenota sempre; le altre solo se
   accese dal titolare (Impostazioni → Sedi). Un salone che aveva già più sedi resta
-  con l'app sulla predefinita finché il titolare non ne accende un'altra.
+  con l'app sulla predefinita finché il titolare non ne accende un'altra. Scegliendo
+  un'altra predefinita, quella di prima resta prenotabile (`bookable_online` acceso).
 
 **Endpoint pubblici della web app** (no auth, salone per slug)
 - GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default,
