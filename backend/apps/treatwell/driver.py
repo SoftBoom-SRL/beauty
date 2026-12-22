@@ -17,13 +17,21 @@ from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
+from common.phone import phone_key
+
 from . import schedule
 
 ROME = ZoneInfo("Europe/Rome")
-ACTIVE = {"booked", "checked_in", "requested"}
+# Un appuntamento vero e proprio; «requested» è la bozza che nasce cliccando uno slot.
+BOOKED = {"booked", "checked_in"}
+ACTIVE = BOOKED | {"requested"}
+# Già chiuso alla cassa di là: non si sposta e non si riprenota.
+CLOSED = {"checked_out", "archived"}
 NOTE = "Prenotato da YouRang"
 CUSTOMER_PAGE = 2000
 CUSTOMER_FIELDS = "id,full_name,first_name,last_name,phone,email,blacklisted_at"
+# Per quanto vale la rubrica di Treatwell letta per cercare un numero.
+CUSTOMERS_MAX_AGE = dt.timedelta(hours=6)
 RESYNC_WINDOW_DAYS = 14
 
 # Raccolte dei dati di riferimento e come le chiama Treatwell (synch.json e canale in tempo reale).
@@ -38,12 +46,66 @@ REFERENCE_KEYS = {
 }
 
 
+# Il plugin non è entrato nel gestionale: la chiamata non è mai partita, e
+# finché nessuno rifà il login non parte nemmeno la prossima.
+LOGIN_CODES = {"NOT_LOGGED_IN", "BAD_CREDENTIALS", "LOGIN_FAILED"}
+
+
 class TreatwellError(Exception):
     def __init__(self, message, *, code="API_ERROR", status=None, retry=False):
         super().__init__(message)
         self.code = code
         self.status = status
         self.retry = retry
+
+
+class Progress:
+    """Che cosa è già successo su Treatwell durante un'operazione.
+
+    Un'operazione è fatta di più chiamate, e può interrompersi a metà. L'esito
+    «non riuscita» porta lo stesso ciò che è fatto: gli appuntamenti scritti (con
+    il loro id nuovo), quelli tolti, la cliente creata, le bozze rimaste. Senza,
+    il tentativo dopo ripartiva da capo: una seconda prenotazione, una seconda
+    scheda, gli id di prima cercati invano (06-02 e 06-05 della revisione del
+    22/12/2026).
+    """
+
+    def __init__(self, drafts=()):
+        self.written: dict[int, dict] = {}   # posto del servizio nella visita → appuntamento
+        self.adopted: set[int] = set()       # c'erano già là: non li abbiamo scritti adesso
+        self.replaced: dict[int, int] = {}   # id di prima → id nuovo
+        self.cancelled: list[int] = []
+        # Bozze di cui non si sa se la conferma è passata, anche dei tentativi di prima.
+        self.drafts: list[int] = list(drafts)
+        self.conflicts: list[str] = []
+        self.customer_id = None
+        # C'è in giro qualcosa di scritto da noi di cui non si conosce l'id.
+        self.unsure = False
+
+    @property
+    def ids(self) -> set:
+        return {a["id"] for a in self.written.values()}
+
+    def wrote(self, order: int, appointment: dict, *, instead_of=None) -> None:
+        self.written[order] = {**appointment, "order": order}
+        if instead_of is not None and instead_of != appointment["id"]:
+            self.replaced[instead_of] = appointment["id"]
+            self.removed(instead_of)
+
+    def removed(self, tw_id) -> None:
+        if tw_id not in self.cancelled:
+            self.cancelled.append(tw_id)
+
+    def report(self) -> dict:
+        return {
+            "appointments": [self.written[order] for order in sorted(self.written)],
+            "cancelled": self.cancelled,
+            "conflict": "; ".join(self.conflicts),
+            "replaced": self.replaced,
+            "drafts": self.drafts,
+            "unsure": self.unsure,
+            "customer_id": self.customer_id,
+        }
 
 
 def _by_id(items) -> dict:
@@ -100,7 +162,31 @@ def normalize_customer(c: dict) -> dict:
         "full_name": full,
         "phone": c.get("phone") or "",
         "email": c.get("email") or "",
+        "blacklisted_at": c.get("blacklisted_at"),
     }
+
+
+def _fold(text) -> str:
+    return " ".join(str(text or "").casefold().split())
+
+
+def _same_person(a: dict, customer: dict) -> bool:
+    """L'appuntamento di Treatwell è di questa cliente? Per id, per telefono, e solo senza numero per nome."""
+    if customer.get("treatwell_id") and a.get("customer_id") == customer["treatwell_id"]:
+        return True
+    here, there = phone_key(customer.get("phone") or ""), phone_key(a.get("customer_phone_number") or "")
+    if here and there:
+        return here == there
+    name = _fold(customer.get("full_name"))
+    return bool(name) and name == _fold(a.get("customer_full_name"))
+
+
+def _notes(op: dict) -> str:
+    return " – ".join(x for x in [NOTE, op.get("notes") or ""] if x)
+
+
+def _hhmm(a: dict) -> str:
+    return str(a.get("time_timepart") or "")[:5]
 
 
 def with_offset(date: str, time: str) -> str:
@@ -125,6 +211,9 @@ class Driver:
         self.call = call
         self.venue_id = int(venue_id)
         self.ref = ref or {}
+        self._days: dict[str, list] = {}   # le giornate lette dall'operazione in corso
+        self._phones: dict[str, dict] = {}   # numero → cliente di Treatwell
+        self._phones_at: dt.datetime | None = None
 
     def vp(self, suffix: str) -> str:
         return f"/venues/{self.venue_id}{suffix}"
@@ -141,7 +230,11 @@ class Driver:
             detail = ""
             if isinstance(data, dict):
                 detail = " ".join(str(x) for x in [data.get("errors") or "", " ".join(data.get("info") or [])] if x)
-            raise TreatwellError(f"Il gestionale esterno ha risposto {status}{': ' + detail if detail else ''}", status=status, retry=status >= 500 or status == 0)
+            raise TreatwellError(
+                f"Il gestionale esterno ha risposto {status}{': ' + detail if detail else ''}",
+                # 408 e 429 dicono «riprova più tardi», come un errore del server.
+                status=status, retry=status >= 500 or status in (0, 408, 429),
+            )
         if isinstance(data, dict) and "data" in data:
             return data["data"]
         return data
@@ -244,9 +337,63 @@ class Driver:
 
     async def _appointment(self, tw_id) -> dict:
         data = await self.api("GET", self.vp(f"/appointments/{tw_id}.json"))
-        if not (data or {}).get("appointment"):
-            raise TreatwellError(f"Appuntamento {tw_id} non trovato sul gestionale esterno")
+        if not isinstance(data, dict) or "appointment" not in data:
+            raise TreatwellError(f"Risposta del gestionale esterno non leggibile (appuntamento {tw_id})", retry=True)
+        if not data["appointment"]:
+            raise TreatwellError(f"Appuntamento {tw_id} non trovato sul gestionale esterno", status=404)
         return data["appointment"]
+
+    async def lookup(self, tw_id) -> dict | None:
+        """L'appuntamento, o None solo se Treatwell dice che non c'è (404).
+
+        Ogni altro errore (sessione scaduta, 500, tempo scaduto) non dice niente
+        dell'appuntamento e si rilancia: trattato come «non c'è», una disdetta
+        risultava fatta con la prenotazione ancora viva là, e nessuno la
+        ritentava (06-06 della revisione del 22/12/2026).
+        """
+        try:
+            return await self._appointment(tw_id)
+        except TreatwellError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    async def _reread(self, tw_id, sent: dict, answer=None) -> dict:
+        """L'appuntamento appena scritto, riletto; se la rilettura non riesce, com'è stato mandato.
+
+        A questo punto la scrittura è passata: un errore qui (500, tempo scaduto,
+        scheda chiusa) diventava «riprova», e ogni tentativo ne scriveva un altro
+        (06-05 della revisione del 22/12/2026).
+        """
+        try:
+            return await self._appointment(tw_id)
+        except Exception:  # noqa: BLE001 — vedi sopra: la scrittura c'è, manca solo la conferma
+            known = (answer or {}).get("appointment") if isinstance(answer, dict) else None
+            return {**sent, **(known or {}), "id": tw_id}
+
+    def _sent(self, item: dict, smt: dict, customer_id, name="") -> dict:
+        """Un appuntamento nella forma di Treatwell, con quello che gli abbiamo chiesto."""
+        return {
+            "state": "booked",
+            "staff_member_id": item["staff_id"],
+            "staff_member_treatment_id": smt["id"],
+            "customer_id": customer_id,
+            "customer_full_name": name,
+            "time_datepart": item["date"],
+            "time_timepart": f"{item['time']}:00",
+            "data": {"staff_member_treatment": {"venue_treatment_id": item["service_id"], "duration": smt.get("duration")}},
+        }
+
+    async def _day(self, date: str) -> list[dict]:
+        """Gli appuntamenti di quel giorno com'erano all'inizio dell'operazione (una lettura sola).
+
+        Per i conflitti non contano quelli che l'operazione stessa sta scrivendo:
+        il secondo servizio di una visita risultava sopra il primo.
+        """
+        if date not in self._days:
+            day = dt.date.fromisoformat(date)
+            self._days[date] = await self.appointments_between(day, day)
+        return self._days[date]
 
     async def conflict_for(self, item: dict, exclude_ids=()) -> str:
         day = dt.date.fromisoformat(item["date"])
@@ -254,34 +401,99 @@ class Driver:
         window = schedule.day_schedule(self.ref, item["staff_id"], day)
         if window is None:
             return f"il {item['date']} {name} non lavora sul gestionale esterno"
-        appts = await self.appointments_between(day, day)
-        taken = schedule.busy(self.ref, appts, item["staff_id"], day, exclude_ids)
+        taken = schedule.busy(self.ref, await self._day(item["date"]), item["staff_id"], day, exclude_ids)
         if not schedule.is_free(window, taken, schedule.to_min(item["time"]), int(item["duration_min"])):
             return f"alle {item['time']} del {item['date']} {name} non era libera sul gestionale esterno"
         return ""
 
-    async def _customer(self, customer: dict) -> dict:
+    def remember_customers(self, customers) -> None:
+        """Le clienti create o cambiate su Treatwell, annunciate dal canale in tempo reale."""
+        for c in customers or []:
+            key = phone_key(c.get("phone") or "")
+            if key and c.get("id"):
+                self._phones.setdefault(key, c)
+
+    async def _customer_by_phone(self, phone: str, *, fresh=False) -> dict | None:
+        """La cliente di Treatwell con quel numero, dalla rubrica letta al più ogni sei ore."""
+        key = phone_key(phone or "")
+        if not key:
+            return None
+        now = timezone.now()
+        if fresh or self._phones_at is None or now - self._phones_at > CUSTOMERS_MAX_AGE:
+            self._phones = {}
+            self.remember_customers(await self.all_customers())
+            self._phones_at = now
+        return self._phones.get(key)
+
+    async def _customer(self, customer: dict, done: Progress) -> dict:
         if customer.get("treatwell_id"):
             return {"id": customer["treatwell_id"], "full_name": customer.get("full_name") or ""}
-        body = {"customer": {"full_name": customer.get("full_name") or "Cliente YouRang", "phone": customer.get("phone") or ""}}
-        if customer.get("email"):
-            body["customer"]["email"] = customer["email"]
-        created = (await self.api("POST", self.vp("/customers.json"), body=body)).get("customer") or {}
-        if not created.get("id"):
+        phone = customer.get("phone") or ""
+        try:
+            # Può essere già cliente là senza che qui si sappia: una seconda scheda
+            # con lo stesso numero dividerebbe in due il suo storico.
+            card = await self._customer_by_phone(phone)
+        except TreatwellError as exc:
+            if exc.status is None:
+                raise
+            card = None  # rubrica illeggibile adesso: la prenotazione non aspetta
+        if card is None:
+            body = {"customer": {"full_name": customer.get("full_name") or "Cliente YouRang", "phone": phone}}
+            if customer.get("email"):
+                body["customer"]["email"] = customer["email"]
+            try:
+                card = (await self.api("POST", self.vp("/customers.json"), body=body)).get("customer") or {}
+            except TreatwellError as exc:
+                # Scheda rifiutata: il numero può essere di una cliente nata là dopo la
+                # lettura della rubrica. Se c'è si prenota per lei.
+                card = await self._customer_by_phone(phone, fresh=True) if exc.status == 422 else None
+                if card is None:
+                    raise
+        if not card.get("id"):
             raise TreatwellError("Il gestionale esterno non ha creato la cliente")
-        return created
+        self.remember_customers([card])
+        done.customer_id = card["id"]
+        return card
 
-    async def _book_item(self, item: dict, customer: dict, notes: str) -> dict:
+    def _treatment(self, item: dict) -> dict:
         smt = self._smt(item["staff_id"], item["service_id"])
         if smt is None:
             raise TreatwellError(f"Sul gestionale esterno {self._staff_name(item['staff_id'])} non fa questo servizio: controlla l'abbinamento")
+        return smt
+
+    async def _already_there(self, item: dict, customer: dict, taken, *, any_time=False) -> dict | None:
+        """La prenotazione che stiamo per scrivere c'è già? Stessa cliente, operatrice, giorno e ora.
+
+        Succede dopo un tentativo interrotto (la conferma è passata, la risposta
+        no) e quando la visita sta su tutte e due le agende da prima del
+        collegamento. Si tiene quella che c'è: scriverne un'altra occupava
+        l'orario due volte (06-05). `taken`: gli appuntamenti già di un'altra
+        visita. `any_time`: anche a un'altra ora del giorno, ma solo per lo stesso
+        servizio e la stessa scheda cliente (lo spostamento di giorno passa da un
+        orario provvisorio).
+        """
+        found = [
+            a for a in await self._day(item["date"])
+            if a.get("state") in BOOKED and a.get("id") not in taken and _same_person(a, customer)
+        ]
+        exact = [a for a in found if a.get("staff_member_id") == item["staff_id"] and _hhmm(a) == item["time"]]
+        loose = [a for a in found if any_time and a.get("customer_id") == customer.get("treatwell_id")]
+        same = [a for a in (exact or loose) if self._service_of(a) == item["service_id"]]
+        return next(iter(same or exact), None)
+
+    def _service_of(self, a: dict):
+        return normalize_appointment(a, self.ref)["service_id"]
+
+    async def _book_item(self, item: dict, customer: dict, notes: str, done: Progress) -> dict:
+        smt = self._treatment(item)
         time = with_offset(item["date"], item["time"])
         draft = await self.api("POST", self.vp("/appointments.json"), body={"appointment": {"staff_member_id": item["staff_id"], "time": time}})
         tw_id = ((draft or {}).get("appointment") or {}).get("id")
         if not tw_id:
             raise TreatwellError("Il gestionale esterno non ha creato la bozza", retry=True)
+        answer = None
         try:
-            await self.api(
+            answer = await self.api(
                 "PUT", self.vp(f"/appointments/{tw_id}/book.json"),
                 body={
                     "appointment": {
@@ -293,123 +505,280 @@ class Driver:
                 },
             )
         except Exception:
-            # Mai lasciare una bozza «requested» nell'agenda di Treatwell.
-            try:
-                await self.api("DELETE", self.vp(f"/appointments/{tw_id}.json"))
-            except Exception:  # noqa: BLE001
-                pass
-            raise
-        return await self._appointment(tw_id)
+            there = await self._after_a_failed_confirmation(tw_id, done)
+            if there is None:
+                raise
+            return there
+        return await self._reread(tw_id, self._sent(item, smt, customer["id"], customer.get("full_name") or ""), answer)
 
-    async def _cancel_ids(self, ids) -> list:
-        done = []
+    async def _after_a_failed_confirmation(self, tw_id, done: Progress) -> dict | None:
+        """La conferma non ha risposto: la prenotazione c'è lo stesso, o è rimasta una bozza da togliere?
+
+        Un tempo scaduto non dice se la conferma è passata, quindi prima si
+        guarda. Una bozza «requested» non resta mai nell'agenda di Treatwell; se
+        non si riesce nemmeno a toglierla, la toglie il tentativo dopo (`drafts`).
+        """
+        try:
+            appt = await self.lookup(tw_id)
+            if appt and appt.get("state") in BOOKED:
+                return appt
+            if appt and appt.get("state") in ACTIVE:
+                await self.api("DELETE", self.vp(f"/appointments/{tw_id}.json"))
+        except Exception:  # noqa: BLE001 — l'errore da raccontare è quello della conferma
+            done.drafts.append(tw_id)
+        return None
+
+    async def _settle_drafts(self, done: Progress) -> list[int]:
+        """Le bozze lasciate dai tentativi interrotti: via. Quelle che alla fine sono
+        state confermate sono prenotazioni nostre: ne ritorna gli id."""
+        confirmed = []
+        for tw_id in list(done.drafts):
+            appt = await self.lookup(tw_id)
+            if appt and appt.get("state") in BOOKED:
+                confirmed.append(tw_id)
+            elif appt and appt.get("state") in ACTIVE:
+                await self.api("DELETE", self.vp(f"/appointments/{tw_id}.json"))
+        # Tutte insieme, alla fine: un errore a metà le lascia tutte al tentativo dopo.
+        done.drafts.clear()
+        return confirmed
+
+    async def _cancel_ids(self, ids, done: Progress) -> None:
         for tw_id in ids:
-            try:
-                appt = await self._appointment(tw_id)
-            except TreatwellError:
-                appt = None
+            appt = await self.lookup(tw_id)
             if appt and appt.get("state") in ACTIVE:
                 await self.api("PUT", self.vp(f"/appointments/{tw_id}/cancel.json"), body={})
-            done.append(tw_id)
-        return done
+            done.removed(tw_id)
 
-    async def _book_all(self, op: dict) -> dict:
-        customer = await self._customer(op.get("customer") or {})
-        notes = " – ".join(x for x in [NOTE, op.get("notes") or ""] if x)
-        created, conflicts = [], []
+    async def _tried(self, op: dict) -> list[int]:
+        """Gli appuntamenti che un tentativo di cui non si è saputo l'esito può aver lasciato là.
+
+        `op["tried"]`: i servizi di quel tentativo, con l'orario che chiedevano
+        allora. Una prenotazione è nostra se lo dice la nota. Dopo uno spostamento
+        di giorno (`moved`) l'appuntamento può essere nato su Treatwell, senza
+        nota, ed essere rimasto a un orario provvisorio.
+        """
+        found = []
+        taken = set(op.get("linked_ids") or [])
+        for item in op.get("tried") or []:
+            who, moved = item.get("customer") or op.get("customer") or {}, bool(item.get("moved"))
+            there = await self._already_there(item, who, taken | set(found), any_time=moved)
+            if there is not None and not moved and NOTE not in (there.get("notes") or ""):
+                there = await self.lookup(there["id"])
+                if not there or there.get("state") not in ACTIVE or NOTE not in (there.get("notes") or ""):
+                    there = None
+            if there is not None:
+                found.append(there["id"])
+        return found
+
+    async def _cancel_all(self, op: dict, done: Progress) -> None:
+        await self._cancel_ids([*(op.get("treatwell_ids") or []), *await self._ours_there(op, done)], done)
+
+    async def _ours_there(self, op: dict, done: Progress) -> list[int]:
+        """Quello che i tentativi interrotti hanno lasciato su Treatwell, oltre agli appuntamenti collegati."""
+        found = await self._settle_drafts(done)
+        return found + [i for i in await self._tried(op) if i not in found]
+
+    async def _book_all(self, op: dict, done: Progress) -> None:
+        ours = await self._ours_there(op, done)
+        if ours:
+            await self._move_all({**op, "treatwell_ids": ours, "tried": []}, done)
+            return
+        who, notes = op.get("customer") or {}, _notes(op)
+        linked, customer = set(op.get("linked_ids") or []), None
         try:
             for item in op["items"]:
-                conflict = await self.conflict_for(item)
-                if conflict:
-                    conflicts.append(conflict)
-                appt = await self._book_item(item, customer, notes)
-                created.append({**normalize_appointment(appt, self.ref), "order": item["order"]})
+                appt = await self._already_there(item, who, linked | done.ids)
+                if appt is not None:
+                    done.adopted.add(appt["id"])
+                else:
+                    conflict = await self.conflict_for(item, done.ids)
+                    customer = customer or await self._customer(who, done)
+                    appt = await self._book_item(item, customer, notes, done)
+                    if conflict:
+                        done.conflicts.append(conflict)
+                done.wrote(item["order"], normalize_appointment(appt, self.ref))
         except Exception:
-            # Una visita con più servizi si scrive tutta o niente.
-            try:
-                await self._cancel_ids([a["id"] for a in created])
-            except Exception:  # noqa: BLE001
-                pass
+            # Una visita con più servizi si scrive tutta o niente. Ciò che non si
+            # riesce a togliere resta nell'esito: il portale lo sa, e il tentativo
+            # dopo lo ritrova.
+            for order, appt in list(done.written.items()):
+                if appt["id"] in done.adopted:
+                    continue
+                try:
+                    await self._cancel_ids([appt["id"]], done)
+                    del done.written[order]
+                except Exception:  # noqa: BLE001
+                    pass
             raise
-        return {"appointments": created, "conflict": "; ".join(conflicts)}
 
-    async def _move_one(self, tw_id, item: dict, ids, customer: dict):
-        current = await self._appointment(tw_id)
-        service_id = item.get("service_id") or ((current.get("data") or {}).get("staff_member_treatment") or {}).get("venue_treatment_id")
-        smt = self._smt(item["staff_id"], service_id)
-        if smt is None:
-            raise TreatwellError(f"Sul gestionale esterno {self._staff_name(item['staff_id'])} non fa questo servizio: controlla l'abbinamento")
-        conflict = await self.conflict_for(item, ids)
-        item = {**item, "service_id": service_id}
-        if current.get("state") not in ACTIVE:
-            return await self._book_item(item, customer, NOTE), tw_id, conflict
+    def _pieces(self, ids: list, current: dict, items: list[dict], *, found=()) -> tuple[list[dict], list]:
+        """Quale appuntamento di Treatwell diventa quale servizio della visita, e quali avanzano.
 
-        async def put_time_and_staff(target):
-            await self.api(
-                "PUT", self.vp(f"/appointments/{target}.json"),
-                body={"appointment": {"id": target, "time": local_no_tz(item["date"], item["time"]), "staff_member_id": item["staff_id"], "staff_member_treatment_id": smt["id"]}, "next": True},
-            )
-
-        if current.get("time_datepart") == item["date"]:
-            await put_time_and_staff(tw_id)
-            return await self._appointment(tw_id), None, conflict
-        # Altro giorno: il gestionale sposta con una chiamata sulla cliente che porta
-        # con sé tutti i suoi appuntamenti di quel giorno. Va bene solo se gli altri
-        # sono quelli che spostiamo insieme; altrimenti disdetta e nuova prenotazione.
-        old_day = dt.date.fromisoformat(current["time_datepart"])
-        others = [
-            a for a in await self.appointments_between(old_day, old_day)
-            if a.get("customer_id") == current.get("customer_id") and a.get("id") not in ids and a.get("state") in ACTIVE
-        ]
-        if others:
-            await self._cancel_ids([tw_id])
-            who = {"id": current.get("customer_id"), "full_name": current.get("customer_full_name") or ""}
-            return await self._book_item(item, who, NOTE), tw_id, conflict
-        await self.api(
-            "PUT", self.vp(f"/customers/{current['customer_id']}/move_appointments.json"),
-            body={"from_date": current["time_datepart"], "to_date": item["date"], "to_time": item["time"]},
+        Tanti quanti: nell'ordine. Se un servizio è stato aggiunto o tolto, o un
+        tentativo interrotto ne ha lasciati altri, si tengono quelli che ci sono
+        già (stesso servizio, poi stessa operatrice, poi quelli rimasti): disdire
+        tutto e riprenotare faceva arrivare alla cliente la disdetta di una visita
+        che viene.
+        """
+        alive = {i for i in ids if current[i] and current[i].get("state") in ACTIVE}
+        if len(ids) == len(items) and (not found or len(alive) == len(ids)):
+            return [{"item": item, "id": tw_id} for item, tw_id in zip(items, ids)], []
+        left = [i for i in ids if i in alive]
+        chosen: dict[int, int] = {}
+        rules = (
+            lambda a, item: self._service_of(a) == item["service_id"] and a.get("staff_member_id") == item["staff_id"],
+            lambda a, item: self._service_of(a) == item["service_id"],
+            lambda a, item: a.get("staff_member_id") == item["staff_id"],
+            lambda a, item: True,
         )
-        new_day = dt.date.fromisoformat(item["date"])
-        moved = next(
-            (a for a in await self.appointments_between(new_day, new_day)
-             if a.get("customer_id") == current.get("customer_id") and str(a.get("time_timepart"))[:5] == item["time"] and a.get("state") in ACTIVE),
-            None,
-        )
-        if moved is None:
-            raise TreatwellError("Spostamento inviato al gestionale esterno ma il nuovo appuntamento non si ritrova: controlla l'agenda")
-        if moved.get("staff_member_id") != item["staff_id"] or moved.get("staff_member_treatment_id") != smt["id"]:
-            await put_time_and_staff(moved["id"])
-        return await self._appointment(moved["id"]), tw_id, conflict
+        for rule in rules:
+            for item in items:
+                if item["order"] in chosen:
+                    continue
+                match = next((i for i in left if rule(current[i], item)), None)
+                if match is not None:
+                    chosen[item["order"]] = match
+                    left.remove(match)
+        spare = [i for i in ids if i not in chosen.values()]
+        return [{"item": item, "id": chosen.get(item["order"])} for item in items], spare
 
-    async def _move_all(self, op: dict) -> dict:
+    async def _move_all(self, op: dict, done: Progress) -> None:
         ids = list(op.get("treatwell_ids") or [])
-        if len(ids) != len(op["items"]):
-            # Servizi aggiunti o tolti dalla visita: si rifà da capo.
-            cancelled = await self._cancel_ids(ids)
-            return {**(await self._book_all(op)), "cancelled": cancelled}
-        appointments, cancelled, conflicts = [], [], []
-        for tw_id, item in zip(ids, op["items"]):
-            appt, replaced, conflict = await self._move_one(tw_id, item, ids, op.get("customer") or {})
-            appointments.append({**normalize_appointment(appt, self.ref), "order": item["order"]})
-            if replaced:
-                cancelled.append(replaced)
-            if conflict:
-                conflicts.append(conflict)
-        return {"appointments": appointments, "cancelled": cancelled, "conflict": "; ".join(conflicts)}
+        found = [i for i in await self._ours_there(op, done) if i not in ids]
+        ids += found
+        current = {tw_id: await self.lookup(tw_id) for tw_id in ids}
+        pieces, spare = self._pieces(ids, current, op["items"], found=found)
+        await self._cancel_ids(spare, done)
+        for piece in [p for p in pieces if (current.get(p["id"]) or {}).get("state") in CLOSED]:
+            # Già incassato là: resta com'è.
+            done.wrote(piece["item"]["order"], normalize_appointment(current[piece["id"]], self.ref))
+            pieces.remove(piece)
+        for piece in pieces:
+            now = current.get(piece["id"])
+            piece["now"] = now if now and now.get("state") in ACTIVE else None
+            if piece["item"].get("service_id") is None:
+                # Il segnaposto «Prenotazione da gestionale esterno»: il servizio resta quello di là.
+                known = now and self._service_of(now)
+                piece["item"] = {**piece["item"], "service_id": known}
+        await self._move_day(pieces, done)
+        who = dict(op.get("customer") or {})
+        customer = None
+        ours = set(ids) | done.ids
+        linked = set(op.get("linked_ids") or [])
+        for piece in pieces:
+            item, now = piece["item"], piece["now"]
+            if now is not None and now.get("time_datepart") == item["date"]:
+                appt = await self._place(now, item, ours, done)
+                done.wrote(item["order"], normalize_appointment(appt, self.ref), instead_of=piece["id"])
+                continue
+            # Non c'è più (l'ha tolto un tentativo interrotto, o la reception), è
+            # di un altro giorno con altre visite della cliente, o è un servizio
+            # aggiunto adesso: una prenotazione nuova.
+            known = now or current.get(piece["id"]) or {}
+            # Prima di disdire: se di là quel servizio non si può prenotare, resta quello che c'è.
+            self._treatment(item)
+            person = {**who, "treatwell_id": known.get("customer_id") or who.get("treatwell_id")}
+            taken = linked | ours | done.ids
+            appt = await self._already_there(item, person, taken, any_time=piece["id"] is not None)
+            if now is not None:
+                await self._cancel_ids([piece["id"]], done)
+            if appt is not None:
+                done.adopted.add(appt["id"])
+                appt = await self._place(appt, item, ours | {appt["id"]}, done)
+            else:
+                conflict = await self.conflict_for(item, ours)
+                customer = customer or await self._customer(person, done)
+                appt = await self._book_item(item, customer, _notes(op), done)
+                if conflict:
+                    done.conflicts.append(conflict)
+            done.wrote(item["order"], normalize_appointment(appt, self.ref), instead_of=piece["id"])
+
+    async def _place(self, now: dict, item: dict, ours, done: Progress) -> dict:
+        """Orario, operatrice e servizio di un appuntamento che è già nel giorno giusto."""
+        if _hhmm(now) == item["time"] and now.get("staff_member_id") == item["staff_id"] and self._service_of(now) == item["service_id"]:
+            return now
+        smt = self._treatment(item)
+        conflict = await self.conflict_for(item, ours)
+        tw_id = now["id"]
+        answer = await self.api(
+            "PUT", self.vp(f"/appointments/{tw_id}.json"),
+            body={"appointment": {"id": tw_id, "time": local_no_tz(item["date"], item["time"]), "staff_member_id": item["staff_id"], "staff_member_treatment_id": smt["id"]}, "next": True},
+        )
+        if conflict:
+            done.conflicts.append(conflict)
+        sent = self._sent(item, smt, now.get("customer_id"), now.get("customer_full_name") or "")
+        return await self._reread(tw_id, {**now, **sent, "state": now.get("state")}, answer)
+
+    async def _move_day(self, pieces: list[dict], done: Progress) -> None:
+        """Porta a un altro giorno, con una chiamata sola, tutti gli appuntamenti della visita.
+
+        Il gestionale sposta di giorno con una chiamata sulla cliente, che porta
+        con sé TUTTI i suoi appuntamenti di quel giorno e dà a ognuno un id nuovo.
+        Fatta un servizio alla volta, il secondo cercava un id che non c'era più,
+        e la visita si spezzava: annullata qui e rinata come due visite (06-02
+        della revisione del 22/12/2026). Quindi una volta sola, solo se quel
+        giorno la cliente ha soltanto questa visita; poi ognuno riprende il suo
+        id nuovo, e l'orario esatto glielo dà `_place`. Altrimenti non si fa
+        niente: ogni pezzo si disdice e si riprenota per conto suo.
+        """
+        away = [p for p in pieces if p["now"] is not None and p["now"].get("time_datepart") != p["item"]["date"]]
+        if not away:
+            return
+        first = away[0]["now"]
+        key = (first.get("time_datepart"), first.get("customer_id"), away[0]["item"]["date"])
+        if any((p["now"].get("time_datepart"), p["now"].get("customer_id"), p["item"]["date"]) != key for p in away):
+            return
+        old_date, customer_id, new_date = key
+        old_day, new_day = dt.date.fromisoformat(old_date), dt.date.fromisoformat(new_date)
+
+        def hers(appointments):
+            return [a for a in appointments if a.get("customer_id") == customer_id and a.get("state") in ACTIVE]
+
+        if {a["id"] for a in hers(await self.appointments_between(old_day, old_day))} != {p["now"]["id"] for p in away}:
+            return
+        before = {a["id"] for a in await self._day(new_date)}
+        # Da qui gli id di prima non valgono più, e quelli nuovi non si conoscono ancora.
+        done.unsure = True
+        await self.api(
+            "PUT", self.vp(f"/customers/{customer_id}/move_appointments.json"),
+            body={"from_date": old_date, "to_date": new_date, "to_time": min(p["item"]["time"] for p in away)},
+        )
+        born = [a for a in hers(await self.appointments_between(new_day, new_day)) if a["id"] not in before]
+        for piece in away:
+            was = piece["now"]
+            same = [a for a in born if self._service_of(a) == self._service_of(was)]
+            match = next((a for a in same if a.get("staff_member_id") == was.get("staff_member_id")), None) or next(iter(same or born), None)
+            if match is None:
+                raise TreatwellError("Spostamento inviato al gestionale esterno ma il nuovo appuntamento non si ritrova: controlla l'agenda", retry=True)
+            born.remove(match)
+            piece["now"] = match
+            # Da subito nell'esito, con l'orario che ha adesso: se `_place` non
+            # riesce, il tentativo dopo riparte dall'id nuovo.
+            done.wrote(piece["item"]["order"], normalize_appointment(match, self.ref), instead_of=was["id"])
+        done.unsure = False
 
     async def execute(self, op: dict) -> dict:
-        """Esegue un'operazione della coda; ritorna l'esito per `outbound.apply_result`."""
+        """Esegue un'operazione della coda; ritorna l'esito per `outbound.apply_result`.
+
+        Oltre ai dati della visita, `op` porta quello che serve a non scrivere due
+        volte: `linked_ids` (gli appuntamenti già di altre visite), `tried` e
+        `drafts` (che cosa può aver lasciato là un tentativo interrotto).
+        `claimed_at` torna indietro com'è: dice a quale consegna risponde l'esito.
+        """
+        done = Progress(op.get("drafts") or ())
+        head = {"op_id": op["id"], "claimed_at": op.get("claimed_at")}
+        self._days = {}
         try:
             if op["kind"] == "cancel":
-                out = {"cancelled": await self._cancel_ids(op.get("treatwell_ids") or [])}
+                await self._cancel_all(op, done)
             elif op["kind"] == "book":
-                out = await self._book_all(op)
+                await self._book_all(op, done)
             elif op["kind"] == "move":
-                out = await self._move_all(op)
+                await self._move_all(op, done)
             else:
                 raise TreatwellError(f"Operazione sconosciuta: {op['kind']}")
-            return {"op_id": op["id"], "ok": True, **out}
+            return {**head, "ok": True, **done.report()}
         except TreatwellError as exc:
-            return {"op_id": op["id"], "ok": False, "error": str(exc), "retry": exc.retry}
+            return {**head, "ok": False, "error": str(exc), "code": exc.code, "retry": exc.retry, **done.report()}
         except Exception as exc:  # noqa: BLE001 — un errore inatteso non ferma la coda
-            return {"op_id": op["id"], "ok": False, "error": f"Errore inatteso: {exc}", "retry": True}
+            return {**head, "ok": False, "error": f"Errore inatteso: {exc}", "code": "UNEXPECTED", "retry": True, **done.report()}
