@@ -1,6 +1,7 @@
 """Firme: la prova (immagine, impronta, data, IP), i flag della scheda, la revoca."""
 
 import base64
+from unittest import mock
 
 from apps.core.models import ActivityLog, OutboxEvent
 
@@ -59,6 +60,17 @@ class SignatureTests(ConsentsTestCase):
         jpeg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff").decode()
         self.assertEqual(self.sign(doc, signature_png=jpeg).status_code, 400)
         self.assertFalse(ConsentSignature.objects.exists())
+
+    def test_only_the_png_reader_opens_it(self):
+        """L'immagine arriva da fuori: senza elenco Pillow prova tutti i formati, dove stanno quasi tutte le sue falle."""
+        from PIL import Image
+
+        from ..signatures import decode_signature_png
+
+        with mock.patch("PIL.Image.open", wraps=Image.open) as opened:
+            decode_signature_png(png_data_url())
+        opened.assert_called_once()
+        self.assertEqual(opened.call_args.kwargs["formats"], ["PNG"])
 
     def test_a_tiny_png_declaring_huge_sides_is_a_400_not_a_500(self):
         """Rilievo 19: 66 byte con un'intestazione 50000×50000 (bomba di decompressione)."""
