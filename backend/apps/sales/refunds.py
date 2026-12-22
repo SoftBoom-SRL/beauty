@@ -12,7 +12,8 @@ magazzino e i punti fedeltà accreditati dalla vendita si tolgono.
 Lo usa il negozio online (`shop.orders`) per gli ordini rimborsati in un giorno
 diverso da quello del pagamento. Un rimborso PARZIALE, che si può fare solo dalla
 dashboard di Stripe, esce dalla cassa allo stesso modo ma non tocca merce e
-punti (`sync_partial_refunds`).
+punti (`sync_partial_refunds`). Così anche quello di un addebito no-show, che dal
+gestionale non si rimborsa (`record_no_show_refund`).
 """
 
 from decimal import Decimal
@@ -24,7 +25,7 @@ from ninja.errors import HttpError
 from apps.core.services import log_activity
 from common.money import CENT, from_cents
 
-from .models import Sale, SaleRefund
+from .models import Payment, Sale, SaleRefund
 
 
 def same_cash_day(sale: Sale, now=None) -> bool:
@@ -60,6 +61,57 @@ def sync_partial_refunds(sale: Sale, moves: dict[str, int], *, key: str, method:
             row.save(update_fields=["amount"])
     for row in existing.values():
         row.delete()
+
+
+def sync_no_show_refunds(appointment) -> None:
+    """Allinea la cassa ai rimborsi dell'addebito no-show di questa visita."""
+    from apps.agenda.services.refund_ledger import _refund_moves  # lazy
+
+    sale = Sale.objects.filter(appointment=appointment, kind=Sale.Kind.POS).first()
+    if sale is not None:
+        sync_partial_refunds(
+            sale, _refund_moves(appointment.no_show_refunds), key=f"no_show:{appointment.id}",
+            method=Payment.Method.CARD, reason="Rimborso dell'addebito no-show",
+        )
+
+
+def record_no_show_refund(appointment, *, refund_id: str, cents: int, status: str, floor_cents: int) -> None:
+    """Scrive quello che Stripe dice di un rimborso dell'addebito no-show.
+
+    I soldi tornati alla cliente restavano negli incassi, e il registro non diceva
+    niente (02-08 della revisione del 22/12/2026). Gli eventi si contano come
+    quelli della caparra: uno per rimborso, senza farsi riportare indietro da uno
+    vecchio.
+    """
+    from apps.agenda.services.locking import _lock_row  # lazy
+    from apps.agenda.services.refund_ledger import _refunds_done_cents, _with_refund  # lazy
+
+    with transaction.atomic():
+        _lock_row(appointment)
+        before = appointment.no_show_refunds or {}
+        refunds, _outdated = _with_refund(
+            before, refund_id=refund_id, cents=cents, status=status, floor_cents=floor_cents,
+        )
+        if refunds == before:
+            return
+        appointment.no_show_refunds = refunds
+        appointment.save(update_fields=["no_show_refunds", "updated_at"])
+        sync_no_show_refunds(appointment)
+        done = _refunds_done_cents(refunds)
+        if done == _refunds_done_cents(before):
+            return
+        log_activity(
+            appointment.salon,
+            "sale.no_show_refunded",
+            f"Addebito no-show: restituiti in tutto € {from_cents(done)} — {appointment.client.full_name}",
+            location=appointment.location_id,
+            payload={
+                "appointment_id": appointment.id,
+                "payment_intent_id": appointment.no_show_payment_intent_id,
+                "refunded": str(from_cents(done)),
+                "refund_id": refund_id,
+            },
+        )
 
 
 def refund_sale(salon, sale_id: int, *, amount, method: str, key: str, reason: str, actor=None) -> SaleRefund:

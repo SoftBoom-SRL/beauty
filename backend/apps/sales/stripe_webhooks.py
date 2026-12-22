@@ -18,8 +18,11 @@ from apps.agenda.models import Appointment
 from apps.clients.models import Client
 from apps.core.models import Salon, SalonSettings
 from apps.core.services import emit_event, log_activity
+from common.money import from_cents
 
 from . import deposits, stripe_service, unowed_payments
+from .refunds import record_no_show_refund
+from .services import record_no_show_charge
 
 logger = logging.getLogger("youty.stripe")
 
@@ -219,6 +222,13 @@ def on_payment_intent_succeeded(obj: dict, metadata: dict, account: str = "") ->
         if not appointment.no_show_payment_intent_id and intent_id:
             appointment.no_show_payment_intent_id = intent_id
             appointment.save(update_fields=["no_show_payment_intent_id", "updated_at"])
+        # La vendita la registra di solito chi ha chiesto l'addebito
+        # (`api.charge_no_show`). Con la risposta di Stripe persa la carta era
+        # addebitata, riprovare rispondeva «già addebitato» e in cassa non
+        # entrava niente (02-07 della revisione del 22/12/2026).
+        record_no_show_charge(
+            appointment.salon, appointment, amount=from_cents(int(deposits.amount_received(obj) or 0)),
+        )
         log_activity(
             appointment.salon,
             "sale.no_show_paid",
@@ -350,24 +360,28 @@ def _refund_facts(event_type: str, obj: dict) -> dict:
 
 
 def on_refund_event(obj: dict, event_type: str = "charge.refunded", account: str = "") -> None:
-    """Rimborso su un PaymentIntent nostro: aggiorna la caparra, o l'ordine del negozio online.
+    """Rimborso su un PaymentIntent nostro: la caparra, l'addebito no-show o l'ordine del negozio online.
 
     Copre anche il rimborso fatto a mano dalla dashboard Stripe, che altrimenti
     resterebbe invisibile al gestionale. Un rimborso parziale riduce solo la
     quota detraibile; uno ancora «pending» non vale come restituito. Vale per
     tutti gli eventi di `REFUND_EVENTS`: la Charge di `charge.refunded` e il
     Refund degli altri (vedi `_refund_facts`). Il Refund non dice di che cosa è
-    il pagamento: se l'intent non è di una caparra lo cerca il negozio.
+    il pagamento: se l'intent non è di una visita lo cerca il negozio.
     """
     facts = _refund_facts(event_type, obj)
     if not facts["intent_id"]:
         return
-    appointment = (
-        Appointment.objects.select_related("salon", "client")
-        .filter(deposit_payment_intent_id=facts["intent_id"])
-        .first()
-    )
+    visits = Appointment.objects.select_related("salon", "client")
+    appointment = visits.filter(deposit_payment_intent_id=facts["intent_id"]).first()
     if appointment is None:
+        charged = visits.filter(no_show_payment_intent_id=facts["intent_id"]).first()
+        if charged is not None:
+            record_no_show_refund(
+                charged, refund_id=facts["refund_id"], cents=facts["cents"], status=facts["status"],
+                floor_cents=facts["floor_cents"],
+            )
+            return
         from apps.shop.payments import on_refund  # lazy: il negozio è un'app a parte
 
         on_refund(facts, account)

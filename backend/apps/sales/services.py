@@ -32,6 +32,7 @@ from apps.core.services import log_activity
 from common.money import CENT
 
 from .models import Payment, Sale, SaleLine
+from .refunds import sync_no_show_refunds
 
 # Tipi di gift card che la cassa vende su una riga «gift_card»: il regalo e il
 # trattamento pagato in anticipo dalla cliente stessa. Le carte «package» nascono
@@ -820,11 +821,16 @@ def record_no_show_charge(salon, appointment, *, amount, actor=None):
 
     Sono soldi davvero incassati sulla carta della cliente: senza vendita
     corrispondente un no-show da 80 € lasciava il riepilogo di giornata e i KPI
-    a zero. Ritorna la Sale creata, o None se l'appuntamento ne ha già una.
+    a zero. Ritorna la Sale creata, o None se l'appuntamento ne ha già una: la
+    registra chi ha chiesto l'addebito, o l'evento di Stripe se la risposta si è
+    persa.
     """
     amount = Decimal(str(amount or 0)).quantize(CENT)
     if amount <= 0:
         return None
     if Sale.objects.filter(appointment=appointment).exists():
         return None
-    return _money_sale(salon, appointment, amount, Payment.Method.CARD, actor, deposit=False)
+    sale = _money_sale(salon, appointment, amount, Payment.Method.CARD, actor, deposit=False)
+    if sale is not None and appointment.no_show_refunds:
+        sync_no_show_refunds(appointment)  # Stripe non garantisce l'ordine: il rimborso era già arrivato
+    return sale
