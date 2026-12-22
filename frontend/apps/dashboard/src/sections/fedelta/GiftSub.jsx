@@ -335,7 +335,7 @@ export default function GiftSub() {
           title={t('Annullare la gift card?', 'Cancel this gift card?')}
           sub={`${cancelling.code} · ${fmtEurNoFree(Number(cancelling.balance), lang)}`}
           body={<React.Fragment>
-            {t('La carta resta nello storico ma il saldo va a zero e non si potrà più usare né ricaricare. Non rimborsa niente: se è stata pagata, l’eventuale rimborso si fa dalla cassa.', 'The card stays in the history but its balance goes to zero and it can no longer be used or topped up. Nothing is refunded: if it was paid, any refund is done from the till.')}
+            {t('La carta resta nello storico ma il saldo va a zero e non si potrà più usare né ricaricare. Non rimborsa niente: se è stata pagata, il titolare annulla l’incasso da Punto Vendita, «Storico».', 'The card stays in the history but its balance goes to zero and it can no longer be used or topped up. Nothing is refunded: if it was paid, the owner voids the sale from Point of Sale, “History”.')}
             <input className="dk-input" value={cancelReason} maxLength={255} onChange={(e) => setCancelReason(e.target.value)}
               placeholder={t('Motivo (es. intestata alla cliente sbagliata)', 'Reason (e.g. issued to the wrong client)')}
               style={{ display: 'block', width: '100%', marginTop: 12, boxSizing: 'border-box' }} />
