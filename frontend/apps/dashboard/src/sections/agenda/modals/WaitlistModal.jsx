@@ -1,5 +1,7 @@
 // WaitlistModal — full waiting list (GET /api/agenda/waitlist), ranked presentation,
 // "Contattato" → POST /waitlist/{id}/contacted, "Proponi" → newappt prefill.
+// Chi è stata contattata resta in fondo all'elenco due settimane (CONTACTED_DAYS
+// sul server): se richiama la si propone da qui, e si può rimettere in attesa.
 // NOTE: entries are created by clients from the app — no staff add-form (API is client-only).
 import { useEffect, useState } from 'react';
 import { toastApiError, Avatar, Icon, fmtDateIt, toDateStr } from '@youty/shared';
@@ -22,16 +24,23 @@ export default function WaitlistModal({ onClose }) {
     return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function markContacted(w) {
+  async function mark(w, call, done) {
     if (busyId) return;
     setBusyId(w.id);
     try {
-      const res = await agendaApi.markWaitlistContacted(w.id);
+      const res = await call(w.id);
       setList((l) => l.map((x) => (x.id === w.id ? res : x)));
-      fireToast({ msg: t(`${w.client_name.split(' ')[0]} segnata come contattata`, `${w.client_name.split(' ')[0]} marked as contacted`), icon: 'whatsapp' });
+      fireToast(done(w.client_name.split(' ')[0]));
     } catch (err) { toastApiError(err, fireToast, t); }
     finally { setBusyId(null); }
   }
+  const putBack = (w) => mark(w, agendaApi.markWaitlistWaiting, (name) => ({
+    msg: t(`${name} è di nuovo in attesa`, `${name} is waiting again`), icon: 'clock',
+  }));
+  const markContacted = (w) => mark(w, agendaApi.markWaitlistContacted, (name) => ({
+    msg: t(`${name} segnata come contattata`, `${name} marked as contacted`), icon: 'whatsapp',
+    undo: t('Annulla', 'Undo'), undoFn: () => putBack(w),
+  }));
 
   // nella sede che ha chiesto lei, non in quella che si sta guardando (09-05)
   function propose(w) {
@@ -41,11 +50,12 @@ export default function WaitlistModal({ onClose }) {
     }, { locationId: w.location_id }), MODAL_SWAP_MS);
   }
 
-  /* ranking presentation: active first, then longest-waiting first */
+  /* ranking presentation: active first, longest-waiting first; then the
+   * contacted ones, the last call first */
   const ordered = [...(list || [])].sort((a, b) => {
-    const st = (x) => (x.status === 'active' ? 0 : x.status === 'contacted' ? 1 : 2);
+    const st = (x) => (x.status === 'active' ? 0 : 1);
     if (st(a) !== st(b)) return st(a) - st(b);
-    return new Date(a.created_at) - new Date(b.created_at);
+    return st(a) ? new Date(b.contacted_at) - new Date(a.contacted_at) : new Date(a.created_at) - new Date(b.created_at);
   });
 
   return (
@@ -87,7 +97,7 @@ export default function WaitlistModal({ onClose }) {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 700, fontSize: 14 }}>{w.client_name}</span>
                         {pos === 0 && !contacted && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99 }}>{t('Prossima', 'Next up')}</span>}
-                        {contacted && <span style={{ fontSize: 10, fontWeight: 700, color: '#2E7D44', background: '#E7F3EA', padding: '1px 7px', borderRadius: 99 }}>{t('Contattata', 'Contacted')}</span>}
+                        {contacted && <span style={{ fontSize: 10, fontWeight: 700, color: '#2E7D44', background: '#E7F3EA', padding: '1px 7px', borderRadius: 99 }}>{t('Contattata il', 'Contacted on')} {fmtDateIt(toDateStr(w.contacted_at), { weekday: false })}</span>}
                       </div>
                       <div className="t-sm" style={{ color: 'var(--muted)' }}>
                         {w.service_name}{w.operator_name ? ' · ' + t('con', 'with') + ' ' + w.operator_name.split(' ')[0] : ''}
@@ -109,7 +119,12 @@ export default function WaitlistModal({ onClose }) {
                       <button className="dk-btn dk-btn--clay" style={{ flex: 1, height: 36, fontSize: 13 }} onClick={() => propose(w)}>
                         <Icon name="calendar" size={15} color="#fff" />{t('Proponi', 'Propose')}
                       </button>
-                      {!contacted && (
+                      {contacted ? (
+                        <button className="dk-btn dk-btn--ghost" disabled={busyId === w.id} style={{ flex: 1, height: 36, fontSize: 13 }} onClick={() => putBack(w)}
+                          title={t('Torna fra chi aspetta, e a ricevere gli annunci dei posti liberati', 'Back among those waiting, and told again when a slot frees up')}>
+                          <Icon name="clock" size={15} />{t('Rimetti in attesa', 'Back to waiting')}
+                        </button>
+                      ) : (
                         <button className="dk-btn dk-btn--ghost" disabled={busyId === w.id} style={{ flex: 1, height: 36, fontSize: 13 }} onClick={() => markContacted(w)}>
                           <Icon name="whatsapp" size={15} color="#3F9D58" />{t('Contattato', 'Contacted')}
                         </button>
@@ -125,7 +140,7 @@ export default function WaitlistModal({ onClose }) {
       <div style={{ flexShrink: 0, padding: '12px 22px', borderTop: '1px solid var(--hair)', background: 'var(--surface)' }}>
         <div className="t-sm" style={{ color: 'var(--muted-2)', display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="info" size={14} color="var(--muted-2)" />
-          {t("Le clienti si iscrivono alla lista dall'app di prenotazione.", 'Clients join the list from the booking app.')}
+          {t("Le clienti si iscrivono alla lista dall'app di prenotazione. Chi è stata contattata resta qui due settimane.", 'Clients join the list from the booking app. Those contacted stay here for two weeks.')}
         </div>
       </div>
     </DkDrawer>

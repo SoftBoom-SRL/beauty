@@ -373,6 +373,10 @@ class WaitlistEntry(models.Model):
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.ACTIVE
     )
+    # Quando il salone l'ha contattata: per qualche giorno la reception la vede ancora
+    # (`services.waitlist.desk_list`), se richiama per dire di sì. Vuota per chi aspetta,
+    # e per chi era stata contattata prima di questo campo.
+    contacted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

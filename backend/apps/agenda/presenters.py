@@ -254,6 +254,7 @@ def _waitlist_out(entry) -> dict:
         "exact_days": entry.exact_days,
         "exact_time": entry.exact_time,
         "status": entry.status,
+        "contacted_at": entry.contacted_at,
         "created_at": entry.created_at,
         "location_id": entry.location_id,
         "location_name": entry.location.name if entry.location_id else None,

@@ -25,6 +25,8 @@ export const getReleased = () => api.get('/api/agenda/released');
 /** Gli incassi di oggi; con `locationId` quelli di quella sede (e delle vendite senza sede). */
 export const getTodaySummary = (locationId) => api.get('/api/sales/today-summary', locationId ? { params: { location_id: locationId } } : undefined);
 export const markWaitlistContacted = (id) => api.post(`/api/agenda/waitlist/${id}/contacted`);
+/** POST /waitlist/{id}/waiting — la cliente contattata torna in attesa. */
+export const markWaitlistWaiting = (id) => api.post(`/api/agenda/waitlist/${id}/waiting`);
 export const getUndoStack = () => api.get('/api/agenda/undo');
 /** Annulla la voce `entryId`, o l'ultima di chi guarda se manca. */
 export const undoGesture = (entryId) => api.post('/api/agenda/undo', entryId ? { entry_id: entryId } : {});

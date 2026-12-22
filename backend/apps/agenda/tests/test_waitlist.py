@@ -46,7 +46,9 @@ class WaitlistTests(AgendaTestBase):
             f"/api/agenda/waitlist/{entry_id}/contacted", **self.staff_auth
         )
         self.assertEqual(marked.json()["status"], WaitlistEntry.Status.CONTACTED)
-        self.assertEqual(self.client.get("/api/agenda/waitlist", **self.staff_auth).json(), [])
+        # resta in elenco, segnata (09-14)
+        listed = self.client.get("/api/agenda/waitlist", **self.staff_auth).json()
+        self.assertEqual([(e["id"], e["status"]) for e in listed], [(entry_id, "contacted")])
 
         gone = self.client.delete(
             f"/api/agenda/client/waitlist/{entry_id}", **self.client_auth
@@ -204,6 +206,50 @@ class OncePlacedTests(MessagesTestBase):
         self._bea_books(17)
         self.assertEqual(self._lists()[0], [])
         self.assertNotEqual(at_mare.id, at_centro.id)
+
+
+class ContactedTests(MessagesTestBase):
+    """09-14 della revisione del 22/12/2026: chi è segnata «Contattata» si ritrova in elenco.
+
+    Il pannello la mostrava in fondo con «Proponi», ma alla riapertura non
+    c'era più: se richiamava per dire di sì non la si poteva proporre da lì, e un
+    clic sbagliato la toglieva per sempre dalla lista e dagli annunci.
+    """
+
+    def _mark(self, entry, what="contacted"):
+        res = post_json(self.client, f"/api/agenda/waitlist/{entry.id}/{what}", {}, **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def _listed(self):
+        return {e["id"]: e["status"] for e in self.client.get("/api/agenda/waitlist", **self.auth).json()}
+
+    def test_she_stays_two_weeks_after_the_call(self):
+        entry = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
+        self.assertIsNotNone(self._mark(entry)["contacted_at"])
+        self.assertEqual(self._listed(), {entry.id: "contacted"})
+        for days, seen in ((13, True), (15, False)):
+            WaitlistEntry.objects.filter(pk=entry.pk).update(contacted_at=timezone.now() - dt.timedelta(days=days))
+            self.assertEqual(entry.id in self._listed(), seen, f"dopo {days} giorni")
+
+    def test_who_was_contacted_before_the_date_existed_does_not_come_back(self):
+        WaitlistEntry.objects.create(
+            salon=self.salon, client=self.bea, service=self.svc60, status=WaitlistEntry.Status.CONTACTED,
+        )
+        self.assertEqual(self._listed(), {})
+
+    def test_back_to_waiting_she_hears_of_the_freed_slots_again(self):
+        entry = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
+        self._mark(entry)
+        back = self._mark(entry, "waiting")
+        self.assertEqual((back["status"], back["contacted_at"]), ("active", None))
+        self._mark(entry, "waiting")  # due clic: una riga sola nel registro
+        self.assertEqual(ActivityLog.objects.filter(salon=self.salon, type="waitlist.waiting").count(), 1)
+        appointment = self._book(10)
+        self._all_sent()
+        cancel_appointment(appointment, actor=self.user)
+        (event,) = self._pending("slot:")
+        self.assertEqual(event.payload["matching_waitlist"], [entry.id])
 
 
 class FreedPieceForWhoCanUseItTests(RealShiftsTestBase):

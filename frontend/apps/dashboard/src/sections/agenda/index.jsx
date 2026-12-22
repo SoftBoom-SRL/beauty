@@ -438,7 +438,7 @@ export default function AgendaSection() {
 
       {/* right rail — collapsible */}
       <RailPanel open={railOverlay ? overlayOpen : railOpen} setOpen={railOverlay ? setOverlayOpen : setRailOpen} t={t} panelRef={railRef}
-        badges={{ released: (released || []).length, waitlist: (waitlist || []).filter((w) => w.status === 'active' || w.status === 'contacted').length }}>
+        badges={{ released: (released || []).length, waitlist: (waitlist || []).filter((w) => w.status === 'active').length }}>
         <RightRail
           summary={summary}
           waitlist={waitlist}

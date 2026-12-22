@@ -11,7 +11,9 @@ export default function RightRail({ summary, waitlist, released, onRestore, onCa
   const { t, lang, showRevenue, hasScope, salon, location } = useDash();
   // con più sedi il riepilogo è quello della sede in agenda: lo si dice nel titolo
   const cashLocation = siteCount(salon) > 1 ? location?.name || '' : '';
-  const active = (waitlist || []).filter((w) => w.status === 'active' || w.status === 'contacted');
+  // chi aspetta; le contattate si ritrovano aprendo la lista (WaitlistModal)
+  const active = (waitlist || []).filter((w) => w.status === 'active');
+  const contacted = (waitlist || []).length - active.length;
   return (
     <React.Fragment>
       {showRevenue && <DailyCashUp t={t} lang={lang} summary={summary} onOpenLog={onOpenLog} locationName={cashLocation} />}
@@ -45,7 +47,7 @@ export default function RightRail({ summary, waitlist, released, onRestore, onCa
 
       {/* lista d'attesa */}
       <div style={{ marginTop: 20, paddingTop: 20, borderTop: '4px solid var(--surface-2)' }}>
-        <WaitListRail t={t} salon={salon} waitlist={active} onOpen={onOpenWaitlist} />
+        <WaitListRail t={t} salon={salon} waitlist={active} contacted={contacted} onOpen={onOpenWaitlist} />
       </div>
     </React.Fragment>
   );
@@ -188,7 +190,7 @@ function ReleasedRail({ t, lang, salon, released, canWrite, onRestore, onCalledB
 }
 
 /* ---- waiting list rail (top 3) ---- */
-function WaitListRail({ t, salon, waitlist, onOpen }) {
+function WaitListRail({ t, salon, waitlist, contacted, onOpen }) {
   if (!waitlist || waitlist.length === 0) {
     return (
       <div>
@@ -196,7 +198,9 @@ function WaitListRail({ t, salon, waitlist, onOpen }) {
           <div className="t-meta">{t("Lista d'attesa", 'Waiting list')}</div>
         </div>
         <button className="dk-btn dk-btn--ghost" style={{ width: '100%', fontSize: 13, borderStyle: 'dashed' }} onClick={onOpen}>
-          <Icon name="clients" size={15} />{t('Nessuna richiesta · apri', 'No requests · open')}
+          <Icon name="clients" size={15} />{contacted
+            ? t(`Nessuna in attesa · ${contacted} già ${contacted === 1 ? 'contattata' : 'contattate'}`, `Nobody waiting · ${contacted} already contacted`)
+            : t('Nessuna richiesta · apri', 'No requests · open')}
         </button>
       </div>
     );

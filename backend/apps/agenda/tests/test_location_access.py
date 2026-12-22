@@ -313,7 +313,9 @@ class LocationAccessTests(RealShiftsTestBase):
         )
         listed = self.client.get("/api/agenda/waitlist", **self.limited).json()
         self.assertEqual({e["id"] for e in listed}, {anywhere.id, at_centro.id})
-        self.assertEqual(self.post(f"/api/agenda/waitlist/{at_nord.id}/contacted", {}, self.limited).status_code, 404)
+        for what in ("contacted", "waiting"):
+            res = self.post(f"/api/agenda/waitlist/{at_nord.id}/{what}", {}, self.limited)
+            self.assertEqual(res.status_code, 404, what)
         everyone = self.client.get("/api/agenda/waitlist", **self.everywhere).json()
         self.assertEqual({e["id"] for e in everyone}, {at_nord.id, anywhere.id, at_centro.id})
         self.assertEqual(

@@ -3,8 +3,11 @@
 Gli annunci degli orari liberati per chi è in lista stanno in `freed_slots`.
 """
 
-from django.db.models import Exists, OuterRef, Value
+import datetime as dt
+
+from django.db.models import Exists, OuterRef, Q, Value
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.services import default_location, emit_event, log_activity
@@ -12,6 +15,10 @@ from apps.core.services import default_location, emit_event, log_activity
 from ..models import Appointment, AppointmentService, WaitlistEntry
 from .addons import ADDON_ALONE_MESSAGE
 from .occupancy import _bookable_service
+
+# Per quanto chi è stata contattata resta nell'elenco della reception: il tempo di
+# richiamare per dire di sì. Il pannello lo scrive in fondo («due settimane»).
+CONTACTED_DAYS = 14
 
 
 def still_waiting(salon, *statuses):
@@ -44,13 +51,47 @@ def still_waiting(salon, *statuses):
     return WaitlistEntry.objects.filter(~Exists(taken), salon=salon, status__in=statuses)
 
 
+def desk_list(salon):
+    """L'elenco della reception: chi aspetta, e chi è stata contattata da poco.
+
+    Segnata «Contattata», Noemi non c'era più alla riapertura della lista: se
+    richiamava per confermare non la si poteva proporre da lì, e a un clic
+    sbagliato non c'era rimedio (09-14 della revisione del 22/12/2026).
+    """
+    status = WaitlistEntry.Status
+    recent = timezone.now() - dt.timedelta(days=CONTACTED_DAYS)
+    return still_waiting(salon, status.ACTIVE, status.CONTACTED).filter(
+        Q(status=status.ACTIVE) | Q(contacted_at__gte=recent)
+    )
+
+
 def mark_contacted(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:
     entry.status = WaitlistEntry.Status.CONTACTED
-    entry.save(update_fields=["status"])
+    entry.contacted_at = timezone.now()
+    entry.save(update_fields=["status", "contacted_at"])
     log_activity(
         salon,
         "waitlist.contacted",
         f"{entry.client.full_name} contattata dalla lista d'attesa",
+        actor=actor,
+        location=entry.location_id,
+        payload={"entry_id": entry.id},
+    )
+    return entry
+
+
+def mark_waiting(salon, entry: WaitlistEntry, *, actor=None) -> WaitlistEntry:
+    """La cliente contattata torna in attesa, e a ricevere gli annunci dei posti liberati:
+    quello proposto non le andava bene, o si era segnata la persona sbagliata."""
+    if entry.status == WaitlistEntry.Status.ACTIVE:
+        return entry
+    entry.status = WaitlistEntry.Status.ACTIVE
+    entry.contacted_at = None
+    entry.save(update_fields=["status", "contacted_at"])
+    log_activity(
+        salon,
+        "waitlist.waiting",
+        f"{entry.client.full_name} di nuovo in lista d'attesa",
         actor=actor,
         location=entry.location_id,
         payload={"entry_id": entry.id},

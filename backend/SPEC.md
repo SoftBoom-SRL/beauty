@@ -601,7 +601,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   location FK core.Location null/blank SET_NULL (null = qualsiasi sede, le iscrizioni di prima),
   preference TextChoices: morning / afternoon / weekend / any / exact,
   exact_days JSON default list (0=lun…6=dom), exact_time TimeField null/blank,
-  status active/contacted default active, created_at.
+  status active/contacted default active, contacted_at null, created_at.
 
 **services/** — un package, un modulo per argomento (la mappa è in
 `docs/SVILUPPO.md` §1.1); si importa dal sottomodulo, la radice non ri-esporta niente.
@@ -795,13 +795,15 @@ risposte in `presenters.py`.
   ha un link nuovo, e il suo termine riparte); 409 se nel frattempo qualcuno ha toccato le
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
-- GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
+- GET `/waitlist` (scope agenda) → entries attive, e quelle contattate negli ultimi 14
+  giorni (`status` contacted, `contacted_at`), con cliente/servizio (e
   `location_id`, `location_name`: null = qualsiasi sede), senza quelle di chi dopo
   l'iscrizione ha preso il posto (`waitlist.still_waiting`: una visita non annullata con
   quel servizio, l'operatrice e la sede chieste). Annullata la visita, l'iscrizione
   ricompare: lo stato non cambia. Chi vede solo alcune
   sedi vede le iscrizioni delle sue sedi e quelle per qualsiasi sede.
-  POST `/waitlist/{id}/contacted` → status contacted, log (404 per
+  POST `/waitlist/{id}/contacted` → status contacted, log; POST `/waitlist/{id}/waiting`
+  → di nuovo active, e fra chi riceve `slot.freed` (404 per
   un'iscrizione di una sede che non è sua).
 - GET `/availability?date=&items=<JSON>` (staff_auth) → get_free_slots.
   `exclude_appointment_id` (facoltativo): gli orari per spostare quella visita, con le sue

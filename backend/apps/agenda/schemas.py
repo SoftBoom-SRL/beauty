@@ -454,6 +454,8 @@ class WaitlistOut(Schema):
     exact_days: list[int]
     exact_time: Optional[dt.time] = None
     status: str
+    # quando il salone l'ha contattata; null per chi aspetta
+    contacted_at: Optional[dt.datetime] = None
     created_at: dt.datetime
     # null = qualsiasi sede (le iscrizioni di prima, o di un salone con una sede)
     location_id: Optional[int] = None

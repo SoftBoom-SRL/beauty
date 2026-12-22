@@ -16,13 +16,14 @@ router = Router()
 
 @router.get("/waitlist", auth=staff_auth, response=list[WaitlistOut])
 def list_waitlist(request):
-    """Chi aspetta ancora un posto, dalla prima che si è iscritta. Chi nel
-    frattempo ha prenotato quel servizio (con l'operatrice e nella sede chieste)
-    non c'è più; se la visita viene annullata, ricompare."""
+    """Chi aspetta ancora un posto (`status` "active") e chi è stata contattata
+    negli ultimi 14 giorni ("contacted", con `contacted_at`), dalla prima che si è
+    iscritta. Chi nel frattempo ha prenotato quel servizio (con l'operatrice e
+    nella sede chieste) non c'è più; se la visita viene annullata, ricompare."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     entries = (
-        waitlist.still_waiting(ctx.salon, WaitlistEntry.Status.ACTIVE)
+        waitlist.desk_list(ctx.salon)
         # chi vede solo alcune sedi: le attese per le loro operatrici, per
         # un'operatrice senza sede o per «qualsiasi operatrice», e per le loro
         # sedi o per «qualsiasi sede»
@@ -34,12 +35,28 @@ def list_waitlist(request):
     return [_waitlist_out(e) for e in entries]
 
 
-@router.post("/waitlist/{int:entry_id}/contacted", auth=staff_auth, response=WaitlistOut)
-def waitlist_contacted(request, entry_id: int):
-    ctx = request.auth
-    require_scope(ctx, "agenda")
+def _visible_entry(ctx, entry_id: int) -> WaitlistEntry:
     entry = salon_get(WaitlistEntry, ctx, entry_id)
     if entry.operator_id:
         visible_or_404(ctx, entry.operator)
     visible_or_404(ctx, entry)
+    return entry
+
+
+@router.post("/waitlist/{int:entry_id}/contacted", auth=staff_auth, response=WaitlistOut)
+def waitlist_contacted(request, entry_id: int):
+    """La cliente è stata contattata: resta in elenco 14 giorni, ma gli annunci dei
+    posti liberati non la riguardano più."""
+    ctx = request.auth
+    require_scope(ctx, "agenda")
+    entry = _visible_entry(ctx, entry_id)
     return _waitlist_out(waitlist.mark_contacted(ctx.salon, entry, actor=ctx.user))
+
+
+@router.post("/waitlist/{int:entry_id}/waiting", auth=staff_auth, response=WaitlistOut)
+def waitlist_waiting(request, entry_id: int):
+    """La cliente contattata torna in attesa, e fra chi riceve gli annunci."""
+    ctx = request.auth
+    require_scope(ctx, "agenda")
+    entry = _visible_entry(ctx, entry_id)
+    return _waitlist_out(waitlist.mark_waiting(ctx.salon, entry, actor=ctx.user))
