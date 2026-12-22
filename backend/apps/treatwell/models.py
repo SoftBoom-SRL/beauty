@@ -143,8 +143,8 @@ class TreatwellAppointment(models.Model):
     I campi `remote_*` sono l'ultimo stato visto su Treatwell e portato qui: una
     modifica in arrivo si applica solo se cambia qualcosa rispetto a lì (come
     `YourangEventSync`), e la visita si riscrive su Treatwell solo se è diversa.
-    Una modifica che qui non si può applicare (un'operatrice non abbinata) non ci
-    entra: sembrerebbe una differenza nata qui, e la si annullerebbe là.
+    Una modifica che qui non si può applicare (un'operatrice non abbinata) resta
+    in `remote_pending`, e si riprova alla notizia dopo (vedi `follow.py`).
     """
 
     class Origin(models.TextChoices):
@@ -175,10 +175,15 @@ class TreatwellAppointment(models.Model):
     remote_duration_min = models.PositiveIntegerField(null=True, blank=True)
     remote_state = models.CharField(max_length=20, blank=True, default="")
     remote_updated_at = models.DateTimeField(null=True, blank=True)
-    # L'ultima cosa che gli abbiamo chiesto di essere ({"date", "time",
-    # "staff_id", "service_id"}): se Treatwell l'ha scritta diversa (un orario
-    # arrotondato) non gliela si richiede a ogni giro. Vuota dopo una modifica
-    # fatta là.
+    # I `remote_*` (tranne lo stato) che là sono già cambiati e che la visita non ha
+    # potuto seguire: {"remote_staff_id": …}. Scritti fra i `remote_*` sembrerebbero
+    # una differenza nata qui, e il plugin annullerebbe là la modifica della reception.
+    remote_pending = models.JSONField(default=dict, blank=True, db_default=models.Value({}, models.JSONField()))
+    # Le differenze fra qui e là che vanno bene così ({"date", "time", "staff_id",
+    # "service_id"}, coi valori di qui): ciò che gli abbiamo chiesto e ha scritto a
+    # modo suo (un orario arrotondato), ciò che la visita non può seguire (là due
+    # servizi si sovrappongono). Senza, il plugin lo richiederebbe a ogni giro. Una
+    # modifica fatta là toglie quelle che riguarda.
     asked = models.JSONField(default=dict, blank=True, db_default=models.Value({}, models.JSONField()))
     # Non è più attivo perché l'abbiamo voluto da qui (disdetta, spostamento), non
     # perché l'ha deciso Treatwell: se la visita torna in agenda si riprenota.

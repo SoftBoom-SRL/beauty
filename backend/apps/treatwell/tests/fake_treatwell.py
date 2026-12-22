@@ -89,6 +89,21 @@ class FakeTreatwell:
         self.appointments[tw_id] = self.touch(self._appt(tw_id, staff, smt, day.isoformat(), time, customer, state, minutes))
         return tw_id
 
+    def edit(self, tw_id, *, day=None, time=None, staff=None, service=None, minutes=None, state=None):
+        """La reception cambia un appuntamento su Treatwell."""
+        a = self.appointments[tw_id]
+        now = next(s for s in self.smt if s["id"] == a["staff_member_treatment_id"])
+        staff, service = staff or a["staff_member_id"], service or now["venue_treatment_id"]
+        smt = next((s for s in self.smt if (s["staff_member_id"], s["venue_treatment_id"]) == (staff, service)), None)
+        if smt is None:
+            smt = {"id": self._id(), "staff_member_id": staff, "venue_treatment_id": service, "duration": now["duration"], "price": 0}
+            self.smt.append(smt)
+        date = day.isoformat() if day else a["time_datepart"]
+        new = self._appt(
+            tw_id, staff, smt["id"], date, time or a["time_timepart"][:5], a["customer_id"], state or a["state"], minutes
+        )
+        self.touch(a, **{**new, "notes": a.get("notes", "")})
+
     def _appt(self, tw_id, staff, smt_id, date, time, customer, state, minutes=None):
         smt = next(s for s in self.smt if s["id"] == smt_id)
         cust = self.customers.get(customer) or {}

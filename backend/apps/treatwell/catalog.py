@@ -21,7 +21,7 @@ from apps.staff.models import Operator, WeeklyShift
 from common.phone import find_client_by_phone
 
 from . import mapping
-from .inbound import ORIGIN
+from .customers import ORIGIN
 from .models import TreatwellConnection
 
 # Treatwell conta i giorni da domenica (0), il portale da lunedì (0).

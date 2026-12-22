@@ -33,8 +33,8 @@ from apps.core.services import log_activity
 
 from . import bridge, mapping
 from .driver import LOGIN_CODES
-from .inbound import ACTIVE_STATES, PLACEHOLDER_SERVICE_NAME
 from .models import TreatwellAppointment, TreatwellConnection, TreatwellOp
+from .remote import ACTIVE_STATES, remote_state, written
 
 logger = logging.getLogger("youty.treatwell")
 
@@ -89,7 +89,7 @@ def desired_items(appt: Appointment, *, source: str = mapping.SOURCE, links=()) 
         )
         if staff_id is None:
             raise Blocked(f"Operatrice «{item.operator.full_name}» non abbinata al gestionale esterno")
-        if item.service.name_it == PLACEHOLDER_SERVICE_NAME:
+        if item.service.name_it == mapping.PLACEHOLDER_SERVICE_NAME:
             service_id = None
         else:
             service_id = mapping.treatwell_id_for(
@@ -97,14 +97,12 @@ def desired_items(appt: Appointment, *, source: str = mapping.SOURCE, links=()) 
             )
             if service_id is None:
                 raise Blocked(f"Servizio «{item.service.name_it}» non abbinato al gestionale esterno")
-        local = timezone.localtime(start)
         out.append(
             {
                 "order": order,
                 "staff_id": staff_id,
                 "service_id": service_id,
-                "date": f"{local:%Y-%m-%d}",
-                "time": f"{local:%H:%M}",
+                **written(start),
                 "duration_min": item.duration_min + item.soak_min,
             }
         )
@@ -119,19 +117,14 @@ def _matches(link: TreatwellAppointment, want: dict) -> bool:
     dall'operatrice, e il plugin non può cambiarla. Una durata diversa (scelta a
     mano, una posa, un aggiuntivo da zero minuti) rimetteva in coda lo stesso
     spostamento a ogni giro, senza fine (06-07 della revisione del 22/12/2026).
-    Lo stesso vale per ciò che gli abbiamo già chiesto e ha scritto a modo suo (`asked`).
+    Lo stesso vale per le differenze che vanno bene così (`asked`): ciò che gli
+    abbiamo già chiesto e ha scritto a modo suo, ciò che la visita non può seguire.
     """
     if link.remote_state not in ACTIVE_STATES or link.remote_start is None:
         return False
-    start = timezone.localtime(link.remote_start)
-    remote = {
-        "date": f"{start:%Y-%m-%d}",
-        "time": f"{start:%H:%M}",
-        "staff_id": link.remote_staff_id,
-        "service_id": link.remote_service_id,
-    }
-    keys = [k for k in ASKED if want[k] is not None]
-    return any(all(seen.get(k) == want[k] for k in keys) for seen in (remote, link.asked or {}))
+    there = {**written(link.remote_start), "staff_id": link.remote_staff_id, "service_id": link.remote_service_id}
+    fine = link.asked or {}
+    return all(want[key] in (there[key], fine.get(key)) for key in ASKED if want[key] is not None)
 
 
 def _customer(appt: Appointment, *, source: str = mapping.SOURCE) -> dict:
@@ -147,6 +140,11 @@ def _customer(appt: Appointment, *, source: str = mapping.SOURCE) -> dict:
 
 def _live(links: list[TreatwellAppointment]) -> list[TreatwellAppointment]:
     return [link for link in links if link.remote_state in ACTIVE_STATES]
+
+
+def _latest(links: list[TreatwellAppointment]) -> list[TreatwellAppointment]:
+    """Per ogni servizio l'ultimo appuntamento avuto là: quelli di prima li ha sostituiti uno spostamento di giorno."""
+    return list({link.item_order: link for link in sorted(links, key=lambda link: link.id)}.values())
 
 
 def _gone(appt: Appointment | None) -> bool:
@@ -193,7 +191,7 @@ def plan(
         # Arrivata da Treatwell e là non più attiva: è Treatwell a decidere. A meno
         # che a disdirla là siamo stati noi: annullata qui per sbaglio e rimessa in
         # agenda, restava confermata qui e libera là (06-15).
-        if not any(link.cancelled_by_us for link in links):
+        if not any(link.cancelled_by_us for link in _latest(links)):
             return None
     want = desired_items(appt, source=source, links=live)
     if live and not check and _aligned(links, live, want):
@@ -219,7 +217,7 @@ def _aligned(links, live, want: list[dict]) -> bool:
     """
     if len(live) < len(want):
         kept = {link.item_order for link in live}
-        dropped = {link.item_order for link in links if not link.cancelled_by_us} - kept
+        dropped = {link.item_order for link in _latest(links) if not link.cancelled_by_us} - kept
         want = [w for w in want if w["order"] not in dropped]
     return len(live) == len(want) and all(_matches(link, w) for link, w in zip(live, want))
 
@@ -357,6 +355,8 @@ def _upsert(conn, appointment_id, ops, kind, payload, left: dict, *, blocked: st
     op.status = Status.PENDING
     op.last_error = ""
     op.attempts = 0
+    # Di quando è la richiesta: se intanto la visita cambia anche là, vale l'ultima (`inbound._came`).
+    op.created_at = timezone.now()
     if not left:
         # Con un tentativo dall'esito ignoto si aspetta comunque: può essere ancora in corso là.
         op.next_attempt_at = None
@@ -639,27 +639,23 @@ def _fail(op: TreatwellOp, error: str) -> None:
 
 def _undo_orphan(conn, op: TreatwellOp, msg: dict) -> None:
     """La visita è stata cancellata mentre il plugin la scriveva: quello che ha scritto si disdice."""
-    from .inbound import remote_state  # lazy: inbound importa da qui le costanti
-
-    written = [int(tw["id"]) for tw in msg.get("appointments") or [] if remote_state(tw)["remote_state"] in ACTIVE_STATES]
+    there = [int(tw["id"]) for tw in msg.get("appointments") or [] if remote_state(tw)["remote_state"] in ACTIVE_STATES]
     left = {}
     if msg.get("ok"):
         op.status, op.done_at = Status.DONE, timezone.now()
     else:
         _carry_on(op, msg)
         left = _leftovers([op])
-        written += [i for i in op.payload.get("treatwell_ids") or [] if i not in written]
+        there += [i for i in op.payload.get("treatwell_ids") or [] if i not in there]
         op.status = Status.SUPERSEDED
     op.save()
-    if written or left:
-        _cancel_there(conn, written, left)
+    if there or left:
+        _cancel_there(conn, there, left)
 
 
 def _remember(conn: TreatwellConnection, op: TreatwellOp, msg: dict) -> None:
     """Segna sui legami che cosa è successo davvero là, anche se l'operazione si è fermata a metà."""
-    from .inbound import remote_state  # lazy: inbound importa da qui le costanti
-
-    written = msg.get("appointments") or []
+    rows = msg.get("appointments") or []
     wanted = {item["order"]: item for item in op.payload.get("items") or []}
     before = {}
     if op.appointment_id:
@@ -669,7 +665,7 @@ def _remember(conn: TreatwellConnection, op: TreatwellOp, msg: dict) -> None:
                 salon=conn.salon, appointment_id=op.appointment_id, remote_state__in=ACTIVE_STATES, **conn.owned()
             )
         }
-    for tw in written:
+    for tw in rows:
         order = int(tw.get("order") or 0)
         want = wanted.get(order) or {}
         TreatwellAppointment.objects.update_or_create(
@@ -683,15 +679,18 @@ def _remember(conn: TreatwellConnection, op: TreatwellOp, msg: dict) -> None:
                 "cancelled_by_us": False,
                 # Solo a cose fatte: a metà l'orario può essere ancora provvisorio.
                 "asked": {k: want[k] for k in ASKED} if msg.get("ok") and want else {},
+                "remote_pending": {},
                 **remote_state(tw),
             },
         )
     if op.appointment_id:
-        _adopt_treatwell_details(op.appointment_id, written, before, source=conn.ref_source)
+        adopt_treatwell_details(op.appointment_id, rows, before)
         _remember_customer(op, msg, source=conn.ref_source)
     gone = [int(tw_id) for tw_id in msg.get("cancelled") or []]
+    now = timezone.now()
     TreatwellAppointment.objects.filter(salon=conn.salon, treatwell_id__in=gone).update(
-        remote_state="canceled", cancelled_by_us=True, asked={}, updated_at=timezone.now()
+        # Con l'ora di adesso: un annuncio di prima, arrivato in ritardo, non lo deve far tornare vivo.
+        remote_state="canceled", remote_updated_at=now, cancelled_by_us=True, asked={}, remote_pending={}, updated_at=now,
     )
 
 
@@ -710,7 +709,7 @@ def _remember_customer(op: TreatwellOp, msg: dict, *, source: str) -> None:
         mapping.link(op.salon, mapping.CUSTOMER, tw_id, client, source=source)
 
 
-def _adopt_treatwell_details(appointment_id: int, written: list[dict], before: dict, *, source: str = mapping.SOURCE) -> None:
+def adopt_treatwell_details(appointment_id: int, rows: list[dict], before: dict) -> None:
     """Dopo la scrittura su Treatwell la visita prende da lì la durata, se non l'ha scelta il salone.
 
     Treatwell ha la durata per operatrice (il refill di Alessia dura più di
@@ -732,7 +731,7 @@ def _adopt_treatwell_details(appointment_id: int, written: list[dict], before: d
         .select_related("service", "appointment")
         .order_by("order", "id")
     )
-    for tw in written:
+    for tw in rows:
         order, minutes = int(tw.get("order") or 0), int(tw.get("duration_min") or 0)
         if order >= len(items) or not minutes:
             continue
@@ -746,13 +745,13 @@ def _adopt_treatwell_details(appointment_id: int, written: list[dict], before: d
             AppointmentService.objects.filter(pk=item.pk).update(duration_min=minutes)
 
 
-def _shorter_there(op: TreatwellOp, written: list[dict]) -> list[str]:
+def _shorter_there(op: TreatwellOp, rows: list[dict]) -> list[str]:
     """I servizi che là durano meno che qui: il tempo in più, su Treatwell, è ancora in vendita."""
     if not op.appointment_id:
         return []
     items = list(op.appointment.items.select_related("service").order_by("order", "id"))
     out = []
-    for tw in written:
+    for tw in rows:
         order, minutes = int(tw.get("order") or 0), int(tw.get("duration_min") or 0)
         if order < len(items) and minutes and items[order].duration_min > minutes:
             out.append(

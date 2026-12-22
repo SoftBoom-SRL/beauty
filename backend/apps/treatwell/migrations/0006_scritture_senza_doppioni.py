@@ -3,6 +3,8 @@
 # (area 06 della revisione del 22/12/2026):
 # - `asked` e `cancelled_by_us` sugli appuntamenti: che cosa abbiamo chiesto noi,
 #   e se a toglierlo siamo stati noi;
+# - `remote_pending` sugli appuntamenti: che cosa è cambiato là che la visita non ha
+#   potuto seguire;
 # - `unmapped_staff` sul collegamento: le operatrici con prenotazioni rimaste fuori;
 # - `writes_since`: da quando le scritture sono accese. Per chi le ha già accese
 #   vale «da adesso»: il recupero guarda solo le visite toccate da qui in poi.
@@ -34,6 +36,11 @@ class Migration(migrations.Migration):
             model_name="treatwellappointment",
             name="cancelled_by_us",
             field=models.BooleanField(db_default=False, default=False),
+        ),
+        migrations.AddField(
+            model_name="treatwellappointment",
+            name="remote_pending",
+            field=models.JSONField(blank=True, db_default=models.Value({}, models.JSONField()), default=dict),
         ),
         migrations.AddField(
             model_name="treatwellconnection",

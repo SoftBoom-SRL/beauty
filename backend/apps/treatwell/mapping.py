@@ -15,7 +15,7 @@ Monza partiva l'id che l'operatrice ha a Milano.
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
-from apps.catalog.models import Service
+from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core import external_refs
 from apps.core.models import ExternalRef
@@ -30,12 +30,49 @@ CUSTOMER = "cliente"
 
 _MODELS = {STAFF: Operator, SERVICE: Service, CUSTOMER: Client}
 
+PLACEHOLDER_SERVICE_NAME = "Prenotazione da gestionale esterno"
+
+
+def placeholder_service(salon) -> Service:
+    """Servizio segnaposto per gli appuntamenti di Treatwell con un servizio non abbinato.
+
+    Spento come il segnaposto di Yourang: non deve finire nel listino né
+    essere prenotabile dall'app. Idoneo per ogni operatrice (vedi signals.py).
+    """
+    svc = Service.objects.filter(salon=salon, name_it=PLACEHOLDER_SERVICE_NAME).first()
+    if svc is None:
+        cat = (
+            ServiceCategory.objects.filter(salon=salon).order_by("order", "id").first()
+            or ServiceCategory.objects.create(salon=salon, name_it="Gestionale esterno")
+        )
+        svc = Service.objects.create(
+            salon=salon, category=cat, name_it=PLACEHOLDER_SERVICE_NAME, duration_min=60, price=0, active=False
+        )
+    missing = list(Operator.objects.filter(salon=salon).exclude(services=svc).only("id"))
+    if missing:
+        svc.operators.add(*missing)
+    return svc
+
+
+def name_there(conn, kind: str, treatwell_id) -> str:
+    """Il nome di un'operatrice o di un servizio su Treatwell, dall'ultimo elenco ricevuto."""
+    rows = (conn.catalog or {}).get({STAFF: "staff", SERVICE: "services"}[kind]) or []
+    return next((row.get("name") for row in rows if row.get("id") == treatwell_id), None) or f"#{treatwell_id}"
+
 
 def local_for(salon, kind: str, treatwell_id, *, source: str = SOURCE):
     """Il record del portale collegato a un id di Treatwell, o None."""
     if treatwell_id in (None, ""):
         return None
     return external_refs.resolve(salon, source, kind, treatwell_id, _MODELS[kind])
+
+
+def local_ids(salon, kind: str, treatwell_ids, *, source: str = SOURCE) -> dict[int, int]:
+    """{id Treatwell: id del portale} per gli id chiesti: una lettura sola per un gruppo di appuntamenti."""
+    refs = ExternalRef.objects.filter(
+        salon=salon, source=source, kind=kind, external_id__in={str(i) for i in treatwell_ids if i}
+    )
+    return {int(external): local for external, local in refs.values_list("external_id", "object_id")}
 
 
 def treatwell_id_for(obj, kind: str, *, source: str = SOURCE, prefer=None) -> int | None:
