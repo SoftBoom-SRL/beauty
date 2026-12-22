@@ -21,7 +21,9 @@ function describe(s) {
   }
   if (s.treatwell === 'wrong_venue') return ['red', 'Login del gestionale di un altro salone', s.treatwellError || 'Accedi con l\'utente del gestionale di questo salone.'];
   if (s.treatwell === 'bad_credentials') return ['red', 'Credenziali del gestionale sbagliate', s.loginProblem || 'Reinserisci email e password del gestionale.'];
-  if (s.treatwell !== 'ok') return ['yellow', 'Serve il login al gestionale', 'Inserisci email e password del gestionale.'];
+  if (s.treatwell === 'no_login') {
+    return ['yellow', 'Serve il login al gestionale', s.hasCredentials ? `${s.treatwellError.replace(/\.$/, '')}. Riprovo da solo.` : 'Inserisci email e password del gestionale.'];
+  }
   if (s.realtime !== 'on') return ['yellow', 'Collegamento al gestionale in corso…', 'Tieni aperta la scheda del gestionale (la apro io se manca).'];
   return ['green', 'Tutto funziona', 'L\'agenda di YouRang e quella del gestionale sono allineate. Lascia Chrome aperto.'];
 }
@@ -31,7 +33,7 @@ async function refresh() {
   const [tone, title, text] = describe(s);
   light(tone, title, text);
   $('version').textContent = `versione ${s.version}`;
-  const needLogin = s.paired && (showLogin || (s.treatwell !== 'ok' && (!s.hasCredentials || ['bad_credentials', 'wrong_venue'].includes(s.treatwell))));
+  const needLogin = s.paired && (showLogin || ['bad_credentials', 'wrong_venue'].includes(s.treatwell) || (s.treatwell === 'no_login' && !s.hasCredentials));
   $('stepPair').hidden = s.paired;
   $('stepLogin').hidden = !needLogin;
   $('loginTitle').textContent = s.hasCredentials ? 'Accedi al gestionale' : '2 · Accedi al gestionale';

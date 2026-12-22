@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouRang Collegamento Agenda",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Tiene allineata in tempo reale l'agenda del gestionale della reception con YouRang.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsIlJPOhVsTQ3qwgVLs8MZLrYWkfU24gC8Adx6KpDxyq4i/L1EJ4A/a7rAVT3Xyk+eEZd3C1yDwgJX8tbBwDDN9SufP8gFsyjr7qMkSiJkXSSfwfKNerqbrNrsdPS5wxYIqbPZsfsSz7Po7r+UjhX3RdDlsG1XLi/KsKsbv2HC3bUlpFEuxs3UIGgcVJsa49OZUXmR/fMxzBnBO4Er2eRJ7GTqYnqQx7+L1KQjaLwtnKg70rsR1O0mlFH2dtphZSQ+Xir8JmSdBAAnISZkdlCf9N3Qb3N2AxPn8YR9adzWAFUeqs1+7YWc5qAzuwkw0IM6uz/oLwodbL//Gz4Y57vsQIDAQAB",
   "minimum_chrome_version": "116",

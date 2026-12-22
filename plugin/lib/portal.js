@@ -1,9 +1,12 @@
 // Il WebSocket con il portale YouRang (wss://…/ws/treatwell). Resta aperto: il
 // portale ci spinge le operazioni appena nascono, noi gli mandiamo le modifiche
 // di Treatwell appena arrivano. Un ping ogni 20 s tiene sveglio il service
-// worker (Chrome 116+) e fa accorgere subito di una connessione caduta.
+// worker (Chrome 116+) e fa accorgere subito di una connessione caduta: il
+// portale risponde sempre, e se tace per un minuto la si rifà. Riavviato il
+// router, la connessione può restare «aperta» per un quarto d'ora.
 
 const PING_MS = 20000;
+const SILENCE_MS = 60000;
 const MAX_BACKOFF_MS = 60000;
 
 export function wsUrl(portalUrl) {
@@ -16,6 +19,7 @@ export function wsUrl(portalUrl) {
 
 export function createPortal({ getHello, onMessage, onState }) {
   let ws = null;
+  let heardAt = 0;
   let state = 'off';
   let lastError = '';
   let pingTimer = null;
@@ -55,13 +59,18 @@ export function createPortal({ getHello, onMessage, onState }) {
     setState('connecting');
     sock.onopen = async () => sock.send(JSON.stringify(await getHello()));
     sock.onmessage = (ev) => {
+      if (ws !== sock) return;   // l'ultima parola di una connessione già sostituita
+      heardAt = Date.now();
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'welcome') {
         backoff = 1000;
         setState('connected', '');
         clearInterval(pingTimer);
-        pingTimer = setInterval(() => send({ type: 'ping' }), PING_MS);
+        pingTimer = setInterval(() => {
+          if (Date.now() - heardAt < SILENCE_MS) send({ type: 'ping' });
+          else sock.close();
+        }, PING_MS);
       } else if (msg.type === 'error') {
         lastError = msg.message || msg.code;
         if (msg.code === 'bad_key') wanted = false;
@@ -78,12 +87,11 @@ export function createPortal({ getHello, onMessage, onState }) {
     };
   }
 
+  /** false se il portale non c'è, o non ci ha ancora risposto: quello che arriva prima del saluto fa chiudere la connessione. */
   function send(msg) {
-    if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(msg));
-      return true;
-    }
-    return false;
+    if (state !== 'connected' || ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify(msg));
+    return true;
   }
 
   return {
