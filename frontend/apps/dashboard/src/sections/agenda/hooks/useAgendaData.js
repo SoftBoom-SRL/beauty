@@ -9,9 +9,10 @@ import { useDash } from '../../../ctx.jsx';
 import { posLocationParams } from '../../../app/locationAccess.js';
 
 /** Ritorna i dati (dayData null = primo caricamento → scheletro) e i ricarichi:
- *  fetchDay (solo la giornata; rifiuta se la GET fallisce), fetchUndo (rende
- *  anche la pila letta) e refetchAll, con la sua ref per chi vive più a lungo
- *  di un render. `dateRef` = il giorno a video, per le risposte in volo. */
+ *  fetchDay (solo la giornata, quella a video; rifiuta se la GET fallisce),
+ *  fetchUndo (rende anche la pila letta) e refetchAll, con la sua ref per chi
+ *  vive più a lungo di un render. `dateRef` = il giorno a video, per le
+ *  risposte in volo. */
 export function useAgendaData({ date, locationId, t, fireToast }) {
   const [dayData, setDayData] = useState(null);   // null = first load → skeleton
   const [waitlist, setWaitlist] = useState([]);
@@ -25,18 +26,22 @@ export function useAgendaData({ date, locationId, t, fireToast }) {
    * usare la data sbagliata). */
   const daySeq = useRef(0);
   /* Il numero di sequenza da solo non basta: un ricarico partito DOPO il
-   * cambio giorno (l'attesa del POST di uno spostamento, per esempio) chiede
-   * la data vecchia e prende il numero più alto, quindi vince — l'intestazione
-   * diceva 19 settembre e la griglia mostrava il 18. Si confronta anche la
-   * data, letta da una ref perché le funzioni in volo hanno in mano quella di
-   * quando sono partite. */
+   * cambio giorno (l'attesa del POST di uno spostamento, per esempio) prende
+   * il numero più alto e vince. Chiedendo il giorno di quando era nato il
+   * gesto, l'intestazione diceva 19 settembre e la griglia mostrava il 18; e
+   * scartata quella risposta restava lo scheletro, perché superata era ormai
+   * anche la GET del giorno nuovo. Lo stesso con la sede: cambiata a metà di
+   * uno spostamento, a Mare si vedevano le visite del Centro. Giorno e sede si
+   * leggono da una ref, come in settimana (useWeekData): si ricarica sempre
+   * quello che si ha davanti. */
   const dateRef = useLatest(date);
+  const locRef = useLatest(locationId);
   const fetchDay = useCallback(async () => {
     const my = ++daySeq.current;
-    const forDate = date;
-    const rows = await agendaApi.getDay(forDate, locationId);
-    if (my === daySeq.current && forDate === dateRef.current) setDayData(rows);
-  }, [date, locationId, dateRef]);
+    const forDate = dateRef.current, forLoc = locRef.current;
+    const rows = await agendaApi.getDay(forDate, forLoc);
+    if (my === daySeq.current && forDate === dateRef.current && forLoc === locRef.current) setDayData(rows);
+  }, [dateRef, locRef]);
   const fetchWaitlist = useCallback(() => agendaApi.getWaitlist().then(setWaitlist).catch(() => {}), []);
   /* «Torna indietro»: la pila dei gesti che CHI GUARDA può ancora annullare.
    * Arriva dal server perché l'annullamento è vero — rimette a posto i dati e
@@ -57,10 +62,9 @@ export function useAgendaData({ date, locationId, t, fireToast }) {
   const fetchReleased = useCallback(() => agendaApi.getReleased().then(setReleased).catch(() => {}), []);
   const refetchAll = useCallback(() => { fetchDay().catch(() => {}); fetchWaitlist(); fetchSummary(); fetchReleased(); fetchUndo(); }, [fetchDay, fetchWaitlist, fetchSummary, fetchReleased, fetchUndo]);
   /* Le callback date ai modali (onMutate, onCreated) vivono quanto il modale,
-   * ma `refetchAll` cambia a ogni giorno sfogliato: quella catturata
-   * all'apertura ricaricava il giorno di allora, e la risposta veniva scartata
-   * perché non era più quello a video. Passando dalla ref si ricarica sempre
-   * il giorno che si ha davanti. */
+   * ma `refetchAll` cambia con la sede: quella catturata all'apertura
+   * rileggerebbe la cassa della sede di prima, e la risposta si scarterebbe.
+   * Passando dalla ref si ricarica sempre quello che si ha davanti. */
   const refetchAllRef = useLatest(refetchAll);
 
   useEffect(() => {

@@ -56,7 +56,8 @@ function setup({ modal = null, undo = [], rows = null, storage = {}, dash = {}, 
   globalThis.__api = {
     get: (url, opts) => {
       calls.get.push({ url, opts });
-      if (url === '/api/agenda/day') return state.dayError ? Promise.reject(state.dayError) : Promise.resolve(state.days[opts.params.date] || rowsFor());
+      // `days`: per giorno, o per giorno e sede («2026-09-22@2»)
+      if (url === '/api/agenda/day') return state.dayError ? Promise.reject(state.dayError) : Promise.resolve(state.days[opts.params.date + '@' + opts.params.location_id] || state.days[opts.params.date] || rowsFor());
       if (url === '/api/agenda/undo') return Promise.resolve(state.undo);
       const m = /^\/api\/agenda\/appointments\/(\d+)$/.exec(url);
       if (m) return Promise.resolve(state.appts[m[1]]);
@@ -400,6 +401,34 @@ test('gesto riuscito e ricarico della giornata fallito: resta l\'avviso del gest
   assert.deepEqual(g.calls.post.map((p) => p.url), ['/api/agenda/appointments/41/split', '/api/agenda/pauses']);
   assert.deepEqual(g.calls.put.map((p) => p.url), ['/api/agenda/pauses/5', '/api/agenda/pauses/5', '/api/agenda/appointments/42']);
   assert.deepEqual(g.calls.del.map((p) => p.url), ['/api/agenda/pauses/5']);
+});
+
+test('giorno o sede cambiati mentre uno spostamento è in volo: a video resta quello che si guarda', async () => {
+  // il giorno: la giornata nuova, non quella del gesto né lo scheletro
+  const g = setup();
+  await ready(g);
+  g.state.days[TUE] = rowsFor([maria()]);
+  g.state.onMovePost = () => {
+    // la giornata nuova ci mette un po': intanto lo spostamento finisce, e ricarica
+    const get = globalThis.__api.get;
+    globalThis.__api.get = (url, opts) => get(url, opts).then((r) => (url === '/api/agenda/day' ? flush().then(() => r) : r));
+    find(g.m.tree, (el) => el.props?.['aria-label'] === 'Giorno successivo').props.onClick();
+    g.render();
+  };
+  g.dg().props.onMoveAppt(sara, 16 * 60, 1, { fromOp: 1 });
+  await flush();
+  await flush();
+  await ready(g);
+  assert.deepEqual(g.dg()?.props.allRows.flatMap((r) => r.appointments.map((a) => a.id)), [41]);
+  assert.equal(g.dg().props.date, TUE);
+  // la sede: a Mare le visite di Mare, non quelle del Centro
+  const s = setup({ dash: { locationId: 1 } });
+  s.state.days = { [TODAY + '@1']: rowsFor([sara]), [TODAY + '@2']: rowsFor([{ ...sara, id: 43 }]) };
+  await ready(s);
+  s.state.onMovePost = () => { globalThis.__dash.locationId = 2; s.render(); };
+  s.dg().props.onMoveAppt(sara, 16 * 60, 1, { fromOp: 1 });
+  await ready(s);
+  assert.deepEqual(s.dg()?.props.allRows.flatMap((r) => r.appointments.map((a) => a.id)), [43]);
 });
 
 test('il filtro «Team» vale anche in settimana, senza l\'interruttore dei turni', async () => {
