@@ -110,7 +110,7 @@ class StaffLoginThrottleTests(TestCase):
         self.assertEqual(set(statuses), {401})
 
     def test_the_cap_per_address_covers_many_accounts(self):
-        from ..api.staff import LOGIN_MAX_PER_IP
+        from ..login_attempts import LOGIN_MAX_PER_IP
 
         for n in range(LOGIN_MAX_PER_IP):
             post_json(
@@ -128,6 +128,27 @@ class StaffLoginThrottleTests(TestCase):
         self.assertEqual(blocked.status_code, 429)
         # Un altro indirizzo non paga per quello bloccato.
         self.assertEqual(self._login("segretissima", ip="203.0.113.7").status_code, 200)
+
+    def test_the_admin_page_counts_on_the_same_caps(self):
+        """/admin/ si apre con la stessa password della dashboard."""
+        from ..login_attempts import LOGIN_MAX_PER_ACCOUNT
+
+        User.objects.filter(pk=self.user.pk).update(is_staff=True, is_superuser=True)
+
+        def admin_login(password):
+            return self.client.post(
+                "/admin/login/", {"username": "anna@parlour.it", "password": password, "next": "/admin/"}
+            )
+
+        for _ in range(3):
+            admin_login("sbagliata")
+        self.assertRedirects(admin_login("segretissima"), "/admin/", fetch_redirect_response=False)
+        self.client.logout()
+        for _ in range(LOGIN_MAX_PER_ACCOUNT):  # tutti: entrando il conto è ripartito
+            self.assertNotContains(admin_login("sbagliata"), "Troppi tentativi")
+        self.assertContains(admin_login("segretissima"), "Troppi tentativi")
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertEqual(self._login("segretissima").status_code, 429)
 
 
 class StaffSessionTests(TestCase):

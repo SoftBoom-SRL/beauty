@@ -20,7 +20,7 @@ from django.db.models import F
 from django.utils import timezone
 from ninja.errors import HttpError
 
-__all__ = ["client_ip", "hit", "peek", "reset", "purge_expired", "enforce", "enforce_public"]
+__all__ = ["client_ip", "ip_key", "line_of", "hit", "peek", "reset", "purge_expired", "enforce", "enforce_public"]
 
 
 def _model():
@@ -88,6 +88,29 @@ def client_ip(request) -> str:
     return remote or "unknown"
 
 
+def line_of(ip: str) -> str:
+    """La linea di un indirizzo, su cui contare i tentativi: in IPv6 la rete /64.
+
+    È il blocco più piccolo che si assegna, e dentro ci sono miliardi di
+    miliardi di indirizzi. Dove si scrive da dove è arrivata una richiesta (la
+    prova di un consenso) resta l'indirizzo intero.
+    """
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 4:
+        return ip
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((int(address), 64), strict=False))
+
+
+def ip_key(request) -> str:
+    """Il pezzo della chiave che dice chi chiama: la linea (`line_of`) di `client_ip`."""
+    return line_of(client_ip(request))
+
+
 def hit(key: str, limit: int, window_seconds: int) -> bool:
     """Registra un tentativo su `key`. Falso quando il limite è già stato superato."""
     model = _model()
@@ -127,13 +150,13 @@ def enforce_public(request, salon, bucket: str, limit: int, window_seconds: int)
 
     Catalogo, operatrici e disponibilità pubblici lo scrivevano ciascuno a mano,
     con la stessa chiave `public-<bucket>:<id salone>:<ip>`, lo stesso IP
-    (`client_ip`, che si fida di X-Forwarded-For solo dal proxy) e lo stesso
+    (`ip_key`, che si fida di X-Forwarded-For solo dal proxy) e lo stesso
     429. Qui è una volta sola: la chiave è identica byte per byte, quindi
     adottarla non azzera né divide i contatori in corso. Tetto e finestra
     restano del chiamante, che li tiene nelle proprie costanti.
     """
     enforce(
-        f"public-{bucket}:{salon.id}:{client_ip(request)}",
+        f"public-{bucket}:{salon.id}:{ip_key(request)}",
         limit,
         window_seconds,
         "Troppe richieste: riprova tra qualche minuto",

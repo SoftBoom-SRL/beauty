@@ -60,7 +60,7 @@ INVITE_PUBLIC_WINDOW_SECONDS = 600
 
 def _limit_public(request, bucket: str) -> None:
     ratelimit.enforce(
-        f"invite-{bucket}:{ratelimit.client_ip(request)}",
+        f"invite-{bucket}:{ratelimit.ip_key(request)}",
         INVITE_PUBLIC_MAX_PER_WINDOW,
         INVITE_PUBLIC_WINDOW_SECONDS,
         "Troppi tentativi: riprova tra qualche minuto",

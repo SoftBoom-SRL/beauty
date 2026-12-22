@@ -98,7 +98,7 @@ def oauth_login_start(request):
     # l'endpoint in ciclo riempiva la tabella. Chiave e 429 come quelli di
     # `ratelimit.enforce_public`, senza il salone, che qui non c'è ancora.
     ratelimit.enforce(
-        f"public-yourang-login:{ratelimit.client_ip(request)}",
+        f"public-yourang-login:{ratelimit.ip_key(request)}",
         LOGIN_START_MAX_PER_IP,
         LOGIN_START_WINDOW_SECONDS,
         "Troppe richieste: riprova tra qualche minuto",

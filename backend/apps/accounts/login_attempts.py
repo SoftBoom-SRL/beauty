@@ -43,6 +43,14 @@ def hit_account(email: str) -> bool:
     return ratelimit.hit(login_account_key(email), LOGIN_MAX_PER_ACCOUNT, LOGIN_WINDOW_SECONDS)
 
 
+def hit_login(request, email: str) -> bool:
+    """Conta un tentativo da una pagina di accesso (dashboard, /admin/), per
+    indirizzo e per account; falso oltre uno dei due tetti."""
+    ip_ok = ratelimit.hit(f"login-ip:{ratelimit.ip_key(request)}", LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS)
+    account_ok = hit_account(email)
+    return ip_ok and account_ok
+
+
 def reset_account(email: str) -> None:
     """La password era giusta: il contatore dell'account riparte da zero."""
     ratelimit.reset(login_account_key(email))

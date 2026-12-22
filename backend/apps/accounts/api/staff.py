@@ -18,7 +18,7 @@ from common import ratelimit
 from common.auth import create_staff_tokens, decode_token, session_auth
 from common.schemas import OkOut
 
-from ..login_attempts import LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS, hit_account, reset_account
+from ..login_attempts import hit_login, reset_account
 from ..models import StaffRefreshToken, User
 from ..schemas import (
     MeOut,
@@ -62,11 +62,7 @@ def staff_login(request, data: StaffLoginIn):
     email = data.email.strip()
     # Si contano tutti i tentativi, non solo quelli falliti: contare dopo aver
     # verificato la password lascerebbe una finestra fra lettura e incremento.
-    ip_ok = ratelimit.hit(
-        f"login-ip:{ratelimit.client_ip(request)}", LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS
-    )
-    account_ok = hit_account(email)
-    if not (ip_ok and account_ok):
+    if not hit_login(request, email):
         raise HttpError(429, "Troppi tentativi di accesso: riprova tra qualche minuto")
 
     # L'email si confronta senza maiuscole, ma `User.email` è unica solo così
@@ -251,7 +247,7 @@ def staff_change_password(request, data: PasswordChangeIn):
     # risulta giusta: chi sbaglia solo le regole della nuova non paga.
     user_key = f"password-change:{user.id}"
     ip_ok = ratelimit.hit(
-        f"password-change-ip:{ratelimit.client_ip(request)}",
+        f"password-change-ip:{ratelimit.ip_key(request)}",
         PASSWORD_CHANGE_MAX_PER_IP,
         PASSWORD_CHANGE_WINDOW_SECONDS,
     )
