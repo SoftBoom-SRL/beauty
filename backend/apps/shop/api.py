@@ -274,6 +274,19 @@ def public_products(request, salon: str):
 # ---- Della cliente (web app, con la sessione) ---------------------------------------
 
 
+@router.get("/client/products", auth=client_auth, response=list[PublicListingOut])
+def client_products(request):
+    """La vetrina per la cliente collegata: come quella pubblica, ma i pezzi che tiene un
+    suo ordine ancora da pagare risultano disponibili, perché li riprende il prossimo.
+    404 se il negozio è chiuso."""
+    ctx = request.auth
+    services.require_open(ctx.salon)
+    # Con quella pubblica, chi dalla pagina di Stripe tornava al carrello trovava
+    # «Esaurito» l'ultimo pezzo che si teneva da sola, e «Paga» non partiva.
+    reserved = services.reserved_qty(ctx.salon, except_client=ctx.client)
+    return [presenters.public_listing_out(listing, reserved) for listing in services.public_listings(ctx.salon)]
+
+
 @router.post("/client/checkout", auth=client_auth, response=ShopCheckoutOut)
 def client_checkout(request, data: ShopCheckoutIn):
     """Dal carrello all'ordine e al link di Stripe Checkout. 404 negozio chiuso, 409

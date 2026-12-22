@@ -26,8 +26,10 @@ export default function Carrello() {
   const { t, lang, brand, session, client, setView, fireToast, openAuth } = useApp();
   const shop = useShop();
   const [reloadKey, setReloadKey] = React.useState(0);
-  const { data: products } = useApiData(() => getShopProducts(SALON_SLUG), [reloadKey], {
-    onError: (e) => toastApiError(e, fireToast, t),
+  const signedIn = !!session;
+  const { data: products } = useApiData(() => getShopProducts(SALON_SLUG, signedIn), [reloadKey, signedIn], {
+    // 401: la sessione era scaduta, api.js l'ha chiusa e la vetrina si rilegge senza.
+    onError: (e) => { if (e?.status !== 401) toastApiError(e, fireToast, t); },
   });
   const [cart, setCart] = useCart();
   const [fulfilment, setFulfilment] = React.useState(null);

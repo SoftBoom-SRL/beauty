@@ -38,8 +38,12 @@ export const sendHook = (body) => api.post('/api/clients/public/hook', body, { a
 /** Negozio online: consegne, spedizione, condizioni. 404 = negozio chiuso (nessuna voce nell'app). */
 export const getShop = (salon) => api.get('/api/shop/public/shop', { params: { salon }, auth: false });
 
-/** La vetrina del negozio: prodotti con prezzo e disponibilità (`max_qty`). */
-export const getShopProducts = (salon) => api.get('/api/shop/public/products', { params: { salon }, auth: false });
+/** La vetrina del negozio: prodotti con prezzo e disponibilità (`max_qty`). Con la
+ *  sessione aperta (`signedIn`) si chiede la sua: i pezzi che tiene un suo ordine
+ *  ancora da pagare per lei sono liberi, il prossimo ordine li riprende. */
+export const getShopProducts = (salon, signedIn = false) => (signedIn
+  ? api.get('/api/shop/client/products')
+  : api.get('/api/shop/public/products', { params: { salon }, auth: false }));
 
 /* ---- della cliente, con la sessione ---- */
 

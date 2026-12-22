@@ -1847,6 +1847,9 @@ acceso ma per le clienti è chiuso.
   controllo al pagamento (merce spostata intanto → esaurito, rimborso).
 
 **Endpoint cliente** (client_auth)
+- GET `/client/products` → come `/public/products`, ma senza contare fra i pezzi tenuti
+  quelli dei suoi ordini ancora da pagare: li riprende il prossimo ordine. È la vetrina
+  che usa la web app con la sessione aperta.
 - POST `/client/checkout` `{lines:[{listing_id, qty}], fulfilment, shipping?, notes?}` →
   `{order, checkout_url}` (10 tentativi ogni 10 minuti per cliente).
 - GET `/client/orders` (gli ultimi 50, senza quelli mai pagati e chiusi),

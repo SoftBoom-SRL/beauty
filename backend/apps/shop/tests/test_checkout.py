@@ -276,6 +276,24 @@ class CheckoutTests(ShopTestBase):
         self.assertEqual(first.status, ShopOrder.Status.PENDING_PAYMENT)
         expire.assert_not_called()
 
+    def test_her_own_unpaid_order_does_not_hide_the_products_from_her(self):
+        """Torna dalla pagina di Stripe senza pagare: il carrello le diceva esaurito
+        l'ultimo pezzo, quello che teneva il suo stesso ordine."""
+        def left(url, **auth):
+            products = self.client.get(url, **auth).json()
+            return next(p["max_qty"] for p in products if p["id"] == self.l_mask.id)
+
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 2}])
+        other = self.client_obj.__class__.objects.create(salon=self.salon, first_name="Anna", phone="+393339998888")
+        self.assertEqual(left("/api/shop/public/products?salon=the-parlour"), 0)
+        self.assertEqual(left("/api/shop/client/products", **client_bearer(other)), 0)
+        self.assertEqual(left("/api/shop/client/products", **self.client_auth), 2)
+        # …ed è quello che il server le vende davvero.
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 2}])
+        self.open_shop(enabled=False)
+        self.assertEqual(self.client.get("/api/shop/client/products", **self.client_auth).status_code, 404)
+        self.assertEqual(self.client.get("/api/shop/client/products").status_code, 401)
+
     def test_listing_no_longer_for_sale_is_409(self):
         self.l_shampoo.active = False
         self.l_shampoo.save()
