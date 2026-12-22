@@ -349,6 +349,60 @@ test('nella scheda si passa all\'operatrice dopo sulla stessa linguetta; con mod
   assert.match(question.message, /Inés Marin.*turni/);
 });
 
+/* Con le frecce si cambia operatrice senza uscire dalla pagina: ciò che si era
+ * chiesto per la prima può arrivare quando si guarda già la seconda (nota
+ * dell'area 11, revisione del 22/12/2026). */
+test('da un\'operatrice all\'altra: le risposte in ritardo della prima non finiscono nella seconda', async () => {
+  installDom();
+  const person = (id, first, shifts = []) => ({
+    id, first_name: first, last_name: 'Marin', initials: 'XM', color: '#1A237E', role_title: '', location_id: null, user_id: null,
+    service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts,
+  });
+  const nine = [{ week_index: 0, weekday: 0, start_min: 540, end_min: 1140, location_id: null }];
+  const late = [];   // le domande rimaste in viaggio: { url, done }
+  let slow = false;
+  const answer = (url) => (/\/staff\/\d+$/.test(url)
+    ? person(Number(url.split('/').pop()), url.endsWith('/8') ? 'Inés' : 'Dafne', url.endsWith('/8') ? nine : [])
+    : /absences/.test(url) ? [{ id: /\/8\//.test(url) ? 80 : 90, type: 'ferie' }]
+      : /\/clients/.test(url) ? [{ client_id: /\/8\//.test(url) ? 800 : 900 }] : []);
+  // le clienti di Inés sono lente dall'inizio, il resto da quando si dice
+  const ask = (url) => (slow || /\/8\/clients/.test(url)
+    ? new Promise((done) => late.push({ url, done: () => done(answer(url)) })) : Promise.resolve(answer(url)));
+  const settle = () => new Promise((r) => setTimeout(r, 5));   // le clienti partono da un timer
+  globalThis.__api = { get: (url) => ask(url), post: spy(), put: (url) => ask(url), del: spy(), patch: spy() };
+  globalThis.__dash = {
+    t, lang: 'it', services: [], serviceCategories: [], locations: [], fireToast: spy(), hasScope: () => true, showRevenue: true,
+    setSelClient: spy(), setTab: spy(), opPalette: [], reload: { operators: () => Promise.resolve() }, session: { is_owner: true },
+    operators: [{ id: 8, first_name: 'Inés', last_name: 'Marin' }, { id: 9, first_name: 'Dafne', last_name: 'Marin' }],
+  };
+  const props = { id: 8, onBack: spy(), initialTab: 'turni', onSwitch: spy() };
+  const m = mount(StaffPage, props);
+  mounted.push(m);
+  await settle();
+  m.render();
+  const pattern = () => find(m.tree, (el) => el.type?.name === 'ShiftPattern').props;
+  // la scheda di Inés si rilegge (una modifica altrui) e intanto si passa a Dafne
+  slow = true;
+  globalThis.__useLive([{ type: 'operator.absence_created', payload: { operator_id: 8 } }]);
+  slow = false;
+  props.id = 9;
+  m.render();
+  await settle();
+  m.render();
+  assert.deepEqual(late.map((l) => l.url).sort(), ['/api/staff/8', '/api/staff/8/absences', '/api/staff/8/clients']);
+  late.forEach((l) => l.done());
+  await settle();
+  m.render();
+  assert.match(textOf(m.tree), /Dafne Marin/);
+  find(m.tree, (el) => el.type?.name === 'SubTabs').props.onChange('clienti');
+  m.render();
+  assert.deepEqual(find(m.tree, (el) => el.type?.name === 'ServedClients').props.clients, [{ client_id: 900 }]);
+  find(m.tree, (el) => el.type?.name === 'SubTabs').props.onChange('turni');
+  m.render();
+  assert.equal(pattern().weeks[0].days[0].hours, '', 'niente turni di Inés pronti da salvare su Dafne');
+  assert.deepEqual(find(m.tree, (el) => el.type?.name === 'AbsenceCalendar').props.absences.map((a) => a.id), [90]);
+});
+
 test('i turni nuovi lasciano fuori una visita: si chiede, e il ciclo parte insieme ai turni', async () => {
   const { m, profile } = await profilePage({ is_owner: true }, null);
   const sent = [];
