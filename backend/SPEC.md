@@ -241,7 +241,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   `emit_event(salon, "client.otp", {phone, code, lang})` (Yourang lo consegnerà; in DEBUG logga il codice).
   Telefono sconosciuto → 404 "Numero non registrato". Max 3 OTP validi contemporanei → 429.
 - POST `/client/verify-otp` {salon_slug, phone, code} → verifica non usato/non scaduto →
-  `create_client_tokens(client)` → {access, client:{id, first_name, lang}}.
+  `create_client_tokens(client)` → {access, client:{id, first_name, lang}}. La sessione vale per
+  quel numero: tolto o cambiato sulla scheda, il token non vale più (401) e si rientra col codice.
 - GET `/client/me` (client_auth) → profilo. PUT `/client/me` {lang?, email?, whatsapp_reminders?}.
 
 **Tests**: login staff, refresh, flusso OTP completo, ruoli default.

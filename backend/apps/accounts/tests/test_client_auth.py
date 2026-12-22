@@ -605,3 +605,58 @@ class ClientProfileTests(TestCase):
         # Rimandare gli stessi valori non è una modifica: nessun nuovo evento.
         self.assertEqual(self._put({"email": "sofia@example.com"}).status_code, 200)
         self.assertEqual(ActivityLog.objects.filter(type="client.updated").count(), 1)
+
+
+class ClientSessionFollowsThePhoneTests(TestCase):
+    """La sessione della web app è di chi risponde al numero (04-08 della revisione del 22/12/2026).
+
+    Il codice arriva al telefono scritto sulla scheda. Corretto un numero
+    sbagliato, o ceduto a un'altra persona, chi era entrata con quello di prima
+    restava dentro la scheda fino a trenta giorni.
+    """
+
+    def setUp(self):
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.sofia = _client_model().objects.create(
+            salon=self.salon, first_name="Sofia", last_name="Ricci", phone="+393331234567", lang="it"
+        )
+        self.old = create_client_tokens(self.sofia)["access"]
+
+    def _me(self, token):
+        return self.client.get("/api/auth/client/me", HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def _set_phone(self, phone):
+        from common.testing import bearer
+
+        from ..models import Membership, User
+
+        user = User.objects.create_user(email="desk@theparlour.it", password="x" * 12)
+        Membership.objects.create(user=user, salon=self.salon, is_owner=True)
+        res = put_json(self.client, f"/api/clients/{self.sofia.id}", {"phone": phone}, **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        self.sofia.refresh_from_db()
+
+    def test_a_changed_number_closes_the_session(self):
+        self.assertEqual(self._me(self.old).status_code, 200)
+        self._set_phone("+393339999999")
+        self.assertEqual(self._me(self.old).status_code, 401)
+        # e non solo il profilo: visite, carte e moduli usano la stessa sessione
+        res = self.client.get("/api/agenda/client/appointments", HTTP_AUTHORIZATION=f"Bearer {self.old}")
+        self.assertEqual(res.status_code, 401)
+        # chi risponde al numero nuovo entra col suo codice
+        self.assertEqual(self._me(create_client_tokens(self.sofia)["access"]).status_code, 200)
+
+    def test_the_same_number_written_differently_does_not(self):
+        self._set_phone("333 123 4567")
+        self.assertEqual(self._me(self.old).status_code, 200)
+
+    def test_a_session_opened_before_the_mark_lasts_until_it_expires(self):
+        from common.auth import _encode
+
+        token = _encode({"sub": str(self.sofia.id), "salon": self.salon.id, "typ": "client"}, dt.timedelta(days=30))
+        self.assertEqual(self._me(token).status_code, 200)
+
+    def test_the_number_cannot_be_read_from_the_token(self):
+        from common.auth import decode_token
+
+        self.assertNotIn("3331234567", json.dumps(decode_token(self.old)))
