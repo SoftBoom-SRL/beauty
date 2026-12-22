@@ -294,7 +294,9 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   sono una visita. Le vendite fatte solo di gift card o pacchetti
   (`line_type` gift_card/package) non sono visite, e nemmeno gli ordini del
   negozio online (vendita con `shop_order`, §13d), che però contano nella
-  spesa; spesa senza caparre né penali no-show. `client_stats(client)` →
+  spesa. Spesa = denaro dato al salone: senza caparre né penali no-show, e senza
+  gli abbuoni e quanto pagato con una carta (il pacchetto conta quando si compra,
+  non di nuovo a ogni seduta). `client_stats(client)` →
   {visits, total_spent, last_visit}.
   Contano allo stesso modo lo storico (`counts.visits`) e le statistiche
   dell'operatrice (clienti di oggi, visite delle clienti servite).

@@ -538,6 +538,63 @@ class DepositAndNoShowAreNotVisitsTests(_Base):
         self.assertEqual((detail.visits, detail.total_spent), (1, Decimal("100")))
 
 
+class SpentIsMoneyTests(_Base):
+    """07-02 della revisione del 22/12/2026: «speso» è il denaro dato al salone."""
+
+    def paid_with_card(self, amount, *, days=-1, cash="0", written_off="0"):
+        """Una visita chiusa pagata con una carta (e, se serve, un resto in contanti)."""
+        from apps.sales.models import Payment, Sale
+
+        total = Decimal(amount) + Decimal(cash) + Decimal(written_off)
+        sale = self.checkout(self.appointment(days=days), str(total))
+        sale.payments.all().delete()
+        Payment.objects.create(sale=sale, method="gift_card", amount=Decimal(amount))
+        if Decimal(cash):
+            Payment.objects.create(sale=sale, method="cash", amount=Decimal(cash))
+        Sale.objects.filter(pk=sale.pk).update(written_off=Decimal(written_off))
+        return sale
+
+    def spent(self):
+        return client_stats(self.client_obj)["total_spent"]
+
+    def test_a_package_counts_when_it_is_bought_not_again_at_each_session(self):
+        self.counter_sale("450", line_type="package")
+        for week in range(1, 11):
+            self.paid_with_card("45", days=-7 * week)
+        self.assertEqual((client_stats(self.client_obj)["visits"], self.spent()), (10, Decimal("450")))
+
+    def test_the_part_paid_in_money_still_counts(self):
+        self.counter_sale("300", line_type="gift_card")
+        self.paid_with_card("300", cash="20")
+        self.assertEqual(self.spent(), Decimal("320"))
+
+    def test_a_card_received_as_a_present_is_not_her_money(self):
+        self.paid_with_card("50")
+        self.assertEqual(self.spent(), Decimal("0"))
+
+    def test_what_the_salon_waives_is_not_spent_but_what_is_owed_is(self):
+        from apps.sales.models import Sale
+
+        self.paid_with_card("0", cash="80", written_off="20")
+        self.assertEqual(self.spent(), Decimal("80"))
+        owed = self.checkout(self.appointment(days=-3), "60")
+        owed.payments.update(amount=Decimal("40"))
+        Sale.objects.filter(pk=owed.pk).update(amount_due=Decimal("20"))
+        self.assertEqual(self.spent(), Decimal("140"))
+
+    def test_the_deposit_rule_reads_the_money(self):
+        from apps.agenda.services.deposits import compute_deposit
+        from apps.core.models import DepositRule
+
+        DepositRule.objects.create(
+            salon=self.salon, name="Speso sotto 500", amount_type="pct", amount=Decimal("30"),
+            conditions={"op": "and", "rules": [{"field": "total_spent", "cmp": "lt", "value": 500}]},
+        )
+        self.counter_sale("300", line_type="gift_card")
+        self.paid_with_card("300")
+        self.assertEqual(compute_deposit(self.salon, self.client_obj, Decimal("100")), Decimal("30.00"))
+
+
 class HistoryDepositTests(_Base):
     def test_the_deposit_sale_belongs_to_its_visit(self):
         appt = self.appointment()

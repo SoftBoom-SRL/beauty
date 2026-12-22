@@ -213,18 +213,31 @@ def client_stats(client: Client) -> dict:
     questi numeri (`client_facts`): «Prima visita» (visite < 1) smetteva di
     chiedere la caparra dopo la prima caparra pagata, a chi in salone non era
     ancora venuta.
+
+    La spesa è denaro: quello che si paga con una carta era già contato quando
+    la carta è stata comprata o caricata. Il pacchetto da 450 € e le sue dieci
+    sedute davano 900 €, e la regola «speso sotto 500 €» smetteva di chiedere la
+    caparra a chi ne aveva dati 300. Un buono ricevuto in regalo o vinto con la
+    fedeltà non è denaro suo, e non lo è l'abbuono (07-02 della revisione del
+    22/12/2026). Un conto lasciato da saldare invece conta: quanto manca lo
+    dice «Da saldare», accanto.
     """
-    from apps.sales.models import SaleRefund  # lazy
+    from apps.sales.models import Payment, SaleRefund  # lazy
 
     billed = _billed_sales(client)
     days, last = visit_days(client)
+    sums = billed.aggregate(total=Sum("total"), written_off=Sum("written_off"))
+    by_card = Payment.objects.filter(
+        sale__in=billed, method=Payment.Method.GIFT_CARD
+    ).aggregate(total=Sum("amount"))["total"]
     # Un ordine online rimborsato in un giorno successivo resta una vendita (la
     # cassa del giorno del pagamento non cambia), ma i soldi la cliente li ha
     # riavuti: prima la vendita si cancellava e la spesa scendeva da sola.
-    refunded = SaleRefund.objects.filter(sale__in=billed).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    zero = Decimal("0")
+    refunded = SaleRefund.objects.filter(sale__in=billed).aggregate(total=Sum("amount"))["total"] or zero
     return {
         "visits": len(days),
-        "total_spent": (billed.aggregate(total=Sum("total"))["total"] or Decimal("0")) - refunded,
+        "total_spent": (sums["total"] or zero) - (sums["written_off"] or zero) - (by_card or zero) - refunded,
         "last_visit": last,
     }
 
