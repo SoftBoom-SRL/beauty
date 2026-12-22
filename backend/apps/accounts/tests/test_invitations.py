@@ -255,3 +255,37 @@ class InvitationAcceptTests(_InviteSetup):
         self.assertEqual(self.client.delete(f"/api/auth/members/{membership.id}", **self.boss).status_code, 200)
         self.mara.refresh_from_db()
         self.assertIsNone(self.mara.user)
+
+
+class DemoSalonInvitationTests(_InviteSetup):
+    """Revisione del 22/12, 04-01: in un salone dimostrativo gli inviti sono spenti.
+
+    Chi prova la demo ne è il titolare: invitando un indirizzo qualunque vedeva
+    il link e creava, con una password sua, l'account di un'altra persona.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.old = Invitation.objects.create(
+            salon=self.salon, email="prima@parlour.it", role=self.front, invited_by=self.owner
+        )
+        Salon.objects.filter(id=self.salon.id).update(is_demo=True)
+
+    def test_no_invitation_is_created(self):
+        res = post_json(
+            self.client, "/api/auth/invitations",
+            {"email": "mara@parlour.it", "role_id": self.front.id}, **self.boss,
+        )
+        self.assertEqual(res.status_code, 403, res.content)
+        self.assertIn("dimostrativo", res.json()["detail"])
+        self.assertFalse(Invitation.objects.filter(email="mara@parlour.it").exists())
+        self.assertFalse(OutboxEvent.objects.filter(event_type="team.invitation").exists())
+
+    def test_an_invitation_made_before_the_rule_opens_nothing(self):
+        res = self._accept(self.old.token, password="Cartellina-2026", first_name="Prima")
+        self.assertEqual(res.status_code, 403, res.content)
+        self.assertFalse(User.objects.filter(email="prima@parlour.it").exists())
+        resent = self.client.post(f"/api/auth/invitations/{self.old.id}/resend", **self.boss)
+        self.assertEqual(resent.status_code, 403, resent.content)
+        # annullarlo si può: è solo togliere
+        self.assertEqual(self.client.delete(f"/api/auth/invitations/{self.old.id}", **self.boss).status_code, 200)

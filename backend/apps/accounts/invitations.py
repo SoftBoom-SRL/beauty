@@ -118,6 +118,19 @@ def send_invitation_email(invitation) -> bool:
 # ---- creare, reinviare, annullare --------------------------------------------------
 
 
+def require_real_salon(salon) -> None:
+    """403 in un salone dimostrativo: lì gli inviti sono spenti.
+
+    Una demo si dà in prova, con l'accesso del titolare, a chi sta valutando il
+    gestionale: un invito crea un account VERO con l'email che si scrive, e chi
+    prova la demo poteva farne nascere uno con l'indirizzo di un'altra persona
+    (04-01 della revisione del 22/12/2026). La demo non manda messaggi, quindi
+    un invito lì non serviva comunque a nessuno.
+    """
+    if salon.is_demo:
+        raise HttpError(403, "Questo è un salone dimostrativo: gli inviti al team sono disattivati")
+
+
 def create_invitation(ctx, email: str, role, operator=None, locations=()) -> tuple[Invitation, bool]:
     """Crea l'invito (sostituisce quello ancora aperto alla stessa email) e
     prova a mandare la mail. Ritorna (invito, mail partita). `locations`: le
@@ -127,6 +140,7 @@ def create_invitation(ctx, email: str, role, operator=None, locations=()) -> tup
     lasciava in giro due codici validi con ruoli magari diversi: ora vale
     l'ultimo, e il precedente risulta annullato.
     """
+    require_real_salon(ctx.salon)
     email = email.strip().lower()
     if Membership.objects.filter(salon=ctx.salon, user__email__iexact=email).exists():
         raise HttpError(400, "Questa persona fa già parte del team")
@@ -172,6 +186,7 @@ def create_invitation(ctx, email: str, role, operator=None, locations=()) -> tup
 def resend_invitation(ctx, invitation) -> bool:
     """Rimanda la mail, con la validità di nuovo piena (anche a un invito
     scaduto: è la stessa persona, con lo stesso ruolo)."""
+    require_real_salon(ctx.salon)
     if invitation.status not in (Invitation.Status.PENDING, Invitation.Status.EXPIRED):
         raise HttpError(400, "Questo invito non è più valido: creane uno nuovo")
     invitation.status = Invitation.Status.PENDING
@@ -218,6 +233,9 @@ def open_invitation(token) -> Invitation:
         raise HttpError(400, "Invito scaduto: chiedi a chi ti ha invitato di rimandarlo")
     if invitation.status != Invitation.Status.PENDING:
         raise HttpError(400, "Invito non più valido")
+    # Anche qui, non solo quando si crea: gli inviti fatti in una demo prima di
+    # questa regola restavano accettabili per sette giorni.
+    require_real_salon(invitation.salon)
     return invitation
 
 
