@@ -38,6 +38,16 @@ from .refunds import sync_no_show_refunds
 # trattamento pagato in anticipo dalla cliente stessa. Le carte «package» nascono
 # solo dalle righe pacchetto (`create_package_credits`), mai scelte a mano.
 SOLD_GIFT_CARD_KINDS = ("gift", "prepaid")
+# Le righe che un conto può avere. L'iscrizione alla «Exclusive Card» no: si
+# vende dalla scheda della cliente (`marketing.exclusive`), che iscrive e
+# incassa insieme (`record_membership_sale`). Da qui la quota entrava in cassa e
+# non iscriveva nessuno.
+BILL_LINES = (
+    SaleLine.LineType.SERVICE,
+    SaleLine.LineType.PRODUCT,
+    SaleLine.LineType.GIFT_CARD,
+    SaleLine.LineType.PACKAGE,
+)
 # Righe spezzate in una riga per pezzo: ciascuna crea la SUA carta (o le sue
 # sedute) e la tiene collegata, come spiega `_prepare_lines`.
 ONE_PER_LINE = (SaleLine.LineType.GIFT_CARD, SaleLine.LineType.PACKAGE)
@@ -128,7 +138,7 @@ def _prepare_lines(blocks: list[dict], packages: dict | None = None) -> tuple[li
         operator_id = block.get("operator_id")
         for raw in block.get("lines") or []:
             line_type = raw.get("line_type")
-            if line_type not in SaleLine.LineType.values:
+            if line_type not in BILL_LINES:
                 raise HttpError(422, "Tipo di riga non valido")
             unit_price = raw.get("unit_price")
             # vendita gift card dal POS: il valore della card è il prezzo unitario

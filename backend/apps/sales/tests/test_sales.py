@@ -351,6 +351,16 @@ class SaleAmountValidationTests(TestCase):
             )
         self.assertEqual(caught.exception.status_code, 422)
 
+    def test_a_membership_is_not_a_line_of_the_bill(self):
+        """La quota entrava in cassa e non iscriveva nessuno (area 03 della revisione del 22/12/2026)."""
+        with self.assertRaises(HttpError) as caught:
+            self._finalize(
+                [{"line_type": "membership", "unit_price": Decimal("50.00")}],
+                [{"method": "cash", "amount": Decimal("50.00")}],
+            )
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertEqual(Sale.objects.count(), 0)
+
     def test_zero_qty_and_out_of_range_discount_rejected(self):
         bad_lines = (
             {"line_type": "service", "unit_price": Decimal("10.00"), "qty": 0},
