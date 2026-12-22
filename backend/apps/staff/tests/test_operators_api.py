@@ -14,12 +14,14 @@ Caccia del 22/09:
 import datetime as dt
 import json
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.utils import timezone
 
-from apps.core.models import Location, Salon
-from common.testing import aware, bearer
+from apps.accounts.models import User
+from apps.core.models import ActivityLog, Location, Salon
+from common.testing import aware, bearer, put_json
 
 from ..models import Operator, WeeklyShift
 from .base import StaffApiTestCase, _StaffSetup
@@ -366,6 +368,54 @@ class PartialOperatorUpdateTests(_StaffSetup):
         WeeklyShift.objects.create(operator=self.bea, week_index=1, weekday=0, start_min=540, end_min=600)
         self.assertEqual(self._put({"cycle_weeks": 1}).status_code, 200)
         self.assertFalse(WeeklyShift.objects.filter(operator=self.bea, week_index=1).exists())
+
+
+class MoveUserTests(_StaffSetup):
+    """11-19 della revisione del 22/12/2026: cambiare la scheda Staff di un membro
+    erano due richieste, e se la seconda cadeva restava senza nessuna scheda."""
+
+    def setUp(self):
+        super().setUp()
+        self.auth = self._member("titolare@parlour.it", owner=True)
+        self._member("lina@parlour.it", scopes=["agenda"])
+        self.lina = User.objects.get(email="lina@parlour.it")
+        self.anna.user = self.lina
+        self.anna.save(update_fields=["user"])
+
+    def _move(self, **body):
+        return put_json(self.client, f"/api/staff/{self.bea.id}", {"user_id": self.lina.id, **body}, **self.auth)
+
+    def _linked(self):
+        return list(Operator.objects.filter(user=self.lina))
+
+    def test_the_access_moves_in_one_request(self):
+        res = self._move(move_user=True)
+        self.assertEqual((res.status_code, res.json().get("user_id")), (200, self.lina.id), res.content)
+        self.assertEqual(self._linked(), [self.bea])
+        summaries = ActivityLog.objects.filter(salon=self.salon).values_list("summary", flat=True)
+        self.assertIn("Accesso passato dalla scheda di Anna a quella di Bea", list(summaries))
+        # rimandata dopo una risposta persa: è già così
+        self.assertEqual(self._move(move_user=True).status_code, 200)
+        self.assertEqual(self._linked(), [self.bea])
+
+    def test_without_asking_it_is_refused_as_before(self):
+        res = self._move()
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("già collegato a Anna", res.json()["detail"])
+        self.assertEqual(self._linked(), [self.anna])
+
+    def test_if_it_fails_halfway_the_card_of_before_keeps_the_access(self):
+        with patch("apps.staff.operators.log_activity", side_effect=ValueError("imprevisto")) as log:
+            with self.assertRaises(ValueError):
+                self._move(move_user=True)
+        log.assert_called_once()
+        self.assertEqual(self._linked(), [self.anna])
+
+    def test_the_card_of_another_salon_is_not_freed(self):
+        other = Salon.objects.create(name="Altro", slug="altro")
+        Operator.objects.filter(pk=self.anna.pk).update(salon=other)
+        self.assertEqual(self._move(move_user=True).status_code, 400)
+        self.assertEqual(self._linked(), [self.anna])
 
 
 class EmploymentPeriodApiTests(_StaffSetup):

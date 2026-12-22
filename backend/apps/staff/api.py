@@ -301,7 +301,13 @@ def update_operator(request, operator_id: int, data: OperatorPatchIn):
         _require_operator_within(ctx, operator)
     if "location_id" in payload:
         _require_operator_location(ctx, payload["location_id"])
-    operator = save_operator(operator, ctx, payload)
+    # L'accesso passato da una scheda all'altra: la prima si modifica come la seconda.
+    moved = None
+    if payload.pop("move_user", False) and payload.get("user_id"):
+        moved = Operator.objects.filter(salon=ctx.salon, user_id=payload["user_id"]).exclude(pk=operator.pk).first()
+        if moved is not None:
+            _require_operator_within(ctx, moved)
+    operator = save_operator(operator, ctx, payload, free=moved)
     log_activity(
         ctx.salon,
         "operator.updated",

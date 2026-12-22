@@ -45,6 +45,9 @@ class OperatorPatchIn(Schema):
     `location_id`, `user_id`, `employed_from` e `employed_until` accettano
     null (nessuna sede, nessun utente, nessun limite al rapporto di lavoro);
     gli altri campi, se presenti, non possono essere null.
+
+    `move_user`: l'utente di `user_id` può avere già un'altra scheda del salone,
+    e la si libera nella stessa operazione; senza, 400.
     """
 
     first_name: Optional[str] = Field(None, max_length=80)  # come in OperatorIn
@@ -61,6 +64,7 @@ class OperatorPatchIn(Schema):
     employed_until: Optional[date] = None
     active: Optional[bool] = None
     order: Optional[int] = None
+    move_user: bool = False
 
 
 class OperatorColorIn(Schema):

@@ -2,7 +2,7 @@
 // collegata, titolarità) e inviti.
 // Members: GET /api/auth/members, POST /members/{id}/role, DELETE /members/{id},
 // POST /members/{id}/transfer-ownership (owner only); la scheda Staff si
-// collega con PUT /api/staff/{id} { user_id }.
+// collega con PUT /api/staff/{id} { user_id, move_user }.
 // Inviti (19/10, «è confusionario e non arrivano le mail»): prima un codice da
 // copiare, nessuna mail e nessun posto dove usarlo. Ora l'invito è un LINK
 // (/invito/<codice>): parte per mail se il server ha la posta configurata,
@@ -153,21 +153,27 @@ export default function TeamDrawer({ onClose, onRoles }) {
     } catch (err) { toastApiError(err, fireToast, t); } finally { setSavingLoc(null); }
   };
 
-  /* La scheda Staff di un membro: si libera quella di prima e si lega la
-   * nuova (Operator.user è uno a uno). */
+  /* La scheda Staff di un membro: `move_user` libera quella di prima (Operator.user
+   * è uno a uno) nella stessa richiesta. Con due, se la seconda cadeva il membro
+   * restava senza nessuna scheda, e il menu mostrava ancora quella di prima (11-19
+   * della revisione del 22/12/2026). In errore si rilegge: la risposta persa di
+   * una modifica riuscita direbbe il contrario di com'è. */
   const [linking, setLinking] = useState(null);
   const linkOperator = async (m, opId) => {
     const current = m.operator?.id ?? null;
     if (current === opId || linking) return;
     setLinking(m.id);
     try {
-      if (current) await staffApi.update(current, { user_id: null });
-      if (opId) await staffApi.update(opId, { user_id: m.user.id });
+      if (opId) await staffApi.update(opId, { user_id: m.user.id, move_user: true });
+      else await staffApi.update(current, { user_id: null });
       const op = operators.find((o) => o.id === opId);
       setMembers((l) => l.map((x) => (x.id === m.id ? { ...x, operator: op ? { id: op.id, name: opName(op) } : null } : x)));
       reload?.operators?.().catch(() => {});
       fireToast({ msg: op ? t(`Collegato alla scheda di ${opName(op)}`, `Linked to ${opName(op)}'s profile`) : t('Scheda Staff scollegata', 'Staff profile unlinked'), icon: 'check' });
-    } catch (err) { toastApiError(err, fireToast, t); } finally { setLinking(null); }
+    } catch (err) {
+      toastApiError(err, fireToast, t);
+      membersApi.list().then(setMembers).catch(() => {});
+    } finally { setLinking(null); }
   };
 
   const sendInvite = async () => {

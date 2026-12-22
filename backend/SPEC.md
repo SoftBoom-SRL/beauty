@@ -483,7 +483,9 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   ad alcune sedi solo le vendite delle sue sedi e quelle senza sede, come la performance),
   today_clients (n. clienti di oggi; per chi è limitato ad alcune sedi solo le visite delle sue
   sedi e quelle senza sede, come l'incasso): i KPI stanno in `staff/stats.py`.
-- CRUD operatrici (scope team, log). PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
+- CRUD operatrici (scope team, log). PUT `/{id}` {user_id, move_user: true} passa l'accesso di
+  un membro da un'altra scheda del salone a questa, tutto insieme; senza `move_user`, un utente
+  già collegato altrove → 400. PUT `/{id}/shifts` {shifts:[{week_index,weekday,start_min,end_min,break_start_min?,break_end_min?,location_id?}]} → sostituzione integrale del pattern (scope team).
   `location_id` (anche null = tutte le sedi) è la sede della riga; se manca la riga tiene
   la sede delle righe di quel giorno (la dashboard di prima non la manda). Sede di un altro
   salone → 404; una sede nuova non fra quelle di chi salva → 403; per un'operatrice di una

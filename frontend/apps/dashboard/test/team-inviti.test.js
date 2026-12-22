@@ -211,9 +211,27 @@ test('team: ogni membro ha la sua scheda Staff, e cambiarla libera quella di pri
   assert.equal(select.props.value, 12);
   assert.deepEqual(findAll(select, (el) => el.type === 'option').map((o) => o.props.value), ['', 11, 12]);
   await select.props.onChange({ target: { value: '11' } });
-  assert.deepEqual(calls.slice(-2), [['PUT', '/api/staff/12', { user_id: null }], ['PUT', '/api/staff/11', { user_id: 21 }]]);
+  // in una richiesta sola: con due, se cadeva la seconda restava senza nessuna (11-19)
+  assert.deepEqual(calls, [['PUT', '/api/staff/11', { user_id: 21, move_user: true }]]);
   m.render();
   assert.equal(find(row(2), (el) => el.type === 'select').props.value, 11);
+  await find(row(2), (el) => el.type === 'select').props.onChange({ target: { value: '' } });
+  assert.deepEqual(calls.at(-1), ['PUT', '/api/staff/11', { user_id: null }]);
+});
+
+test('team: se il cambio di scheda dà errore si rilegge com’è sul server (11-19)', async () => {
+  const { m } = drawer();
+  await tick(); await tick(); m.render();
+  const select = () => find(find(m.tree, (el) => el.props?.['data-member'] === 2), (el) => el.type === 'select' && el.props.value !== 3);
+  assert.equal(select().props.value, 12);
+  // la richiesta è andata, la risposta no
+  const now = (await globalThis.__api.get('/api/auth/members')).map((x) => (x.id === 2 ? { ...x, operator: { id: 11, name: 'Mara Rizzo' } } : x));
+  globalThis.__api.get = () => Promise.resolve(now);
+  globalThis.__api.put = () => Promise.reject(new globalThis.__ApiError(0, 'Errore di rete'));
+  await select().props.onChange({ target: { value: '11' } });
+  await tick(); m.render();
+  assert.equal(select().props.value, 11);
+  assert.match(globalThis.__dash.fireToast.calls.at(-1)[0].msg, /Errore di rete/);
 });
 
 // 04-14 della revisione del 22/12/2026: chi entra con Yourang arriva senza ruolo,
