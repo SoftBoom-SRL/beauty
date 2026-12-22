@@ -77,14 +77,25 @@ def postgres_row_locks():
     testo della query, poi il FOR UPDATE si toglie e la query gira su SQLite.
     Con `of=("self",)` (si blocca solo la riga della tabella principale) la
     query è valida.
+
+    Un lock chiesto fuori da una transazione è un errore anche qui. In un
+    `TestCase` la transazione c'è sempre (quella del test) e Django non se ne
+    accorge nemmeno su PostgreSQL: il dettaglio delle vendite di un'Exclusive
+    Card rispondeva 500 in produzione con la suite verde. Vale solo una
+    transazione aperta dopo l'inizio del blocco, cioè dal codice provato.
     """
     from unittest import mock
 
     from django.db import NotSupportedError, connection
+    from django.db.transaction import TransactionManagementError
+
+    of_the_test = len(connection.atomic_blocks)
 
     def check(execute, sql, params, many, context):
         match = _FOR_UPDATE.search(sql) if isinstance(sql, str) else None
         if match:
+            if len(connection.atomic_blocks) <= of_the_test:
+                raise TransactionManagementError("select_for_update cannot be used outside of a transaction.")
             head = sql[: match.start()]
             nullable = set()
             for table, alias in _OUTER_JOIN.findall(head):

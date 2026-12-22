@@ -49,24 +49,28 @@ def _card_untouched(card, expected_value: Decimal | None = None) -> bool:
     return not card.redeemed_in_payments.exists() and not card.adjustments.exists()
 
 
-def _membership_undo(sale: Sale):
+def _membership_undo(sale: Sale, *, lock: bool = False):
     """Cosa fare dell'iscrizione Exclusive Card emessa da `sale`: `(piano, "")`
     oppure `(None, motivo)`. Il piano è `("delete", m)` o `("restore", m, scadenza)`.
 
     L'iscrizione cambia a ogni rinnovo e non porta il riferimento alla vendita:
     si annulla solo se l'ultima operazione registrata è questa (stessa scadenza),
     se no si toglierebbe un anno a una scadenza che nel frattempo è cambiata.
+
+    `lock`: tiene ferma la riga dell'iscrizione, e lo chiede solo chi sta per
+    cambiarla (`_undo_issued`, dentro la transazione dell'annullo). Il lock era
+    sempre acceso, ma questa funzione serve anche al dettaglio della vendita
+    (`void_blocker`), che si legge fuori da una transazione: su PostgreSQL ogni
+    vendita di un'Exclusive Card rispondeva 500, e il pulsante per annullarla
+    sta proprio lì (03-01 della revisione del 22/12/2026).
     """
     from apps.core.models import ActivityLog  # lazy
     from apps.marketing.exclusive import add_year  # lazy
     from apps.marketing.models import ExclusiveMembership  # lazy
 
     blocked = "L'Exclusive Card di questo conto è stata modificata dopo: non si può annullare da qui"
-    member = (
-        ExclusiveMembership.objects.select_for_update()
-        .filter(salon=sale.salon, client_id=sale.client_id)
-        .first()
-    )
+    members = ExclusiveMembership.objects.filter(salon=sale.salon, client_id=sale.client_id)
+    member = (members.select_for_update() if lock else members).first()
     if member is None or sale.client_id is None:
         return None, blocked
     # Un rinnovo successivo ha già spostato la scadenza: si annulla prima quello.
@@ -190,7 +194,9 @@ def _undo_issued(sale: Sale, actor) -> None:
             for card in line.package_credits.all():
                 cancel_gift_card(sale.salon, card, reason=reason, actor=actor)
         elif line.line_type == SaleLine.LineType.MEMBERSHIP:
-            plan, _ = _membership_undo(sale)
+            plan, reason_against = _membership_undo(sale, lock=True)
+            if plan is None:  # rinnovata mentre si annullava: non si tocca niente
+                raise HttpError(422, reason_against)
             if plan[0] == "delete":
                 plan[1].delete()
             else:
