@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from ninja.errors import HttpError
 
+from apps.clients.search import words_filter
 from common.money import CENT
 from common.permissions import location_q
 
@@ -259,9 +260,7 @@ def sales_history(
     if d := _filter_day(date_to):
         qs = qs.filter(created_at__date__lte=d)
     if q:
-        qs = qs.filter(
-            Q(client__first_name__icontains=q) | Q(client__last_name__icontains=q)
-        )
+        qs = qs.filter(words_filter(q, "client__first_name", "client__last_name"))
     if client_id:
         qs = qs.filter(client_id=client_id)
     if operator_id:

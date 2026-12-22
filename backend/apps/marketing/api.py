@@ -18,6 +18,7 @@ from ninja.pagination import LimitOffsetPagination, paginate
 
 from apps.catalog.models import Service
 from apps.clients.models import Client
+from apps.clients.search import words_filter
 from apps.core.services import log_activity
 from apps.sales.models import Sale
 from common import ratelimit
@@ -106,12 +107,12 @@ def list_coupons(
     if status:
         qs = qs.filter(status_q(Coupon, status))
     if q:
-        match = Q(client__first_name__icontains=q) | Q(client__last_name__icontains=q)
+        fields = ["client__first_name", "client__last_name"]
         # A chi vede i codici mascherati la ricerca per codice direbbe comunque
         # se un pezzo di codice esiste: carattere dopo carattere lo ricostruisce.
         if not codes_hidden(ctx):
-            match |= Q(code__icontains=q)
-        qs = qs.filter(match)
+            fields.append("code")
+        qs = qs.filter(words_filter(q, *fields))
     if client_id:
         qs = qs.filter(client_id=client_id)
     # `id` come spareggio: le pagine restano stabili anche a parità di data.
@@ -269,17 +270,14 @@ def list_gift_cards(
     if kind:
         qs = qs.filter(kind=kind)
     if q:
-        match = (
-            Q(recipient_name__icontains=q)
-            | Q(buyer_client__first_name__icontains=q)
-            | Q(buyer_client__last_name__icontains=q)
-            | Q(gift_service__name_it__icontains=q)
-            | Q(package__name__icontains=q)
-        )
+        fields = [
+            "recipient_name", "buyer_client__first_name", "buyer_client__last_name",
+            "gift_service__name_it", "package__name",
+        ]
         # Codici mascherati: niente ricerca per pezzi di codice (vedi list_coupons).
         if not codes_hidden(ctx):
-            match |= Q(code__icontains=q)
-        qs = qs.filter(match)
+            fields.append("code")
+        qs = qs.filter(words_filter(q, *fields))
     if client_id:
         # il cliente può comparire come acquirente e/o destinatario della carta
         qs = qs.filter(Q(buyer_client_id=client_id) | Q(recipient_client_id=client_id))
