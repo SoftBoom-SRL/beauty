@@ -40,6 +40,14 @@ export function levelAt(product, locationId) {
   return { qty, min, ownMin: own != null ? Number(own) : null, state: row?.stock_state || levelState(qty, min) };
 }
 
+/** Il prodotto visto da una sede: giacenza, scorta minima e stato sono i suoi.
+ *  Senza sede (null) il prodotto com'è, coi totali del salone. */
+export function atLocation(product, locationId) {
+  if (locationId == null) return product;
+  const { qty, min, state } = levelAt(product, locationId);
+  return { ...product, stock_qty: qty, min_threshold: min, stock_state: state };
+}
+
 /** «Centro 3 · Mare 0»: la giacenza di ogni sede, nell'ordine delle sedi. */
 export function levelsLine(product, locations, fmt = String) {
   return (locations || []).map((loc) => `${loc.name} ${fmt(levelAt(product, loc.id).qty)}`).join(' · ');
