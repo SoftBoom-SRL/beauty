@@ -1133,6 +1133,20 @@ def create_shop_checkout(order, lines) -> dict:
     }
 
 
+def shop_checkout_session(order) -> dict | None:
+    """La sessione di pagamento di un ordine com'è adesso; None se non ce l'ha o Stripe non risponde."""
+    if not order.stripe_session_id or not settings.STRIPE_SECRET_KEY:
+        return None
+    stripe = _client()
+    try:
+        return as_dict(
+            stripe.checkout.Session.retrieve(order.stripe_session_id, **_account_kwargs(order.stripe_account))
+        )
+    except stripe.StripeError as exc:
+        logger.info("Sessione dell'ordine %s non letta: %s", order.id, exc)
+        return None
+
+
 def expire_shop_checkout(order) -> bool:
     """Chiude il link di pagamento di un ordine annullato dal salone. True se Stripe l'ha chiuso.
 

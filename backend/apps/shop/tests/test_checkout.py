@@ -10,14 +10,15 @@ from unittest.mock import patch
 
 import stripe
 from django.utils import timezone
+from ninja.errors import HttpError
 
 from apps.inventory.models import StockMovement
 from apps.sales.models import Sale
 from common.testing import client_bearer, postgres_row_locks
 
-from .. import services
+from .. import orders, services
 from ..models import ShopOrder
-from .base import PATCH_CHECKOUT, PATCH_EXPIRE, FakeStripeHTTP, ShopTestBase, fake_session
+from .base import PATCH_CHECKOUT, PATCH_EXPIRE, PATCH_REFUND, FakeStripeHTTP, ShopTestBase, fake_session
 
 
 class ClosedShopTests(ShopTestBase):
@@ -200,6 +201,47 @@ class CheckoutTests(ShopTestBase):
         self.assertEqual(first.status, ShopOrder.Status.PENDING_PAYMENT)
         expire.assert_not_called()
 
+    def test_a_new_order_does_not_replace_the_one_just_paid(self):
+        """02-04: l'evento del pagamento tardava, e comprando altro l'acquisto di prima si rimborsava da solo."""
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.session.return_value = self.completed_session(first)
+        with postgres_row_locks():
+            second = self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        first.refresh_from_db()
+        self.assertEqual((first.status, second.status), ("paid", "pending_payment"))
+        # L'evento, quando arriva, trova tutto fatto.
+        with patch(PATCH_REFUND) as refund:
+            self.assertEqual(self.session_completed(first).status_code, 200)
+        refund.assert_not_called()
+        self.assertEqual(Sale.objects.get().total, first.total)
+
+    def test_a_payment_on_its_way_keeps_its_order(self):
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.session.return_value = self.completed_session(first, payment_status="unpaid")
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        first.refresh_from_db()
+        self.assertEqual(first.status, "pending_payment")
+
+    def test_without_an_answer_from_stripe_the_new_order_goes_on(self):
+        first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
+        self.session.return_value = None
+        self.place_order([{"listing_id": self.l_mask.id, "qty": 1}])
+        first.refresh_from_db()
+        self.assertEqual(first.cancel_reason, "replaced")
+
+    def test_an_order_replaced_while_stripe_prepares_it_has_no_link(self):
+        """02-09: due schede insieme. Il link del primo ordine, già sostituito, andava lo stesso alla cliente."""
+        lines = [{"listing_id": self.l_shampoo.id, "qty": 1}]
+        first = orders.create_order(self.salon, self.client_obj, lines=lines, fulfilment="pickup")
+        second = orders.create_order(self.salon, self.client_obj, lines=lines, fulfilment="pickup")
+        with patch(PATCH_CHECKOUT, side_effect=fake_session), patch(PATCH_EXPIRE, return_value=True) as expire:
+            with self.assertRaises(HttpError) as refused:
+                orders.start_checkout(first)
+            self.assertEqual(refused.exception.status_code, 409)
+            self.assertEqual(expire.call_args.args[0].stripe_session_id, f"cs_{first.pk}")
+            self.assertTrue(orders.start_checkout(second).checkout_url)
+        expire.assert_called_once()
+
     def test_other_clients_pending_orders_are_untouched(self):
         first = self.place_order([{"listing_id": self.l_shampoo.id, "qty": 1}])
         other = self.client_obj.__class__.objects.create(salon=self.salon, first_name="Anna", phone="+393339998888")
@@ -238,8 +280,6 @@ class CheckoutTests(ShopTestBase):
         self.assertEqual(res.status_code, 401)
 
     def test_stripe_failure_cancels_order(self):
-        from ninja.errors import HttpError
-
         with patch(PATCH_CHECKOUT, side_effect=HttpError(400, "Pagamento non avviato: carta rifiutata")):
             res = self.checkout([{"listing_id": self.l_mask.id, "qty": 2}])
         self.assertEqual(res.status_code, 400)

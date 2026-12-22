@@ -6,6 +6,7 @@ Qui non vanno test: il runner raccoglie solo i file `test*.py`.
 import datetime as dt
 import json
 from decimal import Decimal
+from unittest.mock import patch
 
 import stripe
 from django.test import TestCase, override_settings
@@ -17,6 +18,7 @@ from apps.core.models import Location, Salon, SalonSettings
 from apps.inventory.models import Product, Supplier
 from apps.inventory.services import apply_movement
 from apps.sales.tests.base import FakeStripeHTTP, event_payload, sign
+from common.money import to_cents
 from common.testing import bearer, client_bearer, post_json, put_json
 
 from ..models import ShopListing, ShopOrder, ShopSettings
@@ -25,9 +27,10 @@ WEBHOOK_URL = "/api/sales/stripe/webhook"
 PATCH_CHECKOUT = "apps.sales.stripe_service.create_shop_checkout"
 PATCH_REFUND = "apps.sales.stripe_service.refund_shop_order"
 PATCH_EXPIRE = "apps.sales.stripe_service.expire_shop_checkout"
+PATCH_SESSION = "apps.sales.stripe_service.shop_checkout_session"
 
 __all__ = [
-    "FakeStripeHTTP", "PATCH_CHECKOUT", "PATCH_EXPIRE", "PATCH_REFUND", "ShopTestBase", "WEBHOOK_URL",
+    "FakeStripeHTTP", "PATCH_CHECKOUT", "PATCH_EXPIRE", "PATCH_REFUND", "PATCH_SESSION", "ShopTestBase", "WEBHOOK_URL",
     "event_payload", "fake_session", "post_json", "put_json", "sign",
 ]
 
@@ -74,6 +77,10 @@ class ShopTestBase(TestCase):
         self.shampoo = self.make_product("Shampoo nutriente", "18.50", stock=5)
         self.mask = self.make_product("Maschera", "24.00", stock=2)
         self.connect_stripe()
+        # Com'è su Stripe la sessione di un ordine in attesa: la cliente non ha ancora pagato.
+        patcher = patch(PATCH_SESSION, return_value={"status": "open"})
+        self.session = patcher.start()
+        self.addCleanup(patcher.stop)
 
     # ---- dati ----
 
@@ -120,8 +127,6 @@ class ShopTestBase(TestCase):
         Anche la chiusura dei link degli ordini che il nuovo sostituisce
         (`orders._replace_pending`): senza, partirebbe una chiamata vera a Stripe.
         """
-        from unittest.mock import patch
-
         with patch(PATCH_CHECKOUT, side_effect=fake_session) as created, patch(PATCH_EXPIRE, return_value=True):
             res = self.checkout(lines, **body)
         self.assertEqual(res.status_code, 200, res.content)
@@ -143,23 +148,23 @@ class ShopTestBase(TestCase):
             **extra,
         }
 
-    def session_completed(self, order, *, cents=None, intent="pi_shop_1", **extra):
-        from common.money import to_cents
-
-        obj = {
+    def completed_session(self, order, *, cents=None, intent="pi_shop_1", **extra) -> dict:
+        """La sessione di Stripe di un ordine che la cliente ha pagato."""
+        return {
             "id": order.stripe_session_id,
             "object": "checkout.session",
+            "status": "complete",
             "payment_status": "paid",
             "payment_intent": intent,
             "amount_total": to_cents(order.total) if cents is None else cents,
             "metadata": self.metadata(order),
             **extra,
         }
-        return self.post_event("checkout.session.completed", obj)
+
+    def session_completed(self, order, **values):
+        return self.post_event("checkout.session.completed", self.completed_session(order, **values))
 
     def intent_succeeded(self, order, *, intent="pi_shop_1", cents=None):
-        from common.money import to_cents
-
         amount = to_cents(order.total) if cents is None else cents
         obj = {
             "id": intent, "object": "payment_intent", "amount": amount, "amount_received": amount,

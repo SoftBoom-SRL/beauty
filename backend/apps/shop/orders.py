@@ -110,7 +110,23 @@ def _shipping_fields(fulfilment: str, shipping: dict | None) -> dict:
     return fields
 
 
-def _replace_pending(salon, client, now) -> list[ShopOrder]:
+def _already_completed(salon, client) -> list[int]:
+    """Gli ordini in attesa che la cliente ha già pagato su Stripe: non si sostituiscono.
+
+    L'evento del pagamento può tardare (un deploy, un ritentativo). L'ordine
+    risultava ancora in attesa: comprando altro finiva «sostituito», e
+    all'arrivo dell'evento l'acquisto di prima si rimborsava da solo (02-04 della
+    revisione del 22/12/2026). Fuori dalla transazione, come ogni chiamata a Stripe.
+    """
+    from .payments import settle_completed_session
+
+    pending = ShopOrder.objects.select_related("salon").filter(
+        salon=salon, client=client, status=ShopOrder.Status.PENDING_PAYMENT, paid_at__isnull=True
+    )
+    return [order.pk for order in pending.exclude(stripe_session_id="") if settle_completed_session(order)]
+
+
+def _replace_pending(salon, client, now, *, keep=()) -> list[ShopOrder]:
     """Chiude gli ordini ancora da pagare della cliente: li sostituisce quello che nasce adesso.
 
     La cliente che dalla pagina di Stripe torna indietro e riprova restava
@@ -121,12 +137,14 @@ def _replace_pending(salon, client, now) -> list[ShopOrder]:
     posto di quelli vecchi, che smettono di tenere i pezzi. Dentro la
     transazione dell'ordine nuovo: se quello non nasce (409, 422) i vecchi
     restano come sono. Sotto il lock del salone, già preso da chi chiama.
+    `keep`: quelli che la cliente ha già pagato (`_already_completed`).
     """
     if client is None:
         return []
     pending = list(
         ShopOrder.objects.select_for_update()
         .filter(salon=salon, client=client, status=ShopOrder.Status.PENDING_PAYMENT, paid_at__isnull=True)
+        .exclude(pk__in=keep)
         .order_by("id")
     )
     if pending:
@@ -145,7 +163,7 @@ def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping:
     messaggio dice quanti ne restano). I prezzi sono quelli di adesso: il
     carrello della web app è solo una proposta. Gli ordini della cliente
     ancora da pagare si chiudono («replaced») e il loro link su Stripe scade
-    (`_replace_pending`).
+    (`_replace_pending`); quelli che ha già pagato restano (`_already_completed`).
     """
     shop_settings = services.require_open(salon)
     if fulfilment not in ShopOrder.Fulfilment.values:
@@ -156,9 +174,10 @@ def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping:
         raise HttpError(422, "La spedizione non è disponibile")
     wanted = _merged_lines(lines)
     shipping_fields = _shipping_fields(fulfilment, shipping)
-    now = timezone.now()
     from apps.sales.stripe_service import SHOP_CHECKOUT_LIFETIME  # lazy
 
+    completed = _already_completed(salon, client) if client is not None else []
+    now = timezone.now()
     with transaction.atomic():
         # Il lock del salone serializza la numerazione e il conteggio dei pezzi
         # tenuti: due clienti che ordinano l'ultimo pezzo nello stesso istante
@@ -174,7 +193,7 @@ def create_order(salon, client, *, lines: list[dict], fulfilment: str, shipping:
         if set(wanted) - set(listings):
             raise HttpError(409, "Un prodotto del carrello non è più in vendita: aggiorna il carrello")
         # Prima di contare i pezzi tenuti: quelli dei suoi ordini vecchi tornano suoi.
-        replaced = _replace_pending(salon, client, now)
+        replaced = _replace_pending(salon, client, now, keep=completed)
         reserved = services.reserved_qty(salon, now=now)
         prepared = []
         subtotal = Decimal("0.00")
@@ -234,9 +253,12 @@ def start_checkout(order: ShopOrder) -> ShopOrder:
     """Crea il link di pagamento Stripe dell'ordine appena nato e lo salva sull'ordine.
 
     Se Stripe non lo crea, l'ordine si annulla subito: non deve tenere i
-    pezzi per mezz'ora senza che nessuno possa pagarlo.
+    pezzi per mezz'ora senza che nessuno possa pagarlo. 409 se intanto la
+    cliente ne ha avviato un altro (due schede, un invio ripetuto dalla rete):
+    questo è già «sostituito», e il suo link andava alla cliente lo stesso. Pagato
+    quello, i soldi tornavano indietro (02-09 della revisione del 22/12/2026).
     """
-    from apps.sales.stripe_service import create_shop_checkout  # lazy: i test lo sostituiscono
+    from apps.sales.stripe_service import create_shop_checkout, expire_shop_checkout  # lazy: i test li sostituiscono
 
     try:
         session = create_shop_checkout(order, list(order.lines.all()))
@@ -250,9 +272,14 @@ def start_checkout(order: ShopOrder) -> ShopOrder:
     order.checkout_url = session["url"]
     order.checkout_expires_at = session["expires_at"]
     order.stripe_account = session["account"]
-    order.save(update_fields=[
-        "stripe_session_id", "checkout_url", "checkout_expires_at", "stripe_account", "updated_at",
-    ])
+    with transaction.atomic():
+        order.status = ShopOrder.objects.select_for_update().get(pk=order.pk).status
+        order.save(update_fields=[
+            "stripe_session_id", "checkout_url", "checkout_expires_at", "stripe_account", "updated_at",
+        ])
+    if order.status != ShopOrder.Status.PENDING_PAYMENT:
+        expire_shop_checkout(order)
+        raise HttpError(409, "Hai appena avviato un altro pagamento: completa quello")
     return order
 
 
