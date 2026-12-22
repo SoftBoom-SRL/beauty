@@ -326,7 +326,10 @@ export default function SellModal({ appointment, onDone, onClose }) {
         </>
       )}>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: 22, alignItems: 'start' }}>
+      {/* minmax(0, …): con «1.1fr» da solo la colonna si allargava quanto il nome
+          di servizio più lungo e il totale da incassare usciva dalla finestra
+          (09-10 della revisione del 22/12/2026) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.1fr) minmax(0, 0.9fr)', gap: 22, alignItems: 'start' }}>
         {/* LEFT — sale grouped by operator */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <OtherVisits visits={otherVisits} included={included} stayIds={stayIds} onToggle={toggleVisit} clientName={appt.client?.full_name} t={t} lang={lang} />
