@@ -457,6 +457,22 @@ class RevocationAfterSchedulingTests(_Base):
         return [e.payload for e in OutboxEvent.objects.filter(
             salon=self.salon, event_type="client.marketing_consent").order_by("id")]
 
+    def test_the_other_consents_are_those_of_now_not_of_the_start_of_the_request(self):
+        """07-12 della revisione del 22/12/2026: mentre la cliente cambia il marketing
+        dall'app, la reception toglie l'autorizzazione all'addebito. Salvando tutti i
+        consensi dalla copia letta prima, l'autorizzazione tornava."""
+        from apps.clients.models import Client
+        from apps.marketing.consent import record_marketing_consent
+
+        Client.objects.filter(pk=self.sofia.pk).update(consents={"marketing": True, "card_charge": True})
+        read_before = Client.objects.get(pk=self.sofia.pk)
+        Client.objects.filter(pk=self.sofia.pk).update(consents={"marketing": True, "card_charge": False})
+        record_marketing_consent(self.salon, read_before, False)
+        self.sofia.refresh_from_db()
+        self.assertEqual((self.sofia.consents["marketing"], self.sofia.consents["card_charge"]), (False, False))
+        # chi continua con la scheda che aveva in mano vede quello che è stato scritto
+        self.assertEqual(read_before.consents, self.sofia.consents)
+
     def test_the_revoking_client_leaves_the_queued_send(self):
         self._schedule()
         self._consent(self.marta, False)

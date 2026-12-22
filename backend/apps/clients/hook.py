@@ -107,10 +107,20 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
         archived.knocked(client, "ha compilato il modulo contatti", source="hook")
         return
 
-    # Cliente già in rubrica: si aggiornano i consensi (è il senso del form) e
-    # si riempiono solo i campi vuoti. Sovrascrivere nome o email con quanto
-    # digitato da uno sconosciuto rovinerebbe una scheda reale, e l'etichetta
-    # "Da form" non va messa a chi è già cliente.
+    with transaction.atomic():
+        # Riletta sotto lock: i consensi si riscrivono tutti insieme, e quello
+        # tolto un istante prima dall'app o dalla reception tornerebbe acceso
+        # (07-12 della revisione del 22/12/2026).
+        locked = Client.objects.select_for_update().filter(pk=client.pk).first()
+        if locked is not None:
+            _update_known(salon, locked, data, now=now, ip=ip)
+
+
+def _update_known(salon, client: Client, data, *, now: str, ip: str) -> None:
+    """Cliente già in rubrica: si aggiornano i consensi (è il senso del form) e
+    si riempiono solo i campi vuoti. Sovrascrivere nome o email con quanto
+    digitato da uno sconosciuto rovinerebbe una scheda reale, e l'etichetta
+    "Da form" non va messa a chi è già cliente."""
     stored = client.consents or {}
     marketing_before = bool(stored.get("marketing"))
     privacy_before = bool(stored.get("privacy"))

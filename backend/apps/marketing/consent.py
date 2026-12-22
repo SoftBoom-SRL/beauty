@@ -11,6 +11,7 @@ e, per la registrazione dall'app, dentro l'endpoint di api.py.
 from django.db import transaction
 from django.utils import timezone
 
+from apps.clients.models import Client
 from apps.core.models import OutboxEvent
 from apps.core.services import emit_event, log_activity
 
@@ -128,28 +129,34 @@ def record_marketing_consent(salon, client, accepted: bool, *, source: str = "ap
     lo staff e per la firma di un modulo marketing, con la sua `source`.
     """
     now = timezone.now().isoformat()
-    consents = dict(client.consents or {})
-    was_accepted = bool(consents.get("marketing"))
-    consents["marketing"] = bool(accepted)
-    # Si tiene traccia di QUANDO: il consenso va dimostrato, e la revoca pure.
-    if accepted:
-        consents["marketing_at"] = now
-        consents.pop("marketing_revoked_at", None)
-    else:
-        consents["marketing_revoked_at"] = now
-        consents["marketing_at"] = ""
-    client.consents = consents
-    client.save(update_fields=["consents"])
-    # La revoca vale anche per le campagne già programmate o in coda (07-03):
-    # si ripete a ogni revoca, perché la cliente può essere finita in un invio
-    # anche quando il consenso era stato tolto da un'altra parte.
-    if not accepted or not was_accepted:
-        marketing_consent_changed(client, bool(accepted), source=source, actor=actor, ip=ip)
-    log_activity(
-        salon,
-        "client.consent_updated",
-        f"{client.full_name}: consenso marketing "
-        + ("concesso" if accepted else "revocato"),
-        actor=actor,
-        payload={"client_id": client.id, "marketing": bool(accepted)},
-    )
+    with transaction.atomic():
+        # Gli altri consensi si rileggono sotto lock: la scheda di `client` è
+        # quella dell'inizio della richiesta, e riscrivendoli tutti da lì
+        # tornava l'autorizzazione all'addebito che la reception aveva tolto
+        # un istante prima (07-12 della revisione del 22/12/2026).
+        stored = Client.objects.select_for_update().values_list("consents", flat=True).get(pk=client.pk)
+        consents = dict(stored or {})
+        was_accepted = bool(consents.get("marketing"))
+        consents["marketing"] = bool(accepted)
+        # Si tiene traccia di QUANDO: il consenso va dimostrato, e la revoca pure.
+        if accepted:
+            consents["marketing_at"] = now
+            consents.pop("marketing_revoked_at", None)
+        else:
+            consents["marketing_revoked_at"] = now
+            consents["marketing_at"] = ""
+        client.consents = consents
+        client.save(update_fields=["consents"])
+        # La revoca vale anche per le campagne già programmate o in coda (07-03):
+        # si ripete a ogni revoca, perché la cliente può essere finita in un invio
+        # anche quando il consenso era stato tolto da un'altra parte.
+        if not accepted or not was_accepted:
+            marketing_consent_changed(client, bool(accepted), source=source, actor=actor, ip=ip)
+        log_activity(
+            salon,
+            "client.consent_updated",
+            f"{client.full_name}: consenso marketing "
+            + ("concesso" if accepted else "revocato"),
+            actor=actor,
+            payload={"client_id": client.id, "marketing": bool(accepted)},
+        )

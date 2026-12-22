@@ -128,6 +128,22 @@ class PublicHookTests(TestCase):
         self.assertEqual(finder.call_count, 2)
         self.assertEqual(Client.objects.filter(salon=self.salon).count(), 1)
 
+    def test_a_consent_revoked_meanwhile_does_not_come_back(self):
+        """07-12 della revisione del 22/12/2026: la scheda letta un istante prima
+        della revoca dall'app, e tutti i consensi riscritti da quella copia."""
+        from unittest.mock import patch
+
+        card = Client.objects.create(
+            salon=self.salon, first_name="Sofia", phone="+393331234567", consents={"marketing": True, "privacy": True}
+        )
+        read_before = Client.objects.get(pk=card.pk)
+        Client.objects.filter(pk=card.pk).update(consents={"marketing": False, "privacy": True})
+        with patch("apps.clients.hook.find_client_by_phone", return_value=read_before) as finder:
+            self.assertEqual(self._post(marketing=False).status_code, 200)
+        self.assertTrue(finder.called)
+        card.refresh_from_db()
+        self.assertFalse(card.consents["marketing"])
+
     def test_a_disabled_card_is_signalled_not_revived(self):
         """Una cliente archiviata che ricompila il modulo: il contatto non deve
         restare invisibile, ma nemmeno tornare attivo da solo con un consenso
