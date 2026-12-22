@@ -6,9 +6,10 @@ com'era; il cambio passa da GET /staff/salons e POST /staff/switch-salon, con
 le regole della sessione di login e rinnovo.
 """
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from apps.core.models import Salon
+from common.auth import session_auth
 from common.testing import bearer, post_json
 
 from ..models import Membership, Role, StaffRefreshToken, User
@@ -161,3 +162,50 @@ class RolelessMembershipTests(TestCase):
         self.assertEqual([(r["slug"], r["current"]) for r in rows], [("suo", False), ("lasciato", True)])
         me = self.client.get("/api/auth/me", **bearer(self.user, self.left)).json()
         self.assertEqual(me["salons_count"], 2)
+
+    def test_inside_without_a_role_nothing_of_the_salon_opens(self):
+        """04-14 della revisione del 22/12/2026: il selettore la teneva fuori, ma con la
+        sessione già in mano leggeva quello che è aperto a tutto lo staff."""
+        auth = bearer(self.user, self.left)
+        me = self.client.get("/api/auth/me", **auth).json()
+        self.assertEqual((me["needs_role"], me["scopes"], me["is_owner"]), (True, [], False))
+        for path in ("/api/clients/", "/api/sales/today-summary", "/api/marketing/gift-cards", "/api/core/salon"):
+            with self.subTest(path):
+                res = self.client.get(path, **auth)
+                self.assertEqual(res.status_code, 403, res.content)
+                self.assertIn("ruolo", res.json()["detail"])
+        # il ruolo arriva mentre è dentro: si apre con la stessa sessione, e basta quello
+        role = Role.objects.create(salon=self.left, name="Senza permessi", scopes=[])
+        Membership.objects.filter(user=self.user, salon=self.left).update(role=role)
+        self.assertFalse(self.client.get("/api/auth/me", **auth).json()["needs_role"])
+        self.assertEqual(self.client.get("/api/core/salon", **auth).status_code, 200)
+
+    def test_without_a_role_she_can_still_leave_for_another_salon(self):
+        res = post_json(
+            self.client, "/api/auth/staff/switch-salon", {"salon_id": self.own.id},
+            **bearer(self.user, self.left),
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(res.json()["needs_role"])
+        self.assertEqual(post_json(self.client, "/api/auth/staff/logout", {}, **bearer(self.user, self.left)).status_code, 200)
+
+
+class EndpointsWithoutARoleTests(SimpleTestCase):
+    def test_only_the_endpoints_about_the_caller_answer_without_a_role(self):
+        """`session_auth` non chiede il ruolo: un endpoint che legge dati del
+        salone, messo lì per sbaglio, li riaprirebbe a chi non ce l'ha."""
+        import config.urls  # noqa: F401  (i router si montano con gli URL)
+        from config.api import api
+
+        found = {
+            f"{method} {path}"
+            for _, router in api._routers
+            for path, view in router.path_operations.items()
+            for operation in view.operations
+            for method in operation.methods
+            if session_auth in operation.auth_callbacks
+        }
+        self.assertEqual(found, {
+            "GET /me", "GET /staff/salons", "POST /staff/switch-salon", "POST /staff/password",
+            "POST /staff/logout", "POST /invitations/accept-session",
+        })

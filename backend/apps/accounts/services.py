@@ -14,6 +14,7 @@ from ninja.errors import HttpError
 
 from apps.core.services import emit_event
 from common import ratelimit
+from common.phone import phone_key
 
 from .models import ClientOTP, Role
 
@@ -34,7 +35,7 @@ MAX_OTP_ATTEMPTS = 5
 # fra i worker): limita anche il ciclo "brucio i codici → ne chiedo altri".
 OTP_ISSUE_WINDOW_SECONDS = 15 * 60
 OTP_ISSUE_MAX_PER_WINDOW = 5
-# Tentativi di verifica sbagliati per cliente, indipendenti da quanti codici ha
+# Tentativi di verifica sbagliati per numero, indipendenti da quanti codici ha
 # chiesto: senza questo tetto bastava richiedere un codice nuovo per azzerare.
 OTP_VERIFY_WINDOW_SECONDS = 15 * 60
 OTP_VERIFY_MAX_PER_WINDOW = 8
@@ -84,21 +85,26 @@ def issue_otp(client) -> ClientOTP:
     return otp
 
 
-def verify_otp(client, code: str) -> ClientOTP:
+def verify_otp(salon, phone: str, client, code: str) -> ClientOTP:
     """Verifica un OTP non usato e non scaduto; lo marca come usato.
 
-    Un codice sbagliato conta come tentativo su tutti i codici attivi del
-    cliente; raggiunta MAX_OTP_ATTEMPTS vengono invalidati (429) e il cliente
-    deve richiederne uno nuovo.
+    `client` è la scheda attiva con quel numero, None se non c'è: un codice
+    sbagliato risponde allo stesso modo, tentativo dopo tentativo, per i numeri
+    in rubrica e per gli altri (04-10 della revisione del 22/12/2026). Per
+    questo i tentativi si contano sul numero, e quando un codice si brucia
+    (dopo MAX_OTP_ATTEMPTS errori serve richiederne uno nuovo) non lo si dice
+    con un errore diverso.
     """
-    # Tetto sui tentativi del CLIENTE, non del singolo codice: il contatore per
+    # Tetto sui tentativi del NUMERO, non del singolo codice: il contatore per
     # codice riparte a ogni nuovo invio, così chi ne chiede cinque in quindici
     # minuti ottiene venticinque tentativi invece di cinque.
-    attempts_key = f"otp-verify:{client.id}"
+    attempts_key = f"otp-verify:{salon.id}:{phone_key(phone)[:32]}"
     if ratelimit.peek(attempts_key) >= OTP_VERIFY_MAX_PER_WINDOW:
         raise HttpError(429, "Troppi tentativi errati: riprova tra qualche minuto")
 
-    active = ClientOTP.objects.filter(client=client, used=False, expires_at__gt=timezone.now())
+    active = ClientOTP.objects.none()
+    if client is not None:
+        active = ClientOTP.objects.filter(client=client, used=False, expires_at__gt=timezone.now())
     otp = active.filter(code=code).order_by("-created_at").first()
     if otp is None:
         within_cap = ratelimit.hit(
@@ -107,8 +113,7 @@ def verify_otp(client, code: str) -> ClientOTP:
         active.update(attempts=F("attempts") + 1)
         if not within_cap or active.filter(attempts__gte=MAX_OTP_ATTEMPTS).exists():
             active.update(used=True)
-            raise HttpError(429, "Troppi tentativi errati: richiedi un nuovo codice")
-        raise HttpError(400, "Codice non valido o scaduto")
+        raise HttpError(400, "Codice non valido o scaduto: controllalo o richiedine uno nuovo")
     otp.used = True
     otp.save(update_fields=["used"])
     return otp

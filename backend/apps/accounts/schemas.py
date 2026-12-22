@@ -51,6 +51,11 @@ class MeOut(Schema):
         1, description="In quanti saloni entra l'utente: con più di uno si cambia salone "
         "con POST /staff/switch-salon"
     )
+    needs_role: bool = Field(
+        False, description="Vero se l'utente non è titolare e in questo salone non ha un ruolo: "
+        "finché chi gestisce il team non gliene dà uno, tutto quello che non riguarda la sua "
+        "sessione risponde 403"
+    )
 
 
 class StaffAuthOut(MeOut):

@@ -129,7 +129,7 @@ def treatwell_pair(request, payload: PairIn):
     `salon_name` è il salone; con più sedi collegate, salone e sede.
     """
     ratelimit.enforce(
-        f"treatwell-pair:{ratelimit.client_ip(request)}", 10, 600, "Troppi tentativi: riprova fra qualche minuto"
+        f"treatwell-pair:{ratelimit.ip_key(request)}", 10, 600, "Troppi tentativi: riprova fra qualche minuto"
     )
     done = pairing.redeem(payload.code)
     if done is None:

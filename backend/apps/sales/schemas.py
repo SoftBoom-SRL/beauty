@@ -81,7 +81,8 @@ class CheckoutIn(SaleIn):
 class PosIn(SaleIn, SentOnceIn):
     client_id: Optional[int] = None
     # La sede in cui si vende (facoltativa): senza, la vendita resta senza sede,
-    # com'era, e la vedono tutte le sedi.
+    # com'era, e la vedono tutte le sedi. Chi ne vede solo alcune vende nella
+    # sua, se è una sola, altrimenti deve dirla (400).
     location_id: Optional[int] = None
 
 

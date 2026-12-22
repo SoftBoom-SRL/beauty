@@ -488,6 +488,15 @@ test('senza il permesso vendite niente «Incassa», e si dice perché (09-16)', 
   assert.doesNotMatch(textOf(h.panel().props.foot), /permesso/);
 });
 
+test('il margine lo vede chi gestisce il personale: dentro c\'è il costo orario (04-05)', async () => {
+  const g = setup(visit(), { hasScope: (s) => s !== 'team' });
+  await settle(g);
+  assert.equal(g.button('Mostra margine'), null);
+  const h = setup();
+  await settle(h);
+  assert.ok(h.button('Mostra margine'));
+});
+
 test('stessa permanenza: le altre visite attaccate si vedono, si aprono, e l\'incasso diventa «Incassa tutto»', async () => {
   stayFixture = [
     { id: 41, start: isoAtMin(DAY, 600), end: isoAtMin(DAY, 690), status: 'confirmed', total_price: '95.00', bill_id: null, items: [] },

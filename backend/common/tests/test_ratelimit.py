@@ -118,6 +118,23 @@ class EnforcePublicTests(TestCase):
                 ratelimit.enforce_public(request, self.salon, "operators", 120, 300)
                 self.assertEqual(ratelimit.peek(f"public-operators:{self.salon.id}:{ip}"), 1)
 
+    def test_an_ipv6_line_counts_as_one_caller(self):
+        cases = [
+            ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+            ("2001:db8:1:2::99", "2001:db8:1:2::/64"),
+            ("2001:db8:1:3::99", "2001:db8:1:3::/64"),
+            ("::ffff:203.0.113.5", "203.0.113.5"),
+        ]
+        for addr, key in cases:
+            with self.subTest(addr):
+                self.assertEqual(ratelimit.ip_key(self._request(REMOTE_ADDR=addr)), key)
+        for n in range(2):
+            ratelimit.enforce_public(self._request(REMOTE_ADDR=f"2001:db8:1:2::{n + 1}"), self.salon, "avail", 2, 3600)
+        with self.assertRaises(HttpError):
+            ratelimit.enforce_public(self._request(REMOTE_ADDR="2001:db8:1:2:ffff::1"), self.salon, "avail", 2, 3600)
+        # Scritto per intero dove serve sapere chi era.
+        self.assertEqual(ratelimit.client_ip(self._request(REMOTE_ADDR="2001:db8:1:2::99")), "2001:db8:1:2::99")
+
     def test_same_outcomes_and_counters_as_the_copies(self):
         # Stesse chiamate, una volta con la copia e una con l'aiuto, su due
         # saloni diversi: stessi esiti chiamata per chiamata, stessi contatori.

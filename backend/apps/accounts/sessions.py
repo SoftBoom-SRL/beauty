@@ -108,7 +108,7 @@ def membership_location_ids(membership) -> frozenset | None:
 
 
 def _enterable(qs, current_salon_id=None):
-    """Le membership da cui si entra in un salone col selettore: titolare o con un ruolo.
+    """Le membership che aprono un salone: titolare o con un ruolo.
 
     Il supporto Yourang ha il suo ruolo, quindi c'è. Una membership SENZA ruolo
     non apre niente: la collaboratrice che ha lasciato il salone A, e a cui la
@@ -123,14 +123,21 @@ def _enterable(qs, current_salon_id=None):
     return qs.filter(q)
 
 
+def can_enter(membership) -> bool:
+    """Vero se la membership apre il salone (vedi `_enterable`): titolare o con un ruolo.
+
+    Vale per il selettore e per ogni richiesta: chi entrava con «Accedi con
+    Yourang» in un salone già collegato ne diventava membro senza ruolo e senza
+    permessi, ma leggeva quello che è aperto a tutto lo staff, clienti e
+    telefoni compresi (04-14 della revisione del 22/12/2026). La sessione c'è,
+    perché dica chi è e che cosa gli manca: vedi `common.auth.session_auth`.
+    """
+    return membership.is_owner or membership.role_id is not None
+
+
 def salons_count(user, current_salon_id=None) -> int:
     """In quanti saloni entra l'utente: con più di uno la dashboard mostra il selettore."""
     return _enterable(Membership.objects.filter(user=user), current_salon_id).count()
-
-
-def can_switch_into(membership) -> bool:
-    """Vero se col selettore si può entrare in questa membership (vedi `_enterable`)."""
-    return membership.is_owner or membership.role_id is not None
 
 
 def user_out(user) -> dict:
@@ -158,6 +165,9 @@ def session_payload(membership, tokens: dict | None = None) -> dict:
         # solo quando c'è una lista (il server filtra comunque da sé).
         "location_ids": sorted(location_ids) if location_ids is not None else None,
         "salons_count": salons_count(membership.user, membership.salon_id),
+        # La dashboard dice che manca il ruolo invece di aprirsi vuota, con un
+        # errore per ogni chiamata.
+        "needs_role": not can_enter(membership),
     }
     if tokens:
         out.update(tokens)

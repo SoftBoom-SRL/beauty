@@ -10,12 +10,17 @@ Uso negli endpoint ninja:
 """
 
 import datetime as dt
+import hashlib
+import hmac
 import secrets
 from dataclasses import dataclass, field
 
 import jwt
 from django.conf import settings
+from ninja.errors import HttpError
 from ninja.security import HttpBearer
+
+from common.phone import phone_key
 
 ALGO = "HS256"
 
@@ -73,13 +78,25 @@ def create_staff_tokens(user, salon) -> dict:
     }
 
 
+def _phone_mark(client) -> str:
+    """L'impronta del numero della cliente, da mettere nella sua sessione.
+
+    Si guarda la chiave di confronto e non il testo: riscrivere «333…» come
+    «+39 333…» sulla scheda non fa uscire nessuno. Con la chiave dell'app: il
+    contenuto di un token lo legge chiunque l'abbia in mano, e l'impronta
+    semplice di un numero di telefono si ricava provandoli tutti.
+    """
+    number = phone_key(client.phone) or client.phone
+    return hmac.new(settings.JWT_SECRET.encode(), f"client-phone:{number}".encode(), hashlib.sha256).hexdigest()[:16]
+
+
 def create_client_tokens(client) -> dict:
     # Durata propria (JWT_CLIENT_TTL_DAYS) e non quella del refresh staff: sono
     # due sessioni diverse, e prima toccare il TTL del gestionale cambiava in
     # silenzio anche quello della web app cliente.
     return {
         "access": _encode(
-            {"sub": str(client.id), "salon": client.salon_id, "typ": "client"},
+            {"sub": str(client.id), "salon": client.salon_id, "typ": "client", "ph": _phone_mark(client)},
             dt.timedelta(days=settings.JWT_CLIENT_TTL_DAYS),
         )
     }
@@ -112,6 +129,14 @@ class ClientContext:
 
 
 class StaffAuth(HttpBearer):
+    """La sessione di un membro del salone. `without_role`: vale anche per chi
+    lì non ha un ruolo (né è titolare), che altrimenti riceve un 403 con quello
+    che gli manca; un 401 lo farebbe uscire e rientrare all'infinito."""
+
+    def __init__(self, *, without_role: bool = False):
+        super().__init__()
+        self.without_role = without_role
+
     def authenticate(self, request, token):
         payload = decode_token(token)
         if not payload or payload.get("typ") != "staff":
@@ -121,6 +146,7 @@ class StaffAuth(HttpBearer):
         # accounts.sessions, le stesse del rinnovo e dello stream live.
         from apps.accounts.sessions import (
             acts_as_owner,
+            can_enter,
             find_membership,
             membership_scopes,
             tv_matches,
@@ -135,6 +161,8 @@ class StaffAuth(HttpBearer):
         # al deploy.
         if not tv_matches(membership, payload.get("tv", 0)):
             return None
+        if not (self.without_role or can_enter(membership)):
+            raise HttpError(403, "Non hai ancora un ruolo in questo salone: chiedilo a chi lo gestisce")
         scopes = set(membership_scopes(membership))
         return StaffContext(
             user=membership.user,
@@ -164,8 +192,19 @@ class ClientAuth(HttpBearer):
         )
         if client is None:
             return None
+        # La sessione è di chi risponde al numero con cui è entrata: corretto il
+        # numero sulla scheda, chi aveva quello di prima esce (04-08 della
+        # revisione del 22/12/2026). I token emessi prima non hanno l'impronta e
+        # valgono fino alla scadenza, così al deploy nessuna rifà l'accesso.
+        mark = payload.get("ph")
+        if mark is not None and not hmac.compare_digest(str(mark), _phone_mark(client)):
+            return None
         return ClientContext(client=client, salon=client.salon)
 
 
 staff_auth = StaffAuth()
+# Solo per gli endpoint che riguardano chi chiama (chi sono, i miei saloni, la
+# password, l'uscita, l'invito): sono quelli che servono a chi un ruolo non ce
+# l'ha ancora.
+session_auth = StaffAuth(without_role=True)
 client_auth = ClientAuth()

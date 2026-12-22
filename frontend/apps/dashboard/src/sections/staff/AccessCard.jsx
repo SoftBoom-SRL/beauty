@@ -91,7 +91,7 @@ export default function AccessCard({ operator, onLinked = () => {} }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 14 }}>{member.user.name || member.user.email}</div>
             <div className="t-sm" style={{ color: 'var(--muted)' }}>
-              {member.user.email} · {member.is_owner ? t('titolare', 'owner') : (member.role?.name || t('nessun ruolo', 'no role'))}
+              {member.user.email} · {member.is_owner ? t('titolare', 'owner') : (member.role?.name || t('senza un ruolo, non entra', 'without a role, cannot sign in'))}
             </div>
           </div>
           <button data-unlink className="dk-btn dk-btn--ghost" style={SMALL} disabled={busy} onClick={() => link(null)}>{t('Scollega', 'Unlink')}</button>

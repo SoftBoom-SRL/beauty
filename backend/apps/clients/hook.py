@@ -37,7 +37,8 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
 
     Qualunque cosa succeda qui l'endpoint risponde 200 (vedi `public_hook`).
     `first_name` e `phone` arrivano già ripuliti e controllati; `ip` è quello
-    del chiamante (`ratelimit.client_ip`), per il tetto per IP e per salone.
+    del chiamante (`ratelimit.client_ip`), per il tetto per IP e per salone e
+    per la prova dei consensi.
     """
     # Nessun controllo sull'informativa: senza link del salone l'app cliente
     # mostra quella generata su /<slug>/privacy, quindi un testo c'è sempre.
@@ -46,7 +47,7 @@ def record_lead(salon, data, *, first_name: str, phone: str, ip: str) -> None:
     # UPDATE atomica sul database, mentre il vecchio leggi-poi-scrivi sulla
     # cache lasciava passare un flood in parallelo contandolo come una
     # richiesta sola (ogni richiesta qui crea una scheda e un evento).
-    key = f"hook:{salon.id}:{ip}"
+    key = f"hook:{salon.id}:{ratelimit.line_of(ip)}"
     if not ratelimit.hit(key, HOOK_MAX_PER_WINDOW, HOOK_WINDOW_SECONDS):
         logger.warning("hook: rate limit superato per %s", key)
         return

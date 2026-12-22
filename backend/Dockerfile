@@ -2,7 +2,11 @@
 # Build context: la cartella `backend/`.
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+# DEBUG=0 anche se la variabile si perde su Coolify: il valore di partenza del
+# codice è quello di chi sviluppa, e con quello saltano pure i controlli di
+# avvio di config/settings.py, che esistono per le altre variabili perse.
+ENV DEBUG=0 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1

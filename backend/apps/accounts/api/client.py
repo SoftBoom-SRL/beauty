@@ -102,7 +102,7 @@ def client_register(request, data: ClientRegisterIn):
     # SMS verso qualunque numero. Due limiti perché nessuno dei due basta da
     # solo: quello per IP ferma il singolo chiamante, quello per salone ferma
     # la botnet che li distribuisce.
-    ip = ratelimit.client_ip(request)
+    ip = ratelimit.ip_key(request)
     if not ratelimit.hit(f"register-ip:{ip}", REGISTER_MAX_PER_IP, REGISTER_WINDOW_SECONDS):
         logger.warning("register: tetto per IP superato (salone=%s, ip=%s)", salon.slug, ip)
         raise HttpError(429, "Troppe registrazioni: riprova tra qualche minuto")
@@ -190,7 +190,7 @@ def client_request_otp(request, data: OTPRequestIn):
     salon = get_salon_by_slug(data.salon_slug)
     # Il tetto per IP si applica PRIMA della ricerca: vale anche per i numeri
     # che non esistono, che sono quelli che interessano a chi sta enumerando.
-    ip = ratelimit.client_ip(request)
+    ip = ratelimit.ip_key(request)
     if not ratelimit.hit(f"otp-ip:{ip}", OTP_MAX_PER_IP, OTP_WINDOW_SECONDS):
         logger.warning("request-otp: tetto per IP superato (salone=%s, ip=%s)", salon.slug, ip)
         raise HttpError(429, "Troppe richieste: riprova tra qualche minuto")
@@ -228,20 +228,17 @@ def client_request_otp(request, data: OTPRequestIn):
 @router.post("/client/verify-otp", response=ClientAuthOut)
 def client_verify_otp(request, data: OTPVerifyIn):
     salon = get_salon_by_slug(data.salon_slug)
-    # Anche qui un tetto per indirizzo: il numero sconosciuto non ha un cliente
-    # su cui contare i tentativi, quindi senza questo l'endpoint resterebbe
-    # l'unico punto senza limiti del flusso di accesso.
-    ip = ratelimit.client_ip(request)
+    # Anche qui un tetto per indirizzo: quello per numero (`verify_otp`) non
+    # ferma chi prova lo stesso codice su tanti numeri.
+    ip = ratelimit.ip_key(request)
     ratelimit.enforce(
         f"otp-verify-ip:{ip}", OTP_VERIFY_MAX_PER_IP, OTP_WINDOW_SECONDS,
         "Troppi tentativi: riprova tra qualche minuto",
     )
     client = _active_client_by_phone(salon, data.phone)
-    if client is None:
-        # Stessa risposta del codice sbagliato: il numero inesistente non si
-        # distingue da quello esistente con il codice errato.
-        raise HttpError(400, "Codice non valido o scaduto")
-    verify_otp(client, data.code.strip())
+    # Anche per un numero che non è in rubrica: stesse risposte, stesso conto
+    # dei tentativi. Con None non c'è codice che valga, quindi da qui non si passa.
+    verify_otp(salon, data.phone, client, data.code.strip())
     tokens = create_client_tokens(client)
     return {
         "access": tokens["access"],

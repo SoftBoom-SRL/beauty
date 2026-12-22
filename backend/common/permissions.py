@@ -115,6 +115,31 @@ def requested_location(ctx, location_id):
     return location
 
 
+def writing_location(ctx, location_id, missing: str):
+    """La sede di qualcosa di nuovo che senza sede finirebbe in tutte: una visita, un incasso.
+
+    Con `location_id` è `requested_location`. Senza, per chi vede tutte le sedi
+    resta None, come prima; per chi è limitato ad alcune sedi è la sua, se ne ha
+    una sola aperta, altrimenti 400 con `missing`. Una visita senza sede compare
+    in ogni agenda, e una vendita senza sede nella cassa di ogni sede: con una
+    chiamata fatta a mano la receptionist di Nord prenotava un'operatrice di Sud
+    (rilievo 18), o incassava nella cassa di tutte (04-12 della revisione del
+    22/12/2026).
+    """
+    if location_id:
+        return requested_location(ctx, location_id)
+    mine = allowed_location_ids(ctx)
+    if mine is None:
+        return None
+    from apps.core.models import Location  # lazy: common non dipende dalle app
+
+    # una sede chiusa fra le sue non conta: lì non si scrive più
+    places = list(Location.objects.filter(salon=ctx.salon, id__in=mine, closed_at__isnull=True)[:2])
+    if len(places) == 1:
+        return places[0]
+    raise HttpError(400, missing)
+
+
 def visible_or_404(ctx, obj, field: str = "location_id"):
     """`obj` se chi chiama ne vede la sede, altrimenti 404 come se non esistesse.
 

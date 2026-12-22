@@ -184,15 +184,20 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 **Endpoint staff** (prefisso /api/auth)
 - POST `/staff/login` {email, password} → {access, refresh, user:{id,email,name}, salon:{id,name,slug}, scopes, is_owner}. Usa `common.auth.create_staff_tokens`. Se l'utente ha più membership prende la prima (v1 mono-salone).
 - POST `/staff/refresh` {refresh} → nuovi token (verifica typ staff_refresh).
-- GET `/me` (staff_auth) → utente + salone + scopes + is_owner.
+- GET `/me` (session_auth) → utente + salone + scopes + is_owner.
+- Senza ruolo né titolarità non si apre il salone: login, rinnovo e «Accedi con Yourang» danno la
+  sessione con `needs_role: true`, e con quella rispondono solo gli endpoint che riguardano chi chiama
+  (`common.auth.session_auth`: `/me`, `/staff/salons`, `/staff/switch-salon`, `/staff/password`,
+  `/staff/logout`, `/invitations/accept-session`). Tutto il resto, e lo stream live, dà 403 finché
+  chi gestisce il team non le dà un ruolo: basta quello, la sessione è la stessa.
 - Login, refresh, /me, accettazione invito e cambio salone portano anche `location_ids` (le sedi
   di cui si vedono i dati operativi, null = tutte) e `salons_count` (in quanti saloni entra
   l'utente: dove è titolare o ha un ruolo, più quello della sessione). Il login sceglie con
   `sessions.first_membership` (titolare, poi con ruolo, poi la più vecchia).
-- GET `/staff/salons` (staff_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
+- GET `/staff/salons` (session_auth) → [{id, name, slug, is_owner, role, current}]: i saloni dell'utente
   dove è titolare o ha un ruolo (più quello della sessione), nell'ordine della scelta al login
   (profilo Master).
-- POST `/staff/switch-salon` (staff_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
+- POST `/staff/switch-salon` (session_auth) {salon_id, refresh?} → sessione (come il login) nell'altro
   salone; 404 se non ne fa parte (membership viva, utente attivo) o se lì non ha ruolo né
   titolarità («Nessun ruolo» non apre il salone). Con `refresh` la sessione di
   partenza si chiude come in un rinnovo (rotated, pochi secondi di tolleranza).
@@ -239,9 +244,14 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   crea Client (se telefono già esistente → 400; email scritta male → 422) + emit `client.created` → invia OTP.
 - POST `/client/request-otp` {salon_slug, phone} (no auth) → genera ClientOTP,
   `emit_event(salon, "client.otp", {phone, code, lang})` (Yourang lo consegnerà; in DEBUG logga il codice).
-  Telefono sconosciuto → 404 "Numero non registrato". Max 3 OTP validi contemporanei → 429.
-- POST `/client/verify-otp` {salon_slug, phone, code} → verifica non usato/non scaduto →
-  `create_client_tokens(client)` → {access, client:{id, first_name, lang}}.
+  Risponde sempre 200, anche per un numero sconosciuto e oltre i tetti della cliente (3 codici
+  validi insieme, 5 in 15 minuti): la risposta non dice chi è in rubrica. 429 solo per i tetti
+  dell'indirizzo e del salone.
+- POST `/client/verify-otp` {salon_slug, phone, code} → verifica non usato/non scaduto. Codice
+  sbagliato → 400, dal nono in 15 minuti 429, con lo stesso conto per i numeri in rubrica e per
+  gli altri; dopo 5 errori i codici validi si bruciano e serve chiederne uno nuovo. Altrimenti →
+  `create_client_tokens(client)` → {access, client:{id, first_name, lang}}. La sessione vale per
+  quel numero: tolto o cambiato sulla scheda, il token non vale più (401) e si rientra col codice.
 - GET `/client/me` (client_auth) → profilo. PUT `/client/me` {lang?, email?, whatsapp_reminders?}.
 
 **Tests**: login staff, refresh, flusso OTP completo, ruoli default.
@@ -363,6 +373,16 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
 - Note: GET/POST/DELETE `/{id}/notes` (scope clients).
 - Schede tecniche: GET `/{id}/sheets`, POST `/{id}/sheets` (scope clients, log).
   NESSUN endpoint update/delete (read-only dopo il salvataggio).
+- GET `/{id}/history` (scope clients) → la timeline della scheda (visite con incasso,
+  caparra, note e schede; vendite al banco; note e schede senza visita) e i conteggi.
+  Chi vede solo alcune sedi trova anche le visite delle altre, perché la cliente è di tutto
+  il salone (domani ha un appuntamento ad Africano), ma ridotte: `elsewhere: true` e un
+  `appointment` con {id, location_id, location_name, start, end, status, total_duration_min,
+  items: [{id, service_name, operator_name, duration_min}]}, senza prezzi, note interne,
+  caparra né incasso; le vendite al banco di quelle sedi non ci sono. Note e schede sono della
+  cliente e si leggono tutte, ma una nuova non si aggancia a una visita di quelle sedi (404).
+  GET `/{id}/appointments` (scope clients), in forma d'agenda, ha solo le visite delle sue
+  sedi e quelle senza sede.
 
 **Tests**: import upsert, client_facts con dati minimi, immutabilità scheda
 (nessuna rotta update), schede senza telefono e contatto (`test_no_phone`),
@@ -497,6 +517,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   (403; resta libero il solo `cycle_weeks`, che va con i turni). Spostarle fuori dalle sue sedi,
   anche in «tutte», → 403.
 - GET `/{id}/clients?q=` → clienti serviti (da appuntamenti passati, `stats.served_clients`) + storico vendite.
+  Di un'operatrice che gira, chi vede solo alcune sedi conta visite e speso di quelle (e quelli senza sede).
 - Pubblico (no auth, tetto per IP): GET `/public/operators?salon=slug&location_id=` →
   operatrici prenotabili dall'app nella sede (`location_id` facoltativo: senza, la
   predefinita) e quelle senza sede.
@@ -776,7 +797,7 @@ risposte in `presenters.py`.
   spostamento (nei match anche chi aspettava il servizio tolto o staccato). Se la
   caparra da pagare scende a 0 € diventa «nessuna», senza scadenza e con il link
   chiuso; il rilascio automatico non tocca le caparre richieste a 0 €.
-- GET `/appointments/{id}/margin` → stima margine: revenue = Σ item.price;
+- GET `/appointments/{id}/margin` (scope agenda e team: dentro c'è il costo orario) → stima margine: revenue = Σ item.price;
   supplier_cost/product_cost da Service (snapshot corrente); labor = Σ(duration/60 × operator.hourly_cost);
   → {revenue, supplier_cost, product_cost, labor_cost, margin, margin_pct}.
 - CRUD `/pauses` (scope agenda).
@@ -1006,7 +1027,11 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   recipient_name?} (o a trattamento: gift_service_id, sessions, kind); pacchetto:
   line_type package con {package_id}.
   `location_id?` (facoltativo, 403 se non è fra le sedi del membro): la sede della vendita; senza
-  resta senza sede, com'era.
+  resta senza sede, com'era. Chi è limitato ad alcune sedi, senza, incassa nella sua se ne ha una
+  sola, altrimenti 400 «Scegli la sede che incassa» (una vendita senza sede sta nella cassa di
+  tutte); la stessa regola dell'agenda (`common.permissions.writing_location`), anche per la vendita
+  di gift card, le ricariche, `mark-paid`, l'Exclusive Card e il saldo di una vendita senza sede.
+  L'operatrice di una sede che non vede → 404.
 - Gli incassi mandati due volte (`core.once.record_once`): POST `/pos`, `/{id}/settle`,
   `/cash-movements`, e in /api/marketing POST `/gift-cards`, `/gift-cards/{id}/top-up`,
   `/exclusive-cards/client/{id}/subscribe` accettano `request_key` (≤ 64 caratteri, scelta da

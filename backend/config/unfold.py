@@ -17,6 +17,7 @@ UNFOLD = {
     "SITE_HEADER": "youty",
     "SITE_SUBHEADER": "Gestionale salone",
     "SITE_SYMBOL": "spa",  # icona Material Symbols nell'header
+    "LOGIN": {"form": "apps.accounts.forms.AdminLoginForm"},
     "SHOW_HISTORY": True,
     "SHOW_VIEW_ON_SITE": False,  # backend API-only: nessuna pagina pubblica per oggetto
     "COLORS": {

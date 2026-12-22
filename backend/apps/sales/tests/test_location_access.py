@@ -114,6 +114,57 @@ class SalesLocationAccessTests(_TwoLocationsSetup, TestCase):
         self.assertEqual(res.status_code, 403)
 
 
+class CounterSaleLocationTests(_TwoLocationsSetup, TestCase):
+    """04-12 della revisione del 22/12/2026: chi vede solo il Centro vendeva al banco
+    senza dire la sede, e la vendita entrava anche nella cassa di Nord."""
+
+    def _pos(self, user, *, operator=None, location=None):
+        body = {
+            "blocks": [{"operator_id": operator.id if operator else None, "lines": [
+                {"line_type": "service", "qty": 1, "unit_price": "5.00", "discount_pct": 0, "is_gift": False},
+            ]}],
+            "payments": [{"method": "cash", "amount": "5.00"}],
+        }
+        if location is not None:
+            body["location_id"] = location.id
+        return post_json(self.client, "/api/sales/pos", body, **bearer(user, self.salon))
+
+    def test_it_is_the_one_of_her_location(self):
+        res = self._pos(self.centro_user)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(Sale.objects.get(pk=res.json()["id"]).location, self.centro)
+
+    def test_with_two_locations_she_says_which(self):
+        sud = Location.objects.create(salon=self.salon, name="Sud")
+        self.centro_user.memberships.get().locations.add(sud)
+        before = Sale.objects.count()
+        res = self._pos(self.centro_user)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Scegli la sede", res.json()["detail"])
+        self.assertEqual(Sale.objects.count(), before)
+        res = self._pos(self.centro_user, location=sud)
+        self.assertEqual(Sale.objects.get(pk=res.json()["id"]).location, sud)
+        # una delle due ha chiuso: resta quella aperta, senza doverla scegliere
+        Location.objects.filter(pk=sud.pk).update(closed_at=timezone.now())
+        res = self._pos(self.centro_user)
+        self.assertEqual(Sale.objects.get(pk=res.json()["id"]).location, self.centro)
+
+    def test_who_sees_every_location_sells_as_before(self):
+        res = self._pos(self.all_user)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(Sale.objects.get(pk=res.json()["id"]).location)
+
+    def test_the_stylist_must_be_of_a_location_she_sees(self):
+        from apps.staff.models import Operator
+
+        marta = Operator.objects.create(salon=self.salon, first_name="Marta", location=self.nord)
+        giulia = Operator.objects.create(salon=self.salon, first_name="Giulia", location=self.centro)
+        lia = Operator.objects.create(salon=self.salon, first_name="Lia")   # gira fra le sedi
+        for operator, status in ((marta, 404), (giulia, 200), (lia, 200)):
+            self.assertEqual(self._pos(self.centro_user, operator=operator).status_code, status, operator.first_name)
+        self.assertEqual(self._pos(self.all_user, operator=marta).status_code, 200)
+
+
 class CashMovementsLocationAccessTests(_TwoLocationsSetup, TestCase):
     """I movimenti di cassa del titolare seguono le sedi come i pagamenti.
 
@@ -246,6 +297,21 @@ class SettleInAnotherLocationTests(_TwoLocationsSetup, TestCase):
         self.assertEqual(res.status_code, 422)
         self.assertIn("scegli in quale sede", res.json()["detail"])
         self.assertEqual(self._settle(self.centro_user, location=self.centro).status_code, 200)
+
+    def test_a_bill_without_a_location_enters_the_till_of_who_cashes_it(self):
+        """Una vendita di prima delle sedi sta nella cassa di tutte; i 60 € presi al Centro no (04-12)."""
+        Sale.objects.filter(pk=self.sale.pk).update(location=None)
+        nord_before, centro_before = self._till(self.nord)["cash_in"], self._till(self.centro)["cash_in"]
+        self.assertEqual(self._settle(self.centro_user).status_code, 200)
+        self.assertEqual(self.sale.payments.latest("id").location, self.centro)
+        self.assertEqual(self._till(self.centro)["cash_in"], centro_before + 60)
+        self.assertEqual(self._till(self.nord)["cash_in"], nord_before)
+        self.assertEqual(self._till(None)["cash_in"], 230)
+        # chi le vede tutte salda come prima: nella cassa di tutte
+        Payment.objects.filter(pk=self.sale.payments.latest("id").pk).delete()
+        Sale.objects.filter(pk=self.sale.pk).update(amount_due="60.00")
+        self.assertEqual(self._settle(self.all_user).status_code, 200)
+        self.assertIsNone(self.sale.payments.latest("id").location)
 
     def test_the_bill_of_a_closed_location_is_paid_in_the_open_one(self):
         Location.objects.filter(pk=self.nord.pk).update(closed_at=timezone.now())

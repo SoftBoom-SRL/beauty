@@ -76,7 +76,9 @@ export function useOtpFlow({ phone, t, fireToast, otherErrors = 'inline' }) {
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
-        setError(t('Codice non valido o scaduto', 'Invalid or expired code'));
+        // dopo cinque errori il codice non vale più, e il server non lo dice
+        // (direbbe che il numero è in rubrica): la via d'uscita sta sempre qui
+        setError(t('Codice non valido o scaduto: controllalo o tocca «Reinvia codice».', 'Invalid or expired code: check it or tap “Resend code”.'));
       } else if (err instanceof ApiError && err.status === 429) {
         setError(t('Troppi tentativi. Riprova tra qualche minuto.', 'Too many attempts. Try again in a few minutes.'));
       } else {

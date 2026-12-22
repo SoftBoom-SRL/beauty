@@ -14,7 +14,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.models import Salon
-from common.testing import aware, bearer, staff_context
+from common.testing import aware, bearer, post_json, staff_context
 
 from ..api import client_history, get_client, list_client_appointments, list_notes, list_sheets
 from ..models import Client, ClientCategory, ClientNote, TechnicalSheet
@@ -670,3 +670,135 @@ class HistoryPaymentsTests(_Base):
         self.assertEqual(pos["sale"]["id"], counter.id)
         self.assertTrue(pos["sale"]["receipt_issued"])
         self.assertEqual([line["line_type"] for line in pos["sale"]["lines"]], ["product"])
+
+
+class HistoryAcrossLocationsTests(_Base):
+    """Chi vede solo il Centro e apre la scheda di una cliente che va anche a Nord.
+
+    La visita e la vendita di Nord aperte per id rispondono 404; dalla scheda
+    uscivano intere, con nota interna, importo e metodo di pagamento (04-04
+    della revisione del 22/12/2026).
+    """
+
+    def setUp(self):
+        from apps.accounts.models import Membership
+        from apps.agenda.models import AppointmentService
+        from apps.catalog.models import Service, ServiceCategory
+        from apps.core.models import Location
+
+        super().setUp()
+        self.centro = Location.objects.create(salon=self.salon, name="Centro", is_default=True)
+        self.nord = Location.objects.create(salon=self.salon, name="Nord")
+        self.here = self.appointment(days=-3, location=self.centro, note="nota di Centro")
+        self.there = self.appointment(
+            days=-2, location=self.nord, note="nota interna di Nord", client_note="porto la bimba",
+        )
+        category = ServiceCategory.objects.create(salon=self.salon, name_it="Mani")
+        gel = Service.objects.create(
+            salon=self.salon, category=category, name_it="Gel", duration_min=60, price=Decimal("70"),
+        )
+        for visit in (self.here, self.there):
+            AppointmentService.objects.create(
+                appointment=visit, service=gel, operator=self.operator, duration_min=60, price=Decimal("70"),
+            )
+        self.user, self.auth = _staff_http(self.salon, ["clients", "sales", "agenda"])
+        self.member = Membership.objects.get(user=self.user)
+        self.member.locations.set([self.centro])
+
+    def history(self):
+        res = self.client.get(f"/api/clients/{self.client_obj.id}/history", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def visit(self, data, appointment):
+        return next(
+            e for e in data["entries"] if e["kind"] == "visit" and e["appointment"]["id"] == appointment.id
+        )
+
+    def test_a_visit_elsewhere_says_when_what_who_and_where_only(self):
+        self.checkout(self.there, "70")
+        self.checkout(self.here, "70")
+        data = self.history()
+        row = self.visit(data, self.there)
+        self.assertTrue(row["elsewhere"])
+        self.assertEqual(
+            set(row["appointment"]),
+            {"id", "location_id", "location_name", "start", "end", "status", "total_duration_min", "items"},
+        )
+        self.assertEqual(row["appointment"]["location_name"], "Nord")
+        self.assertEqual(
+            row["appointment"]["items"],
+            [{
+                "id": self.there.items.get().id, "service_name": "Gel",
+                "operator_name": self.operator.full_name, "duration_min": 60,
+            }],
+        )
+        self.assertIsNone(row["sale"])
+        own = self.visit(data, self.here)
+        self.assertFalse(own["elsewhere"])
+        self.assertEqual(own["appointment"]["note"], "nota di Centro")
+        self.assertEqual(own["sale"]["total"], "70.00")
+        self.assertEqual(data["counts"]["sales"], 1)
+        # niente di riservato di Nord, in nessun punto della risposta
+        text = self.client.get(f"/api/clients/{self.client_obj.id}/history", **self.auth).content.decode()
+        self.assertNotIn("nota interna di Nord", text)
+        self.assertNotIn("porto la bimba", text)
+
+    def test_an_upcoming_visit_elsewhere_is_there(self):
+        """«Quando ho il prossimo appuntamento?»: domani, a Nord."""
+        coming = self.appointment(days=1, status="confirmed", location=self.nord)
+        self.paid_deposit(coming)
+        row = self.visit(self.history(), coming)
+        self.assertTrue(row["upcoming"])
+        self.assertTrue(row["elsewhere"])
+        self.assertIsNone(row["deposit_sale"])
+
+    def test_the_deposit_and_the_counter_sales_elsewhere_are_not_listed(self):
+        for location in (self.nord, self.centro, None):
+            sale = self.counter_sale("25")
+            sale.location = location
+            sale.save(update_fields=["location"])
+        rows = [e["sale"]["location_id"] for e in self.history()["entries"] if e["kind"] == "sale"]
+        self.assertCountEqual(rows, [self.centro.id, None])
+
+    def test_a_visit_paid_on_a_bill_elsewhere_is_paid_without_the_amount(self):
+        bill = self.checkout(self.there, "140")
+        bill.location = self.nord
+        bill.save(update_fields=["location"])
+        self.here.paid_in_sale = bill
+        self.here.save(update_fields=["paid_in_sale"])
+        covered = self.visit(self.history(), self.here)["covered_by_sale"]
+        self.assertEqual(covered["id"], bill.id)
+        self.assertIsNone(covered["total"])
+
+    def test_without_location_profiles_nothing_changes(self):
+        self.member.locations.clear()
+        self.checkout(self.there, "70")
+        row = self.visit(self.history(), self.there)
+        self.assertFalse(row["elsewhere"])
+        self.assertEqual(row["appointment"]["note"], "nota interna di Nord")
+        self.assertEqual(row["sale"]["total"], "70.00")
+
+    def test_the_list_of_her_appointments_is_the_one_of_her_locations(self):
+        nowhere = self.appointment(days=-1)
+        url = f"/api/clients/{self.client_obj.id}/appointments"
+        ids = [a["id"] for a in self.client.get(url, **self.auth).json()]
+        self.assertEqual(ids, [self.here.id, nowhere.id])
+        self.member.locations.clear()
+        ids = [a["id"] for a in self.client.get(url, **self.auth).json()]
+        self.assertEqual(ids, [self.here.id, self.there.id, nowhere.id])
+
+    def test_a_note_is_not_attached_to_a_visit_elsewhere(self):
+        url = f"/api/clients/{self.client_obj.id}/notes"
+        for visit, expected in ((self.there, 404), (self.here, 200)):
+            res = post_json(
+                self.client, url, {"text": "Formula 6.1", "visibility": "private", "appointment_id": visit.id},
+                **self.auth,
+            )
+            self.assertEqual(res.status_code, expected, res.content)
+
+    def test_the_treatment_notes_of_a_visit_elsewhere_are_still_read(self):
+        """Le note di trattamento sono della cliente: con che cosa le hanno fatto il gel a Nord."""
+        ClientNote.objects.create(client=self.client_obj, appointment=self.there, text="base rubber")
+        row = self.visit(self.history(), self.there)
+        self.assertEqual([n["text"] for n in row["notes"]], ["base rubber"])

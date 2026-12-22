@@ -15,10 +15,10 @@ from ninja.errors import HttpError
 
 from apps.core.services import log_activity
 from common import ratelimit
-from common.auth import create_staff_tokens, decode_token, staff_auth
+from common.auth import create_staff_tokens, decode_token, session_auth
 from common.schemas import OkOut
 
-from ..login_attempts import LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS, hit_account, reset_account
+from ..login_attempts import hit_login, reset_account
 from ..models import StaffRefreshToken, User
 from ..schemas import (
     MeOut,
@@ -30,7 +30,7 @@ from ..schemas import (
     SwitchSalonIn,
 )
 from ..sessions import (
-    can_switch_into,
+    can_enter,
     find_membership,
     first_membership,
     session_payload,
@@ -62,11 +62,7 @@ def staff_login(request, data: StaffLoginIn):
     email = data.email.strip()
     # Si contano tutti i tentativi, non solo quelli falliti: contare dopo aver
     # verificato la password lascerebbe una finestra fra lettura e incremento.
-    ip_ok = ratelimit.hit(
-        f"login-ip:{ratelimit.client_ip(request)}", LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS
-    )
-    account_ok = hit_account(email)
-    if not (ip_ok and account_ok):
+    if not hit_login(request, email):
         raise HttpError(429, "Troppi tentativi di accesso: riprova tra qualche minuto")
 
     # L'email si confronta senza maiuscole, ma `User.email` è unica solo così
@@ -159,7 +155,7 @@ def staff_refresh(request, data: RefreshIn):
     return session_payload(membership, tokens)
 
 
-@router.post("/staff/logout", auth=staff_auth, response=OkOut)
+@router.post("/staff/logout", auth=session_auth, response=OkOut)
 def staff_logout(request):
     """Uscita lato server: i refresh non valgono più, non si aspetta la scadenza.
 
@@ -183,12 +179,12 @@ def staff_logout(request):
     return OkOut()
 
 
-@router.get("/me", auth=staff_auth, response=MeOut)
+@router.get("/me", auth=session_auth, response=MeOut)
 def me(request):
     return session_payload(request.auth.membership)
 
 
-@router.get("/staff/salons", auth=staff_auth, response=list[SalonChoiceOut])
+@router.get("/staff/salons", auth=session_auth, response=list[SalonChoiceOut])
 def staff_salons(request):
     """I saloni in cui l'utente entra (titolare, supporto o membro con un
     ruolo), nell'ordine della scelta al login; `current` è quello della
@@ -197,7 +193,7 @@ def staff_salons(request):
     return user_salons(ctx.user, ctx.salon.id)
 
 
-@router.post("/staff/switch-salon", auth=staff_auth, response=StaffAuthOut)
+@router.post("/staff/switch-salon", auth=session_auth, response=StaffAuthOut)
 def staff_switch_salon(request, data: SwitchSalonIn):
     """Entra in un altro salone dell'utente senza rifare login: token nuovi per
     quella membership, con le regole di login e rinnovo (membership viva,
@@ -213,7 +209,7 @@ def staff_switch_salon(request, data: SwitchSalonIn):
     # Senza ruolo né titolarità non si entra: è la regola dell'elenco
     # (`user_salons`), e la chiamata diretta la scavalcava aprendo clienti e
     # magazzino del salone dove la titolare le aveva tolto il ruolo.
-    if membership is None or not can_switch_into(membership):
+    if membership is None or not can_enter(membership):
         raise HttpError(404, "Non fai parte di questo salone")
     # La versione della password l'ha già controllata l'autenticazione: è lo
     # stesso utente. Qui resta da chiudere la sessione da cui si parte.
@@ -228,7 +224,7 @@ def staff_switch_salon(request, data: SwitchSalonIn):
     return session_payload(membership, tokens)
 
 
-@router.post("/staff/password", auth=staff_auth, response=StaffAuthOut)
+@router.post("/staff/password", auth=session_auth, response=StaffAuthOut)
 def staff_change_password(request, data: PasswordChangeIn):
     """Cambio password volontario del membro staff.
 
@@ -251,7 +247,7 @@ def staff_change_password(request, data: PasswordChangeIn):
     # risulta giusta: chi sbaglia solo le regole della nuova non paga.
     user_key = f"password-change:{user.id}"
     ip_ok = ratelimit.hit(
-        f"password-change-ip:{ratelimit.client_ip(request)}",
+        f"password-change-ip:{ratelimit.ip_key(request)}",
         PASSWORD_CHANGE_MAX_PER_IP,
         PASSWORD_CHANGE_WINDOW_SECONDS,
     )

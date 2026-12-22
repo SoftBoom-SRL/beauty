@@ -119,8 +119,8 @@ def _redeem_stream_ticket(ticket: str) -> dict | None:
 def stream_access(info: dict):
     """(is_owner, scopes, sedi) ATTUALI di chi ha chiesto il biglietto, None se non può più ascoltare.
 
-    Lo stesso controllo di StaffAuth (accounts.sessions): membership viva,
-    utente attivo e stessa versione della password. Senza, chi veniva tolta
+    Lo stesso controllo di StaffAuth (accounts.sessions): membership viva, con
+    un ruolo, utente attivo e stessa versione della password. Senza, chi veniva tolta
     dal salone (o cambiava password) continuava a ricevere incassi e nomi
     delle clienti con un biglietto chiesto poco prima, e un permesso tolto
     restava valido fino a fine stream. Le sedi (None = tutte) seguono la stessa
@@ -129,6 +129,7 @@ def stream_access(info: dict):
     # lazy: evita cicli in fase di load
     from apps.accounts.sessions import (
         acts_as_owner,
+        can_enter,
         find_membership,
         membership_location_ids,
         membership_scopes,
@@ -138,7 +139,7 @@ def stream_access(info: dict):
     membership = find_membership(info.get("user_id"), info.get("salon_id"), related=("user", "role"))
     if membership is None:
         return None
-    if not tv_matches(membership, info.get("tv", 0)):
+    if not tv_matches(membership, info.get("tv", 0)) or not can_enter(membership):
         return None
     scopes = sorted(membership_scopes(membership))
     return acts_as_owner(membership), scopes, membership_location_ids(membership)

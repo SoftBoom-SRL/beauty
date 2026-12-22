@@ -11,6 +11,7 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from common.media import signed_media_url, stored_upload_name, validate_upload
+from common.permissions import can_see_location
 
 from .models import Client, ClientNote, ClientNoteAttachment, TechnicalSheet
 
@@ -69,13 +70,14 @@ def sheet_out(sheet: TechnicalSheet) -> dict:
 
 
 def appointment_for(ctx, client: Client, appointment_id):
-    """L'appuntamento di QUESTA cliente nel salone, None senza id, 404 se non è suo."""
+    """L'appuntamento di QUESTA cliente nel salone, None senza id, 404 se non è suo
+    o se è in una sede che chi chiama non vede: lì una visita non si tocca."""
     if not appointment_id:
         return None
     from apps.agenda.models import Appointment  # lazy
 
     appointment = Appointment.objects.filter(salon=ctx.salon, client=client, id=appointment_id).first()
-    if appointment is None:
+    if appointment is None or not can_see_location(ctx, appointment.location_id):
         raise HttpError(404, "Appuntamento non trovato per questo cliente")
     return appointment
 

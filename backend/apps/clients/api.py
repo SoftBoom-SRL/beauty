@@ -352,10 +352,10 @@ def import_clients(request, data: ImportIn):
 
 @router.get("/{int:client_id}/appointments", auth=staff_auth, response=list[AppointmentOut])
 def list_client_appointments(request, client_id: int):
-    """Storico appuntamenti del cliente (passati e futuri), ordinati cronologicamente.
+    """Appuntamenti del cliente (passati e futuri), in ordine di data, come li dà l'agenda.
 
-    Riusa la serializzazione di apps.agenda.presenters._appointment_out; import lazy
-    per evitare dipendenze a livello di modulo tra le due app di dominio.
+    Chi vede solo alcune sedi trova quelli delle sue e quelli senza sede; le
+    visite delle altre sono, ridotte, in `GET /clients/{id}/history`.
     """
     ctx = request.auth
     # Stessa invariante di storico, note e schede: l'elenco delle visite di una
@@ -380,6 +380,11 @@ def client_history(request, client_id: int):
     perché chi legge non ha il permesso «vendite». `counts.visits` sono i
     giorni con una visita chiusa o un passaggio al banco, come nella scheda
     (senza «vendite», le sole visite chiuse).
+
+    Per chi vede solo alcune sedi le visite delle altre hanno `elsewhere: true`
+    e un `appointment` ridotto: data, stato, durata, servizi, operatrici e sede
+    (`location_name`), senza prezzi, note interne, caparra né incasso. Le
+    vendite al banco di quelle sedi non ci sono.
     """
     ctx = request.auth
     # Storico, note e schede sono i dati più sensibili che il gestionale

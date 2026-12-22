@@ -705,14 +705,14 @@ container in esecuzione non ce l'ha ancora:
 
   ```bash
   docker run --rm --entrypoint python \
-    --network <rete del db> -e DATABASE_URL='<Postgres URL interna>' \
+    --network <rete del db> -e DEBUG=1 -e DATABASE_URL='<Postgres URL interna>' \
     <immagine beauty-api appena costruita> manage.py check_phone_duplicates
   ```
 
-  Non servono `SECRET_KEY` né gli altri: senza `DEBUG=0` i controlli di avvio
-  del §3 non scattano, e il comando non serve richieste. In alternativa lo si fa
-  girare su una copia ripristinata dal backup Postgres, che è altrettanto valido
-  perché è sola lettura.
+  Non servono `SECRET_KEY` né gli altri: con `DEBUG=1` (l'immagine parte da
+  `DEBUG=0`) i controlli di avvio del §3 non scattano, e il comando non serve
+  richieste. In alternativa lo si fa girare su una copia ripristinata dal backup
+  Postgres, che è altrettanto valido perché è sola lettura.
 - **dagli aggiornamenti successivi**, il comando è già dentro il container: si
   lancia dal terminale di `beauty-api` prima di far partire il deploy.
 

@@ -437,6 +437,8 @@ class LoginAdoptionTests(_FlowCase):
         session, background = self._login("org-x", "collega@p.it", "C")
         self.assertEqual(session["salon"]["id"], salon.id)
         self.assertFalse(session["is_owner"])
+        # Entra nel team, ma il salone glielo apre il ruolo che le darà chi lo gestisce.
+        self.assertTrue(session["needs_role"])
         conn = YourangConnection.objects.get(salon=salon)
         self.assertEqual(conn.connected_by_id, owner.id)
         self.assertEqual(crypto.decrypt(conn.refresh_token_enc), "ref-titolare")

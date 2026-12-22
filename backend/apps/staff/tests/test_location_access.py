@@ -180,6 +180,41 @@ class StaffLocationAccessTests(TestCase):
         self.assertEqual(clients(self.all_user), 3)
         self.assertEqual(clients(self.centro_user), 2)
 
+    def test_the_clients_she_served_follow_the_locations_of_who_reads(self):
+        """Lia gira: chi vede solo il Centro leggeva anche la cliente di Nord e quanto ci
+        ha speso (04-04 della revisione del 22/12/2026)."""
+        import datetime as dt
+
+        from django.utils import timezone
+
+        from apps.agenda.models import Appointment
+        from apps.clients.models import Client
+
+        anna = Client.objects.create(salon=self.salon, first_name="Anna", phone="+393331112210")
+        bea = Client.objects.create(salon=self.salon, first_name="Bea", phone="+393331112211")
+        now = timezone.now()
+        for client, location, days, amount in (
+            (anna, self.centro, 3, "40.00"), (anna, self.nord, 2, "60.00"), (bea, self.nord, 1, "90.00"),
+        ):
+            visit = Appointment.objects.create(
+                salon=self.salon, client=client, operator=self.lia, location=location,
+                start=now - dt.timedelta(days=days), status="closed",
+            )
+            sale = Sale.objects.create(
+                salon=self.salon, kind="checkout", client=client, appointment=visit, location=location,
+                total=Decimal(amount),
+            )
+            SaleLine.objects.create(
+                sale=sale, operator=self.lia, line_type=SaleLine.LineType.SERVICE, qty=1,
+                unit_price=Decimal(amount), amount=Decimal(amount),
+            )
+        served = lambda user: [  # noqa: E731
+            (r["first_name"], r["visits"], Decimal(r["total_spent"]))
+            for r in self._get(user, f"/api/staff/{self.lia.id}/clients").json()
+        ]
+        self.assertEqual(served(self.all_user), [("Bea", 1, Decimal("90.00")), ("Anna", 2, Decimal("100.00"))])
+        self.assertEqual(served(self.centro_user), [("Anna", 1, Decimal("40.00"))])
+
     # ---- orario del giorno e area HR ----------------------------------------
 
     def _hr_calls(self, user, operator):

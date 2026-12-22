@@ -16,7 +16,7 @@ from unittest import mock
 from django.test import TestCase
 from django.utils import timezone
 
-from apps.core.models import ActivityLog, OutboxEvent, Salon
+from apps.core.models import ActivityLog, OutboxEvent, RateLimitCounter, Salon
 from common import ratelimit
 from common.auth import create_client_tokens
 from common.testing import post_json, put_json
@@ -232,11 +232,49 @@ class ClientOTPSecurityTests(TestCase):
         otp = ClientOTP.objects.get(client=self.client_obj)
         wrong = "000000" if otp.code != "000000" else "111111"
         statuses = [self._verify("3331234567", wrong).status_code for _ in range(5)]
-        self.assertEqual(statuses, [400, 400, 400, 400, 429])
-        # il codice giusto ormai non vale più: serve richiederne uno nuovo
-        self.assertEqual(self._verify("3331234567", otp.code).status_code, 400)
+        self.assertEqual(statuses, [400] * 5)
         otp.refresh_from_db()
         self.assertTrue(otp.used)
+        # il codice giusto ormai non vale più: serve richiederne uno nuovo
+        res = self._verify("3331234567", otp.code)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("richiedine uno nuovo", res.json()["detail"])
+
+    def test_after_the_burnt_code_a_new_one_opens(self):
+        self._request_otp("+393331234567")
+        first = ClientOTP.objects.get(client=self.client_obj)
+        for _ in range(5):
+            self._verify("3331234567", "000000" if first.code != "000000" else "111111")
+        self._request_otp("+393331234567")
+        second = ClientOTP.objects.get(client=self.client_obj, used=False)
+        self.assertEqual(self._verify("3331234567", second.code).status_code, 200)
+
+    def test_wrong_codes_answer_the_same_whoever_is_in_the_address_book(self):
+        """04-10 della revisione del 22/12/2026: dopo qualche errore il numero in
+        rubrica rispondeva 429 e quello inventato sempre 400."""
+        for asked in (False, True):
+            with self.subTest(codice_chiesto=asked):
+                RateLimitCounter.objects.all().delete()
+                ClientOTP.objects.all().delete()
+                answers = []
+                for phone in ("+393331234567", "+393339999999"):
+                    if asked:
+                        self._request_otp(phone)
+                        ClientOTP.objects.update(code="123456")
+                    answers.append([
+                        (res.status_code, res.json()["detail"])
+                        for res in (self._verify(phone, "654321") for _ in range(10))
+                    ])
+                self.assertEqual(answers[0], answers[1])
+                self.assertEqual([status for status, _ in answers[0]], [400] * 8 + [429] * 2)
+
+    def test_the_attempts_are_counted_on_the_number_however_it_is_written(self):
+        for phone in ("+393331234567", "3331234567", "0039 333 1234567", "333 123 4567") * 2:
+            self.assertEqual(self._verify(phone, "654321").status_code, 400, phone)
+        self.assertEqual(self._verify("+39 333 1234567", "654321").status_code, 429)
+        # un altro numero ha il suo conto, e un testo lunghissimo non va in errore
+        self.assertEqual(self._verify("+393338887777", "654321").status_code, 400)
+        self.assertEqual(self._verify("9" * 400, "654321").status_code, 400)
 
     def test_otp_requests_are_rate_limited_per_client(self):
         # I codici vengono consumati a ogni giro per isolare il limite per finestra
@@ -605,3 +643,58 @@ class ClientProfileTests(TestCase):
         # Rimandare gli stessi valori non è una modifica: nessun nuovo evento.
         self.assertEqual(self._put({"email": "sofia@example.com"}).status_code, 200)
         self.assertEqual(ActivityLog.objects.filter(type="client.updated").count(), 1)
+
+
+class ClientSessionFollowsThePhoneTests(TestCase):
+    """La sessione della web app è di chi risponde al numero (04-08 della revisione del 22/12/2026).
+
+    Il codice arriva al telefono scritto sulla scheda. Corretto un numero
+    sbagliato, o ceduto a un'altra persona, chi era entrata con quello di prima
+    restava dentro la scheda fino a trenta giorni.
+    """
+
+    def setUp(self):
+        self.salon = Salon.objects.create(name="The Parlour", slug="the-parlour")
+        self.sofia = _client_model().objects.create(
+            salon=self.salon, first_name="Sofia", last_name="Ricci", phone="+393331234567", lang="it"
+        )
+        self.old = create_client_tokens(self.sofia)["access"]
+
+    def _me(self, token):
+        return self.client.get("/api/auth/client/me", HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def _set_phone(self, phone):
+        from common.testing import bearer
+
+        from ..models import Membership, User
+
+        user = User.objects.create_user(email="desk@theparlour.it", password="x" * 12)
+        Membership.objects.create(user=user, salon=self.salon, is_owner=True)
+        res = put_json(self.client, f"/api/clients/{self.sofia.id}", {"phone": phone}, **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        self.sofia.refresh_from_db()
+
+    def test_a_changed_number_closes_the_session(self):
+        self.assertEqual(self._me(self.old).status_code, 200)
+        self._set_phone("+393339999999")
+        self.assertEqual(self._me(self.old).status_code, 401)
+        # e non solo il profilo: visite, carte e moduli usano la stessa sessione
+        res = self.client.get("/api/agenda/client/appointments", HTTP_AUTHORIZATION=f"Bearer {self.old}")
+        self.assertEqual(res.status_code, 401)
+        # chi risponde al numero nuovo entra col suo codice
+        self.assertEqual(self._me(create_client_tokens(self.sofia)["access"]).status_code, 200)
+
+    def test_the_same_number_written_differently_does_not(self):
+        self._set_phone("333 123 4567")
+        self.assertEqual(self._me(self.old).status_code, 200)
+
+    def test_a_session_opened_before_the_mark_lasts_until_it_expires(self):
+        from common.auth import _encode
+
+        token = _encode({"sub": str(self.sofia.id), "salon": self.salon.id, "typ": "client"}, dt.timedelta(days=30))
+        self.assertEqual(self._me(token).status_code, 200)
+
+    def test_the_number_cannot_be_read_from_the_token(self):
+        from common.auth import decode_token
+
+        self.assertNotIn("3331234567", json.dumps(decode_token(self.old)))
