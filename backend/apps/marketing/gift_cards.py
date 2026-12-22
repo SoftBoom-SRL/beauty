@@ -294,14 +294,25 @@ def load_onto_own_card(salon, card, value, *, expires_at=None):
     volta. Il nuovo credito va sulla carta che ha già. Solo saldo, valore
     iniziale (così «speso» resta giusto) e scadenza: la vendita e il bonus VIP
     li scrive chi chiama, nella sua transazione.
+
+    Chi l'ha trovata (`own_money_card`) l'ha letta senza lock: mentre questa
+    cassa vendeva 500 € di credito, l'altra incassava gli ultimi 100, e i 500
+    finivano su una carta «esaurita», che nessuna cassa accetta (03-12 della
+    revisione del 22/12/2026). Una carta appena finita torna attiva, come con
+    una ricarica; una annullata o scaduta non riceve niente: ritorna None, e chi
+    chiama ne emette una nuova.
     """
     value = Decimal(value)
     card = GiftCard.objects.select_for_update().get(pk=card.pk)
     if value <= 0 or card.balance + value > MAX_MONEY or card.initial_value + value > MAX_MONEY:
         raise HttpError(422, "Valore della gift card non valido")
+    if card.status not in (GiftCard.Status.ACTIVE, GiftCard.Status.REDEEMED) or mark_expired_if_past(card):
+        return None
     card.balance += value
     card.initial_value += value
-    card.save(update_fields=["balance", "initial_value"])
+    card.status = GiftCard.Status.ACTIVE
+    card.sessions_left = 1
+    card.save(update_fields=["balance", "initial_value", "status", "sessions_left"])
     _extend_expiry(card, expires_at)
     return card
 

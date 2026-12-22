@@ -425,8 +425,8 @@ def _sell_gift_card(salon, sale, line, data: dict, *, client, gift_services: dic
         # nella stessa riga sono regali da consegnare: restano carte nuove, e
         # così quelle emesse in questo stesso conto (`before`).
         own = own_money_card(salon, client, before=sale.created_at)
-        if own is not None:
-            card = load_onto_own_card(salon, own, data["unit_price"])
+        card = load_onto_own_card(salon, own, data["unit_price"]) if own is not None else None
+        if card is not None:
             line.gift_card = card
             line.save(update_fields=["gift_card"])
             add_vip_bonus(salon, card, data["money"], actor=actor, location=sale.location_id)

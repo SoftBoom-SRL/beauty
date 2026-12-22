@@ -9,7 +9,7 @@ from apps.catalog.models import Service, ServiceCategory
 from apps.core.models import ActivityLog, SalonSettings
 from apps.sales.models import Payment, Sale
 
-from ..gift_cards import redeem_gift_card
+from ..gift_cards import cancel_gift_card, redeem_gift_card
 from ..models import GiftCard
 from .base import GiftCardTestBase, _client
 
@@ -304,6 +304,34 @@ class OneVipCardTests(GiftCardTestBase):
         moves = self._get(f"/api/marketing/gift-cards/{card.id}/movements")
         self.assertEqual(sorted(Decimal(m["amount"]) for m in moves if m["kind"] == "load"),
                          [Decimal("100.00"), Decimal("150.00")])
+
+    def _till_after(self, card, change):
+        """La cassa vende 500 € di credito alla cliente; `change` succede dopo che ha letto la sua carta."""
+        from unittest.mock import patch
+
+        read = GiftCard.objects.get(pk=card.pk)
+        change(card)
+        with patch("apps.marketing.gift_cards.own_money_card", return_value=read) as found:
+            sale = self._till({"value": Decimal("500.00")})
+        found.assert_called_once()
+        card.refresh_from_db()
+        return sale
+
+    def test_the_card_spent_at_the_other_till_meanwhile_comes_back_active(self):
+        """03-12: 500 € su una carta «esaurita», che la cassa poi rifiutava."""
+        card = self._sell(value="100.00")
+        self._till_after(card, lambda c: redeem_gift_card(self.salon, c.code, Decimal("100")))
+        self.assertEqual((card.status, card.balance), (GiftCard.Status.ACTIVE, Decimal("500.00")))
+        redeem_gift_card(self.salon, card.code, Decimal("45"))
+        self.assertEqual(GiftCard.objects.count(), 1)
+
+    def test_a_card_cancelled_meanwhile_leaves_the_credit_on_a_new_one(self):
+        card = self._sell(value="100.00")
+        sale = self._till_after(card, lambda c: cancel_gift_card(self.salon, c, reason="Cliente sbagliata"))
+        self.assertEqual((card.status, card.balance), (GiftCard.Status.CANCELLED, Decimal("0.00")))
+        new = sale.lines.get().gift_card
+        self.assertNotEqual(new.pk, card.pk)
+        self.assertEqual((new.status, new.balance), (GiftCard.Status.ACTIVE, Decimal("500.00")))
 
     def test_gifts_stay_separate_cards(self):
         card = self._sell(value="100.00")
