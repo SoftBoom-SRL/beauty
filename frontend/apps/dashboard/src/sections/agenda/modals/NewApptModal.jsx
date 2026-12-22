@@ -152,7 +152,8 @@ export default function NewApptModal({ prefill, onClose, onCreated }) {
     if (!agendaPick) return;
     setDate(agendaPick.date);
     const startMin = minutesOfDay(agendaPick.start);
-    setReq({ operatorId: agendaPick.operatorId || null, startMin });
+    // `nonce`: ogni clic è una richiesta, anche sullo stesso punto (useBookingSlots)
+    setReq({ operatorId: agendaPick.operatorId || null, startMin, nonce: agendaPick.nonce });
     setItems((l) => l.map((it) => (isEligible(it.service_id, agendaPick.operatorId) ? { ...it, operator_id: agendaPick.operatorId } : it)));
     setShowAll(false);
     choose(null, null, false);

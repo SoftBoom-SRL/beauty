@@ -213,6 +213,21 @@ test('cliccata la colonna di chi il servizio non lo fa: si legge con chi si pren
   assert.ok(textOf(green).startsWith('10:00–10:30 · Martina'), textOf(green));
 });
 
+test('ricliccato in agenda lo stesso punto, l\'orario resta scelto (09-08)', async () => {
+  const g = setup();
+  await settle(g);
+  // doppio clic su Anna, poi la colonna di Bea alla stessa ora
+  for (const [operatorId, nonce] of [[1, 1], [1, 2], [4, 3]]) {
+    g.dash.agendaPick = { operatorId, start: at(600), date: DAY, nonce };
+    await settle(g);
+    await settle(g);
+    assert.ok(g.button('Crea prenotazione'), `clic ${nonce}: manca l'orario`);
+  }
+  g.button('Crea prenotazione').props.onClick();
+  await settle(g);
+  assert.deepEqual(g.creates().map((p) => [p.body.start, p.body.items[0].operator_id, p.body.force]), [[at(600), 4, false]]);
+});
+
 test('pillole e righe dei servizi col colore del servizio: il suo, o quello della categoria', async () => {
   const g = setup();
   g.dash.serviceCategories = [{ id: 1, name_it: 'Capelli', color: '#FDE2E4' }];
