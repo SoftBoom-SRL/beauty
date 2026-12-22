@@ -30,6 +30,7 @@ from ninja.errors import HttpError
 
 from apps.core.services import emit_event, log_activity
 
+from .login_attempts import hit_account, reset_account
 from .models import Invitation, Membership, User, default_invitation_expiry
 from .sessions import acts_as_owner, find_membership, membership_location_ids, membership_scopes
 from .team import invitation_location_ids, require_assignable
@@ -351,8 +352,12 @@ def accept_invitation(token, *, password: str, first_name: str = "", last_name: 
     if existing is not None:
         if not existing.has_usable_password():
             raise HttpError(400, "Il tuo account entra con Yourang: accedi con Yourang e poi riapri questo link")
+        # Lo stesso contatore del login: è la stessa password.
+        if not hit_account(existing.email):
+            raise HttpError(429, "Troppi tentativi di accesso: riprova tra qualche minuto")
         if not existing.check_password(password):
             raise HttpError(400, "Password non corretta per questo account")
+        reset_account(existing.email)
         with transaction.atomic():
             return _join(invitation, existing)
     if not first_name.strip():

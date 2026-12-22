@@ -5,7 +5,6 @@ i tetti ai tentativi e la rotazione del refresh.
 """
 
 import datetime as dt
-import hashlib
 import logging
 
 from django.contrib.auth.password_validation import validate_password
@@ -19,6 +18,7 @@ from common import ratelimit
 from common.auth import create_staff_tokens, decode_token, staff_auth
 from common.schemas import OkOut
 
+from ..login_attempts import LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS, hit_account, reset_account
 from ..models import StaffRefreshToken, User
 from ..schemas import (
     MeOut,
@@ -47,16 +47,6 @@ logger = logging.getLogger("youty.accounts")
 router = Router()
 
 
-# Tentativi di accesso staff. Le due chiavi servono a scopi diversi: quella per
-# account ferma chi prova mille password su una casella conosciuta, quella per IP
-# ferma chi prova la stessa password su mille caselle. Nessun blocco permanente:
-# la finestra scade da sola, altrimenti basterebbe sbagliare apposta la password
-# di una collega per tenerla fuori dal gestionale. Un accesso riuscito azzera il
-# contatore dell'account, così chi conosce la propria password non paga i
-# tentativi di altri.
-LOGIN_WINDOW_SECONDS = 15 * 60
-LOGIN_MAX_PER_ACCOUNT = 10
-LOGIN_MAX_PER_IP = 50
 # Secondi entro cui un refresh appena ruotato è ancora accettato: vedi
 # staff_refresh, serve alle schede multiple della dashboard.
 REFRESH_REUSE_GRACE_SECONDS = 20
@@ -67,32 +57,15 @@ PASSWORD_CHANGE_MAX_PER_USER = 10
 PASSWORD_CHANGE_MAX_PER_IP = 50
 
 
-def _login_account_key(email: str) -> str:
-    """Chiave del contatore per account, di lunghezza sempre accettabile.
-
-    L'email arriva dal client senza nessuna validazione e finiva tale e quale
-    dentro `RateLimitCounter.key`, che è un CharField(200): bastava mandarne una
-    di trecento caratteri per far esplodere l'INSERT con un DataError, cioè un
-    500 su un endpoint pubblico (su PostgreSQL; su sqlite passava e basta).
-    Oltre una lunghezza plausibile si usa l'impronta: la chiave resta univoca e
-    corta, e il caso normale resta leggibile in tabella.
-    """
-    normalized = email.lower()
-    if len(normalized) > 120:
-        normalized = hashlib.sha256(normalized.encode("utf-8", "replace")).hexdigest()
-    return f"login-account:{normalized}"
-
-
 @router.post("/staff/login", response=StaffAuthOut)
 def staff_login(request, data: StaffLoginIn):
     email = data.email.strip()
-    account_key = _login_account_key(email)
     # Si contano tutti i tentativi, non solo quelli falliti: contare dopo aver
     # verificato la password lascerebbe una finestra fra lettura e incremento.
     ip_ok = ratelimit.hit(
         f"login-ip:{ratelimit.client_ip(request)}", LOGIN_MAX_PER_IP, LOGIN_WINDOW_SECONDS
     )
-    account_ok = ratelimit.hit(account_key, LOGIN_MAX_PER_ACCOUNT, LOGIN_WINDOW_SECONDS)
+    account_ok = hit_account(email)
     if not (ip_ok and account_ok):
         raise HttpError(429, "Troppi tentativi di accesso: riprova tra qualche minuto")
 
@@ -116,7 +89,7 @@ def staff_login(request, data: StaffLoginIn):
     user = next((c for c in candidates if c.check_password(data.password)), None)
     if user is None:
         raise HttpError(401, "Credenziali non valide")
-    ratelimit.reset(account_key)
+    reset_account(email)
     membership = first_membership(user)
     if membership is None:
         raise HttpError(403, "Nessun salone associato a questo utente")

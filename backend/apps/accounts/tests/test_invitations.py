@@ -16,8 +16,10 @@ from django.utils import timezone
 
 from apps.core.models import Location, OutboxEvent, Salon
 from apps.staff.models import Operator
+from common import ratelimit
 from common.testing import bearer, post_json
 
+from ..login_attempts import LOGIN_MAX_PER_ACCOUNT, login_account_key
 from ..models import Invitation, Membership, Role, User
 
 ORIGIN = "https://beauty.example.it"
@@ -219,6 +221,31 @@ class InvitationAcceptTests(_InviteSetup):
         self.assertEqual(Membership.objects.get(user=mara, salon=self.salon).role, self.front)
         mara.refresh_from_db()
         self.assertEqual(mara.first_name, "Mara", "l'account resta com'era")
+
+    def test_the_password_of_an_existing_account_has_the_same_cap_as_the_login(self):
+        """Revisione del 22/12, 04-11: chi poteva invitare provava da qui le password
+        di un'altra persona, con il solo tetto per IP (30 ogni dieci minuti, da
+        ciascun IP) invece dei 10 tentativi per account del login."""
+        User.objects.create_user(email="mara@parlour.it", password="Sua-Password-9")
+        token = self._invite()["token"]
+        for i in range(LOGIN_MAX_PER_ACCOUNT):
+            ip = {"REMOTE_ADDR": f"203.0.113.{i}"}
+            res = post_json(self.client, "/api/auth/invitations/accept", {"token": token, "password": f"prova-{i}"}, **ip)
+            self.assertEqual(res.status_code, 400, res.content)
+        # da un altro indirizzo ancora, con la password giusta: si aspetta
+        body = {"token": token, "password": "Sua-Password-9"}
+        self.assertEqual(post_json(self.client, "/api/auth/invitations/accept", body, REMOTE_ADDR="203.0.113.99").status_code, 429)
+        # ed è lo stesso contatore del login
+        login = post_json(self.client, "/api/auth/staff/login", {"email": "mara@parlour.it", "password": "Sua-Password-9"})
+        self.assertEqual(login.status_code, 429)
+
+    def test_the_right_password_resets_the_counter(self):
+        User.objects.create_user(email="mara@parlour.it", password="Sua-Password-9")
+        token = self._invite()["token"]
+        for _ in range(LOGIN_MAX_PER_ACCOUNT - 1):
+            self._accept(token, password="sbagliata")
+        self.assertEqual(self._accept(token, password="Sua-Password-9").status_code, 200)
+        self.assertEqual(ratelimit.peek(login_account_key("mara@parlour.it")), 0)
 
     def test_who_enters_with_yourang_accepts_with_the_open_session(self):
         other = Salon.objects.create(name="Altro", slug="altro")

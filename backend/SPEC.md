@@ -208,7 +208,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   `has_account`/`has_password`, `location_names` (solo i nomi delle sedi dell'invito;
   vuoto se vale per tutte le sedi o il salone ne ha una sola).
 - POST `/invitations/accept` {token, password, first_name?, last_name?} (no auth) → account
-  nuovo (nome e password) o esistente con quell'email (la sua password) + Membership con
+  nuovo (nome e password) o esistente con quell'email (la sua password, con lo stesso tetto di
+  tentativi per account del login → 429) + Membership con
   il ruolo e le sedi dell'invito, scheda Staff collegata se l'invito la porta → token di login.
 - POST `/invitations/accept-session` {token} (staff auth, email dell'account = email
   dell'invito): per chi entra con Yourang → sessione nel salone dell'invito.
