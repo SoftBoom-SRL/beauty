@@ -10,11 +10,11 @@ export function MiniMetric({ label, value, wide, onClick, active }) {
   );
 }
 
-/** integer stepper-less number box (qty / thresholds) */
-export function NumBox({ value, onChange, suffix, width = 92, disabled }) {
+/** stepper-less number box (qty / thresholds): interi, o con `decimals` due decimali */
+export function NumBox({ value, onChange, suffix, width = 92, disabled, decimals = false }) {
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 12px', height: 42, background: disabled ? 'var(--surface-2)' : 'var(--surface)', width }}>
-      <NumInput integer min={0} value={value} disabled={disabled} onChange={onChange} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, width: '100%' }} />
+      <NumInput integer={!decimals} min={0} value={value} disabled={disabled} onChange={onChange} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, width: '100%' }} />
       {suffix && <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>{suffix}</span>}
     </div>
   );

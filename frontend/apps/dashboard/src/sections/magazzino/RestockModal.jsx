@@ -7,7 +7,7 @@ import React, { useMemo, useState } from 'react';
 import { EmptyState, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { DkModal } from '../../ui/index.js';
-import { fmtQty, matchRestockKey, num, parseRestockCsv, restockRowsBody } from './lib.js';
+import { fmtQty, matchRestockRow, num, parseRestockCsv, restockRowsBody, round2 } from './lib.js';
 import { LocationChips, NumBox, inputCss } from './bits.jsx';
 import { productsApi } from '../../api/inventory.js';
 import { atLocation, locationMissing, withLocation } from './locations.js';
@@ -25,6 +25,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
   const [pickQ, setPickQ] = useState('');
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
+  const [unread, setUnread] = useState(0);      // righe incollate che non si sono lette: restano nel riquadro
   const [supplierId, setSupplierId] = useState(''); // for products created from the CSV
   const [results, setResults] = useState(null);     // LoadCsvOut after apply
   const [busy, setBusy] = useState(false);
@@ -42,27 +43,31 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
   const rmLine = (key) => setLines((ls) => ls.filter((l) => l.key !== key));
 
   const importCsv = () => {
-    const rows = parseRestockCsv(csvText);
+    const { rows, bad } = parseRestockCsv(csvText);
+    setUnread(bad.length);
     if (!rows.length) {
       fireToast({ msg: t('Nessuna riga valida nel testo incollato', 'No valid rows in the pasted text'), icon: 'alert' });
       return;
     }
     const parsed = rows.map((r) => {
-      const { product: match, candidates } = matchRestockKey(r.key, activeProds);
+      const { product: match, candidates } = matchRestockRow(r, activeProds);
       if (match) return { key: nextKey(), product: match, name: match.name, sku: match.sku || '', qty: r.qty, isNew: false };
       // Due «Shampoo idratante» di marche diverse: si sceglie qui, non si indovina.
       if (candidates.length > 1) return { key: nextKey(), product: null, name: r.key, sku: '', qty: r.qty, isNew: false, candidates };
       return { key: nextKey(), product: null, name: r.key, sku: '', qty: r.qty, isNew: true };
     });
     setLines((ls) => [...ls, ...parsed]);
-    setCsvText('');
-    setCsvOpen(false);
-    fireToast({ msg: t(`${parsed.length} righe importate`, `${parsed.length} rows imported`), icon: 'check' });
+    setCsvText(bad.join('\n'));
+    setCsvOpen(bad.length > 0);
+    fireToast({
+      msg: parsed.length === 1 ? t('1 riga importata', '1 row imported') : t(`${parsed.length} righe importate`, `${parsed.length} rows imported`),
+      icon: 'check',
+    });
   };
 
-  const totalUnits = lines.reduce((s, l) => s + (parseInt(l.qty, 10) || 0), 0);
+  const totalUnits = round2(lines.reduce((s, l) => s + num(l.qty), 0));
   const unresolved = lines.filter((l) => !l.product && l.candidates);
-  const validLines = lines.filter((l) => (parseInt(l.qty, 10) || 0) > 0 && (l.name || '').trim() && !(l.candidates && !l.product));
+  const validLines = lines.filter((l) => num(l.qty) > 0 && (l.name || '').trim() && !(l.candidates && !l.product));
   const hasNew = validLines.some((l) => l.isNew);
   const canApply = validLines.length > 0 && !busy && !(hasNew && !supplierId) && !unresolved.length && !missing;
   const prodLabel = (p) => [p.brand, p.sku, p.supplier_name].filter(Boolean).join(' · ');
@@ -110,7 +115,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
         <React.Fragment>
           <div style={{ marginRight: 'auto', display: 'flex', alignItems: 'baseline', gap: 5 }}>
             <span className="t-sm" style={{ color: 'var(--muted)' }}>{t('Totale in arrivo', 'Total incoming')}</span>
-            <span className="t-num" style={{ fontSize: 18 }}>{totalUnits > 0 ? '+' : ''}{totalUnits}</span>
+            <span className="t-num" style={{ fontSize: 18 }}>{totalUnits > 0 ? '+' : ''}{fmtQty(totalUnits, lang)}</span>
           </div>
           <button className="dk-btn dk-btn--ghost" onClick={onClose}>{t('Annulla', 'Cancel')}</button>
           <button className="dk-btn dk-btn--clay" disabled={!canApply} onClick={apply}><Icon name="check" size={17} color="#fff" />{t('Conferma carico', 'Confirm restock')}</button>
@@ -168,8 +173,16 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
                 {t('Una riga per prodotto: nome o SKU, quantità. I prodotti già presenti vengono ricaricati, quelli nuovi creati (serve il fornitore) — mai sovrascritti.', 'One row per product: name or SKU, quantity. Existing products are restocked, new ones created (supplier required) — never overwritten.')}
               </div>
               <textarea value={csvText} onChange={(e) => setCsvText(e.target.value)} rows={5} placeholder={'Base coat, 50\nGEL-RD-001, 12'} style={{ ...inputCss, fontFamily: 'var(--mono, monospace)', fontSize: 13, resize: 'vertical' }} />
+              {unread > 0 && (
+                <div data-unread role="alert" className="t-sm" style={{ color: 'var(--warn)', fontWeight: 600, lineHeight: 1.5, marginTop: 8 }}>
+                  {unread === 1
+                    ? t('Una riga non si legge ed è rimasta qui: ', 'One row could not be read and is still here: ')
+                    : t(`${unread} righe non si leggono e sono rimaste qui: `, `${unread} rows could not be read and are still here: `)}
+                  {t('servono nome o SKU e quantità. Con quantità come «2,5» separa le colonne con «;».', 'they need a name or SKU and a quantity. With quantities like “2,5” separate the columns with “;”.')}
+                </div>
+              )}
               <div style={{ display: 'flex', gap: 8, marginTop: 10, justifyContent: 'flex-end' }}>
-                <button className="dk-btn dk-btn--ghost" style={{ height: 36 }} onClick={() => { setCsvOpen(false); setCsvText(''); }}>{t('Annulla', 'Cancel')}</button>
+                <button className="dk-btn dk-btn--ghost" style={{ height: 36 }} onClick={() => { setCsvOpen(false); setCsvText(''); setUnread(0); }}>{t('Annulla', 'Cancel')}</button>
                 <button className="dk-btn dk-btn--clay" style={{ height: 36 }} disabled={!csvText.trim()} onClick={importCsv}><Icon name="check" size={15} color="#fff" />{t('Aggiungi righe', 'Add rows')}</button>
               </div>
             </div>
@@ -203,7 +216,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {lines.map((l) => {
                   const cur = l.product ? num(here(l.product).stock_qty) : 0;
-                  const result = cur + (parseInt(l.qty, 10) || 0);
+                  const result = round2(cur + num(l.qty));
                   const unit = (l.product && l.product.package_unit) || t('unità', 'units');
                   return (
                     <div key={l.key} className="dk-card" style={{ padding: '12px 14px', boxShadow: 'none', border: '1px solid var(--hair)', display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -231,7 +244,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                         <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>+</span>
-                        <NumBox value={parseInt(l.qty, 10) || 0} onChange={(v) => setLine(l.key, { qty: v })} width={104} />
+                        <NumBox decimals value={num(l.qty)} onChange={(v) => setLine(l.key, { qty: v })} width={104} />
                       </div>
                       <button className="dk-iconbtn" onClick={() => rmLine(l.key)} style={{ width: 32, height: 32, borderRadius: 8, flexShrink: 0, color: 'var(--muted-2)' }}><Icon name="x" size={15} /></button>
                     </div>

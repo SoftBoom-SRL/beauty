@@ -1,5 +1,6 @@
 // lib.js — Magazzino: API-enum metadata + pure helpers shared by the sub-tabs.
-import { fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
+import { amountText, fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
+import { parseCsvLines } from '../clienti/importCsv.js';
 
 /* ---- stock_state (server-computed: low / warning / ok) ---- */
 export const STOCK_META = {
@@ -74,22 +75,41 @@ export function fmtWhen(iso, lang) {
   return `${day} · ${fmtTime(iso)}`;
 }
 
-/* ---- CSV paste parsing (restock import) ----
- * One row per product: "name-or-sku, qty" (delimiter , ; or tab).
- * Header rows are skipped. Returns [{ key, qty }] where key = name or SKU. */
+/* ---- carico merce incollato ----
+ * Una riga per prodotto: nome o SKU, quantità (l'ultima colonna); la riga dei
+ * titoli si salta. Il separatore è uno per tutto il testo: tabulazione, se no
+ * «;», se no «,». Cercati tutti insieme in ogni riga, la virgola dei decimali
+ * divideva la quantità, e «Shampoo;2,5» caricava 5 pezzi (08-04 della revisione
+ * del 22/12/2026). */
+
+/** La quantità scritta nella riga («12», «2,5», «1.000», «12 pz»), o null. */
+function restockQty(cells, delim) {
+  const [prev, last] = cells.slice(-2);
+  if (!/^\+?\d[\d.,]*\s*\p{L}*\.?$/u.test(last)) return null;
+  // «Shampoo, 2,5» separato con le virgole: due pezzi e mezzo, o due colonne?
+  if (delim === ',' && cells.length > 2 && /^\d+$/.test(prev) && /^\d+$/.test(last)) return null;
+  const qty = round2(amountText(last));
+  return qty > 0 ? qty : null;
+}
+
+/** Testo incollato → `rows` [{ key, cells, qty }] (`key` = nome o SKU, `cells` =
+ *  le colonne prima della quantità) e `bad`, le righe che non si leggono com'erano
+ *  scritte: si correggono, invece di sparire senza dirlo. */
 export function parseRestockCsv(text) {
-  const rows = String(text || '').split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
-  const out = [];
-  rows.forEach((row, i) => {
-    if (i === 0 && /nome|name|prodotto|product|sku|quant|qty/i.test(row) && !/\d/.test(row)) return;
-    const cols = row.split(/[,;\t]/).map((c) => c.trim().replace(/^"(.*)"$/, '$1'));
-    if (cols.length < 2) return;
-    const key = cols[0];
-    const qty = parseInt(cols[cols.length - 1], 10);
-    if (!key || !Number.isFinite(qty) || qty <= 0) return;
-    out.push({ key, qty });
+  const src = String(text || '');
+  const delim = src.includes('\t') ? '\t' : src.includes(';') ? ';' : ',';
+  const rows = [], bad = [];
+  src.split(/\r\n|\r|\n/).filter((r) => r.trim()).forEach((line, i) => {
+    if (i === 0 && /nome|name|prodotto|product|sku|quant|qty/i.test(line) && !/\d/.test(line)) return;
+    const cells = [...(parseCsvLines(line, delim)[0]?.cells || [])];
+    while (cells.length && !cells[cells.length - 1]) cells.pop();   // «Lacca;3;;»
+    const qty = cells.length > 1 ? restockQty(cells, delim) : null;
+    const texts = cells.slice(0, -1).filter(Boolean);
+    // separate con le virgole, le colonne in più sono un nome con la virgola
+    if (qty && texts.length) rows.push({ key: delim === ',' ? texts.join(', ') : texts[0], cells: texts, qty });
+    else bad.push(line.trim());
   });
-  return out;
+  return { rows, bad };
 }
 
 /* ---- carico merce: a quale prodotto va ogni riga ----
@@ -110,12 +130,19 @@ export function matchRestockKey(key, activeProds) {
   return { product: pool.length === 1 ? pool[0] : null, candidates: pool };
 }
 
+/** Riga incollata → prodotto: il testo intero, poi le colonne una per una («nome;
+ *  SKU; quantità»). Prima chi ne indica uno solo, poi chi ne indica più d'uno. */
+export function matchRestockRow({ key, cells }, activeProds) {
+  const tries = [key, ...cells].map((k) => matchRestockKey(k, activeProds));
+  return tries.find((m) => m.product) || tries.find((m) => m.candidates.length) || tries[0];
+}
+
 /** Righe del modale → `rows` di POST /api/inventory/load-csv. Con un prodotto
  *  noto: `product_id` più nome e SKU (il nome sempre, anche con lo SKU: 17-16);
  *  una riga nuova porta il nome con cui creare il prodotto. */
 export function restockRowsBody(lines) {
   return (lines || []).map((l) => {
-    const qty = parseInt(l.qty, 10) || 0;
+    const qty = round2(l.qty);
     if (l.product) {
       return { product_id: l.product.id, name: String(l.product.name || l.name || '').trim(), sku: l.product.sku || '', qty };
     }
