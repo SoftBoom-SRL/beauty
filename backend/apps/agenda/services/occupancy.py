@@ -269,6 +269,20 @@ def _cabin_load(
     return CabinLoad(quantity, spans)
 
 
+def cabins_free(salon, spans: dict, **load) -> bool:
+    """Le cabine hanno posto negli intervalli dati? spans = {cabina: [(inizio, fine), …]}.
+
+    `load`: la visita e la cliente da non contare e la sede, come in `_cabin_load`.
+    """
+    for cabin_id, intervals in spans.items():
+        for start, end in intervals:
+            day, first = day_and_minute(start)
+            last = first + int((end - start).total_seconds() // 60)
+            if not _cabin_load(salon, day, **load).free(cabin_id, first, last):
+                return False
+    return True
+
+
 def cabins_at(services, location) -> list:
     """La cabina di ogni servizio nella sede della visita (`catalog.services.terms_for`).
 
