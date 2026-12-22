@@ -115,6 +115,20 @@ export function ownsCredit(g, clientId) {
     || (g.recipient_client_id == null && !g.recipient_name && g.buyer_client_id === clientId);
 }
 
+/** Il premio di un programma fedeltà: nessuno l'ha pagato, e quello che si
+ *  spende con lui non dà altri punti. */
+export const isRewardCard = (g) => g?.paid_method === 'loyalty';
+
+/** Il credito della cliente `clientId` (la «carta VIP»): una carta a importo
+ *  sua, pagata, né scaduta né annullata. È quella di cui si corregge il saldo. */
+export const isOwnCredit = (g, clientId, now = Date.now()) => ownsCredit(g, clientId)
+  && g.gift_service_id == null && g.payment_status === 'paid'
+  && !['expired', 'cancelled'].includes(effectiveStatus(g, now));
+
+/** Si ricarica tutto il credito della cliente tranne il premio della fedeltà:
+ *  quello che ci paga sopra non le darebbe più punti, e il server lo rifiuta. */
+export const canTopUpCard = (g, clientId, now) => isOwnCredit(g, clientId, now) && !isRewardCard(g);
+
 const expiryKey = (g) => (g.expires_at ? Date.parse(g.expires_at) : Infinity);
 
 /** Le carte della scheda cliente divise per la sua sezione «Trattamenti già

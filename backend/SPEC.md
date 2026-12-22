@@ -1216,6 +1216,11 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   `gift_service` valore = prezzo × sedute; prepaid = acquirente e destinataria la stessa
   cliente). `has_remaining_q()`: carte con saldo o con sedute di un trattamento ancora da
   fare — la regola di agenda (`spendable_gift_cards`), caparra e portafoglio.
+- La «carta VIP» (`gift_cards.own_money_card(salon, client)`): la carta a importo della
+  cliente ancora in uso, pagata, attiva e non scaduta. Chi ne compra un'altra per sé, dallo
+  staff o in cassa, non ne ha due: il credito va su quella (`top_up_gift_card`,
+  `load_onto_own_card`). Mai sulla carta premio della fedeltà (`paid_method="loyalty"`), che
+  non si ricarica (422): quello che si spende con lei non dà punti.
 - `gift_cards.adjust_gift_card(salon, card, *, note, delta=None, new_balance=None, actor=None)`:
   modifica manuale del saldo di una carta a importo pagata e attiva/esaurita, senza
   vendita né pagamento; `note` obbligatoria; saldo mai sotto zero; anche

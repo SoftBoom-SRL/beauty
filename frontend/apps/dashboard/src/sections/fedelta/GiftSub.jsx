@@ -23,6 +23,9 @@ const PAY_METHOD_LABELS = {
   card: { it: 'Carta', en: 'Card' },
   transfer: { it: 'Bonifico', en: 'Transfer' },
   other: { it: 'Altro', en: 'Other' },
+  // nate già pagate ma senza un incasso: si leggeva «loyalty» e «import»
+  loyalty: { it: 'Premio fedeltà', en: 'Loyalty reward' },
+  import: { it: 'Credito del gestionale di prima', en: 'Credit from the previous system' },
 };
 
 // pagamento e scadenza sono istanti (giorno del salone), la consegna è una data

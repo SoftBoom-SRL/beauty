@@ -245,6 +245,11 @@ def own_money_card(salon, client, *, before=None):
     (come `ownsCredit` nella scheda cliente); pagata, attiva e non scaduta. Con
     più carte vale la più vecchia: quella che la cliente conosce. `before`:
     solo carte nate prima (non quelle appena emesse nello stesso conto).
+
+    La carta premio della fedeltà resta fuori: quello che si spende con lei non
+    dà punti (`loyalty._loyalty_basis`), e la cliente che comprava la carta VIP
+    da 500 € avendo ancora il premio da 20 si ritrovava 520 € sul premio, senza
+    più maturare né punti né timbri (03-06 della revisione del 22/12/2026).
     """
     if client is None:
         return None
@@ -260,6 +265,7 @@ def own_money_card(salon, client, *, before=None):
             status=GiftCard.Status.ACTIVE,
         )
         .exclude(kind=GiftCard.Kind.PACKAGE)
+        .exclude(paid_method=LOYALTY_PAID_METHOD)
         .order_by("created_at", "id")
         .first()
     )
@@ -634,6 +640,8 @@ def top_up_gift_card(
 
     Solo carte a importo, pagate e non scadute; una carta esaurita torna attiva.
     Anche il valore iniziale sale, così «speso» (iniziale − saldo) resta giusto.
+    Non la carta premio della fedeltà: il credito pagato non darebbe più punti
+    (vedi `own_money_card`).
     """
     _require_payment_method(method)
     if not method:
@@ -643,6 +651,10 @@ def top_up_gift_card(
         raise HttpError(422, "Importo della ricarica non valido")
     if card.gift_service_id:
         raise HttpError(422, "Si ricaricano solo le carte a importo")
+    if card.paid_method == LOYALTY_PAID_METHOD:
+        raise HttpError(
+            422, "È una carta premio della fedeltà e non si ricarica: vendi una gift card alla cliente"
+        )
     if mark_expired_if_past(card):
         raise HttpError(422, "Gift card scaduta: non può essere ricaricata")
     from apps.sales.services import record_gift_card_top_up  # lazy

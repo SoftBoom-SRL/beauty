@@ -10,7 +10,7 @@ import { test } from 'node:test';
 
 import { isoAtMin, parseISO, setSalonTz, toDateStr, todayStr } from '@youty/shared';
 import {
-  creditIcon, creditKind, creditLabel, creditOrigin, creditTitle, creditsTitle, giverName, ownsCredit,
+  canTopUpCard, creditIcon, creditKind, creditLabel, creditOrigin, creditTitle, creditsTitle, giverName, isOwnCredit, ownsCredit,
   sessionsLabel, sessionsLeftText, splitClientCredits,
 } from '../src/sections/fedelta/credits.js';
 import { MAX_SESSIONS, giftCardMissing, giftCardPayload, giftCardValueCents } from '../src/sections/fedelta/giftCardForm.js';
@@ -105,6 +105,19 @@ test('la scheda cliente: i suoi trattamenti da fare in cima, esauriti e scaduti 
   assert.deepEqual(others.map((g) => g.id), [5, 6]);
   assert.equal(ownsCredit(cards[6], MARIA), true);
   assert.equal(ownsCredit({ ...cards[6], recipient_name: 'Zia Carla' }, MARIA), false);
+});
+
+test('il credito si ricarica, il premio della fedeltà no: il saldo si corregge a tutti e due (03-06)', () => {
+  const vip = { gift_service_id: null, payment_status: 'paid', paid_method: 'cash', status: 'active', recipient_client_id: MARIA };
+  const both = (g) => [canTopUpCard(g, MARIA), isOwnCredit(g, MARIA)];
+  assert.deepEqual(both(vip), [true, true]);
+  assert.deepEqual(both({ ...vip, status: 'redeemed' }), [true, true]);
+  assert.deepEqual(both({ ...vip, paid_method: 'import' }), [true, true]);
+  assert.deepEqual(both({ ...vip, paid_method: 'loyalty' }), [false, true]);
+  for (const g of [{ ...vip, gift_service_id: 3 }, { ...vip, payment_status: 'unpaid' }, { ...vip, status: 'cancelled' },
+    { ...vip, expires_at: '2020-01-01T00:00:00Z' }, { ...vip, recipient_client_id: 99 }]) {
+    assert.deepEqual(both(g), [false, false], JSON.stringify(g));
+  }
 });
 
 test('nuova prenotazione: un pacchetto in omaggio (saldo zero) copre ancora il servizio', () => {
