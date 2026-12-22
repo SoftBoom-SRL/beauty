@@ -4,7 +4,12 @@ import datetime as dt
 import json
 from decimal import Decimal
 
+from django.utils import timezone
+
+from apps.clients.models import Client
+from apps.core.models import OutboxEvent
 from common.auth import create_staff_tokens
+from common.testing import bearer, post_json
 
 from ..models import Appointment
 from ..services.appointments import create_appointment
@@ -34,6 +39,17 @@ class StayTests(AgendaTestBase):
         self.assertEqual([a.pk for a in stay_of(feet)], [hands.pk, feet.pk, brows.pk])
         self.assertEqual([a.pk for a in stay_of(evening)], [evening.pk])
         self.assertEqual([a.pk for a in stay_of(Appointment.objects.get(pk=cancelled.pk))], [cancelled.pk])
+
+    def test_a_visit_taken_off_the_agenda_is_not_listed(self):
+        """01-14 della revisione del 22/12/2026."""
+        hands = self.book(self.op1, self.svc60, 10)
+        feet = self.book(self.op2, self.svc30, 11)
+        Appointment.objects.filter(pk=hands.pk).update(
+            status=Appointment.Status.CLOSED, removed_from_agenda_at=timezone.now()
+        )
+        self.assertEqual([a.pk for a in stay_of(feet)], [feet.pk])
+        # Aperta lei (dallo storico), c'è: con quelle rimaste in agenda.
+        self.assertEqual([a.pk for a in stay_of(Appointment.objects.get(pk=hands.pk))], [hands.pk, feet.pk])
 
     def test_the_endpoint_lists_the_stay_and_what_is_already_billed(self):
         from apps.accounts.models import Membership, User
@@ -102,8 +118,6 @@ class MoveStayTests(AgendaTestBase):
         from django.db import transaction
         from ninja.errors import HttpError
 
-        from apps.clients.models import Client
-
         hands = self.book(self.op1, self.svc60, 10)
         feet = self.book(self.op2, self.svc30, 11)
         other = Client.objects.create(salon=self.salon, first_name="Bea", last_name="S", phone="+390000000002")
@@ -115,9 +129,12 @@ class MoveStayTests(AgendaTestBase):
         self.assertEqual(self.starts(hands, feet), [
             (_aware(self.day, 10), self.op1.id), (_aware(self.day, 11), self.op2.id),
         ])
+        Appointment.objects.update(forced=False)
         with self._windows(self.wide):
             move_stay(hands, _aware(other_day, 11), force=True)
         self.assertEqual([s for s, _ in self.starts(hands, feet)], [_aware(other_day, 11), _aware(other_day, 12)])
+        # 01-13 della revisione del 22/12/2026: forzata è solo quella sopra Bea.
+        self.assertEqual([Appointment.objects.get(pk=a.pk).forced for a in (hands, feet)], [False, True])
 
     def test_who_is_already_in_or_paid_stays_where_it_is(self):
         hands = self.book(self.op1, self.svc60, 10)
@@ -128,12 +145,55 @@ class MoveStayTests(AgendaTestBase):
         self.assertEqual(mates, [])
         self.assertEqual(self.starts(hands)[0][0], _aware(self.day, 10))
 
-    def test_the_endpoint_moves_the_stay_and_lists_who_moved(self):
+    def desk(self):
         from apps.accounts.models import Membership, Role, User
 
         user = User.objects.create_user(email="seduta@theparlour.it", password="x" * 10)
         role = Role.objects.create(salon=self.salon, name="Front desk di prova", scopes=["agenda"])
         Membership.objects.create(user=user, salon=self.salon, role=role)
+        return user
+
+    def test_undo_brings_the_whole_stay_back(self):
+        """01-02 della revisione del 22/12/2026: tornava indietro solo la prima, e la
+        cliente restava divisa su due giorni."""
+        user = self.desk()
+        hands = self.book(self.op1, self.svc60, 10)
+        feet = self.book(self.op2, self.svc30, 11)
+        other_day = self.day + dt.timedelta(days=2)
+        with self._windows(self.wide):
+            move_stay(hands, _aware(other_day, 15), actor=user)
+            res = post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+            nothing_left = post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["label"], "Spostamento dei 2 appuntamenti di Sofia Ricci")
+        self.assertEqual(sorted(res.json()["appointment_ids"]), [hands.pk, feet.pk])
+        self.assertEqual(self.starts(hands, feet), [
+            (_aware(self.day, 10), self.op1.id), (_aware(self.day, 11), self.op2.id),
+        ])
+        self.assertEqual(nothing_left.status_code, 404)
+        # Lo spostamento era ancora trattenuto: la cliente non ne sa niente.
+        self.assertFalse(
+            OutboxEvent.objects.filter(event_type="appointment.moved").exclude(status="superseded").exists()
+        )
+
+    def test_undo_of_a_stay_when_one_of_the_old_places_is_taken(self):
+        """O tornano tutte o nessuna."""
+        user = self.desk()
+        hands = self.book(self.op1, self.svc60, 10)
+        feet = self.book(self.op2, self.svc30, 11)
+        other = Client.objects.create(salon=self.salon, first_name="Bea", last_name="S", phone="+390000000002")
+        Appointment.objects.update(forced=False)
+        other_day = self.day + dt.timedelta(days=2)
+        with self._windows(self.wide):
+            move_stay(hands, _aware(other_day, 15), actor=user)
+        self.book(self.op2, self.svc30, 11, client=other)
+        with self._windows(self.wide):
+            res = post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertEqual([start for start, _ in self.starts(hands, feet)], [_aware(other_day, 15), _aware(other_day, 16)])
+
+    def test_the_endpoint_moves_the_stay_and_lists_who_moved(self):
+        user = self.desk()
         hands = self.book(self.op1, self.svc60, 10)
         feet = self.book(self.op2, self.svc30, 11)
         other_day = self.day + dt.timedelta(days=3)

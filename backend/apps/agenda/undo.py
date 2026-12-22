@@ -41,7 +41,7 @@ from .services.deposits import close_deposit_link_after_commit, renew_deposit_li
 from .services.freed_slots import _appointment_spans, _chain_spans, _spans_minus, emit_with_freed_slots
 from .services.locking import lock_salon
 from .services.messages import _event_payload, _same_for_client, _withdraw_deposit_messages
-from .services.occupancy import _busy_map, cabins_at
+from .services.occupancy import _busy_map, cabin_spans, cabins_at, cabins_free
 from .services.resolution import _validate_segments
 from .services.timegrid import _overlaps, day_and_minute
 from .services.undo_messages import revert_held_events
@@ -343,36 +343,47 @@ def _ensure_slot_free(snap: dict, appointment: Appointment) -> None:
     spostamento: con quelli del salone una visita a Mare alle 20 (Mare aperta
     fino alle 22) non tornava più, e la cabina presa nel frattempo da un'altra
     visita veniva occupata due volte.
+
+    La cabina si riprende anche senza riprendere tempo all'operatrice: tolto il
+    laser per un servizio lungo uguale, la cabina si libera e un'altra cliente
+    la prende. Si guardava solo il tempo dell'operatrice, e «Indietro» metteva
+    due clienti in una cabina da un posto (01-01 della revisione del 22/12/2026).
     """
     from apps.catalog.models import Service  # lazy
     from apps.staff.models import Operator  # lazy
 
     if snap.get("forced") or snap.get("status") in Appointment.INACTIVE_STATUSES:
         return
+    location = appointment.location
     start = parse_datetime(snap["start"])
     items = snap.get("items") or []
-    wanted = _chain_spans(
-        start, [(it["operator_id"], it["duration_min"], it["soak_min"]) for it in items]
-    )
-    held = (
-        {}
-        if appointment.status in Appointment.INACTIVE_STATUSES
-        else _appointment_spans(appointment)
-    )
-    if not _spans_minus(wanted, held):
-        return
-    operators = Operator.objects.in_bulk({it["operator_id"] for it in items})
     services = Service.objects.in_bulk({it["service_id"] for it in items})
-    try:
-        _validate_segments(
-            appointment.salon,
-            start,
-            [(it["duration_min"], it["soak_min"], operators[it["operator_id"]]) for it in items],
-            exclude_appointment_id=appointment.id,
-            ignore_client_id=appointment.client_id,
-            cabin_ids=cabins_at([services[it["service_id"]] for it in items], appointment.location),
-            location=appointment.location,
+    steps = [(services[it["service_id"]], it["duration_min"], it["soak_min"]) for it in items]
+    wanted = _chain_spans(start, [(it["operator_id"], it["duration_min"], it["soak_min"]) for it in items])
+    wanted_cabins = cabin_spans(start, steps, location)
+    held, held_cabins = {}, {}
+    if appointment.status not in Appointment.INACTIVE_STATUSES:
+        rows = appointment.items.select_related("service").order_by("order", "id")
+        held = _appointment_spans(appointment)
+        held_cabins = cabin_spans(
+            appointment.start, [(row.service, row.duration_min, row.soak_min) for row in rows], location
         )
+    others = {"exclude_appointment_id": appointment.id, "ignore_client_id": appointment.client_id}
+    try:
+        if _spans_minus(wanted, held):
+            operators = Operator.objects.in_bulk({it["operator_id"] for it in items})
+            _validate_segments(
+                appointment.salon,
+                start,
+                [(it["duration_min"], it["soak_min"], operators[it["operator_id"]]) for it in items],
+                cabins=cabins_at(steps, location),
+                location=location,
+                **others,
+            )
+        elif not cabins_free(
+            appointment.salon, _spans_minus(wanted_cabins, held_cabins), location=location, **others
+        ):
+            raise HttpError(409, "La cabina è occupata")
     except HttpError as err:
         if err.status_code != 409:
             raise

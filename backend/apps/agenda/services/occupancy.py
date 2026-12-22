@@ -13,6 +13,7 @@ from collections import defaultdict
 from django.db.models import Q
 from ninja.errors import HttpError
 
+from common.days import in_days
 from common.intervals import merge_intervals
 
 from ..models import Appointment, Pause
@@ -54,7 +55,7 @@ def _busy_map(
     appointments = (
         # una visita incassata tolta dall'agenda non occupa più lo slot
         Appointment.objects.filter(
-            salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
+            in_days("start", previous, day), salon=salon, removed_from_agenda_at__isnull=True
         )
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
         .prefetch_related("items")
@@ -77,7 +78,7 @@ def _busy_map(
                 )
             offset = active_end + item.soak_min
 
-    for pause in Pause.objects.filter(salon=salon, start__date__in=(previous, day)):
+    for pause in Pause.objects.filter(in_days("start", previous, day), salon=salon):
         start_day, start = day_and_minute(pause.start)
         if start_day != day:
             start -= 1440  # iniziata ieri: oggi conta solo la coda dopo mezzanotte
@@ -130,9 +131,8 @@ def busy_elsewhere(salon, first_day: dt.date, last_day: dt.date, location_ids, o
     one_day = dt.timedelta(days=1)
     appointments = (
         Appointment.objects.filter(
+            in_days("start", first_day - one_day, last_day),
             salon=salon,
-            start__date__gte=first_day - one_day,
-            start__date__lte=last_day,
             location__isnull=False,
             removed_from_agenda_at__isnull=True,
             items__operator_id__in=list(operator_ids),
@@ -201,7 +201,8 @@ def _cabin_load(
     """Le cabine del salone e le visite che le occupano in quel giorno.
 
     Una voce con cabina occupa la cabina per attivo + posa: la cliente resta lì
-    anche mentre l'operatrice è libera. Si legge anche il giorno prima, come per
+    anche mentre l'operatrice è libera (non nell'attesa in più, vedi
+    `soak_in_cabin`). Si legge anche il giorno prima, come per
     le operatrici (`_busy_map`). `ignore_client_id`: i gesti dello staff
     ammettono due trattamenti della stessa cliente nella stessa cabina.
 
@@ -244,7 +245,7 @@ def _cabin_load(
     previous = day - dt.timedelta(days=1)
     appointments = (
         Appointment.objects.filter(
-            salon=salon, start__date__in=(previous, day), removed_from_agenda_at__isnull=True
+            in_days("start", previous, day), salon=salon, removed_from_agenda_at__isnull=True
         )
         .exclude(status__in=Appointment.INACTIVE_STATUSES)
         # il listino per sede dei servizi, per la cabina di ogni voce (una query)
@@ -260,24 +261,61 @@ def _cabin_load(
             offset -= 1440
         visit_location = appointment.location_id or home
         for item in appointment.items.all():
-            length = item.duration_min + item.soak_min
+            taken = item.duration_min + soak_in_cabin(item.service, item.soak_min)
             cabin_id = cabin_for(item.service, appointment.location_id)
             counts = cabin_id in quantity and cabin_location_of[cabin_id] in (None, visit_location)
-            if counts and length and offset + length > 0:
-                spans[cabin_id].append((offset, offset + length))
-            offset += length
+            if counts and taken and offset + taken > 0:
+                spans[cabin_id].append((offset, offset + taken))
+            offset += item.duration_min + item.soak_min
     return CabinLoad(quantity, spans)
 
 
-def cabins_at(services, location) -> list:
-    """La cabina di ogni servizio nella sede della visita (`catalog.services.terms_for`).
+def soak_in_cabin(service, soak_min: int) -> int:
+    """Quanto dell'attesa dopo il lavoro la cliente passa in cabina: la posa del listino, non di più.
+
+    Il resto è il buco fra un servizio e il successivo, quello che la dashboard
+    mostra in ambra (`gapNotes`): staccata la manicure fra il laser e il colore,
+    il suo tempo diventa attesa dopo il laser, e la cabina risultava presa per
+    un'ora mentre era vuota (01-08 della revisione del 22/12/2026).
+    """
+    return min(soak_min or 0, service.soak_min or 0)
+
+
+def cabins_free(salon, spans: dict, **load) -> bool:
+    """Le cabine hanno posto negli intervalli dati? spans = {cabina: [(inizio, fine), …]}.
+
+    `load`: la visita e la cliente da non contare e la sede, come in `_cabin_load`.
+    """
+    for cabin_id, intervals in spans.items():
+        for start, end in intervals:
+            day, first = day_and_minute(start)
+            last = first + int((end - start).total_seconds() // 60)
+            if not _cabin_load(salon, day, **load).free(cabin_id, first, last):
+                return False
+    return True
+
+
+def cabins_at(steps, location) -> list[tuple]:
+    """Per ogni voce (servizio, attivo, posa) di una visita: (cabina, minuti che ci resta dopo il lavoro).
 
     Per i controlli su una visita già fatta (spostamento, stacco): la cabina è
-    quella che il servizio occupa oggi in quella sede, come in prenotazione.
+    quella che il servizio occupa oggi nella sede della visita, come in
+    prenotazione (`catalog.services.terms_for`); None = nessuna.
     """
     from apps.catalog.services import cabin_for  # lazy
 
-    return [cabin_for(service, location) for service in services]
+    return [(cabin_for(service, location), soak_in_cabin(service, soak)) for service, _active, soak in steps]
+
+
+def cabin_spans(start: dt.datetime, steps, location) -> dict:
+    """Quando la visita occupa le cabine: {cabina: [(inizio, fine), …]}. `steps` come in `cabins_at`."""
+    spans: dict = defaultdict(list)
+    cursor = start
+    for (_service, active, soak), (cabin_id, stay) in zip(steps, cabins_at(steps, location)):
+        if cabin_id and active + stay:
+            spans[cabin_id].append((cursor, cursor + dt.timedelta(minutes=active + stay)))
+        cursor += dt.timedelta(minutes=active + soak)
+    return {cabin_id: merge_intervals(intervals) for cabin_id, intervals in spans.items()}
 
 
 def _busy_maps(
@@ -348,6 +386,20 @@ def bookable_operator_ids(salon, location=None) -> set[int]:
     riassegnata per spostare la visita.
     """
     return set(_operators_qs(salon, location).values_list("id", flat=True))
+
+
+def ensure_works_at(operator, location) -> None:
+    """409 (che lo staff può forzare) se chi riceve la visita lavora in un'altra sede.
+
+    In prenotazione e in modifica non la si trova nemmeno (`_operators_qs`), ma
+    spostando o staccando si poteva dare a Marta, di Mare, una visita del
+    Centro senza che niente lo dicesse: la visita restava al Centro, e nell'agenda
+    di Mare Marta risultava libera a quell'ora (01-10 della revisione del
+    22/12/2026). Vale solo per chi la riceve adesso: chi ce l'ha già la tiene. Una
+    visita senza sede può andare a chiunque, come in prenotazione.
+    """
+    if location is not None and operator.location_id not in (None, location.id):
+        raise HttpError(409, f"{operator.first_name} lavora in un'altra sede: {operator.location.name}")
 
 
 UNAVAILABLE_AT_LOCATION_MESSAGE = "Servizio non disponibile in questa sede"

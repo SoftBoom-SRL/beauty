@@ -28,7 +28,7 @@ class ExternalChangesTests(MessagesTestBase):
         return appointment
 
     def waiting(self):
-        return WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc30)
+        return WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc30)
 
     def apply(self, change, appointment, **kwargs):
         with self.captureOnCommitCallbacks(execute=True), transaction.atomic():

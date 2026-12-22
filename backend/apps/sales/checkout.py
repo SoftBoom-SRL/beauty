@@ -23,11 +23,11 @@ from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
 from apps.core.services import log_activity
+from common.days import day_bounds
 
 from . import stripe_service, visit_completed
 from .deposits import settle_deposit_excess
 from .models import Sale
-from .reports import day_bounds
 from .services import finalize_sale
 
 logger = logging.getLogger("youty.stripe")

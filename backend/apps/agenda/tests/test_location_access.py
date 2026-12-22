@@ -197,11 +197,85 @@ class LocationAccessTests(RealShiftsTestBase):
         body = {"start": _aware(self.day, 12).isoformat(), "operator_id": self.marta.id}
         self.assertEqual(self.post(url, body, self.limited).status_code, 404)
 
+    def test_giving_a_visit_to_a_stylist_of_another_location_has_to_be_forced(self):
+        """01-10 della revisione del 22/12/2026: la visita del Centro passava a Marta, di Nord, senza dirlo."""
+        url = f"/api/agenda/appointments/{self.in_centro.id}/move"
+        at_noon = {"start": _aware(self.day, 12).isoformat()}
+        res = self.post(url, {**at_noon, "operator_id": self.marta.id}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["detail"]), (409, "Marta lavora in un'altra sede: Nord"))
+        # Lia gira fra le sedi: a lei va come sempre
+        res = self.post(url, {**at_noon, "operator_id": self.lia.id}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["forced"]), (200, False), res.content)
+        # e una visita senza sede va a chiunque, come in prenotazione
+        res = self.post(
+            f"/api/agenda/appointments/{self.nowhere.id}/move", {**at_noon, "operator_id": self.marta.id}, self.everywhere
+        )
+        self.assertEqual((res.status_code, res.json()["forced"]), (200, False), res.content)
+        # lo staff può deciderlo, e poi chi ce l'ha la tiene
+        at_four = {"start": _aware(self.day, 16).isoformat()}
+        res = self.post(url, {**at_four, "operator_id": self.marta.id, "force": True}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["forced"]), (200, True), res.content)
+        res = self.post(url, {"start": _aware(self.day, 17).isoformat()}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["operator_id"]), (200, self.marta.id), res.content)
+
+    def test_splitting_to_a_stylist_of_another_location_has_to_be_forced(self):
+        visit = self.book(
+            self.bea, self.giulia, _aware(self.day, 16), [(self.cut30, 30, 0), (self.man60, 60, 0)]
+        )
+        visit.location = self.centro
+        visit.save(update_fields=["location"])
+        second = visit.items.get(service=self.man60)
+        url = f"/api/agenda/appointments/{visit.id}/split"
+        body = {"item_id": second.id, "start": _aware(self.day, 18).isoformat(), "operator_id": self.marta.id}
+        res = self.post(url, body, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["detail"]), (409, "Marta lavora in un'altra sede: Nord"))
+        self.assertEqual(visit.items.count(), 2)
+        res = self.post(url, {**body, "force": True}, self.everywhere)
+        self.assertEqual(res.status_code, 200, res.content)
+        created = res.json()["created"]
+        self.assertEqual((created["operator_id"], created["forced"]), (self.marta.id, True))
+
+    def test_editing_a_visit_does_not_give_it_to_a_stylist_of_the_other_location(self):
+        """01-11 della revisione del 22/12/2026: la modifica non guardava le sedi di chi la fa."""
+        url = f"/api/agenda/appointments/{self.nowhere.id}"
+        row = self.nowhere.items.get()
+
+        def edit(auth, *operators):
+            items = [{"id": row.id, "service_id": self.cut30.id, "operator_id": operators[0]}]
+            items += [{"service_id": self.man60.id, "operator_id": op} for op in operators[1:]]
+            return self.client.put(url, {"items": items}, content_type="application/json", **auth)
+
+        self.assertEqual(edit(self.limited, self.marta.id).status_code, 404)
+        self.assertEqual(edit(self.limited, self.lia.id, self.marta.id).status_code, 404)
+        self.nowhere.refresh_from_db()
+        self.assertEqual(self.nowhere.operator_id, self.lia.id)
+        self.assertEqual(edit(self.limited, self.giulia.id).status_code, 200)
+        # chi è già sulla visita non ferma le altre modifiche
+        row = self.nowhere.items.get()
+        self.nowhere.items.update(operator=self.marta)
+        res = edit(self.limited, self.marta.id, self.giulia.id)
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_the_search_finds_only_her_visits(self):
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.limited)
         self.assertEqual(res.json(), [])
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.everywhere)
         self.assertEqual([h["id"] for h in res.json()], [self.in_nord.id])
+
+    def test_the_search_finds_her_visit_after_many_elsewhere(self):
+        """01-06 della revisione del 22/12/2026: il limite si applicava prima del filtro per sede."""
+        from ..models import Appointment
+        from ..services.search import SEARCH_LIMIT
+
+        for days in range(SEARCH_LIMIT + 1):
+            visit = self.book(self.bea, self.marta, _aware(self.day, 10) + dt.timedelta(days=days), [(self.cut30, 30, 0)])
+            Appointment.objects.filter(pk=visit.pk).update(location=self.nord)
+        hers = self.book(self.bea, self.giulia, _aware(self.day, 10) + dt.timedelta(days=30), [(self.cut30, 30, 0)])
+        Appointment.objects.filter(pk=hers.pk).update(location=self.centro)
+        res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.limited)
+        self.assertEqual([h["id"] for h in res.json()], [hers.id])
+        res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.everywhere)
+        self.assertEqual(len(res.json()), SEARCH_LIMIT)
 
     def test_the_history_of_a_visit_of_the_other_location_does_not_exist_for_her(self):
         # Lo storico mostra chi ha creato, spostato o incassato la visita: con

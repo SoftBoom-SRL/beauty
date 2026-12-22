@@ -182,7 +182,7 @@ class MergedMoveKeepsWhatTheClientKnowsTests(MessagesTestBase):
         self.assertEqual(parse_datetime(event.payload["old_start"]), _aware(self.day, 10))
 
     def test_moved_back_before_the_message_left_says_nothing(self):
-        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         appointment = self._book(10)
         self._all_sent()
         move_appointment(appointment, _aware(self.day, 14), actor=self.user)
@@ -195,7 +195,7 @@ class FreedSlotSaysWhatReallyFreedUpTests(MessagesTestBase):
     """02-12, 02-13, 03-04: lo slot annunciato è quello davvero liberato."""
 
     def test_two_moves_announce_the_slot_the_client_left(self):
-        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         appointment = self._book(10)
         self._all_sent()
         move_appointment(appointment, _aware(self.day, 14), actor=self.user)
@@ -215,10 +215,10 @@ class FreedSlotSaysWhatReallyFreedUpTests(MessagesTestBase):
         for operator in (self.op2, op3):
             operator.services.add(self.svc60, self.svc30)
         waiting_op1 = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc30, operator=self.op1
+            salon=self.salon, client=self.bea, service=self.svc30, operator=self.op1
         )
         waiting_op2 = WaitlistEntry.objects.create(
-            salon=self.salon, client=self.client_obj, service=self.svc30, operator=self.op2
+            salon=self.salon, client=self.bea, service=self.svc30, operator=self.op2
         )
         with self._windows({o.id: WIDE for o in (self.op1, self.op2, op3)}):
             visit = self._book(10, items=[
@@ -255,7 +255,7 @@ class FreedSlotSaysWhatReallyFreedUpTests(MessagesTestBase):
         self.assertLessEqual(freed.payload["duration_min"], 40)
 
     def test_a_service_that_does_not_fit_is_not_matched(self):
-        long_wait = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        long_wait = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         appointment = self._book(10)
         self._all_sent()
         move_appointment(appointment, _aware(self.day, 10, 15), actor=self.user)
@@ -311,7 +311,7 @@ class EditAndSplitFreeTheirTimeTests(MessagesTestBase):
 
     def test_who_waits_for_the_removed_service_is_matched(self):
         """Seguito della voce 3: i match contano anche i servizi che c'erano prima."""
-        waiting = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc30)
+        waiting = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc30)
         appointment = self._visit()
         first = appointment.items.order_by("order").first()
         edit_appointment(
@@ -323,7 +323,7 @@ class EditAndSplitFreeTheirTimeTests(MessagesTestBase):
         self.assertEqual(event.payload["matching_waitlist"], [waiting.id])
 
     def test_who_waits_for_the_detached_service_is_matched(self):
-        waiting = WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc30)
+        waiting = WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc30)
         appointment = self._visit()
         last = appointment.items.order_by("order").last()
         split_appointment(appointment, last.id, _aware(self.day + dt.timedelta(days=1), 15), actor=self.user)
@@ -596,7 +596,7 @@ class PayloadSaysWhereTests(MessagesTestBase):
         )
 
     def test_the_freed_slot_says_where(self):
-        WaitlistEntry.objects.create(salon=self.salon, client=self.client_obj, service=self.svc60)
+        WaitlistEntry.objects.create(salon=self.salon, client=self.bea, service=self.svc60)
         appointment = self._book(10, location=self.mare)
         self._all_sent()
         move_appointment(appointment, _aware(self.day, 14), actor=self.user)

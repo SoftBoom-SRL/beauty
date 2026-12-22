@@ -16,10 +16,13 @@ router = Router()
 
 @router.get("/waitlist", auth=staff_auth, response=list[WaitlistOut])
 def list_waitlist(request):
+    """Chi aspetta ancora un posto, dalla prima che si è iscritta. Chi nel
+    frattempo ha prenotato quel servizio (con l'operatrice e nella sede chieste)
+    non c'è più; se la visita viene annullata, ricompare."""
     ctx = request.auth
     require_scope(ctx, "agenda")
     entries = (
-        WaitlistEntry.objects.filter(salon=ctx.salon, status=WaitlistEntry.Status.ACTIVE)
+        waitlist.still_waiting(ctx.salon, WaitlistEntry.Status.ACTIVE)
         # chi vede solo alcune sedi: le attese per le loro operatrici, per
         # un'operatrice senza sede o per «qualsiasi operatrice», e per le loro
         # sedi o per «qualsiasi sede»

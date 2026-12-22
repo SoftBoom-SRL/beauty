@@ -12,8 +12,10 @@ from apps.core.models import ActivityLog, DepositRule, OutboxEvent
 from common.testing import aware
 
 from ..models import Appointment
+from ..services.appointments import move_appointment
 from ..services.deposits import compute_deposit
-from ..services.importer import import_visits
+from ..services.importer import SAME_DAY_WARNING, import_visits
+from ..services.transitions import cancel_appointment
 from .base import RealShiftsTestBase
 
 
@@ -76,6 +78,43 @@ class AppointmentImportTests(RealShiftsTestBase):
         # Un'altra operatrice o un'altra ora sono un'altra visita.
         result = import_visits(self.salon, [self.visit(10, items=[self.item(operator=self.marta)]), self.visit(12)])
         self.assertEqual((result["created"], result["duplicates"]), (2, 0))
+
+    def test_a_visit_moved_or_given_to_a_colleague_is_still_the_one_of_the_file(self):
+        """01-05 della revisione del 22/12/2026: si corregge una riga del file e lo si ricarica tutto."""
+        visits = [self.visit(10), self.visit(12), self.visit(16, items=[self.item(self.man60)])]
+        import_visits(self.salon, visits)
+        ten, noon, four = Appointment.objects.filter(salon=self.salon).order_by("start")
+        move_appointment(ten, aware(self.day + dt.timedelta(days=1), 15), actor=None)
+        move_appointment(noon, noon.start, operator=self.marta, actor=None)
+        cancel_appointment(four)
+        again = import_visits(self.salon, visits)
+        self.assertEqual((again["created"], again["duplicates"], again["warnings"]), (0, 3, []))
+        self.assertEqual(Appointment.objects.filter(salon=self.salon).count(), 3)
+
+    def test_the_same_hour_with_two_operators_stays_two_visits(self):
+        """Madre e figlia con lo stesso telefono: due righe uguali tranne l'operatrice."""
+        visits = [self.visit(10), self.visit(10, items=[self.item(operator=self.marta)])]
+        self.assertEqual(import_visits(self.salon, visits[:1])["created"], 1)
+        # la seconda la prima volta era stata rifiutata: ricaricando il file entra
+        again = import_visits(self.salon, visits)
+        self.assertEqual((again["created"], again["duplicates"]), (1, 1))
+        self.assertEqual(import_visits(self.salon, visits)["duplicates"], 2)
+
+    def test_the_same_service_twice_that_day_comes_with_a_warning(self):
+        """Una visita di prima, senza la chiave del file, spostata dalle 10 alle 15: qui non si può sapere."""
+        self.book(self.anna, self.giulia, aware(self.day, 15), [(self.cut30, 30, 0)])
+        gone = self.book(self.bea, self.giulia, aware(self.day, 16), [(self.cut30, 30, 0)])
+        cancel_appointment(gone)
+        result = import_visits(self.salon, [
+            self.visit(10),
+            self.visit(11, items=[self.item(self.man60)]),       # un altro servizio
+            self.visit(12, first_name="Bea", phone=self.bea.phone),  # la sua era annullata
+            self.visit(13, first_name="Bea", phone=self.bea.phone),  # due nello stesso file: lo sa già
+        ])
+        self.assertEqual(result["created"], 4)
+        self.assertEqual(result["warnings"], [
+            {"row": 0, "reason": SAME_DAY_WARNING.format(at="15:00"), "client_id": self.anna.id},
+        ])
 
     def test_a_cancelled_visit_does_not_hide_the_one_that_replaced_it(self):
         """Annullata la manicure, la cliente ha preso un taglio alla stessa ora: nel file c'è solo il taglio."""

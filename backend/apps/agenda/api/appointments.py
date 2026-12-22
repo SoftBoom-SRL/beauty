@@ -87,7 +87,8 @@ def import_appointments(request, data: AppointmentImportIn):
 
     Servizi e operatrici arrivano già abbinati a quelli del salone. Nessuna
     conferma parte verso le clienti e nessuna caparra viene chiesta: sono
-    appuntamenti che loro hanno già. Ricaricare lo stesso file non li raddoppia.
+    appuntamenti che loro hanno già. Ricaricare lo stesso file non li raddoppia,
+    neanche quelli che nel frattempo sono stati spostati o passati a una collega.
     """
     ctx = request.auth
     require_scope(ctx, "agenda")
@@ -307,6 +308,15 @@ def update_appointment(request, appointment_id: int, data: AppointmentUpdateIn):
     ctx = request.auth
     require_scope(ctx, "agenda")
     appointment = _get_appointment(ctx, appointment_id)
+    if allowed_location_ids(ctx) is not None:
+        # Come in creazione: chi è limitato al Centro assegna solo le sue
+        # operatrici. Su una visita senza sede il controllo del servizio non le
+        # distingue, e passava a chi lavora a Nord (01-11 della revisione del
+        # 22/12/2026). Chi è già sulla visita resta: il pannello rimanda tutte le righe.
+        known = set(appointment.items.values_list("operator_id", flat=True))
+        for item in data.items or []:
+            if item.operator_id and item.operator_id not in known:
+                _get_operator(ctx, item.operator_id)
     appointment = appointment_services.edit_appointment(
         appointment,
         items=[item.dict() for item in data.items] if data.items is not None else None,
@@ -370,10 +380,9 @@ def search_appointments(request, q: str = ""):
             "operator_name": a.operator.full_name,
             "services": [it.service.name_it for it in a.items.all()],
         }
-        for a in search.search_appointments(ctx.salon, q)
         # le clienti sono di tutto il salone, le visite di una sede: chi ne vede
         # solo alcune trova solo le visite di quelle (e quelle senza sede)
-        if can_see_location(ctx, a.location_id)
+        for a in search.search_appointments(ctx.salon, q, location_ids=allowed_location_ids(ctx))
     ]
 
 

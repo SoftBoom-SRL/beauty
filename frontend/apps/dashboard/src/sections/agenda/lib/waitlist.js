@@ -30,12 +30,15 @@ export const apptOperatorIds = (appt) =>
 /** entries matching a freed appointment: same service + compatible operator, still active.
  *  Sede: chi aspetta in qualsiasi sede, o in quella della visita, come gli
  *  annunci del backend (rilievo #1). Una visita senza sede qui non si sa di
- *  quale sia (per il backend è della principale): si contano tutti. */
+ *  quale sia (per il backend è della principale): si contano tutti.
+ *  Mai la cliente della visita: annullata la sua, il server la rimette in lista
+ *  e il posto che ha appena lasciato veniva proposto a lei. */
 export function wlMatches(waitlist, appt) {
   const svcIds = (appt.items || []).map((i) => i.service_id);
   const opIds = apptOperatorIds(appt);
   return (waitlist || []).filter((w) =>
     w.status === 'active' &&
+    (w.client_id == null || w.client_id !== appt.client?.id) &&
     svcIds.includes(w.service_id) &&
     (w.operator_id == null || opIds.has(w.operator_id)) &&
     (w.location_id == null || appt.location_id == null || w.location_id === appt.location_id)

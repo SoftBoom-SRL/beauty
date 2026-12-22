@@ -11,6 +11,8 @@ import datetime as dt
 
 from django.utils import timezone
 
+from common.permissions import location_q
+
 from ..models import Appointment
 
 # Quante visite per parte: le prossime e le ultime passate. La barra mostra
@@ -20,13 +22,20 @@ SEARCH_LIMIT = 8
 MIN_QUERY = 2
 
 
-def search_appointments(salon, q: str, *, now=None, limit: int = SEARCH_LIMIT) -> list[Appointment]:
+def search_appointments(
+    salon, q: str, *, location_ids=None, now=None, limit: int = SEARCH_LIMIT
+) -> list[Appointment]:
     """Le visite delle clienti che rispondono a `q`: prima quelle da oggi in
     poi (dalla più vicina), poi le passate (dalla più recente). «Oggi» è il
     giorno del salone: le visite di stamattina sono ancora fra le prossime.
 
     Restano fuori le annullate e quelle tolte dall'agenda: in agenda non si
     vedono, e aprirle dalla ricerca porterebbe a un giorno dove non ci sono.
+
+    `location_ids` (None = tutte): solo le visite di quelle sedi e quelle senza
+    sede. Si filtrano qui, prima del limite: con otto «Rossi» al Centro domani,
+    alla reception di Nord la ricerca rispondeva vuoto anche se Elena Rossi da
+    loro aveva la visita dopodomani (01-06 della revisione del 22/12/2026).
     """
     from apps.clients.models import Client  # lazy
     from apps.clients.search import search_filter  # lazy
@@ -38,7 +47,9 @@ def search_appointments(salon, q: str, *, now=None, limit: int = SEARCH_LIMIT) -
     today = timezone.make_aware(dt.datetime.combine(timezone.localtime(now).date(), dt.time.min))
     clients = Client.objects.filter(salon=salon).filter(search_filter(q)).values("id")
     base = (
-        Appointment.objects.filter(salon=salon, client_id__in=clients, removed_from_agenda_at__isnull=True)
+        Appointment.objects.filter(
+            location_q(location_ids), salon=salon, client_id__in=clients, removed_from_agenda_at__isnull=True
+        )
         .exclude(status=Appointment.Status.CANCELLED)
         .select_related("client", "operator")
         .prefetch_related("items__service", "items__operator")

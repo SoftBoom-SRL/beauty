@@ -519,7 +519,8 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   voce ALLUNGA la visita della sua durata (la variante «Capelli lunghi +15'»), vedi §7.
   `addon_for` M2M verso `Service` (related_name="addons", vuoto di serie): solo per un
   aggiuntivo, i servizi a cui si applica; vuoto = a tutti, come prima (vedi §7).
-  `cabin` FK `Cabin` null (cabina occupata per attivo + posa).
+  `cabin` FK `Cabin` null (cabina occupata per attivo + posa del listino; un'attesa più lunga
+  fra un servizio e il successivo è un buco, e la cabina è libera: `occupancy.soak_in_cabin`).
 - `Cabin`: salon FK, name, quantity (postazioni, default 1), active, order, location FK
   "core.Location" null (SET_NULL). Senza sede vale per tutte le sedi (ogni visita del salone
   la occupa, com'era); con una sede la occupano solo le visite di quella sede e vincola solo
@@ -600,7 +601,7 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   location FK core.Location null/blank SET_NULL (null = qualsiasi sede, le iscrizioni di prima),
   preference TextChoices: morning / afternoon / weekend / any / exact,
   exact_days JSON default list (0=lun…6=dom), exact_time TimeField null/blank,
-  status active/contacted/booked/expired default active, created_at.
+  status active/contacted default active, created_at.
 
 **services/** — un package, un modulo per argomento (la mappa è in
 `docs/SVILUPPO.md` §1.1); si importa dal sottomodulo, la radice non ri-esporta niente.
@@ -622,7 +623,9 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   log + emit `appointment.created` (payload: client nome/telefono/lang, servizi, start ISO, deposito).
 - `freed_slots.free_slot_event(appointment)`: emit `slot.freed` {start, duration_min, operator_id,
   location, matching_waitlist: [entry_id...]} — waitlist attive compatibili per servizio+operatrice
-  (mai quelle per un aggiuntivo). Si annuncia solo il tempo dentro l'orario dell'operatrice
+  (mai quelle per un aggiuntivo, di chi il posto l'ha già preso o della cliente stessa della
+  visita; per ogni pezzo liberato solo i servizi che quell'operatrice fa e che ci stanno con la
+  durata della sede, `_services_that_fit`). Si annuncia solo il tempo dentro l'orario dell'operatrice
   quel giorno nella sede della visita (`staff.services.shift_windows` con la sede: turni di
   quella sede e senza sede, orario del giorno, assenze, orari della sede): una visita rimasta
   fuori turno dopo un «conferma comunque», o messa in una sede dove quel giorno lei non
@@ -737,10 +740,17 @@ risposte in `presenters.py`.
   verso Yourang (`created_via=import`); fuori turno o sovrapposta entra `forced`. Ritorna {created, duplicates, skipped,
   clients_created, errors, warnings}; log `appointment.imported`. È un doppione la visita della stessa cliente, alla stessa
   ora e con la stessa operatrice: con lo stesso servizio anche se poi annullata, con un altro servizio solo se ancora viva.
+  E quella già importata dalla stessa riga (`Appointment.import_key`: ora, operatrice e servizio del file), ovunque sia
+  finita. Se quel giorno la cliente ha già lo stesso servizio a un'altra ora si importa con un avviso in `warnings`.
 - POST `/appointments/{id}/move` {start, operator_id?} (scope agenda) → rivalida slot,
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
   La scadenza di una caparra richiesta si ricalcola sull'orario nuovo (anche con
   «Indietro» e con lo stacco del primo servizio).
+  Chi riceve la visita (o il servizio staccato) ma lavora in un'altra sede → 409 «Marta lavora
+  in un'altra sede: Nord», che lo staff può forzare; chi ce l'ha già la tiene, e una visita senza
+  sede va a chiunque (`occupancy.ensure_works_at`). La sede della visita non cambia.
+  Chi è limitato ad alcune sedi assegna solo le operatrici che vede (404), anche con la modifica
+  dei servizi (PUT); resta chi è già sulla visita.
 - POST `/appointments/{id}/check-in` (scope agenda) → status checked_in, log, emit `appointment.checked_in`.
 - POST `/appointments/{id}/start` (scope agenda) → status in_progress.
 - POST `/appointments/{id}/no-show` {reason} (scope agenda) → status no_show,
@@ -779,7 +789,10 @@ risposte in `presenters.py`.
   stesse righe o il conto è passato in cassa. Anche per una pausa: 409 se il
   tempo che riprende è stato occupato da una visita o da un'altra pausa.
 - GET `/waitlist` (scope agenda) → entries attive con cliente/servizio (e
-  `location_id`, `location_name`: null = qualsiasi sede). Chi vede solo alcune
+  `location_id`, `location_name`: null = qualsiasi sede), senza quelle di chi dopo
+  l'iscrizione ha preso il posto (`waitlist.still_waiting`: una visita non annullata con
+  quel servizio, l'operatrice e la sede chieste). Annullata la visita, l'iscrizione
+  ricompare: lo stato non cambia. Chi vede solo alcune
   sedi vede le iscrizioni delle sue sedi e quelle per qualsiasi sede.
   POST `/waitlist/{id}/contacted` → status contacted, log (404 per
   un'iscrizione di una sede che non è sua).
@@ -810,7 +823,8 @@ risposte in `presenters.py`.
   Una sede di un altro salone → 404; una sede che il titolare non ha reso
   prenotabile online → 400 «Questa sede non si prenota online: contatta il salone».
   Nello spostamento (`exclude_appointment_id`, `/move`) non conta: si resta sulla
-  sede della visita.
+  sede della visita (la principale per una visita senza sede, in ricerca e in conferma,
+  anche dall'assistente vocale; la visita resta senza sede).
 - Sede della visita nelle risposte (`ClientAppointmentOut.location`, anche in GET
   `/client/appointments`): `{id, name, address, phone}` solo se le sedi prenotabili
   online sono più di una (la sede della visita, la principale per una visita senza

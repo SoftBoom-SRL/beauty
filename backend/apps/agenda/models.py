@@ -99,6 +99,10 @@ class Appointment(TimeStampedModel):
     removed_from_agenda_at = models.DateTimeField(null=True, blank=True)
     # Evento Yourang collegato (prenotazione importata via webhook/sync).
     yourang_event_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    # La visita com'era scritta nel file da cui è stata importata
+    # (`services.importer._file_key`): spostata o passata a una collega, resta
+    # la stessa quando il salone ricarica il file. Vuota per tutte le altre.
+    import_key = models.CharField(max_length=64, blank=True, default="", db_default="")
     # PaymentIntent Stripe della caparra pagata online (serve per il rimborso) e
     # dell'addebito no-show (un solo addebito per appuntamento).
     deposit_payment_intent_id = models.CharField(max_length=64, blank=True, default="")
@@ -325,11 +329,11 @@ class WaitlistEntry(models.Model):
         ANY = "any", "Qualsiasi"
         EXACT = "exact", "Giorni/orario precisi"
 
+    # Chi poi ha preso il posto non ha uno stato suo: lo dice l'agenda
+    # (`services.waitlist.still_waiting`).
     class Status(models.TextChoices):
         ACTIVE = "active", "Attiva"
         CONTACTED = "contacted", "Contattata"
-        BOOKED = "booked", "Prenotata"
-        EXPIRED = "expired", "Scaduta"
 
     salon = models.ForeignKey(
         "core.Salon", on_delete=models.CASCADE, related_name="waitlist_entries"

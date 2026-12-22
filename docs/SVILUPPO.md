@@ -180,6 +180,7 @@ Le app, con i moduli di dominio principali:
 | `schemas.py` | `OkOut` (`{"ok": true}`), `SentOnceIn` (incassi da registrare una volta sola), `OptionalEmail` |
 | `money.py` | `CENT`, `MAX_MONEY`, `to_cents`, `from_cents` |
 | `intervals.py` | `merge_intervals` (turni, aperture, occupazioni) |
+| `days.py` | `in_days("start", giorno[, ultimo])` e `day_bounds`: le righe di un giorno si cercano fra due mezzanotti del salone, non con `start__date` (su PostgreSQL l'indice non serve più e si leggono tutte) |
 | `validation.py` | colore esadecimale, validazione delle categorie |
 | `phone.py` | normalizzazione dei telefoni in E.164, `phone_key` |
 | `media.py` | upload e URL firmati dei file; `delete_files_with_rows` toglie dal disco i file di una riga cancellata (anche in cascata), dopo il commit |

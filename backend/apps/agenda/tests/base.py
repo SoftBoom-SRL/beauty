@@ -52,6 +52,10 @@ class AgendaTestBase(TestCase):
             last_name="Ricci",
             phone="+390000000001",
         )
+        # chi aspetta un posto mentre Sofia ha la sua visita
+        cls.bea = Client.objects.create(
+            salon=cls.salon, first_name="Bea", last_name="Conti", phone="+390000000098",
+        )
         category = ServiceCategory.objects.create(
             salon=cls.salon, name_it="Unghie", color="#FFD1DC", order=0
         )

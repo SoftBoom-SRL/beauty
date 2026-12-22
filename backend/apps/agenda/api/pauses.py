@@ -4,6 +4,7 @@ from django.utils import timezone
 from ninja import Router
 
 from common.auth import staff_auth
+from common.days import in_days
 from common.permissions import allowed_location_ids, location_q, require_scope, visible_or_404
 from common.schemas import OkOut
 from common.utils import salon_get
@@ -33,7 +34,7 @@ def list_pauses(request, date: str = "", operator_id: int = None):
     require_scope(ctx, "agenda")
     day = _parse_day(date) if date else timezone.localdate()
     pauses = (
-        Pause.objects.filter(salon=ctx.salon, start__date=day)
+        Pause.objects.filter(in_days("start", day), salon=ctx.salon)
         # le pause delle operatrici delle sedi di chi chiama (e di quelle senza sede)
         .filter(location_q(allowed_location_ids(ctx), "operator__location"))
         .select_related("operator")

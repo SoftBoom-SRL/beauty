@@ -46,6 +46,7 @@ from apps.agenda.models import Appointment
 from apps.agenda.schemas import MAX_ITEMS_PER_REQUEST
 from apps.core.models import Salon
 from apps.core.services import default_location, log_activity
+from common.days import in_days
 from common.phone import find_client_by_phone, normalize_phone
 
 from .client import TokenError, YourangClient
@@ -636,12 +637,12 @@ def book(
         # telefono, e una seconda prenotazione della stessa cliente per un
         # altro orario tornava indietro come la prima.
         recent = Appointment.objects.filter(
+            in_days("start", day),
             salon=salon,
             client=client,
             created_via=Appointment.CreatedVia.YOURANG,
             status__in=Appointment.OPEN_STATUSES,
             created_at__gte=timezone.now() - RETRY_WINDOW,
-            start__date=day,
         )
         for appointment in recent:
             if f"{timezone.localtime(appointment.start):%H:%M}" == time:
@@ -790,7 +791,7 @@ def appointments_reply(salon, customer_phone) -> dict:
 
 def reschedule_reply(salon, data) -> dict:
     from apps.agenda.services.appointments import move_appointment
-    from apps.agenda.services.availability import _client_move_reassignment
+    from apps.agenda.services.availability import _client_move_location, _client_move_reassignment
     from apps.agenda.services.transitions import client_notice_ok
 
     try:
@@ -810,6 +811,7 @@ def reschedule_reply(salon, data) -> dict:
         operator, from_operator = _client_move_reassignment(salon, appointment, start)
         appointment = move_appointment(
             appointment, start, operator=operator, from_operator=from_operator, allow_past=False,
+            location=_client_move_location(salon, appointment),
         )
     except HttpError as err:
         if err.status_code != 409:

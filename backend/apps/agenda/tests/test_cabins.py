@@ -8,10 +8,11 @@ disponibilità guardava solo se l'operatrice era libera.
 
 from ninja.errors import HttpError
 
-from apps.catalog.models import Cabin
+from apps.catalog.models import Cabin, Service
 from apps.clients.models import Client
+from common.testing import bearer, post_json
 
-from ..services.appointments import create_appointment, move_appointment, split_appointment
+from ..services.appointments import create_appointment, edit_appointment, move_appointment, split_appointment
 from ..services.availability import get_free_slots
 from .base import AgendaTestBase, _aware, hm
 
@@ -112,6 +113,34 @@ class CabinTests(AgendaTestBase):
         appointment.refresh_from_db()
         return appointment
 
+    def test_the_gap_left_by_a_detached_service_does_not_keep_the_cabin(self):
+        """01-08 della revisione del 22/12/2026: staccato il servizio in mezzo, la cabina restava presa nel buco."""
+        with self._windows(self.wide):
+            visit = create_appointment(
+                self.salon, self.client_obj,
+                [{"service_id": s.id, "operator_id": self.op1.id} for s in (self.svc60, self.svc30, self.svc30)],
+                _aware(self.day, 9), via="dashboard",
+            )
+            middle = visit.items.order_by("order")[1]
+            split_appointment(visit, middle.id, _aware(self.day, 15))
+        first, last = visit.items.order_by("order")
+        self.assertEqual((first.soak_min, last.duration_min), (30, 30))  # l'attesa al posto del servizio staccato
+        self.assertIn("10:00", self._starts(self.op2.id))
+        self.assertNotIn("09:45", self._starts(self.op2.id))
+        taken = self._book(self.op2, 10, client=self.other)
+        self.assertFalse(taken.forced)
+        # e la visita col buco si sposta senza volere la cabina anche per l'attesa
+        self._book(self.op2, 13, client=self.other)
+        with self._windows(self.wide):
+            move_appointment(visit, _aware(self.day, 12))
+
+    def test_the_soak_of_the_list_keeps_the_cabin(self):
+        self.svc60.soak_min = 30
+        self.svc60.save()
+        self._book(self.op1, 9)
+        self.assertNotIn("10:15", self._starts(self.op2.id))
+        self.assertIn("10:30", self._starts(self.op2.id))
+
     def test_restoring_into_a_taken_cabin_is_refused(self):
         """«Ripristina» una visita liberata per caparra non guardava la cabina:
         nel frattempo Marta l'aveva presa alla stessa ora, e si ritrovavano in
@@ -124,24 +153,69 @@ class CabinTests(AgendaTestBase):
             restore_released(released)
         self.assertEqual(raised.exception.status_code, 409)
 
-    def test_undoing_a_move_into_a_taken_cabin_is_refused(self):
-        """«Indietro» dopo uno spostamento rimetteva la visita nella cabina che
-        intanto un'altra visita aveva preso."""
+    def _desk(self):
         from apps.accounts.models import Membership, Role, User
-        from common.testing import bearer, post_json
 
         user = User.objects.create_user(email="banco@theparlour.it", password="x" * 10)
         role = Role.objects.create(salon=self.salon, name="Banco cabine di prova", scopes=["agenda"])
         Membership.objects.create(user=user, salon=self.salon, role=role)
+        return user
+
+    def _undo_as(self, user):
+        with self._windows(self.wide):
+            return post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+
+    def test_undoing_a_move_into_a_taken_cabin_is_refused(self):
+        """«Indietro» dopo uno spostamento rimetteva la visita nella cabina che
+        intanto un'altra visita aveva preso."""
+        user = self._desk()
         mine = self._book(self.op1, 9, actor=user)
         with self._windows(self.wide):
             move_appointment(mine, _aware(self.day, 14), actor=user)
         self._book(self.op2, 9, client=self.other)
-        with self._windows(self.wide):
-            res = post_json(self.client, "/api/agenda/undo", {}, **bearer(user, self.salon))
+        res = self._undo_as(user)
         self.assertEqual(res.status_code, 409, res.content)
         mine.refresh_from_db()
         self.assertEqual(mine.start, _aware(self.day, 14))
+
+    def _without_cabin(self, visit, user):
+        """Il servizio della visita diventa un altro, lungo uguale e senza cabina: la cabina si libera."""
+        plain = Service.objects.create(
+            salon=self.salon, category=self.svc60.category, name_it="Massaggio", duration_min=60, price=50,
+        )
+        self.op1.services.add(plain)
+        with self._windows(self.wide):
+            edit_appointment(visit, items=[{"service_id": plain.id, "operator_id": self.op1.id}], actor=user)
+
+    def test_undoing_an_edit_that_freed_the_cabin_is_refused_when_someone_took_it(self):
+        """01-01 della revisione del 22/12/2026: stessa operatrice e stessa durata, il
+        controllo non partiva e in cabina finivano in due."""
+        user = self._desk()
+        mine = self._book(self.op1, 9, actor=user)
+        self._without_cabin(mine, user)
+        self._book(self.op2, 9, client=self.other)
+        res = self._undo_as(user)
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertEqual(mine.items.get().service.name_it, "Massaggio")
+
+    def test_undoing_an_edit_goes_back_into_a_cabin_still_free(self):
+        user = self._desk()
+        mine = self._book(self.op1, 9, actor=user)
+        self._without_cabin(mine, user)
+        self._book(self.op2, 10, client=self.other)
+        self.assertEqual(self._undo_as(user).status_code, 200)
+        self.assertEqual(mine.items.get().service, self.svc60)
+
+    def test_an_undo_that_takes_nothing_back_does_not_look_at_the_cabin(self):
+        """Elena ci è entrata forzando, dopo: la nota di prima si rimette lo stesso."""
+        user = self._desk()
+        mine = self._book(self.op1, 9, actor=user)
+        with self._windows(self.wide):
+            edit_appointment(mine, note="allergica al lattice", actor=user)
+        self._book(self.op2, 9, client=self.other, force=True)
+        self.assertEqual(self._undo_as(user).status_code, 200)
+        mine.refresh_from_db()
+        self.assertEqual(mine.note, "")
 
     def test_items_tell_the_cabin_name(self):
         from ..presenters import _item_out

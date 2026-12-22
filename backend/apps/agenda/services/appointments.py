@@ -29,7 +29,7 @@ from .deposits import (
 from .freed_slots import _appointment_spans, _chain_spans, _spans_union, emit_with_freed_slots
 from .locking import _lock_and_reload, lock_salon
 from .messages import _event_payload, _same_for_client, emit_appointment_event, held_messages
-from .occupancy import cabins_at
+from .occupancy import cabins_at, ensure_works_at
 from .resolution import (
     ResolvedItem,
     _reject_soak_overlap,
@@ -356,6 +356,8 @@ def move_appointment(
     allow_past: bool = True,
     client_overlap_ok: bool = False,
     any_operator: bool = False,
+    undo_steps: list | None = None,
+    location=None,
 ) -> Appointment:
     """Sposta l'appuntamento (items con lo stesso delta, essendo sequenziali da start).
 
@@ -366,16 +368,25 @@ def move_appointment(
     devono cambiare mano i suoi, non quelli della principale. Rivalida lo slot
     escludendo l'appuntamento stesso; emette appointment.moved e slot.freed sul
     vecchio orario.
-    force=True (solo staff): salta la rivalidazione di turno e sovrapposizioni.
+    force=True (solo staff): salta la rivalidazione di turno e sovrapposizioni, e
+    il 409 di chi riceve la visita ma lavora in un'altra sede (`ensure_works_at`).
     allow_past=False (app cliente): come in creazione, un orario già trascorso è
     rifiutato. Lo staff può invece sistemare a posteriori un orario sbagliato.
     `client_overlap_ok=True` (gesti dello staff in agenda): due trattamenti
     sulla stessa cliente possono stare nella stessa fascia — è una seduta sola,
     non un conflitto — e l'appuntamento NON viene marcato come forzato.
+    `undo_steps`: chi sposta più visite con un gesto solo (`stay.move_stay`) riceve
+    qui lo stato prima e dopo di ognuna, e registra lui il gesto annullabile.
+    `location`: la sede su cui si controlla una visita che non ne ha una (l'app e
+    l'assistente cercano gli orari nella principale, `_client_move_location`).
+    Con gli orari del salone, più corti di quelli della sede, la cliente
+    sceglieva un orario proposto dall'app e riceveva 409 ogni volta (01-09
+    della revisione del 22/12/2026). La visita resta senza sede.
     """
     if not allow_past and new_start < timezone.now():
         raise HttpError(400, "Non è possibile spostare l'appuntamento a un orario già passato")
     _lock_and_reload(appointment)
+    place = appointment.location or location
     before = undo_log.appointment_snapshot(appointment)
     old_start = appointment.start
     old_operator_id = appointment.operator_id
@@ -400,6 +411,8 @@ def move_appointment(
             target_operators.append(item.operator)
 
     if not force:
+        if operator is not None:
+            ensure_works_at(operator, place)
         # Verifica anche che la permanenza della cliente, posa finale compresa,
         # stia dentro l'apertura del centro (la fascia in cui la visita
         # comincia): il controllo c'era solo in creazione, e spostando si
@@ -414,8 +427,8 @@ def move_appointment(
             ],
             exclude_appointment_id=appointment.id,
             ignore_client_id=appointment.client_id if client_overlap_ok else None,
-            cabin_ids=cabins_at([item.service for item in items], appointment.location),
-            location=appointment.location,
+            cabins=cabins_at([(item.service, item.duration_min, item.soak_min) for item in items], place),
+            location=place,
         )
         if not allow_past:
             # Dall'app cliente la posa di un'altra cliente resta intoccabile:
@@ -485,6 +498,9 @@ def move_appointment(
         before=before_spans,
         after=_appointment_spans(appointment),
     )
+    if undo_steps is not None:
+        undo_steps.append((before, undo_log.appointment_snapshot(appointment)))
+        return appointment
     undo_log.record_appointment_change(
         appointment,
         kind=UndoEntry.Kind.MOVE,
@@ -525,7 +541,8 @@ def split_appointment(
     Ricompattare la catena faceva invece anticipare in silenzio i servizi
     rimasti, e con il 409→force della dashboard finivano sopra un'altra
     cliente. La caparra resta sull'appuntamento di partenza. Con force=True si
-    salta la verifica di disponibilità del servizio staccato.
+    salta la verifica di disponibilità del servizio staccato, sede di chi lo
+    riceve compresa (`ensure_works_at`).
     `client_overlap_ok=True` (gesti dello staff in agenda): due trattamenti
     sulla stessa cliente possono stare nella stessa fascia — è una seduta sola,
     non un conflitto — e l'appuntamento NON viene marcato come forzato.
@@ -583,6 +600,8 @@ def split_appointment(
         for row, who in movers
     ):
         raise HttpError(400, "Operatrice non idonea per il servizio selezionato")
+    if not force and target.id != item.operator_id:
+        ensure_works_at(target, appointment.location)
 
     # Minuto (dall'inizio della visita) di ogni servizio PRIMA dello stacco:
     # serve per lasciare gli altri dov'erano. Senza questo, staccando il primo
@@ -671,7 +690,7 @@ def split_appointment(
             ignore_client_id=ignore_client,
             # staccato in un altro orario, la cabina del servizio deve essere
             # libera come per uno spostamento: senza, lo stacco la doppiava
-            cabin_ids=cabins_at([row.service for row in leaving], created.location),
+            cabins=cabins_at([(row.service, row.duration_min, row.soak_min) for row in leaving], created.location),
             location=created.location,
         )
 
