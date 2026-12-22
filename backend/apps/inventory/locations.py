@@ -38,7 +38,7 @@ from django.db.models import F, Sum
 from ninja.errors import HttpError
 
 from apps.core.models import Location
-from apps.core.services import default_location, log_activity
+from apps.core.services import default_location, log_activity, open_locations
 
 from .models import STOCK_WARNING_FACTOR, InventorySettings, Product, StockLevel
 
@@ -52,7 +52,7 @@ def settings_out(salon) -> dict:
     """L'interruttore come lo restituisce l'API, con quante sedi ha il salone."""
     return {
         "enabled": stock_by_location(salon.id),
-        "locations_count": salon.locations.count(),
+        "locations_count": open_locations(salon).count(),
         "default_location_id": getattr(default_location(salon), "id", None),
     }
 
@@ -85,7 +85,7 @@ def enable(salon, *, actor=None) -> dict:
         row, _ = InventorySettings.objects.select_for_update().get_or_create(salon=salon)
         if row.stock_by_location:
             return settings_out(salon)
-        if salon.locations.count() < 2:
+        if open_locations(salon).count() < 2:
             raise HttpError(422, "Le giacenze per sede servono quando il salone ha più di una sede")
         target = default_location(salon)
         products = _lock_products(salon)
@@ -133,8 +133,13 @@ def disable(salon, *, actor=None) -> dict:
 
 
 def resolve_location(salon, location) -> Location:
-    """La sede di un movimento con le giacenze per sede: quella data, o la predefinita."""
-    if location is None:
+    """La sede di un movimento con le giacenze per sede: quella data, o la predefinita.
+
+    Anche per una sede chiusa vale la predefinita: la sua merce è passata lì, e
+    un conto chiuso tardi o il reso di una vecchia vendita di quella sede
+    muoverebbe uno scaffale che non c'è più.
+    """
+    if location is None or (location.salon_id == salon.id and location.closed_at is not None):
         location = default_location(salon)
         if location is None:
             raise HttpError(422, "Il salone non ha sedi")
@@ -239,23 +244,25 @@ def totals_match(salon) -> list[int]:
     ]
 
 
-# ---- una sede che si elimina -----------------------------------------------------
+# ---- una sede che si elimina o si chiude -----------------------------------------
 
 
-def move_out_of_deleted_location(location, *, deleting=()) -> None:
-    """Prima che `location` si elimini, la sua merce passa alla sede che resta predefinita.
+def move_out_of_deleted_location(location, *, deleting=(), what: str = "eliminata", actor=None) -> None:
+    """Prima che `location` si elimini o si chiuda, la sua merce passa alla sede che resta predefinita.
 
     La riga della sede se ne andrebbe con la sede (CASCADE) e il totale del
     prodotto non tornerebbe più con la somma delle sedi. La merce non sparisce:
     passa con un trasferimento (due movimenti, come quello a mano) alla sede
     predefinita fra quelle che restano (`deleting`: le altre sedi eliminate
-    insieme dall'admin), e il registro lo dice. Il movimento in uscita resta
-    senza sede (SET_NULL), come lo storico di ogni sede eliminata.
+    insieme dall'admin), e il registro lo dice. Il movimento in uscita di una
+    sede eliminata resta senza sede (SET_NULL); quello di una sede chiusa la
+    tiene, come il resto della sua storia. `what`: che cosa succede alla sede,
+    nelle parole del motivo e del registro.
     """
     from .models import StockMovement
 
     salon = location.salon
-    others = Location.objects.filter(salon_id=location.salon_id).exclude(pk__in={location.pk, *deleting})
+    others = open_locations(salon).exclude(pk__in={location.pk, *deleting})
     target = others.filter(is_default=True).order_by("id").first() or others.order_by("id").first()
     if target is None:
         return
@@ -270,7 +277,7 @@ def move_out_of_deleted_location(location, *, deleting=()) -> None:
             if source.qty == 0:
                 continue
             dest = lock_level(product, target)
-            reason = f"Sede «{location.name}» eliminata: merce spostata a «{target.name}»"
+            reason = f"Sede «{location.name}» {what}: merce spostata a «{target.name}»"
             StockMovement.objects.bulk_create([
                 StockMovement(salon_id=product.salon_id, product=product, kind=StockMovement.Kind.TRANSFER,
                               qty=-source.qty, reason=reason, location=location),
@@ -284,7 +291,8 @@ def move_out_of_deleted_location(location, *, deleting=()) -> None:
             log_activity(
                 salon,
                 "stock.transferred",
-                f"Sede {location.name} eliminata: giacenze spostate a {target.name} ({', '.join(moved)})",
+                f"Sede {location.name} {what}: giacenze spostate a {target.name} ({', '.join(moved)})",
+                actor=actor,
                 location=target,
                 payload={"from_location_id": location.id, "location_id": target.id, "products": moved},
             )

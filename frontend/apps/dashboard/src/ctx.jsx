@@ -17,7 +17,7 @@ import { useStoredState } from './hooks/useStoredState.js';
 import { useCatalogs, useLiveCatalogs } from './app/useCatalogs.js';
 import { useLiveFeed } from './app/liveFeed.js';
 import { useActiveLocation } from './app/useActiveLocation.js';
-import { visibleLocations } from './app/locationAccess.js';
+import { visibleLocations, withClosedLocations } from './app/locationAccess.js';
 import { OP_FALLBACK_PALETTE, useOperatorColors } from './app/useOperatorColors.js';
 import { BootError, BootSkeleton } from './app/BootScreens.jsx';
 
@@ -64,13 +64,18 @@ export function DashboardProvider({ children }) {
 
   /* ---- base data (loaded once, reloadable per collection) ---- */
   const {
-    salon, settings, locations: salonLocations, operators, services, serviceCategories, clientCategories,
+    salon, settings, locations: salonLocations, closedLocations, operators, services, serviceCategories, clientCategories,
     reload, bootLoad, booting, bootError,
   } = useCatalogs();
   /* Profili sede: chi ha sedi assegnate vede solo le sue, ovunque si scelga una
    * sede (selettore dell'agenda, analisi, scheda dell'operatrice, team). Per il
    * titolare e per chi non ne ha di assegnate è lo stesso array di prima. */
   const locations = useMemo(() => visibleLocations(salonLocations, session), [salonLocations, session]);
+  /* Con le sedi chiuse in coda, solo per leggere lo storico (withClosedLocations). */
+  const allLocations = useMemo(
+    () => withClosedLocations(locations, visibleLocations(closedLocations, session), t),
+    [locations, closedLocations, session, t],
+  );
 
   /* ---- navigation ---- */
   const [tab, setTabRaw] = useState('agenda');
@@ -126,7 +131,7 @@ export function DashboardProvider({ children }) {
   const ctx = useMemo(() => ({
     t, lang, setLang,
     session, hasScope,
-    salon, settings, locations,
+    salon, settings, locations, allLocations,
     locationId, setLocationId, location,
     operators, services, serviceCategories, clientCategories,
     reload,
@@ -143,7 +148,7 @@ export function DashboardProvider({ children }) {
     showRevenue, setShowRevenue,
     opColors, setOpColor, opPalette: OP_FALLBACK_PALETTE,
   }), [
-    t, lang, setLang, session, hasScope, salon, settings, locations, locationId, setLocationId, location,
+    t, lang, setLang, session, hasScope, salon, settings, locations, allLocations, locationId, setLocationId, location,
     operators, services, serviceCategories, clientCategories, reload, tab, setTab, subTab,
     openModal, closeModal, modal, drawer, fireToast, toastProps, live, search, selClient, deepLink,
     agendaPick, setAgendaPick, agendaDate, showRevenue, setShowRevenue, opColors, setOpColor,

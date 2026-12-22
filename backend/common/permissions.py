@@ -89,14 +89,28 @@ def require_location(ctx, location_id) -> None:
         raise HttpError(403, "Non hai accesso a questa sede")
 
 
-def requested_location(ctx, location_id):
-    """La sede che una richiesta indica (facoltativa): 404 se non è del salone,
-    403 se chi chiama non la vede, None se la richiesta non la dice."""
-    if not location_id:
-        return None
+def open_location(ctx, location_id):
+    """La sede del salone con quell'id (404 se non lo è) per scriverci qualcosa di nuovo: 400 se è chiusa.
+
+    Una sede chiusa (`core.locations`) tiene la sua storia ma non riceve più
+    niente: con una pagina rimasta aperta si prenotava o si incassava in una
+    sede che l'agenda non mostra più. Chi legge lo storico di una sede passa
+    invece da `location_scope`, che le accetta tutte.
+    """
     from apps.core.models import Location  # lazy: common non dipende dalle app
 
     location = salon_get(Location, ctx, location_id)
+    if location.closed_at is not None:
+        raise HttpError(400, f"La sede {location.name} è chiusa: scegline un'altra")
+    return location
+
+
+def requested_location(ctx, location_id):
+    """La sede in cui una richiesta scrive (facoltativa): 404 se non è del salone,
+    403 se chi chiama non la vede, 400 se è chiusa, None se la richiesta non la dice."""
+    if not location_id:
+        return None
+    location = open_location(ctx, location_id)
     require_location(ctx, location.id)
     return location
 

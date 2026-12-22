@@ -13,6 +13,7 @@ export function compareRows(data) {
   const rows = (data?.locations || []).map((r) => ({
     id: r.location_id,
     name: r.name,
+    closed: !!r.closed,
     revenue: num(r.revenue),
     cashIn: num(r.cash_in),
     sales: num(r.sales_count),

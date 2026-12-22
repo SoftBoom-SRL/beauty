@@ -24,10 +24,11 @@ export const settingsApi = {
 };
 
 export const locationsApi = {
-  list: () => api.get('/api/core/locations'),
+  list: (params) => api.get('/api/core/locations', { params }),
   create: (body) => api.post('/api/core/locations', body),
   update: (id, body) => api.put(`/api/core/locations/${id}`, body),
   remove: (id) => api.del(`/api/core/locations/${id}`),
+  reopen: (id) => api.post(`/api/core/locations/${id}/reopen`),
 };
 
 export const depositRulesApi = {

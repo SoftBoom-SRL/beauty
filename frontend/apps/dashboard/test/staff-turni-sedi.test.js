@@ -54,6 +54,16 @@ test('la scelta della sede per giorno: solo con più sedi e per chi gira fra le 
   assert.deepEqual(shiftLocationOptions([CENTRO, MARE], 1, 2).map((l) => l.id), [1, 2]);
 });
 
+test('una sede chiusa: il suo turno si può togliere, non se ne mettono altri', () => {
+  const chiusa = { ...MARE, closed_at: '2026-12-22T10:00:00Z' };
+  const weeks = weeksFromShifts(annaRows, 1);
+  assert.equal(showShiftLocations([CENTRO, chiusa], null, [emptyWeek()]), false, 'aperta è rimasta solo Centro');
+  assert.equal(showShiftLocations([CENTRO, chiusa], null, weeks), true, 'c\'è un giorno a Mare da togliere');
+  assert.equal(shiftDayLocked({ loc: MARE.id }, [CENTRO, chiusa]), false);
+  assert.deepEqual(shiftLocationOptions([CENTRO, chiusa], null).map((l) => l.id), [1]);
+  assert.deepEqual(shiftLocationOptions([CENTRO, chiusa], null, 2).map((l) => l.id), [1, 2]);
+});
+
 test('l\'editor dei turni: la colonna «Sede» compare solo quando serve, e scrive la sede del giorno', () => {
   installDom();
   let weeks = weeksFromShifts(annaRows, 1);

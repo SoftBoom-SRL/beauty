@@ -2,6 +2,7 @@
 // caparra non pagata), AI opportunities placeholder, waitlist top-3
 import React from 'react';
 import { Avatar, Icon, fmtDateIt, minutesOfDay, timeLabel, toDateStr } from '@youty/shared';
+import { siteCount } from '../../app/locationAccess.js';
 import { useDash } from '../../ctx.jsx';
 import { fmtMoney, initialsOf, prefLabel, svcLabel } from './lib.js';
 import { cashUpLines } from './modals/rules.js';
@@ -9,7 +10,7 @@ import { cashUpLines } from './modals/rules.js';
 export default function RightRail({ summary, waitlist, released, onRestore, onRebook, onOpenAppt, onOpenLog, onOpenWaitlist, onOpenOpportunity }) {
   const { t, lang, showRevenue, hasScope, salon, location } = useDash();
   // con più sedi il riepilogo è quello della sede in agenda: lo si dice nel titolo
-  const cashLocation = (salon?.locations?.length || 0) > 1 ? location?.name || '' : '';
+  const cashLocation = siteCount(salon) > 1 ? location?.name || '' : '';
   const active = (waitlist || []).filter((w) => w.status === 'active' || w.status === 'contacted');
   return (
     <React.Fragment>

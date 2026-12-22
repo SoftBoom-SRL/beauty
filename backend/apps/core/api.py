@@ -1,5 +1,6 @@
 from django.conf import settings as django_settings
 from django.db import transaction
+from django.db.models import F
 from django.utils.dateparse import parse_date
 from ninja import File, Router
 from ninja.errors import HttpError
@@ -8,11 +9,18 @@ from ninja.pagination import LimitOffsetPagination, paginate
 
 from common.auth import staff_auth
 from common.media import stored_upload_name
-from common.permissions import allowed_location_ids, location_q, require_owner, require_scope
+from common.permissions import (
+    allowed_location_ids,
+    location_q,
+    open_location,
+    require_owner,
+    require_scope,
+)
 from common.schemas import OkOut
 from common.utils import salon_get
 
 from .livefeed import feed_page
+from .locations import remove_location, reopen_location
 from .models import ActivityLog, DepositRule, Location, SalonSettings
 from .outbox import delivery_status
 from .schemas import (
@@ -23,6 +31,7 @@ from .schemas import (
     DepositRuleOut,
     LocationIn,
     LocationOut,
+    LocationRemovedOut,
     PublicBrandingOut,
     SalonOut,
     SalonSettingsIn,
@@ -34,6 +43,7 @@ from .services import (
     location_delete_blocker,
     log_activity,
     make_only_default_location,
+    open_locations,
     set_location_opening_hours,
 )
 from .validation import clean_settings_payload, deposit_rule_fields
@@ -111,7 +121,8 @@ def get_salon(request):
         "slug": salon.slug,
         "default_lang": salon.default_lang,
         "currency": salon.currency,
-        "locations": list(salon.locations.all()),
+        "locations": list(open_locations(salon)),
+        "closed_locations": list(salon.locations.filter(closed_at__isnull=False).order_by("closed_at", "id")),
         "settings": _settings_out(_settings(salon)),
     }
 
@@ -182,8 +193,12 @@ def delete_logo(request):
 
 
 @router.get("/locations", auth=staff_auth, response=list[LocationOut])
-def list_locations(request):
-    return request.auth.salon.locations.all()
+def list_locations(request, closed: bool = False):
+    """Le sedi aperte del salone; con `closed=true` anche quelle chiuse, in fondo."""
+    salon = request.auth.salon
+    if not closed:
+        return open_locations(salon)
+    return salon.locations.order_by(F("closed_at").asc(nulls_first=True), "id")
 
 
 def _location_fields(data: LocationIn) -> dict:
@@ -236,7 +251,7 @@ def update_location(request, location_id: int, data: LocationIn):
     ctx = request.auth
     require_owner(ctx)
     with transaction.atomic():
-        loc = salon_get(Location, ctx, location_id)
+        loc = open_location(ctx, location_id)
         for name, value in _location_fields(data).items():
             setattr(loc, name, value)
         loc.save()
@@ -247,20 +262,43 @@ def update_location(request, location_id: int, data: LocationIn):
     return Location.objects.select_related("salon__settings").get(pk=loc.pk)
 
 
-@router.delete("/locations/{int:location_id}", auth=staff_auth, response=OkOut)
+@router.delete("/locations/{int:location_id}", auth=staff_auth, response=LocationRemovedOut)
 def delete_location(request, location_id: int):
-    """Elimina una sede (solo il titolare). 400, con il motivo, se è l'ultima del
-    salone, l'unica sede di qualche membro del team (o di un invito in attesa),
-    collegata a Treatwell o con cabine sue (`core.services.location_delete_blocker`):
-    prima si sistema quello."""
+    """Toglie una sede (solo il titolare): se ha una storia (visite, vendite,
+    movimenti…) la chiude, altrimenti la elimina; `closed` nella risposta dice
+    quale delle due. Una sede chiusa esce da agenda, app e scelte ma tiene i
+    suoi dati, e si riapre con `POST /locations/{id}/reopen`.
+
+    400, con il motivo, se è l'ultima aperta o la predefinita, l'unica sede di
+    qualche membro del team (o di un invito in attesa), collegata a Treatwell,
+    con cabine, operatrici o visite da fare: prima si sistema quello."""
+    ctx = request.auth
+    require_owner(ctx)
+    from apps.agenda.services.locking import lock_salon  # lazy
+
+    # Sotto il lock del salone, come le prenotazioni: una visita presa in quella
+    # sede mentre la si toglie passerebbe il controllo delle visite da fare.
+    with transaction.atomic():
+        lock_salon(ctx.salon)
+        loc = salon_get(Location, ctx, location_id)
+        blocker = "La sede è già chiusa" if loc.closed_at is not None else location_delete_blocker(loc)
+        if blocker:
+            raise HttpError(400, blocker)
+        return LocationRemovedOut(closed=remove_location(loc, actor=ctx.user))
+
+
+@router.post("/locations/{int:location_id}/reopen", auth=staff_auth, response=LocationOut)
+def reopen_closed_location(request, location_id: int):
+    """Riapre una sede chiusa (solo il titolare), con i suoi orari e i suoi prezzi.
+    Le clienti la vedono nell'app solo dopo aver riacceso `bookable_online`."""
     ctx = request.auth
     require_owner(ctx)
     loc = salon_get(Location, ctx, location_id)
-    blocker = location_delete_blocker(loc)
-    if blocker:
-        raise HttpError(400, blocker)
-    loc.delete()
-    return OkOut()
+    if loc.closed_at is None:
+        raise HttpError(400, "La sede è già aperta")
+    with transaction.atomic():
+        reopen_location(loc, actor=ctx.user)
+    return loc
 
 
 # ---- Regole deposito -------------------------------------------------------

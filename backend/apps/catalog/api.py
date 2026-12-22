@@ -12,11 +12,10 @@ from django.db.models.deletion import ProtectedError
 from ninja import Router
 from ninja.errors import HttpError
 
-from apps.core.models import Location
 from apps.core.services import get_salon_by_slug, log_activity
 from common import ratelimit
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import open_location, require_scope
 from common.schemas import OkOut
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color, validate_category_in
@@ -64,8 +63,8 @@ PUBLIC_CATALOG_WINDOW_SECONDS = 300
 
 
 def _cabin_location(ctx, location_id):
-    """La sede del salone con quell'id (404 se è di un altro salone), None = tutte le sedi."""
-    return salon_get(Location, ctx, location_id) if location_id is not None else None
+    """La sede aperta del salone con quell'id (404 se è di un altro salone), None = tutte le sedi."""
+    return open_location(ctx, location_id) if location_id is not None else None
 
 
 @router.get("/cabins", auth=staff_auth, response=list[CabinOut])

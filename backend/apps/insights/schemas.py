@@ -134,6 +134,8 @@ class LocationKpisOut(Schema):
 
     location_id: int
     name: str
+    # Sede chiusa: compare solo nei periodi in cui ha lavorato.
+    closed: bool = False
     revenue: Decimal
     cash_in: Decimal
     sales_count: int

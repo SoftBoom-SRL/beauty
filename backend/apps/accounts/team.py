@@ -156,6 +156,16 @@ def invitation_location_ids(invitation) -> frozenset | None:
     return ids or None
 
 
+def _require_an_open_location(locations) -> None:
+    """400 se le sedi scelte sono tutte chiuse: chi le ha non potrebbe lavorare da nessuna parte.
+
+    Una chiusa insieme a quelle aperte si accetta: è la sede di prima di chi
+    aveva Nord e Mare, e ne vede ancora lo storico.
+    """
+    if locations and all(location.closed_at is not None for location in locations):
+        raise HttpError(400, "Scegli almeno una sede aperta")
+
+
 def invitation_locations(ctx, location_ids) -> list:
     """Le sedi da scrivere su un invito nuovo (lista vuota = tutte), con le regole di
     `set_member_locations`: sedi del salone (400), e chi è limitato ad alcune sedi
@@ -168,6 +178,7 @@ def invitation_locations(ctx, location_ids) -> list:
     found = list(Location.objects.filter(salon=ctx.salon, id__in=wanted).order_by("id"))
     if len(found) != len(wanted):
         raise HttpError(400, "Sede non valida")
+    _require_an_open_location(found)
     require_within_my_locations(ctx, wanted, "Scegli le sedi dell'invito fra quelle a cui hai accesso tu")
     return found
 
@@ -220,6 +231,7 @@ def set_member_locations(ctx, membership, location_ids) -> list:
     found = list(Location.objects.filter(salon=ctx.salon, id__in=wanted).order_by("id"))
     if len(found) != len(wanted):
         raise HttpError(400, "Sede non valida")
+    _require_an_open_location(found)
     if not ctx.is_owner:
         if membership.user_id == ctx.user.id:
             raise HttpError(403, "Non puoi modificare le tue sedi")
@@ -239,20 +251,21 @@ def members_only_in(location, together=()) -> list[str]:
     l'abbia deciso. Lo stesso per chi accetta dopo un invito per quella sede.
 
     `together`: gli id delle sedi eliminate insieme a questa (l'azione
-    «elimina» sull'elenco dell'admin). Contano come già andate: chi ha Nord e
-    Sud, eliminate insieme, resterebbe senza sedi anche se nessuna delle due
-    era la sua unica.
+    «elimina» sull'elenco dell'admin). Contano come già andate, e così le sedi
+    chiuse: chi ha Nord e Sud, eliminate insieme, resterebbe senza sedi anche se
+    nessuna delle due era la sua unica, e chi ha Nord e Mare, già chiusa, non
+    potrebbe più lavorare da nessuna parte.
     """
     from django.db.models import Count, F, Q
 
     from .models import Invitation, Membership
 
-    gone = {location.id, *together}
+    gone = Q(locations__in={location.id, *together}) | Q(locations__closed_at__isnull=False)
     # Tutte le sue sedi (`n`) sono fra quelle che se ne vanno (`n_gone`): con
     # la sola sede eliminata è «ha solo questa», come prima. Sottoquery e non
     # `locations=location`: il filtro sulla stessa relazione restringerebbe
     # anche il conteggio, che verrebbe sempre 1.
-    counts = {"n": Count("locations"), "n_gone": Count("locations", filter=Q(locations__in=gone))}
+    counts = {"n": Count("locations"), "n_gone": Count("locations", filter=gone)}
     with_location = Membership.locations.through.objects.filter(location_id=location.id)
     members = list(
         Membership.objects.filter(

@@ -17,7 +17,7 @@ import { performanceParams, servicesStats } from './performance.js';
  * Con la sede anche l'occupazione è di lì: le visite di quella sede sui suoi
  * turni di quella sede, come Analisi per sede. */
 export default function PerformancePanel({ perf: allPerf, operatorId, ...rest }) {
-  const { locations, fireToast, t } = useDash();
+  const { allLocations: locations, fireToast, t } = useDash();
   const [locId, setLocId] = useState(null);
   const filterLoc = operatorId ? chosenLocation(locations, locId) : null;
   const [byLoc, setByLoc] = useState(null);   // { loc, rows } della sede scelta

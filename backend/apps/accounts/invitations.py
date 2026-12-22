@@ -28,7 +28,7 @@ from django.utils import timezone
 from django.utils.html import escape
 from ninja.errors import HttpError
 
-from apps.core.services import emit_event, log_activity
+from apps.core.services import emit_event, log_activity, open_locations
 
 from .login_attempts import hit_account, reset_account
 from .models import Invitation, Membership, User, default_invitation_expiry
@@ -428,6 +428,8 @@ def preview_location_names(invitation) -> list[str]:
     per tutte le sedi (nessuna sede scelta) o il salone ne ha una sola: lì non
     c'è niente da dire.
     """
-    if invitation.salon.locations.count() < 2:
+    if open_locations(invitation.salon).count() < 2:
         return []
-    return list(invitation.locations.order_by("id").values_list("name", flat=True))
+    return list(
+        invitation.locations.filter(closed_at__isnull=True).order_by("id").values_list("name", flat=True)
+    )

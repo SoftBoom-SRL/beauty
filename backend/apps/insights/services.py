@@ -22,7 +22,7 @@ from datetime import date as date_cls
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import Count, DateField, OuterRef, Q, Subquery, Sum
+from django.db.models import Count, DateField, F, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -732,6 +732,14 @@ COMPARISON_KPIS = (
 )
 
 
+def _worked_in(location, start, end) -> bool:
+    """Vero se nel periodo la sede ha vendite o visite sue."""
+    return (
+        Sale.objects.filter(location=location, created_at__gte=start, created_at__lt=end).exists()
+        or Appointment.objects.filter(location=location, start__gte=start, start__lt=end).exists()
+    )
+
+
 def by_location(
     salon, period: str, date: date_cls | None = None, date_from: date_cls | None = None,
     date_to: date_cls | None = None, location_ids=None,
@@ -743,20 +751,27 @@ def by_location(
     `unassigned` dice quanto pesano, perché chi confronta lo sappia (sono le
     vendite al banco di prima che le vendite avessero una sede, e le visite
     importate senza sede). `location_ids` (None = tutte) limita le righe alle
-    sedi di chi chiama.
+    sedi di chi chiama. Una sede chiusa (`closed`) ha la sua riga, in fondo, nei
+    periodi in cui ha lavorato: fuori da quelli mostrerebbe solo ciò che non ha
+    sede.
     """
     from apps.core.models import Location  # lazy: core non dipende dagli insight
 
     start, end = resolve_range(period, date, date_from, date_to)
-    locations = Location.objects.filter(salon=salon).order_by("-is_default", "id")
+    locations = Location.objects.filter(salon=salon).order_by(
+        F("closed_at").asc(nulls_first=True), "-is_default", "id"
+    )
     if location_ids is not None:
         locations = locations.filter(id__in=location_ids)
     rows = []
     for location in locations:
+        if location.closed_at is not None and not _worked_in(location, start, end):
+            continue
         figures = kpis(salon, period, date, date_from, date_to, location_ids=frozenset({location.id}))
         rows.append({
             "location_id": location.id,
             "name": location.name,
+            "closed": location.closed_at is not None,
             **{key: figures[key] for key in COMPARISON_KPIS},
         })
     unassigned_sales = Sale.objects.filter(

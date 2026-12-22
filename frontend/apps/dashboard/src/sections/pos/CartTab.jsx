@@ -32,7 +32,7 @@ import { saleStock, saleStockLocation } from './stock.js';
 import { salesApi } from '../../api/sales.js';
 import { productsApi } from '../../api/inventory.js';
 import { useResource } from '../../hooks/useResource.js';
-import { posLocationParams } from '../../app/locationAccess.js';
+import { posLocationParams, siteCount } from '../../app/locationAccess.js';
 import { servicesForSale } from '../../app/locationPrices.js';
 import {
   centsToEur, dueFlags, dueLeftCents, emptyPayments, lineCents, money, opName,
@@ -43,8 +43,8 @@ export default function CartTab({ onGoHistory }) {
   const { t, lang, operators, services: allServices, serviceCategories, opColors, fireToast, hasScope, salon, locationId } = useDash();
   // I prezzi della sede attiva, come la nuova prenotazione (app/locationPrices.js).
   const services = useMemo(
-    () => servicesForSale(allServices, salon?.locations?.length || 0, locationId),
-    [allServices, salon?.locations?.length, locationId],
+    () => servicesForSale(allServices, siteCount(salon), locationId),
+    [allServices, salon, locationId],
   );
   const canSell = hasScope('sales');
   const packages = usePackages(canSell);

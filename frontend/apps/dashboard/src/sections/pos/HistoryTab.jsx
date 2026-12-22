@@ -25,7 +25,7 @@ import { chosenLocation, locationFilterParams } from '../../ui/locationFilter.js
 const LIMIT = 50;
 
 export default function HistoryTab() {
-  const { t, lang, operators, services, fireToast, hasScope, session, locations } = useDash();
+  const { t, lang, operators, services, fireToast, hasScope, session, allLocations } = useDash();
   const isOwner = !!session?.is_owner;
 
   /* ---- filters ---- */
@@ -38,7 +38,7 @@ export default function HistoryTab() {
   const [receipt, setReceipt] = useState('');      // '' tutte · 'true' con scontrino · 'false' senza
   // la sede (solo con più sedi; «Tutte le sedi» di serie, come in Analisi: rilievo 33)
   const [locId, setLocId] = useState(null);
-  const filterLoc = chosenLocation(locations, locId);
+  const filterLoc = chosenLocation(allLocations, locId);
   const qDeb = useDebounced(q, 300);
 
   /* ---- data ---- */
@@ -56,7 +56,7 @@ export default function HistoryTab() {
   const params = (offset) => ({
     kind: kind || null, date_from: dateFrom || null, date_to: dateTo || null,
     q: qDeb || null, operator_id: opId || null, due: dueOnly ? 1 : null, receipt: receipt || null, limit: LIMIT, offset,
-    ...locationFilterParams(locations, filterLoc),
+    ...locationFilterParams(allLocations, filterLoc),
   });
 
   /* Biglietto della richiesta in corso (useLatestRequest): ogni fetch ne
@@ -207,7 +207,7 @@ export default function HistoryTab() {
           <Icon name={dueOnly ? 'check' : 'clock'} size={14} color={dueOnly ? 'var(--ink)' : 'var(--muted)'} />{t('Da saldare', 'Left to pay')}
         </button>
         {/* in coda, per non spostare i filtri di sempre */}
-        <LocationSelect locations={locations} value={filterLoc} onChange={setLocId} t={t} />
+        <LocationSelect locations={allLocations} value={filterLoc} onChange={setLocId} t={t} />
       </div>
 
       <div className="t-sm" style={{ color: 'var(--muted-2)', marginBottom: 10 }}>

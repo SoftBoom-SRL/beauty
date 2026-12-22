@@ -24,9 +24,25 @@ class LocationOut(Schema):
         ),
     )
 
+    closed_at: Optional[datetime] = Field(
+        None,
+        description=(
+            "Quando la sede è stata chiusa (null = aperta). Una sede chiusa non si prenota, non si "
+            "incassa e non si sceglie più; la sua storia resta sua"
+        ),
+    )
+
     @staticmethod
     def resolve_opening_hours_week(obj):
         return location_opening_week(obj) if hasattr(obj, "salon_id") else None
+
+
+class LocationRemovedOut(Schema):
+    """Com'è finita: `closed` vero se la sede aveva una storia ed è stata chiusa,
+    falso se era vuota ed è stata eliminata."""
+
+    ok: bool = True
+    closed: bool = False
 
 
 class LocationIn(Schema):
@@ -153,6 +169,9 @@ class SalonOut(Schema):
     default_lang: str
     currency: str
     locations: list[LocationOut]
+    # Le sedi chiuse, per guardarne lo storico (Cassa, Analisi): non si scelgono
+    # per niente di nuovo.
+    closed_locations: list[LocationOut] = []
     settings: SettingsOut
 
 

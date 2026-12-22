@@ -149,6 +149,8 @@ class ProductOut(Schema):
         for level in obj.stock_levels.all():
             if allowed is not None and level.location_id not in allowed:
                 continue
+            if level.location.closed_at is not None:
+                continue  # sede chiusa: la sua merce è passata alla predefinita
             out.append({
                 "location_id": level.location_id,
                 "location_name": level.location.name,
