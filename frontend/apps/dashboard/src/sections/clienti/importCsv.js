@@ -204,8 +204,9 @@ export function parseFlexibleDate(raw, order = 'dmy') {
     if (!valid(d, mo, y)) return null;
     return y ? `${y}-${pad(mo)}-${pad(d)}` : `--${pad(mo)}-${pad(d)}`;
   }
-  m = /^(\d{1,2})\s+([a-zà-ú]+)\.?(?:\s+(\d{4}))?$/.exec(s);
-  if (m) { const mo = MONTHS[m[2]] || MONTHS[m[2].slice(0, 3)]; const d = +m[1]; const y = m[3] ? +m[3] : null; if (!mo || !valid(d, mo, y)) return null; return y ? `${y}-${pad(mo)}-${pad(d)}` : `--${pad(mo)}-${pad(d)}`; }
+  // «15 marzo 1990», e «15-mar» o «15-mar-90» come le riscrive Excel salvando
+  m = /^(\d{1,2})[\s-]+([a-zà-ú]+)\.?(?:[\s-]+(\d{2}|\d{4}))?$/.exec(s);
+  if (m) { const mo = MONTHS[m[2]] || MONTHS[m[2].slice(0, 3)]; const d = +m[1]; const y = m[3] ? fixYear(m[3]) : null; if (!mo || !valid(d, mo, y)) return null; return y ? `${y}-${pad(mo)}-${pad(d)}` : `--${pad(mo)}-${pad(d)}`; }
   m = /^([a-z]+)\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(s);
   if (m) { const mo = MONTHS[m[1]] || MONTHS[m[1].slice(0, 3)]; const d = +m[2]; const y = m[3] ? +m[3] : null; if (!mo || !valid(d, mo, y)) return null; return y ? `${y}-${pad(mo)}-${pad(d)}` : `--${pad(mo)}-${pad(d)}`; }
   return null;
@@ -240,6 +241,11 @@ export function splitFullName(full, surnameFirst = false) {
   return { first: parts.slice(i + 1).join(' '), last: parts.slice(0, i + 1).join(' ') };
 }
 
+/* L'esportazione mette un apostrofo davanti alle celle che Excel leggerebbe
+ * come formule (exportCsv.js): qui si toglie, o «@anna.nails» rientrava come
+ * «'@anna.nails» e il compleanno senza anno dei file già scaricati si perdeva. */
+const unguard = (v) => v.replace(/^'(?=[=+\-@])/, '');
+
 /** applica la mappatura → righe normalizzate con avvisi.
  *  - `lines`: numero di riga nel file di ogni riga di dati (vedi parseCsvLines);
  *  - `plausiblePhone`: la regola del telefono (isPlausiblePhone di
@@ -255,7 +261,7 @@ export function buildRows(dataRows, mapping, { dateOrder = 'dmy', lines = null, 
     const warn = [];
     let full = '', rev = '';
     mapping.forEach((k, i) => {
-      const v = String(cells[i] ?? '').trim();
+      const v = unguard(String(cells[i] ?? '').trim());
       if (!v || k === 'ignore') return;
       if (k === 'full_name') full = v;
       else if (k === 'full_name_rev') rev = v;
