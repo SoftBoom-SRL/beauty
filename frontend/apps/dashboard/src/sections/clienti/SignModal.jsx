@@ -29,6 +29,7 @@ const NO_DRAWING = { valid: false, png: null }; // il riquadro della firma ancor
  */
 export default function SignModal({ client, documents, documentId, health, appointmentId, onClose, onDone }) {
   const { t, fireToast } = useDash();
+  const [rows, setRows] = useState(documents || []);
   const [doc, setDoc] = useState(null);           // il modulo completo, col testo
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [readLang, setReadLang] = useState(client?.lang === 'en' ? 'en' : 'it');
@@ -65,6 +66,13 @@ export default function SignModal({ client, documents, documentId, health, appoi
   useEffect(() => { if (documentId) pick(documentId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // La dichiarazione cambiata altrove mentre lei legge entra nella bozza.
   useEffect(() => { setDraft((d) => rebaseHealth(d, health)); }, [health]);
+  useEffect(() => { setRows(documents || []); }, [documents]);
+  /* Il modulo o la dichiarazione sono cambiati mentre lei leggeva: si rileggono. */
+  const refresh = async () => {
+    const now = await clientConsentsApi.get(client.id);
+    setRows(now.documents);
+    setDraft((d) => rebaseHealth(d, now.health));
+  };
 
   const submit = async () => {
     if (busy || !doc) return;
@@ -83,20 +91,20 @@ export default function SignModal({ client, documents, documentId, health, appoi
       setDone(true);
       onDone && onDone();
     } catch (err) {
-      if (err?.status === 412) await reviewHealth();
-      else toastApiError(err, fireToast, t);
-      // 409: il modulo è cambiato mentre lo si leggeva → si torna alla scelta.
+      const changed = err?.status === 412;     // la dichiarazione di salute
+      if (!changed) toastApiError(err, fireToast, t);
+      if (changed || err?.status === 409) {
+        try {
+          await refresh();
+          // Il modulo aperto e la firma nel riquadro restano dove sono.
+          if (changed) fireToast({ msg: tc('La dichiarazione di salute è cambiata: controllala e premi di nuovo «Firma»', 'The health declaration has changed: check it and press “Sign” again'), icon: 'info' });
+        } catch (e) { toastApiError(e, fireToast, t); }
+      }
+      // 409: il modulo è cambiato mentre lo si leggeva → si torna alla scelta,
+      // riletta: la versione nuova ha un altro id, e dall'elenco di prima si
+      // riapriva la vecchia, che non si può più firmare (12-05, 22/12/2026).
       if (err?.status === 409) setDoc(null);
     } finally { setBusy(false); }
-  };
-  /* La dichiarazione è cambiata: si mostra quella nuova; il modulo aperto e la
-   * firma nel riquadro restano dove sono. */
-  const reviewHealth = async () => {
-    try {
-      const fresh = await clientConsentsApi.get(client.id);
-      setDraft((d) => rebaseHealth(d, fresh.health));
-      fireToast({ msg: tc('La dichiarazione di salute è cambiata: controllala e premi di nuovo «Firma»', 'The health declaration has changed: check it and press “Sign” again'), icon: 'info' });
-    } catch (err) { toastApiError(err, fireToast, t); }
   };
 
   // I testi per la cliente seguono la lingua in cui legge il modulo, non
@@ -138,7 +146,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
             loadingDoc ? <div className="skel" style={{ height: 220, borderRadius: 16 }} /> : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="t-meta" style={{ marginBottom: 4 }}>{t('Quale modulo?', 'Which form?')}</div>
-                {(documents || []).map((d) => {
+                {rows.map((d) => {
                   const meta = docStatusMeta(docStatus(d), t);
                   return (
                     <button key={d.document_id} className="dk-card dk-row" onClick={() => pick(d.document_id)}
@@ -152,7 +160,7 @@ export default function SignModal({ client, documents, documentId, health, appoi
                     </button>
                   );
                 })}
-                {!(documents || []).length && <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Nessun modulo da firmare: creali da Impostazioni → Moduli e consensi.', 'No forms to sign: create them in Settings → Forms & consents.')}</div>}
+                {!rows.length && <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Nessun modulo da firmare: creali da Impostazioni → Moduli e consensi.', 'No forms to sign: create them in Settings → Forms & consents.')}</div>}
               </div>
             )
           )}

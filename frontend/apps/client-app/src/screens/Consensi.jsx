@@ -48,9 +48,16 @@ export default function Consensi({ onBack }) {
   const [open, setOpen] = React.useState(null); // { kind: 'doc' | 'sig' | 'health', id? }
   const [busy, setBusy] = React.useState(false);
   const reload = () => setTick((n) => n + 1);
-  // La dichiarazione è cambiata mentre lei la scriveva: si rilegge sotto lo
-  // schermo aperto, che la prende (`useHealthDraft`) senza perdere niente.
+  // Il modulo o la dichiarazione sono cambiati mentre lei era dentro: si rilegge
+  // sotto lo schermo aperto. La bozza prende la dichiarazione nuova senza perdere
+  // niente (`useHealthDraft`), l'elenco i moduli di adesso.
   const refresh = async () => setData(await getConsents());
+  // Il salone ha pubblicato una versione nuova del modulo aperto: ha un altro id.
+  // Si torna all'elenco riletto; con quello di prima si riapriva la versione
+  // vecchia, che non c'è più, e lo schermo restava in caricamento (12-05 della
+  // revisione del 22/12/2026).
+  const outdated = (id) => refresh().catch(() => {})
+    .then(() => setOpen((o) => (o?.kind === 'doc' && o.id === id ? null : o)));
 
   const setPrefs = async (body, okMsg) => {
     if (busy) return;
@@ -64,7 +71,8 @@ export default function Consensi({ onBack }) {
   };
 
   if (open?.kind === 'doc') {
-    return <DocSign id={open.id} health={data?.health} refresh={refresh} onBack={() => setOpen(null)} onSigned={() => { setOpen(null); reload(); }} />;
+    return <DocSign id={open.id} health={data?.health} refresh={refresh} onOutdated={() => outdated(open.id)}
+      onBack={() => setOpen(null)} onSigned={() => { setOpen(null); reload(); }} />;
   }
   if (open?.kind === 'sig') return <SignedDoc id={open.id} onBack={() => setOpen(null)} />;
   if (open?.kind === 'health') {
@@ -230,9 +238,11 @@ function HealthInputs({ draft, onWrite, fields, t }) {
 }
 
 /* Leggere e firmare un modulo (esportato per i test). */
-export function DocSign({ id, health, refresh, onBack, onSigned }) {
+export function DocSign({ id, health, refresh, onBack, onOutdated, onSigned }) {
   const { t, lang, brand, client, fireToast } = useApp();
-  const { data: doc } = useApiData(() => getConsentDocument(id), [id], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: doc } = useApiData(() => getConsentDocument(id), [id], {
+    onError: (e) => { toastApiError(e, fireToast, t); if (e?.status === 404) onOutdated(); },
+  });
   const [pad, setPad] = React.useState({ valid: false, png: null });
   const [accepted, setAccepted] = React.useState(false);
   const [name, setName] = React.useState([client?.first_name, client?.last_name].filter(Boolean).join(' '));
@@ -257,7 +267,7 @@ export function DocSign({ id, health, refresh, onBack, onSigned }) {
           (e) => toastApiError(e, fireToast, t),
         );
       } else toastApiError(err, fireToast, t);
-      if (err?.status === 409) onBack();   // il modulo è stato aggiornato: si rilegge
+      if (err?.status === 409) await onOutdated();
     } finally { setBusy(false); }
   };
 

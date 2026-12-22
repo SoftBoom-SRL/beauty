@@ -93,7 +93,7 @@ test('il testo nella lingua della cliente, con l’italiano come ripiego', () =>
 /* ---- gli schermi veri (test/fake-app.mjs) ---------------------------------- */
 
 const { fail, fakeCtx, loadScreen, pending, reply, tap, text, calls: netCalls } = await import('./fake-app.mjs');
-const { findAll, mount, textOf } = await import('./load.mjs');
+const { button, findAll, mount, renderHook, textOf } = await import('./load.mjs');
 // Nel Profilo la pagina dei consensi è un componente muto: si guarda che si apra.
 const { default: Profilo } = await loadScreen('src/screens/Profilo.jsx', ['Consensi.jsx']);
 const { default: Consensi, DocSign, HealthForm, SignedDoc } = await loadScreen('src/screens/Consensi.jsx');
@@ -260,5 +260,46 @@ test('firma con la dichiarazione che ha davanti; se è cambiata la ricontrolla s
     assert.deepEqual([again.args[0].health, again.args[0].signature_png], [{ expected_updated_at: LATEX.updated_at }, 'data:image/png;base64,AA']);
     await reply(again, { id: 1 });
     assert.equal(signed, 1);
+  } finally { s.unmount(); }
+});
+
+test('12-05: pubblicata una versione nuova mentre la leggeva, si torna all’elenco riletto', async () => {
+  const doc = { id: 3, kind: 'privacy', title_it: 'Informativa privacy', body_it: 'Testo', warnings_it: '', requires_signature: false };
+  // firma e il server risponde 409, o riapre la vecchia e risponde 404: tutte e due tornano indietro
+  for (const [loaded, status] of [[true, 409], [false, 404]]) {
+    const { toasts } = fakeCtx({ client: { first_name: 'Giada' } });
+    let outdated = 0;
+    const s = mount(DocSign, { id: 3, health: null, refresh: async () => {}, onBack() {}, onOutdated: async () => { outdated += 1; }, onSigned() {} });
+    try {
+      const [get] = pending('get', '/api/consents/client/documents/3');
+      if (loaded) {
+        await reply(get, doc);
+        s.render();
+        findAll(s.tree, (el) => el.type === 'input' && el.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } });
+        s.render();
+        await tap(s, 'Firma');
+        await fail(pending('post', '/api/consents/client/signatures')[0], status, 'Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare');
+      } else await fail(get, status, 'Modulo non trovato');
+      assert.deepEqual([outdated, toasts.length], [1, 1], String(status));
+    } finally { s.unmount(); }
+  }
+
+  // l'elenco: riletto prima di chiudere il modulo, così la voce porta alla versione nuova
+  fakeCtx({ client: { first_name: 'Giada' } });
+  const { default: Page } = await loadScreen('src/screens/Consensi.jsx');
+  const row = (document_id, version) => ({ documents: [{ document_id, kind: 'privacy', title_it: 'Informativa privacy', version, status: 'outdated' }], signatures: [], health: null, preferences: PREFS });
+  const s = renderHook(Page, { onBack() {} });
+  try {
+    await reply(pending('get', '/api/consents/client/overview')[0], row(3, 1));
+    s.render();
+    button(s.result, /Informativa privacy/).props.onClick();
+    s.render();
+    assert.equal(s.result.props.id, 3);
+    s.result.props.onOutdated();
+    await reply(pending('get', '/api/consents/client/overview')[1], row(8, 2));
+    s.render();
+    button(s.result, /Informativa privacy/).props.onClick();
+    s.render();
+    assert.equal(s.result.props.id, 8);
   } finally { s.unmount(); }
 });

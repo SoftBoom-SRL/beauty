@@ -442,3 +442,27 @@ test('11-12: firmato l’ultimo modulo, o se la rilettura cade, il foglio della 
   sheet().props.onClose(); m.render();
   assert.equal(sheet(), null);
 });
+
+test('12-05: modulo aggiornato mentre la cliente lo legge, si sceglie dall’elenco riletto', async () => {
+  const { default: SignModal } = await loadComponent('apps/dashboard/src/sections/clienti/SignModal.jsx');
+  installDom();
+  const doc = (id) => ({ id, kind: 'privacy', title_it: 'Privacy', body_it: 'Testo', warnings_it: '', requires_signature: false });
+  const row = (document_id, version) => ({ document_id, kind: 'privacy', title_it: 'Privacy', version, status: 'missing' });
+  globalThis.__api = {
+    get: spy((path) => Promise.resolve(path.includes('/documents/') ? doc(Number(path.split('/').pop())) : { documents: [row(12, 2)], health: null })),
+    post: spy(() => Promise.reject(new globalThis.__ApiError(409, 'Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare'))),
+  };
+  const toasts = [];
+  globalThis.__dash = { t, lang: 'it', fireToast: (x) => toasts.push(x.msg) };
+  const m = mount(SignModal, { client: { id: 7, full_name: 'Maria Russo', lang: 'it' }, documents: [row(9, 1)], documentId: 9, health: null, onClose() {} });
+  mounted.push(m);
+  await flush(); m.render(); m.render();
+  find(m.tree, (el) => el.type === 'input' && el.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  m.render();
+  click(m, 'Firma');
+  await flush(); m.render();
+  assert.deepEqual(toasts, ['Il modulo è stato aggiornato: rileggi la versione nuova prima di firmare']);
+  find(m.tree, (el) => el.type === 'button' && textOf(el).startsWith('Privacy')).props.onClick();
+  await flush();
+  assert.equal(globalThis.__api.get.calls.at(-1)[0], '/api/consents/documents/12');   // prima riapriva la 9
+});
