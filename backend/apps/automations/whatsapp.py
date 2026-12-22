@@ -97,9 +97,11 @@ class TemplatesUnavailable(Exception):
 def _connection(salon):
     from apps.integrations.models import YourangConnection  # lazy: integrations importa automations
 
-    return YourangConnection.objects.filter(
-        salon=salon, status=YourangConnection.Status.CONNECTED
-    ).first()
+    # Anche in ERROR: è l'esito dell'ultima sync oraria, quasi sempre un guasto
+    # passeggero (`sync_yourang`), e fermava i promemoria fino a quella dopo.
+    # Chi ha scollegato (DISCONNECTED) resta fuori.
+    status = YourangConnection.Status
+    return YourangConnection.objects.filter(salon=salon, status__in=(status.CONNECTED, status.ERROR)).first()
 
 
 def can_send(conn) -> bool:
@@ -395,23 +397,45 @@ def _claim(automation: Automation, appointment, key: str) -> AutomationSend | No
     return rows.get() if claimed else None
 
 
+# Un 4xx non cambia ritentando (modello rifiutato, numero non valido), tranne
+# il limite di frequenza e l'accesso: un token appena sostituito da un
+# ricollegamento risponde 401, e al giro dopo quello nuovo funziona.
+_RETRY_STATUSES = (401, 403, 429)
+
+
 def _error_text(exc: Exception) -> tuple[str, bool]:
     """(testo dell'errore, si può ritentare?)."""
     if isinstance(exc, httpx.HTTPStatusError):
         response = exc.response
         try:
-            details = (response.json().get("error") or {}).get("details") or {}
-        except ValueError:
-            details = {}
-        reason = details.get("reason") or f"HTTP {response.status_code}"
-        # Un 4xx (modello rifiutato, numero non valido…) non cambia ritentando,
-        # tranne il limite di frequenza.
-        return reason, response.status_code >= 500 or response.status_code == 429
+            error = response.json().get("error")
+        except (ValueError, AttributeError):
+            error = None
+        # Le API di Yourang danno un oggetto con il motivo, il servizio dei
+        # token (standard OAuth) solo una parola: leggerla come oggetto era un
+        # errore interno, e chiudeva il messaggio al primo tentativo.
+        details = error.get("details") if isinstance(error, dict) else None
+        reason = details.get("reason") if isinstance(details, dict) else error if isinstance(error, str) else None
+        status = response.status_code
+        return reason or f"HTTP {status}", status >= 500 or status in _RETRY_STATUSES
     return str(exc) or exc.__class__.__name__, True
 
 
-def _send(client_api, automation: Automation, appointment, send: AutomationSend) -> None:
+def _log_failure(automation: Automation, appointment, error: str) -> None:
+    """Un messaggio che non partirà più: il salone lo legge nel registro attività."""
     from apps.core.services import log_activity  # lazy
+
+    log_activity(
+        automation.salon,
+        "automation.send_failed",
+        f"WhatsApp non inviato ({automation.name}) a {appointment.client.first_name}: {error}"[:255],
+        location=appointment.location_id,
+        payload={"automation_id": automation.id, "appointment_id": appointment.id},
+    )
+
+
+def _send(client_api, automation: Automation, appointment, send: AutomationSend) -> None:
+    from apps.integrations.client import TokenError  # lazy: integrations importa automations
     from common.phone import normalize_phone
 
     reason = skip_reason(automation, appointment.client)
@@ -427,6 +451,8 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
             parameter_values(automation, appointment),
             idempotency_key=f"youty-automation-send-{send.pk}",
         )
+    except TokenError:
+        raise  # la richiesta non è mai partita: non è questo messaggio ad aver fallito
     except (httpx.HTTPError, RuntimeError) as exc:
         error, retry = _error_text(exc)
         send.status, send.error = AutomationSend.Status.FAILED, error[:300]
@@ -434,21 +460,37 @@ def _send(client_api, automation: Automation, appointment, send: AutomationSend)
             send.attempts = MAX_ATTEMPTS
         send.save(update_fields=["status", "error", "attempts", "updated_at"])
         if send.attempts >= MAX_ATTEMPTS:
-            log_activity(
-                automation.salon,
-                "automation.send_failed",
-                f"WhatsApp non inviato ({automation.name}) a {appointment.client.first_name}: {error}"[:255],
-                location=appointment.location_id,
-                payload={"automation_id": automation.id, "appointment_id": appointment.id},
-            )
+            _log_failure(automation, appointment, error)
         return
     send.status, send.error = AutomationSend.Status.SENT, ""
     send.save(update_fields=["status", "error", "updated_at"])
 
 
+def _put_off(automation: Automation, appointment, send: AutomationSend, reason: str) -> None:
+    """Yourang non dà un token valido: il messaggio torna in attesa, senza contare il tentativo.
+
+    Con tre tentativi in un quarto d'ora un guasto del servizio dei token
+    bruciava tutti i promemoria del mattino. Al giro dopo si riprova, finché il
+    messaggio ha senso (LOOKBACK). Il salone lo legge una volta sola.
+    """
+    from apps.core.services import log_activity  # lazy
+
+    if not send.error:
+        log_activity(
+            automation.salon,
+            "automation.send_failed",
+            f"WhatsApp in attesa ({automation.name}): {reason}"[:255],
+            location=appointment.location_id,
+            payload={"automation_id": automation.id, "appointment_id": appointment.id},
+        )
+    send.status, send.error = AutomationSend.Status.FAILED, reason[:300]
+    send.attempts -= 1
+    send.save(update_fields=["status", "error", "attempts", "updated_at"])
+
+
 def run(now: dt.datetime | None = None) -> dict:
     """Invia i messaggi di cui è l'ora, per tutte le automazioni attive con un modello."""
-    from apps.integrations.client import YourangClient  # lazy
+    from apps.integrations.client import TokenError, YourangClient  # lazy
 
     now = now or timezone.now()
     counts = {"sent": 0, "failed": 0, "skipped": 0}
@@ -471,12 +513,18 @@ def run(now: dt.datetime | None = None) -> dict:
                     continue
                 try:
                     _send(client_api, automation, appointment, send)
+                except TokenError as exc:
+                    logger.warning("Automazione %s rimandata: %s", automation.id, exc)
+                    _put_off(automation, appointment, send, str(exc))
+                    counts["failed"] += 1
+                    break  # senza accesso non partirebbe nemmeno il resto del giro
                 except Exception:  # noqa: BLE001 - una cliente non deve fermare il giro
                     logger.exception("Invio automazione %s non riuscito", automation.id)
                     AutomationSend.objects.filter(pk=send.pk).update(
                         status=AutomationSend.Status.FAILED, attempts=MAX_ATTEMPTS,
                         error="errore interno",
                     )
+                    _log_failure(automation, appointment, "errore interno")
                     counts["failed"] += 1
                     continue
                 counts[send.status] += 1

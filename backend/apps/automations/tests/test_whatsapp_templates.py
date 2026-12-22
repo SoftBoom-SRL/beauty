@@ -23,12 +23,13 @@ from apps.catalog.models import Service, ServiceCategory
 from apps.clients.models import Client
 from apps.core.models import ActivityLog, Salon
 from apps.integrations import client as yourang_client
+from apps.integrations.client import TokenError
 from apps.integrations.models import YourangConnection
 from apps.staff.models import Operator
 from common.testing import aware, bearer
 
 from ..models import Automation, AutomationSend
-from ..whatsapp import due_at, run
+from ..whatsapp import _error_text, due_at, run
 
 SEND = "apps.integrations.client.YourangClient.send_whatsapp_template"
 LIST = "apps.integrations.client.YourangClient.list_whatsapp_templates"
@@ -238,6 +239,57 @@ class RunTests(WhatsAppAutomationTestBase):
             self.assertEqual(run(later + dt.timedelta(minutes=5))["sent"], 1)
         first, second = send.call_args_list
         self.assertEqual(first.kwargs["idempotency_key"], second.kwargs["idempotency_key"])
+
+    def test_an_access_problem_does_not_burn_the_reminder(self):
+        """05-06 della revisione del 22/12/2026: 401 al primo giro, Yourang a posto al secondo."""
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=[_http_error(401, "token_expired"), {}]) as send:
+            self.assertEqual(run(later)["failed"], 1)
+            self.assertEqual(run(later + dt.timedelta(minutes=5))["sent"], 1)
+        self.assertEqual(send.call_count, 2)
+
+    def test_without_a_valid_token_the_messages_wait(self):
+        """Il servizio dei token è giù per mezz'ora: nessun tentativo consumato, una riga nel registro."""
+        self.automation()
+        start = timezone.now() + dt.timedelta(hours=24, minutes=5)
+        self.appointment(start)
+        self.appointment(start + dt.timedelta(minutes=1))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        with patch(SEND, side_effect=TokenError("Accesso a Yourang non rinnovato (HTTP 503)")) as send:
+            for minutes in range(0, 30, 5):
+                run(later + dt.timedelta(minutes=minutes))
+        self.assertEqual(send.call_count, 6)  # il giro si ferma al primo messaggio
+        waiting = ActivityLog.objects.get(salon=self.salon, type="automation.send_failed")
+        self.assertIn("in attesa", waiting.summary)
+        with patch(SEND) as send:
+            self.assertEqual(run(later + dt.timedelta(minutes=35))["sent"], 2)
+
+    def test_a_failed_hourly_sync_does_not_stop_the_reminders(self):
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        later = timezone.now() + dt.timedelta(minutes=10)
+        for status, sent in ((YourangConnection.Status.DISCONNECTED, 0), (YourangConnection.Status.ERROR, 1)):
+            YourangConnection.objects.filter(salon=self.salon).update(status=status)
+            with self.subTest(status=status), patch(SEND) as send:
+                self.assertEqual(run(later)["sent"], sent)
+            self.assertEqual(send.call_count, sent)
+
+    def test_an_oauth_style_error_is_read_and_an_internal_one_is_written(self):
+        request = httpx.Request("POST", "https://api.test/x")
+        plain = httpx.HTTPStatusError(
+            "503", request=request,
+            response=httpx.Response(503, request=request, json={"error": "temporarily_unavailable"}),
+        )
+        self.assertEqual(_error_text(plain), ("temporarily_unavailable", True))
+        self.assertEqual(_error_text(_http_error(400, "template_not_found")), ("template_not_found", False))
+        self.automation()
+        self.appointment(timezone.now() + dt.timedelta(hours=24, minutes=5))
+        with patch(SEND, side_effect=ValueError("imprevisto")) as send:
+            self.assertEqual(run(timezone.now() + dt.timedelta(minutes=10))["failed"], 1)
+        send.assert_called_once()
+        self.assertTrue(ActivityLog.objects.filter(salon=self.salon, type="automation.send_failed").exists())
 
     def test_a_send_cut_off_by_a_deploy_is_taken_up_again(self):
         """05-11 della revisione del 22/12/2026: la riga restava «in invio» per sempre."""
