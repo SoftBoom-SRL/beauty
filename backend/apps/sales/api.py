@@ -31,12 +31,13 @@ from common.utils import salon_get
 from apps.agenda.models import Appointment
 from apps.agenda.schemas import AppointmentOut
 from apps.clients.models import Client
+from apps.core.once import record_once
 from apps.core.services import log_activity, open_locations
 
 from . import corrections, notes, reports, serializers, stripe_service, stripe_webhooks
 from .checkout import checkout_appointment, other_visits_to_cash
 from .dues import client_amount_due, open_dues
-from .models import Sale
+from .models import CashAdjustment, Sale
 from .schemas import (
     CashMovementIn,
     CashMovementOut,
@@ -108,6 +109,7 @@ def checkout_other_visits(request, appointment_id: int):
 
 @router.post("/pos", auth=staff_auth, response=SaleDetailOut)
 def pos_sale(request, data: PosIn):
+    """Vendita al banco, senza appuntamento."""
     ctx = request.auth
     require_scope(ctx, "sales")
     client = None
@@ -115,20 +117,28 @@ def pos_sale(request, data: PosIn):
         client = salon_get(Client, ctx, data.client_id)
     location = requested_location(ctx, data.location_id)
     payload = data.dict()
-    sale = finalize_sale(
-        ctx.salon,
-        kind=Sale.Kind.POS,
-        location=location,
-        blocks=payload["blocks"],
-        payments=payload["payments"],
-        client=client,
-        coupon_code=payload["coupon_code"],
-        actor=ctx.user,
-        allow_due=payload["leave_due"],
-        write_off=payload["write_off"],
-        receipt_issued=payload["receipt_issued"],
-    )
-    return serializers.sale_detail(sale)
+
+    def sell():
+        return finalize_sale(
+            ctx.salon,
+            kind=Sale.Kind.POS,
+            location=location,
+            blocks=payload["blocks"],
+            payments=payload["payments"],
+            client=client,
+            coupon_code=payload["coupon_code"],
+            actor=ctx.user,
+            allow_due=payload["leave_due"],
+            write_off=payload["write_off"],
+            receipt_issued=payload["receipt_issued"],
+        )
+
+    return serializers.sale_detail(record_once(ctx.salon, "pos", data, sell, find=_sale_finder(ctx)))
+
+
+def _sale_finder(ctx):
+    """Per `record_once`: ritrova la vendita (None se intanto è stata annullata)."""
+    return lambda sale_id: Sale.objects.filter(salon=ctx.salon, pk=sale_id).first()
 
 
 # ---- Conti da saldare --------------------------------------------------------
@@ -184,7 +194,11 @@ def settle(request, sale_id: int, data: SettleIn):
     require_scope(ctx, "sales")
     sale = salon_get(Sale, ctx, sale_id)
     location = _settling_location(ctx, sale, data.location_id)
-    sale = settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user, location=location)
+    sale = record_once(
+        ctx.salon, f"settle:{sale_id}", data,
+        lambda: settle_sale(ctx.salon, sale_id, data.dict()["payments"], actor=ctx.user, location=location),
+        find=_sale_finder(ctx),
+    )
     return serializers.sale_detail(sale)
 
 
@@ -556,9 +570,13 @@ def create_cash_movement(request, data: CashMovementIn):
     require_scope(ctx, "sales")
     require_owner(ctx)
     location = requested_location(ctx, data.location_id)
-    movement = corrections.record_cash_movement(
-        ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
-        location=location, actor=ctx.user,
+    movement = record_once(
+        ctx.salon, "cash_movement", data,
+        lambda: corrections.record_cash_movement(
+            ctx.salon, amount=data.amount, method=data.method, reason=data.reason, day=data.day,
+            location=location, actor=ctx.user,
+        ),
+        find=lambda movement_id: CashAdjustment.objects.filter(salon=ctx.salon, pk=movement_id).first(),
     )
     return reports.movement_out(movement)
 

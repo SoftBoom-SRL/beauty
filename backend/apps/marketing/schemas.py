@@ -4,6 +4,8 @@ from typing import Optional
 
 from ninja import Field, Schema
 
+from common.schemas import SentOnceIn
+
 from .codes import code_for, effective_status
 
 
@@ -64,7 +66,7 @@ class CouponRedeemIn(Schema):
 # ---- Gift card ---------------------------------------------------------------
 
 
-class GiftCardIn(Schema):
+class GiftCardIn(SentOnceIn):
     """Carta venduta dallo staff.
 
     `kind`: «gift» (regalo) o «prepaid» (trattamento già pagato dalla cliente,
@@ -199,7 +201,7 @@ class GiftCardMovementOut(Schema):
     sale_id: Optional[int] = None
 
 
-class TopUpIn(Schema):
+class TopUpIn(SentOnceIn):
     """Ricarica di una carta a importo: quanto si carica, come lo paga la cliente
     e in quale sede (`location_id`)."""
 
@@ -240,13 +242,18 @@ class ExclusiveQuoteOut(Schema):
     membership: Optional[ExclusiveMembershipOut] = None
 
 
-class ExclusiveSubscribeIn(Schema):
+class ExclusiveSubscribeIn(SentOnceIn):
     """Iscrizione o rinnovo: come paga la cliente la quota (non con gift card) e
-    in quale sede (`location_id`)."""
+    in quale sede (`location_id`).
+
+    `amount` e `expires_on`, facoltativi: la quota e la nuova scadenza mostrate a
+    chi incassa (GET sulla stessa cliente). Se intanto sono cambiate, 409."""
 
     method: str = Field(max_length=20)
     receipt_issued: bool = True
     location_id: Optional[int] = None  # come GiftCardIn.location_id
+    amount: Optional[Decimal] = None
+    expires_on: Optional[date] = None
 
 
 # ---- Fedeltà -----------------------------------------------------------------

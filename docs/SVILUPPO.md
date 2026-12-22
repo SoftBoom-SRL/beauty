@@ -45,7 +45,9 @@ Le app, con i moduli di dominio principali:
 - **core** — salone, sedi, impostazioni, regole della caparra, registro attività.
   `services.py` (`log_activity`, `emit_event`, `get_salon_by_slug`,
   `default_location`, `open_locations`, `location_delete_blocker`: quando una
-  sede non si può eliminare, per API e admin), `locations.py` (la sede con una
+  sede non si può eliminare, per API e admin), `once.py` (`record_once`: un
+  incasso mandato due volte si registra una volta sola, con la chiave di
+  `common.schemas.SentOnceIn`), `locations.py` (la sede con una
   storia si chiude, quella vuota si elimina; si riapre), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle

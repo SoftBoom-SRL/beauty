@@ -14,7 +14,7 @@ import calendar
 import datetime as dt
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -92,7 +92,8 @@ def quote_for(salon, client) -> dict:
 
 
 def subscribe(
-    salon, client, *, method: str, actor=None, receipt_issued: bool = True, location=None
+    salon, client, *, method: str, actor=None, receipt_issued: bool = True, location=None,
+    seen_amount: Decimal | None = None, seen_expires_on: dt.date | None = None,
 ) -> ExclusiveMembership:
     """Iscrive la cliente alla Exclusive Card, o la rinnova, e incassa la quota.
 
@@ -100,6 +101,11 @@ def subscribe(
     `renewal_price`, un anno in più dalla scadenza attuale. Nuova o scaduta:
     `price`, un anno da oggi. La quota è una vendita al banco (riga
     `membership`) della sede `location`, con il metodo di pagamento indicato.
+
+    `seen_amount` e `seen_expires_on`: la quota e la nuova scadenza lette a video
+    (`quote_for`). Con la stessa cliente aperta su due postazioni la seconda
+    leggeva ancora «Iscrizione: € 30», e incassava un rinnovo che nessuno aveva
+    chiesto (11-07 della revisione del 22/12/2026): se intanto sono cambiate, 409.
     """
     from apps.sales.models import Payment
     from apps.sales.services import record_membership_sale  # lazy: la cassa importa il marketing
@@ -127,7 +133,19 @@ def subscribe(
             current.started_on = today
             current.expires_on = add_year(today)
             current.renewals += 1
-        current.save()
+        if (seen_amount is not None and seen_amount != amount) or (
+            seen_expires_on is not None and seen_expires_on != current.expires_on
+        ):
+            raise HttpError(
+                409, f"Intanto l'iscrizione è cambiata: ora sono €{amount}, fino al "
+                f"{current.expires_on.strftime('%d/%m/%Y')}. Controlla prima di incassare"
+            )
+        try:
+            with transaction.atomic():
+                current.save()
+        except IntegrityError:
+            # Due prime iscrizioni nello stesso istante: l'altra è già scritta.
+            raise HttpError(409, "Un'altra postazione ha appena iscritto questa cliente: controlla prima di incassare")
         record_membership_sale(
             salon, client, amount, method=method, actor=actor, receipt_issued=receipt_issued, location=location
         )

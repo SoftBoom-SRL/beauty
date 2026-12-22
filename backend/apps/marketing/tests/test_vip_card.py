@@ -60,6 +60,17 @@ class VipCardTests(GiftCardTestBase):
         self.assertEqual(top_up.sale.client_id, self.sofia.id)
         self.assertEqual(self._cash_in(), Decimal("150.00"))  # 100 venduta + 50 ricarica
 
+    def test_a_card_sold_and_topped_up_twice_by_a_lost_answer(self):
+        """03-17 della revisione del 22/12/2026: caduta la rete si ripreme, e il credito raddoppiava."""
+        sold = {"value": "100.00", "paid": True, "paid_method": "cash", "recipient_name": "Anna", "request_key": "k-1"}
+        ids = {self._post("/api/marketing/gift-cards", sold).json()["id"] for _ in range(2)}
+        self.assertEqual((len(ids), GiftCard.objects.count(), Sale.objects.count()), (1, 1, 1))
+        card = GiftCard.objects.get()
+        for _ in range(2):
+            res = self._top_up(card, "50.00", "card", request_key="k-2")
+            self.assertEqual((res.status_code, res.json()["balance"]), (200, "150.00"), res.content)
+        self.assertEqual(Sale.objects.count(), 2)
+
     def test_a_spent_card_comes_back_with_a_top_up(self):
         card = self._sell(value="40.00")
         redeem_gift_card(self.salon, card.code, Decimal("40"))

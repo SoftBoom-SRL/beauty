@@ -2,6 +2,7 @@
 // card, programmi fedeltà con le iscritte, comunicazioni.
 // (Regole comuni ai moduli di api/: vedi l'intestazione di core.js.)
 import { api } from '@youty/shared';
+import { sendOnce } from './sendOnce.js';
 
 export const couponsApi = {
   list: (params) => api.get('/api/marketing/coupons', { params }),
@@ -13,9 +14,9 @@ export const couponsApi = {
 
 export const giftCardsApi = {
   list: (params) => api.get('/api/marketing/gift-cards', { params }),
-  create: (body) => api.post('/api/marketing/gift-cards', body),
+  create: (body) => sendOnce('gift-card', (request_key) => api.post('/api/marketing/gift-cards', { ...body, request_key })),
   markPaid: (id, body) => api.post(`/api/marketing/gift-cards/${id}/mark-paid`, body),
-  topUp: (id, body) => api.post(`/api/marketing/gift-cards/${id}/top-up`, body),
+  topUp: (id, body) => sendOnce('top-up:' + id, (request_key) => api.post(`/api/marketing/gift-cards/${id}/top-up`, { ...body, request_key })),
   // carta creata per errore: resta nello storico, saldo a zero, non più spendibile
   cancel: (id, body) => api.post(`/api/marketing/gift-cards/${id}/cancel`, body),
   // saldo cambiato a mano, senza incasso: { amount (+/−) | new_balance, note }
@@ -29,8 +30,9 @@ export const exclusiveApi = {
   list: (params) => api.get('/api/marketing/exclusive-cards', { params }),
   // { renewal, amount, expires_on, membership | null }
   ofClient: (clientId) => api.get(`/api/marketing/exclusive-cards/client/${clientId}`),
-  // { method, receipt_issued }: iscrive o rinnova e incassa la quota
-  subscribe: (clientId, body) => api.post(`/api/marketing/exclusive-cards/client/${clientId}/subscribe`, body),
+  // { method, receipt_issued, amount, expires_on }: iscrive o rinnova e incassa la quota
+  // (409 se intanto quota o nuova scadenza non sono più quelle mostrate)
+  subscribe: (clientId, body) => sendOnce('exclusive:' + clientId, (request_key) => api.post(`/api/marketing/exclusive-cards/client/${clientId}/subscribe`, { ...body, request_key })),
 };
 
 export const loyaltyApi = {

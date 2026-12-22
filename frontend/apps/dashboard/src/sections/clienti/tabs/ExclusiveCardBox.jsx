@@ -6,7 +6,7 @@
 // Promozioni → Exclusive Card per iscrivere una cliente scelta lì: `onSubscribed`
 // aggiorna l'elenco, `autoOpen` apre subito il pagamento.
 import { useState } from 'react';
-import { Icon, fmtEurNoFree, toastApiError } from '@youty/shared';
+import { ApiError, Icon, fmtEurNoFree, toastApiError } from '@youty/shared';
 import { useDash } from '../../../ctx.jsx';
 import { useResource } from '../../../hooks/useResource.js';
 import { exclusiveApi } from '../../../api/marketing.js';
@@ -30,6 +30,8 @@ export default function ExclusiveCardBox({ clientId, onSubscribed, autoOpen = fa
     try {
       const res = await exclusiveApi.subscribe(clientId, {
         method: form.method, receipt_issued: form.receipt, ...posLocationParams(salon, locationId),
+        // quello che si legge qui: se un'altra postazione l'ha già iscritta, il server non incassa un rinnovo
+        amount: data.amount, expires_on: data.expires_on,
       });
       fireToast({ msg: t(`Exclusive Card attiva fino al ${dateLabel(res.expires_on, 'it')}`, `Exclusive Card active until ${dateLabel(res.expires_on, 'en')}`), icon: 'check' });
       setForm(null);
@@ -38,6 +40,7 @@ export default function ExclusiveCardBox({ clientId, onSubscribed, autoOpen = fa
     } catch (err) {
       toastApiError(err, fireToast, t);
       setForm((f) => ({ ...f, busy: false }));
+      if (err instanceof ApiError && err.status === 409) setRev((n) => n + 1);   // il riquadro rilegge quota e scadenza
     }
   };
 

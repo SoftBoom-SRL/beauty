@@ -315,6 +315,13 @@ class ShopOrderCorrectionTests(CorrectionTestBase):
 
 
 class CashMovementTests(CorrectionTestBase):
+    def test_lo_stesso_movimento_mandato_due_volte_si_registra_una_volta(self):
+        """10-03 della revisione del 22/12/2026: caduta la rete si ripreme «Registra»."""
+        for _ in range(2):
+            res = self._move("-20.00", reason="Cancelleria", request_key="k-1")
+            self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(CashAdjustment.objects.count(), 1)
+
     def test_un_movimento_entra_nella_cassa_del_giorno_come_rettifica(self):
         self._sale([{"method": "card", "amount": "100.00"}])
         res = self._move("20.00", reason="Fondo cassa versato")

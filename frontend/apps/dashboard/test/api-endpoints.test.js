@@ -13,7 +13,7 @@ import { packagesApi, serviceCategoriesApi, servicesApi } from '../src/api/catal
 import { clientCategoriesApi, clientNotesApi, clientsApi, techSheetsApi } from '../src/api/clients.js';
 import { movementsApi, ordersApi, productCategoriesApi, productsApi, suppliersApi } from '../src/api/inventory.js';
 import { salesApi, stripeConnectApi } from '../src/api/sales.js';
-import { communicationsApi, couponsApi, giftCardsApi, loyaltyApi } from '../src/api/marketing.js';
+import { communicationsApi, couponsApi, exclusiveApi, giftCardsApi, loyaltyApi } from '../src/api/marketing.js';
 import { automationsApi } from '../src/api/automations.js';
 import { insightsApi } from '../src/api/insights.js';
 import { invitationsApi, membersApi, rolesApi, staffAccountApi } from '../src/api/team.js';
@@ -180,11 +180,9 @@ const CASES = [
   // vendite
   [() => salesApi.list(P), ['GET', '/api/sales/', { params: P }]],
   [() => salesApi.get(91), ['GET', '/api/sales/91']],
-  [() => salesApi.pos(B), ['POST', '/api/sales/pos', { body: B }]],
   [() => salesApi.checkout(101, B), ['POST', '/api/sales/checkout/101', { body: B }]],
   [() => salesApi.otherVisits(101), ['GET', '/api/sales/checkout/101/other-visits']],
   [() => salesApi.dues(12), ['GET', '/api/sales/dues', { params: { client_id: 12 } }]],
-  [() => salesApi.settle(91, B), ['POST', '/api/sales/91/settle', { body: B }]],
   [() => salesApi.void(91), ['POST', '/api/sales/91/void']],
   [() => salesApi.register('2026-11-03'), ['GET', '/api/sales/register', { params: { date: '2026-11-03' } }]],
   [() => salesApi.register('2026-11-03', { location_id: 2 }), ['GET', '/api/sales/register', { params: { date: '2026-11-03', location_id: 2 } }]],
@@ -192,7 +190,6 @@ const CASES = [
   [() => salesApi.addNote(B), ['POST', '/api/sales/notes', { body: B }]],
   [() => salesApi.removeNote(7), ['DELETE', '/api/sales/notes/7']],
   [() => salesApi.correctPayments(91, B), ['POST', '/api/sales/91/correct-payments', { body: B }]],
-  [() => salesApi.cashMovement(B), ['POST', '/api/sales/cash-movements', { body: B }]],
   [() => salesApi.corrections(P), ['GET', '/api/sales/corrections', { params: P }]],
   [() => stripeConnectApi.status(), ['GET', '/api/sales/stripe/connect/status']],
   [() => stripeConnectApi.start(), ['POST', '/api/sales/stripe/connect/start', { body: {} }]],
@@ -205,12 +202,12 @@ const CASES = [
   [() => couponsApi.remove(111), ['DELETE', '/api/marketing/coupons/111']],
   [() => couponsApi.redeem(111), ['POST', '/api/marketing/coupons/111/redeem', { body: {} }]],
   [() => giftCardsApi.list(P), ['GET', '/api/marketing/gift-cards', { params: P }]],
-  [() => giftCardsApi.create(B), ['POST', '/api/marketing/gift-cards', { body: B }]],
   [() => giftCardsApi.markPaid(121, { method: 'cash' }), ['POST', '/api/marketing/gift-cards/121/mark-paid', { body: { method: 'cash' } }]],
-  [() => giftCardsApi.topUp(121, { amount: '50.00', method: 'card' }), ['POST', '/api/marketing/gift-cards/121/top-up', { body: { amount: '50.00', method: 'card' } }]],
   [() => giftCardsApi.cancel(121, { reason: 'errore' }), ['POST', '/api/marketing/gift-cards/121/cancel', { body: { reason: 'errore' } }]],
   [() => giftCardsApi.adjust(121, { amount: '-10.00', note: 'errore' }), ['POST', '/api/marketing/gift-cards/121/adjust', { body: { amount: '-10.00', note: 'errore' } }]],
   [() => giftCardsApi.movements(121), ['GET', '/api/marketing/gift-cards/121/movements']],
+  [() => exclusiveApi.list(P), ['GET', '/api/marketing/exclusive-cards', { params: P }]],
+  [() => exclusiveApi.ofClient(12), ['GET', '/api/marketing/exclusive-cards/client/12']],
   [() => loyaltyApi.list(), ['GET', '/api/marketing/loyalty-programs']],
   [() => loyaltyApi.list({ active: true }), ['GET', '/api/marketing/loyalty-programs', { params: { active: true } }]],
   [() => loyaltyApi.create(B), ['POST', '/api/marketing/loyalty-programs', { body: B }]],
@@ -310,13 +307,40 @@ const CASES = [
 
 const expected = ([method, path, rest = {}]) => ({ method, path, ...rest });
 
-test('ogni funzione di api/ fa una chiamata con metodo, percorso, parametri e corpo attesi', () => {
+test('ogni funzione di api/ fa una chiamata con metodo, percorso, parametri e corpo attesi', async () => {
   for (const [fn, want] of CASES) {
     calls.length = 0;
     reply = () => REPLY;
-    const out = fn();
+    const out = await fn();
     assert.deepEqual(calls, [expected(want)], `${want[0]} ${want[1]}`);
     assert.equal(out, REPLY, `${want[0]} ${want[1]}: restituisce la risposta di api così com'è`);
+  }
+});
+
+/* Gli incassi portano una chiave in più, che il server riconosce se la richiesta
+ * arriva due volte (api/sendOnce.js): il resto del corpo arriva com'è. */
+const PAID_ONCE = [
+  [() => salesApi.pos(B), '/api/sales/pos'],
+  [() => salesApi.settle(91, B), '/api/sales/91/settle'],
+  [() => salesApi.cashMovement(B), '/api/sales/cash-movements'],
+  [() => giftCardsApi.create(B), '/api/marketing/gift-cards'],
+  [() => giftCardsApi.topUp(121, B), '/api/marketing/gift-cards/121/top-up'],
+  [() => exclusiveApi.subscribe(12, B), '/api/marketing/exclusive-cards/client/12/subscribe'],
+];
+
+test('gli incassi portano la loro chiave: la stessa finché il server non ha risposto', async () => {
+  for (const [fn, path] of PAID_ONCE) {
+    calls.length = 0;
+    reply = () => Promise.reject(new TypeError('Failed to fetch'));
+    await assert.rejects(fn);
+    reply = () => REPLY;
+    assert.equal(await fn(), REPLY);   // dopo l'errore di rete si ripreme: è lo stesso incasso
+    await fn();                        // e questo è un altro
+    const keys = calls.map((c) => c.body.request_key);
+    assert.match(keys[0], /^[0-9a-f]{32}$/, path);
+    assert.deepEqual([keys[1] === keys[0], keys[2] === keys[0]], [true, false], path);
+    const { request_key, ...body } = calls[0].body;
+    assert.deepEqual([calls[0].method, calls[0].path, body], ['POST', path, B]);
   }
 });
 
@@ -336,13 +360,13 @@ test('la tabella copre ogni funzione esportata dai moduli di api/', () => {
     staffApi, absencesApi, staffDaysApi, hrApi, servicesApi, packagesApi, serviceCategoriesApi,
     clientsApi, clientCategoriesApi, clientNotesApi, techSheetsApi,
     productsApi, productCategoriesApi, suppliersApi, movementsApi, ordersApi,
-    salesApi, stripeConnectApi, couponsApi, giftCardsApi, loyaltyApi, communicationsApi,
+    salesApi, stripeConnectApi, couponsApi, giftCardsApi, exclusiveApi, loyaltyApi, communicationsApi,
     automationsApi, insightsApi, membersApi, rolesApi, invitationsApi, staffAccountApi, yourangApi, voiceApi,
     shopApi,
   };
   // le funzioni che la tabella non può provare con una chiamata sola
   const apart = new Set(['activityApi.streamUrl', 'productsApi.listAll']);
-  const src = CASES.map(([fn]) => String(fn));
+  const src = [...CASES, ...PAID_ONCE].map(([fn]) => String(fn));
   const missing = Object.entries(all).flatMap(([obj, fns]) => Object.keys(fns)
     .map((k) => `${obj}.${k}`)
     .filter((name) => !apart.has(name) && !src.some((s) => s.includes(name + '('))));

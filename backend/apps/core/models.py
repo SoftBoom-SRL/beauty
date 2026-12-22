@@ -358,6 +358,30 @@ class RateLimitCounter(models.Model):
         return f"{self.key} = {self.count}"
 
 
+class SubmittedRequest(models.Model):
+    """Un incasso mandato da una postazione, con la chiave che lo riconosce se arriva due volte.
+
+    La scrive `core.once` nella stessa transazione dell'incasso: se l'incasso non
+    riesce non resta neanche la chiave, e lo stesso invio si può ripetere.
+    """
+
+    salon = models.ForeignKey(Salon, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=64)
+    # Che cosa si incassava («pos», «top_up:12»…): serve a chi legge la tabella.
+    kind = models.CharField(max_length=40)
+    # Impronta della richiesta: con la stessa chiave un conto diverso non è una ripetizione.
+    fingerprint = models.CharField(max_length=64)
+    result_id = models.BigIntegerField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["salon", "key"], name="submitted_request_once")]
+        indexes = [models.Index(fields=["created_at"])]
+
+    def __str__(self):
+        return f"{self.kind} → {self.result_id}"
+
+
 class ExternalRef(models.Model):
     """Id di un record in un altro gestionale (AreaBeauty, Treatwell…) → record di beauty.
 

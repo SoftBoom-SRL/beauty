@@ -4,6 +4,7 @@ rinnovo anticipato che allunga dalla scadenza, elenco per scadenza, lettura da n
 import datetime as dt
 import json
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.utils import timezone
 
@@ -31,10 +32,10 @@ class ExclusiveCardTests(GiftCardTestBase):
         self.assertEqual(res.status_code, 200, res.content)
         return res.json()["exclusive_card"]
 
-    def _subscribe(self, client=None, method="cash", auth=None):
+    def _subscribe(self, client=None, method="cash", auth=None, **extra):
         return self._post(
             f"/api/marketing/exclusive-cards/client/{(client or self.sofia).id}/subscribe",
-            {"method": method}, auth=auth,
+            {"method": method, **extra}, auth=auth,
         )
 
     def test_settings_are_saved_and_validated(self):
@@ -60,6 +61,40 @@ class ExclusiveCardTests(GiftCardTestBase):
         self.assertEqual(sale.lines.get().line_type, SaleLine.LineType.MEMBERSHIP)
         self.assertEqual(Payment.objects.get().method, "card")
         self.assertEqual(Decimal(self._get("/api/sales/register")["cash_in"]), Decimal("30.00"))
+
+    def test_sent_twice_after_a_network_error_is_not_a_renewal(self):
+        """11-07 della revisione del 22/12/2026: 30 € e un anno, poi altri 25 € e due anni."""
+        first, again = (self._subscribe(request_key="k-1") for _ in range(2))
+        self.assertEqual((first.status_code, again.status_code), (200, 200), again.content)
+        self.assertEqual(again.json(), first.json())
+        self.assertEqual([sale.total for sale in Sale.objects.all()], [Decimal("30.00")])
+
+    def test_what_the_other_till_was_showing_no_longer_holds(self):
+        """11-07: due postazioni sulla stessa cliente leggono «Iscrizione: € 30», poi «Rinnovo: € 25»."""
+        def seen():
+            quote = self._get(f"/api/marketing/exclusive-cards/client/{self.sofia.id}")
+            return {"amount": quote["amount"], "expires_on": quote["expires_on"]}
+
+        for paid in (1, 2):  # l'iscrizione, poi il rinnovo
+            on_screen = seen()
+            self.assertEqual(self._subscribe(**on_screen).status_code, 200)
+            res = self._subscribe(**on_screen)
+            self.assertEqual(res.status_code, 409, res.content)
+            self.assertIn("€25.00", res.json()["detail"])
+            self.assertEqual(Sale.objects.count(), paid)
+
+    def test_two_first_enrolments_at_the_same_moment(self):
+        def enrolled_meanwhile(*args):
+            today = timezone.localdate()
+            ExclusiveMembership.objects.create(
+                salon=self.salon, client=self.sofia, started_on=today, expires_on=add_year(today))
+            return False
+
+        with patch("apps.marketing.exclusive.is_active", side_effect=enrolled_meanwhile) as read:
+            res = self._subscribe()
+        read.assert_called_once()
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertFalse(Sale.objects.exists())
 
     def test_early_renewal_costs_less_and_extends_from_the_expiry(self):
         today = timezone.localdate()

@@ -7,6 +7,7 @@ from pydantic import Field
 
 from apps.marketing.gift_cards import MAX_SESSIONS
 from common.money import MAX_MONEY
+from common.schemas import SentOnceIn
 
 # Visite in più in un conto unico: mani e piedi, magari una piega. Un tetto di
 # sanità, come quelli sulle righe: nessuna cliente ne fa dieci in un giorno.
@@ -77,14 +78,14 @@ class CheckoutIn(SaleIn):
     extra_appointment_ids: list[int] = Field(default_factory=list, max_length=MAX_EXTRA_VISITS)
 
 
-class PosIn(SaleIn):
+class PosIn(SaleIn, SentOnceIn):
     client_id: Optional[int] = None
     # La sede in cui si vende (facoltativa): senza, la vendita resta senza sede,
     # com'era, e la vedono tutte le sedi.
     location_id: Optional[int] = None
 
 
-class SettleIn(Schema):
+class SettleIn(SentOnceIn):
     """Pagamento (anche parziale) di quanto resta da saldare su una vendita."""
 
     payments: list[PaymentIn] = Field(..., min_length=1)
@@ -416,7 +417,7 @@ class CorrectPaymentsIn(Schema):
     reason: str = Field(..., max_length=300)
 
 
-class CashMovementIn(Schema):
+class CashMovementIn(SentOnceIn):
     """Movimento di cassa manuale: denaro entrato (+) o uscito (−) fuori da una vendita."""
 
     amount: Decimal = Field(..., ge=-MAX_MONEY, le=MAX_MONEY)

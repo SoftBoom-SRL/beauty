@@ -18,6 +18,7 @@ import time
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from apps.core import once
 from apps.core.models import OutboxEvent
 from apps.core.outbox import PURGE_AFTER_DAYS, expire_stale, flush_pending, purge_delivered
 from common import ratelimit
@@ -61,6 +62,7 @@ class Command(BaseCommand):
         # Le finestre di rate limit scadute non servono più a nessuno: senza
         # questa pulizia la tabella cresce per sempre.
         ratelimit.purge_expired()
+        once.purge_expired()
         from apps.agenda.undo import purge_expired as purge_expired_undo  # lazy
 
         purge_expired_undo()

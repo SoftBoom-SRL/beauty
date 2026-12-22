@@ -355,8 +355,9 @@ test('nuova prenotazione: «Pacchetto · 4/5 sedute» e «Già pagato» col prez
 const DUE_SEDI = { id: 1, locations: [{ id: 1, name: 'Prati' }, { id: 2, name: 'Africano' }] };
 const UNA_SEDE = { id: 1, locations: [{ id: 1, name: 'Prati' }] };
 
-/** Monta `Comp` con la sede 2 attiva e l'api finta: `posts` sono i POST partiti. */
-async function cassa(Comp, props, { salon = DUE_SEDI, get }) {
+/** Monta `Comp` con la sede 2 attiva e l'api finta: `posts` sono i POST partiti,
+ *  senza la chiave dell'invio (incasso-ripetuto.test.js). `refuse`: l'errore del server. */
+async function cassa(Comp, props, { salon = DUE_SEDI, get, refuse }) {
   installDom();
   const posts = [];
   globalThis.__dash = {
@@ -365,7 +366,13 @@ async function cassa(Comp, props, { salon = DUE_SEDI, get }) {
   };
   globalThis.__api = {
     get: async (path) => get(path),
-    post: async (path, body) => { posts.push([path, body]); return { ...VIP, expires_on: '2027-12-22' }; },
+    post: async (path, body) => {
+      const sent = { ...body };
+      delete sent.request_key;
+      posts.push([path, sent]);
+      if (refuse) throw refuse();
+      return { ...VIP, expires_on: '2027-12-22' };
+    },
   };
   const m = mount(Comp, props);
   await tick();
@@ -387,8 +394,24 @@ test('Exclusive Card: la quota va nella cassa della sede attiva; con una sede so
   for (const [salon, sede] of [[DUE_SEDI, { location_id: 2 }], [UNA_SEDE, {}]]) {
     const { m, posts } = await cassa(ExclusiveCardBox, { clientId: MARIA, autoOpen: true }, { salon, get });
     clic(m, 'Incassa');
-    assert.deepEqual(posts, [[`/api/marketing/exclusive-cards/client/${MARIA}/subscribe`, { method: 'card', receipt_issued: true, ...sede }]]);
+    // con la quota e la nuova scadenza che si leggono nel riquadro
+    assert.deepEqual(posts, [[`/api/marketing/exclusive-cards/client/${MARIA}/subscribe`, {
+      method: 'card', receipt_issued: true, ...sede, amount: '30.00', expires_on: '2027-12-22',
+    }]]);
   }
+});
+
+test('Exclusive Card: se un’altra postazione l’ha appena iscritta, il riquadro rilegge quota e scadenza (11-07)', async () => {
+  const { default: ExclusiveCardBox } = await loadComponent('apps/dashboard/src/sections/clienti/tabs/ExclusiveCardBox.jsx');
+  let quote = { renewal: false, amount: '30.00', expires_on: '2027-12-22', membership: null };
+  const { m } = await cassa(ExclusiveCardBox, { clientId: MARIA, autoOpen: true }, {
+    get: () => quote, refuse: () => new globalThis.__ApiError(409, 'Intanto l’iscrizione è cambiata'),
+  });
+  assert.match(textOf(m.tree), /Iscrizione: €30/);
+  quote = { renewal: true, amount: '25.00', expires_on: '2028-12-22', membership: { active: true, expires_on: '2027-12-22' } };
+  clic(m, 'Incassa');
+  for (let i = 0; i < 3; i++) { await tick(); m.render(); }
+  assert.match(textOf(m.tree), /Rinnovo anticipato: €25/);
 });
 
 test('ricarica della carta VIP dalla scheda cliente: incassa la sede attiva', async () => {

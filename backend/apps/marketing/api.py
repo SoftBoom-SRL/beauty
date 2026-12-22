@@ -19,6 +19,7 @@ from ninja.pagination import LimitOffsetPagination, paginate
 from apps.catalog.models import Service
 from apps.clients.models import Client
 from apps.clients.search import words_filter
+from apps.core.once import record_once
 from apps.core.services import log_activity
 from apps.sales.models import Sale
 from common import ratelimit
@@ -313,23 +314,33 @@ def create_gift_card_staff(request, data: GiftCardIn):
     # gift_service_id None => carta monetaria.
     gift_service = salon_get(Service, ctx, data.gift_service_id) if data.gift_service_id else None
     recipient = _get_client(ctx, data.recipient_client_id) if data.recipient_client_id else None
-    return sell_gift_card(
-        ctx.salon,
-        data.value,
-        gift_service=gift_service,
-        buyer=buyer,
-        recipient=recipient,
-        recipient_name=data.recipient_name,
-        paid=data.paid,
-        paid_method=data.paid_method,
-        delivery_date=data.delivery_date,
-        expires_at=data.expires_at,
-        actor=ctx.user,
-        kind=data.kind,
-        sessions=data.sessions,
-        imported=data.imported,
-        location=requested_location(ctx, data.location_id),
-    )
+    location = requested_location(ctx, data.location_id)
+
+    def sell():
+        return sell_gift_card(
+            ctx.salon,
+            data.value,
+            gift_service=gift_service,
+            buyer=buyer,
+            recipient=recipient,
+            recipient_name=data.recipient_name,
+            paid=data.paid,
+            paid_method=data.paid_method,
+            delivery_date=data.delivery_date,
+            expires_at=data.expires_at,
+            actor=ctx.user,
+            kind=data.kind,
+            sessions=data.sessions,
+            imported=data.imported,
+            location=location,
+        )
+
+    return record_once(ctx.salon, "gift_card", data, sell, find=_card_finder(ctx))
+
+
+def _card_finder(ctx):
+    """Per `record_once`: ritrova la carta venduta o ricaricata."""
+    return lambda card_id: GiftCard.objects.filter(salon=ctx.salon, pk=card_id).first()
 
 
 @router.post("/gift-cards/{int:card_id}/top-up", auth=staff_auth, response=GiftCardOut)
@@ -338,9 +349,14 @@ def top_up_gift_card_staff(request, card_id: int, data: TopUpIn):
     ctx = request.auth
     require_scope(ctx, "sales")
     card = salon_get(GiftCard, ctx, card_id)
-    return top_up_gift_card(
-        ctx.salon, card, data.amount, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
-        location=requested_location(ctx, data.location_id),
+    location = requested_location(ctx, data.location_id)
+    return record_once(
+        ctx.salon, f"top_up:{card_id}", data,
+        lambda: top_up_gift_card(
+            ctx.salon, card, data.amount, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
+            location=location,
+        ),
+        find=_card_finder(ctx),
     )
 
 
@@ -442,9 +458,14 @@ def subscribe_exclusive_card(request, client_id: int, data: ExclusiveSubscribeIn
     ctx = request.auth
     require_scope(ctx, "sales")
     client = _get_client(ctx, client_id)
-    membership = exclusive.subscribe(
-        ctx.salon, client, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
-        location=requested_location(ctx, data.location_id),
+    location = requested_location(ctx, data.location_id)
+    membership = record_once(
+        ctx.salon, f"exclusive:{client_id}", data,
+        lambda: exclusive.subscribe(
+            ctx.salon, client, method=data.method, actor=ctx.user, receipt_issued=data.receipt_issued,
+            location=location, seen_amount=data.amount, seen_expires_on=data.expires_on,
+        ),
+        find=lambda _id: exclusive.membership_of(ctx.salon, client),
     )
     return exclusive.membership_out(membership)
 

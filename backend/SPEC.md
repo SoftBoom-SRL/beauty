@@ -977,6 +977,13 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   line_type package con {package_id}.
   `location_id?` (facoltativo, 403 se non è fra le sedi del membro): la sede della vendita; senza
   resta senza sede, com'era.
+- Gli incassi mandati due volte (`core.once.record_once`): POST `/pos`, `/{id}/settle`,
+  `/cash-movements`, e in /api/marketing POST `/gift-cards`, `/gift-cards/{id}/top-up`,
+  `/exclusive-cards/client/{id}/subscribe` accettano `request_key` (≤ 64 caratteri, scelta da
+  chi manda la richiesta). La stessa richiesta con la stessa chiave ritorna quello che la
+  prima ha registrato (la rete era caduta prima della risposta); con un corpo diverso, o se
+  l'incasso intanto è stato annullato, 409. Un incasso rifiutato non consuma la chiave. Le
+  chiavi (`core.SubmittedRequest`) si tengono 7 giorni.
 - POST `/{id}/settle` (scope sales) {payments:[…], location_id?} → settle_sale; response:
   dettaglio vendita. Il debito è della cliente col salone: un conto si salda in qualunque
   sede, anche da chi non vede quella della vendita. `location_id` = la sede che incassa (403
@@ -1287,6 +1294,8 @@ Moduli: `codes.py` (codici e mascheramento), `coupons.py`, `gift_cards.py`, `cre
   regole di POST `/api/sales/pos`: 404 se non è del salone, 403 se chi chiama non la vede.
   Senza, la vendita non ha sede e conta nella cassa di tutte: con più sedi la dashboard
   manda quella attiva.
+  `/subscribe` accetta anche `amount` e `expires_on`, la quota e la nuova scadenza mostrate a
+  chi incassa: se intanto sono cambiate (l'ha iscritta un'altra postazione) risponde 409.
 - In agenda (`appt.gifts`, `agenda.presenters._gifts_out`) ogni trattamento già pagato
   che copre un servizio della visita: {gift_card_id, code, service_id, service_name,
   balance, from_name, kind, sessions_total, sessions_left, session_value, package_name,
