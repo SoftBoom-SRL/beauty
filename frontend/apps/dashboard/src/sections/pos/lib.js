@@ -7,8 +7,8 @@ import { couponsApi } from '../../api/marketing.js';
 // le regole stanno in money.js (senza dipendenze, quindi provate da npm test).
 export {
   PAYMENT_TOLERANCE_CENTS, allocateSettlement, centsToApi, centsToEur, couponDiscountCents, dueFlags, dueLeftCents,
-  emptyPayments, giftLabel, giftPrefill, giftPrefillRows, isSessionCard, lineCents, paymentsError,
-  paymentsMatch, paysWith, resolvePayments, saleTotals, toCents,
+  emptyPayments, giftLabel, giftPrefill, giftPrefillRows, isSessionCard, lineCents, paymentLeft, paymentsError,
+  paymentsMatch, paysWith, resolvePayments, saleTotals, settledAnyway, stepCents, toCents,
 } from './money.js';
 
 /** Ripulisce ciò che si digita nel campo importo a testo libero: solo cifre e

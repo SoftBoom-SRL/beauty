@@ -337,3 +337,30 @@ export function allocateSettlement(dues, payments) {
   });
   return plan;
 }
+
+/** Quanto manda al suo conto un passo del piano di allocateSettlement. */
+export const stepCents = (step) => step.payments.reduce((s, p) => s + toCents(p.amount), 0);
+
+/** Quanto è entrato di un passo rimasto senza risposta: di quanto è sceso il dovuto
+ *  del suo conto fra l'elenco di prima e quello riletto, mai più di quanto gli si
+ *  mandava. */
+export function settledAnyway(step, before, after) {
+  const due = (list) => toCents((list || []).find((s) => s.id === step.sale_id)?.amount_due || 0);
+  return Math.min(stepCents(step), Math.max(0, due(before) - due(after)));
+}
+
+/** Il pagamento che resta da registrare quando i primi `doneCents` sono già entrati:
+ *  il piano consuma i pagamenti in ordine, e quelli già presi se ne vanno. */
+export function paymentLeft(v, doneCents) {
+  if (!v.split) return v.leaveDue ? { ...v, payNow: centsToEur(toCents(v.payNow) - doneCents) } : v;
+  let gone = doneCents;
+  const rows = v.rows.map((r) => {
+    const cents = toCents(r.amt);
+    const taken = Math.min(cents, gone);
+    gone -= taken;
+    return { ...r, amt: centsToEur(cents - taken) };
+  }).filter((r) => toCents(r.amt) > 0);
+  if (rows.length !== 1) return { ...v, rows };
+  const [last] = rows;
+  return { ...v, split: false, rows: [], method: last.method, giftCode: last.code || '', payNow: v.leaveDue ? last.amt : '' };
+}

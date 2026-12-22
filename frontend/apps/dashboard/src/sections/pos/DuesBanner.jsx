@@ -8,22 +8,23 @@
 // Chi lo usa lo monta con `key={clientId}`: cambiando cliente il pannello
 // riparte chiuso e senza il pagamento di un'altra.
 import { useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import { ApiError, Icon, apiErrorText, toastApiError } from '@youty/shared';
 import PaymentsPanel from './PaymentsPanel.jsx';
 import { salesApi } from '../../api/sales.js';
 import { useResource } from '../../hooks/useResource.js';
 import SettlingTill from './SettlingTill.jsx';
 import { dueLocationNames } from './history.js';
 import {
-  allocateSettlement, centsToEur, emptyPayments, money, paymentsError, resolvePayments, saleDateLabel, toCents,
+  allocateSettlement, centsToEur, emptyPayments, money, paymentLeft, paymentsError, resolvePayments, saleDateLabel, settledAnyway, stepCents, toCents,
 } from './lib.js';
 
 export default function DuesBanner({ clientId, enabled = true, salon, cashLocation, onSettled, t, lang, fireToast, style }) {
   const [rev, setRev] = useState(0);
-  const { data } = useResource(() => salesApi.dues(clientId), [clientId, rev], { enabled: enabled && !!clientId, fallback: null });
+  const { data, loading } = useResource(() => salesApi.dues(clientId), [clientId, rev], { enabled: enabled && !!clientId, fallback: null });
   const [open, setOpen] = useState(false);
   const [pay, setPay] = useState(emptyPayments());
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const busy = sending || loading;   // anche mentre i conti si rileggono: quelli a video sono di prima
 
   const dues = data && data.client_id === clientId ? data : null;
   const dueCents = toCents(dues?.amount_due || 0);
@@ -38,23 +39,44 @@ export default function DuesBanner({ clientId, enabled = true, salon, cashLocati
     if (busy) return;
     if (payErr) { fireToast({ msg: payErr, icon: 'alert' }); return; }
     if (!(paidCents > 0)) { fireToast({ msg: t('Indica quanto paga la cliente', 'Enter how much the client pays'), icon: 'alert' }); return; }
-    setBusy(true);
-    try {
-      // Un conto alla volta, dal più vecchio: se uno fallisce (una gift card
-      // senza saldo) quelli prima restano saldati, e l'elenco si rilegge.
-      for (const step of allocateSettlement(sales, payments)) {
+    setSending(true);
+    // Un conto alla volta, dal più vecchio: se uno fallisce (una gift card senza
+    // saldo) quelli prima restano saldati, e l'elenco si rilegge.
+    let doneCents = 0;
+    let failed = null;
+    for (const step of allocateSettlement(sales, payments)) {
+      try {
         await salesApi.settle(step.sale_id, { payments: step.payments, ...cashLocation });
+        doneCents += stepCents(step);
+      } catch (err) {
+        failed = err;
+        // Una risposta persa per strada non vuol dire che non è stato registrato:
+        // lo dicono i conti riletti.
+        if (!(err instanceof ApiError) || err.status >= 500) {
+          const now = await salesApi.dues(clientId).catch(() => null);
+          if (now) doneCents += settledAnyway(step, sales, now.sales);
+        }
+        break;
       }
+    }
+    const leftCents = paidCents - doneCents;
+    if (leftCents > 0) {
+      // Bea deve 40 + 60 € e ne dà 50: passato il primo conto e fallito il secondo,
+      // il pulsante diceva ancora «Incassa saldo €50,00», e ripremendo se ne
+      // registravano 90 (10-07 della revisione del 22/12/2026).
+      setPay(paymentLeft(pay, doneCents));
+      if (doneCents > 0) {
+        const [done, left] = [centsToEur(doneCents), centsToEur(leftCents)];
+        fireToast({ msg: t(`Registrati ${money(done, 'it')}, restano da registrare ${money(left, 'it')}: `, `${money(done, 'en')} recorded, ${money(left, 'en')} still to record: `) + apiErrorText(failed, t), icon: 'alert' });
+      } else toastApiError(failed, fireToast, t);
+    } else {
       fireToast({ msg: t(`Saldo registrato · ${money(centsToEur(paidCents), 'it')}`, `Balance recorded · ${money(centsToEur(paidCents), 'en')}`), icon: 'check' });
       setOpen(false);
       setPay(emptyPayments());
       onSettled?.();
-    } catch (err) {
-      toastApiError(err, fireToast, t);
-    } finally {
-      setBusy(false);
-      setRev((r) => r + 1);
     }
+    setSending(false);
+    setRev((r) => r + 1);
   };
 
   const oldest = sales[0];
