@@ -622,8 +622,11 @@ class TemplateApiTests(WhatsAppAutomationTestBase):
             short = self._create(template_parameters=["first_name"])
             bad_field = self._create(template_parameters=["first_name", "date", "password"])
             birthday = self._create(event="birthday")
-        for resp in (unknown, short, bad_field, birthday):
+            # un valore ancora da scegliere (il modello ne ha uno in più di prima)
+            hole = self._create(template_parameters=["first_name", "", "time"])
+        for resp in (unknown, short, bad_field, birthday, hole):
             self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(hole.json()["detail"], "Ogni valore del modello deve avere un campo")
         self.assertFalse(Automation.objects.exists())
 
     def test_rule_without_template_still_saves_without_yourang(self):
@@ -688,6 +691,16 @@ class LocationFieldsTests(WhatsAppAutomationTestBase):
             [f["value"] for f in body["fields"]],
             ["first_name", "full_name", "date", "time", "services", "operator", "salon"],
         )
+
+    def test_a_field_already_in_use_stays_in_the_menu_with_one_location(self):
+        """Senza la sua voce il menu mostrava «Nome cliente» al posto dell'indirizzo."""
+        self.automation(template_parameters=["first_name", "date", "location_address"])
+        self.mare.delete()
+        with patch(LIST, return_value=[REMINDER]):
+            body = self.client.get("/api/automations/whatsapp-templates", **self.auth).json()
+        offered = [f["value"] for f in body["fields"]]
+        self.assertIn("location_address", offered)
+        self.assertNotIn("location_name", offered)
 
 
 class OAuthScopeTests(TestCase):

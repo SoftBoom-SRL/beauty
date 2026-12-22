@@ -11,6 +11,7 @@ import { find, findAll, installDom, loadComponent, mount, spy, textOf } from './
 
 const { DkCopyField } = await loadComponent('apps/dashboard/src/sections/automazioni/controls.jsx');
 const { default: Builder } = await loadComponent('apps/dashboard/src/sections/automazioni/Builder.jsx');
+const { default: MessageCard } = await loadComponent('apps/dashboard/src/sections/automazioni/MessageCard.jsx');
 const { default: Automazioni } = await loadComponent('apps/dashboard/src/sections/automazioni/index.jsx');
 
 /** Il costruttore, o la sezione, con le risposte finte dell'API. */
@@ -190,4 +191,33 @@ test('anteprima e valori proposti anche per la sede e l’indirizzo (11-17 della
   assert.deepEqual(defaultTemplateFields(parameters, ['first_name', 'date', 'time', 'services', 'operator', 'salon', 'full_name']), ['first_name', 'first_name', 'time']);
   // un campo nuovo del server si vede col suo nome, un valore senza campo con «…»
   assert.equal(renderTemplate(tpl, ['first_name', 'cabin'], (f) => `[${f}]`), 'Ciao Sofia, ti aspettiamo in [cabin], ….');
+});
+
+test('il modello cambiato su Yourang: i valori che mancano si vedono e si aggiornano (nota dell’area 11)', () => {
+  installDom();
+  const fields = ['first_name', 'date', 'time', 'salon'].map((value) => ({ value, label_it: value, label_en: value }));
+  const parameters = ['nome', 'data', 'ora'].map((label, i) => ({ key: `body:${i + 1}`, label }));
+  const wa = { state: 'ok', events: ['appointment_upcoming'], fields, templates: [{ name: 'promemoria', language: 'it', body: 'Ciao {{1}}, {{2}} alle {{3}}', parameters }] };
+  const onChange = spy();
+  const card = (template_parameters) => mount(MessageCard, {
+    wa, event: 'appointment_upcoming', canWrite: true, t: (it) => it, lang: 'it', onChange,
+    value: { template_name: 'promemoria', template_language: 'it', template_parameters },
+  });
+  const menu = (m, i) => find(m.tree, (el) => el.type === 'select' && el.props['aria-label'] === `Valore ${i + 1}`);
+  // salvato con due valori, quando il modello ne aveva due: il terzo menu mostrava «first_name»
+  const m = card(['first_name', 'date']);
+  assert.ok(textOf(m.tree).includes('Il modello è cambiato su Yourang'));
+  assert.deepEqual([menu(m, 2).props.value, textOf(menu(m, 2)).startsWith('Scegli il valore…')], ['', true]);
+  assert.equal(textOf(menu(m, 1)).includes('Scegli il valore…'), false);
+  menu(m, 2).props.onChange({ target: { value: 'salon' } });
+  assert.deepEqual(onChange.calls.at(-1)[0].template_parameters, ['first_name', 'date', 'salon']);
+  find(m.tree, (el) => el.type === 'button' && textOf(el) === 'Aggiorna i valori').props.onClick();
+  assert.deepEqual(onChange.calls.at(-1)[0].template_parameters, ['first_name', 'date', 'time']);
+  // con meno valori di prima quelli in più si tolgono
+  const longer = card(['first_name', 'date', 'time', 'salon']);
+  find(longer.tree, (el) => el.type === 'button' && textOf(el) === 'Aggiorna i valori').props.onClick();
+  assert.deepEqual(onChange.calls.at(-1)[0].template_parameters, ['first_name', 'date', 'time']);
+  const right = card(['first_name', 'date', 'time']);
+  assert.equal(textOf(right.tree).includes('Il modello è cambiato'), false);
+  for (const x of [m, longer, right]) x.unmount();
 });

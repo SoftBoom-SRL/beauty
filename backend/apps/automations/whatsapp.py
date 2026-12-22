@@ -52,14 +52,20 @@ LOCATION_FIELDS = ("location_name", "location_address")
 
 
 def offered_fields(salon) -> list[dict]:
-    """I campi che il costruttore propone per i valori di un modello (it, en)."""
+    """I campi che il costruttore propone per i valori di un modello (it, en).
+
+    Con quelli della sede se una regola li usa già, anche se la sede è rimasta
+    una: senza la loro voce il menu mostrava la prima, «Nome cliente», mentre il
+    messaggio portava ancora l'indirizzo.
+    """
     from apps.core.services import open_locations  # lazy, come i modelli dell'agenda
 
     many = open_locations(salon).count() > 1
+    used = set().union(*salon.automations.values_list("template_parameters", flat=True))
     return [
         {"value": key, "label_it": it, "label_en": en}
         for key, (it, en) in PARAMETER_FIELDS.items()
-        if many or key not in LOCATION_FIELDS
+        if many or key not in LOCATION_FIELDS or key in used
     ]
 
 
@@ -156,7 +162,7 @@ def apply_template(salon, payload: dict) -> str | None:
     if payload.get("event") not in SENDING_EVENTS:
         return "Il messaggio WhatsApp si può inviare solo per gli eventi dell'appuntamento"
     fields = payload.get("template_parameters") or []
-    if not isinstance(fields, list) or any(f not in PARAMETER_FIELDS for f in fields):
+    if not isinstance(fields, list) or any(f and f not in PARAMETER_FIELDS for f in fields):
         return "Valori del messaggio non validi"
     language = str(payload.get("template_language") or "").strip()
     try:
@@ -168,7 +174,7 @@ def apply_template(salon, payload: dict) -> str | None:
     )
     if template is None:
         return "Modello WhatsApp non trovato fra quelli approvati su Yourang"
-    if len(fields) != len(template.get("parameters") or []):
+    if not all(fields) or len(fields) != len(template.get("parameters") or []):
         return "Ogni valore del modello deve avere un campo"
     payload.update(
         template_name=name,
