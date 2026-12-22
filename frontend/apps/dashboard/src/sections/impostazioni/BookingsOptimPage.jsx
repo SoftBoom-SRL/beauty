@@ -69,7 +69,7 @@ export default function BookingsOptimPage({ onBack }) {
   const [budget, setBudget] = useState(Math.round(Number(s.lastminute_monthly_budget) || 0));
   const [flexOn, setFlexOn] = useState(!!s.flexible_enabled);
   const [flexWindow, setFlexWindow] = useState(s.flexible_window_min || 30);
-  const [flexReward, setFlexReward] = useState(s.flexible_reward_pct || 10);
+  const [flexReward, setFlexReward] = useState(s.flexible_reward_pct ?? 10);   // 0: ci si sposta senza coupon
   const [saving, setSaving] = useState(false);
   const ro = !isOwner; // read-only for non-owners
   // bozze delle regole deposito qui sotto (id → { dirty, save })

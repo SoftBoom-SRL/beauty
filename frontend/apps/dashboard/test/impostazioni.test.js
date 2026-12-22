@@ -231,3 +231,28 @@ test('11-01: bonus carta VIP da «1.000» €: la soglia salvata è mille, non u
   await findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b).includes('Salva')).props.onClick();
   assert.deepEqual(sent, [{ gift_card_bonus_rules: [{ min_amount: '1000.00', bonus: '200.00' }] }]);
 });
+
+test('11-09: la quota a zero scelta dal titolare resta zero; 30, 25 e 10 si propongono solo a chi non ha mai configurato la carta', async () => {
+  const { default: ExclusiveDrawer } = await loadComponent('apps/dashboard/src/sections/impostazioni/ExclusiveDrawer.jsx');
+  const open = (exclusive_card) => {
+    const sent = [];
+    globalThis.__dash = { t, lang: 'it', session: { is_owner: true }, settings: { exclusive_card }, reload: { salon: () => Promise.resolve() }, fireToast: () => {} };
+    globalThis.__api = { put: (url, body) => { sent.push(body.exclusive_card); return Promise.resolve({}); } };
+    const m = mount(ExclusiveDrawer, { onClose: () => {} });
+    const inputs = () => findAll(m.tree, (el) => el.type === 'input' && el.props.type !== 'checkbox').map((el) => el.props);
+    return { m, sent, inputs, save: () => findAll(m.tree, (el) => el.type === 'button').find((b) => textOf(b).includes('Salva')).props.onClick() };
+  };
+  const free = open({ enabled: true, price: '30.00', renewal_price: '0.00', product_discount_pct: 15 });
+  assert.deepEqual(free.inputs().map((i) => i.value), ['30', '0', '15']);
+  free.inputs()[2].onChange({ target: { value: '20' } });
+  free.m.render();
+  await free.save();
+  assert.deepEqual(free.sent, [{ enabled: true, price: '30.00', renewal_price: '0.00', product_discount_pct: 20 }]);
+  assert.deepEqual(open({ enabled: true, price: '0', renewal_price: '0', product_discount_pct: 0 }).inputs().map((i) => i.value), ['0', '0', '0']);
+  assert.deepEqual(open({ enabled: false, price: '0', renewal_price: '0', product_discount_pct: 0 }).inputs().map((i) => i.value), ['30', '25', '10']);
+  // lo stesso per il coupon di chi accetta di spostarsi: «0» si può scegliere
+  const { default: BookingsOptimPage } = await loadComponent('apps/dashboard/src/sections/impostazioni/BookingsOptimPage.jsx');
+  globalThis.__dash.settings = { flexible_enabled: true, flexible_reward_pct: 0, flexible_window_min: 30 };
+  const page = mount(BookingsOptimPage, { onBack: () => {} });
+  assert.deepEqual(findAll(page.tree, (el) => el.type?.name === 'AoStepper').map((el) => el.props.value), [30, 0]);
+});

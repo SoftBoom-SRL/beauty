@@ -16,11 +16,16 @@ export default function ExclusiveDrawer({ onClose }) {
   const { t, lang, session, settings, reload, fireToast } = useDash();
   const isOwner = !!session?.is_owner;
   const conf = settings?.exclusive_card || {};
-  const [draft, setDraft] = useState(() => ({
+  /* Mai configurata il server la dà spenta e tutta a zero: solo allora si
+   * propongono 30, 25 e 10. Lo zero scelto dal titolare resta zero: col rinnovo
+   * gratuito il campo mostrava 25, e salvando un altro sconto il rinnovo tornava
+   * a pagamento (11-09 della revisione del 22/12/2026). */
+  const blank = !conf.enabled && ['price', 'renewal_price', 'product_discount_pct'].every((k) => !Number(conf[k]));
+  const [draft, setDraft] = useState(() => (blank ? { enabled: false, price: '30', renewal_price: '25', product_discount_pct: '10' } : {
     enabled: !!conf.enabled,
-    price: conf.price != null && Number(conf.price) ? numberField(Number(conf.price), lang) : '30',
-    renewal_price: conf.renewal_price != null && Number(conf.renewal_price) ? numberField(Number(conf.renewal_price), lang) : '25',
-    product_discount_pct: String(conf.product_discount_pct ?? 10),
+    price: numberField(Number(conf.price) || 0, lang),
+    renewal_price: numberField(Number(conf.renewal_price) || 0, lang),
+    product_discount_pct: String(conf.product_discount_pct ?? 0),
   }));
   const [saving, setSaving] = useState(false);
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
