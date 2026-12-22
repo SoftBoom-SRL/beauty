@@ -171,6 +171,25 @@ test('un altro giorno sfogliato dal pannello: «Sposta a …» alla stessa ora, 
   assert.deepEqual(g.props.onShowDate.calls.at(-1), [DAY]);
 });
 
+test('«Annulla» di uno spostamento: se intanto un\'altra postazione ha fatto altro, si annulla lo spostamento', async () => {
+  const g = setup();
+  await settle(g);
+  // stesso accesso su due computer: fra lo spostamento e la rilettura della pila
+  // la collega ha annullato la visita di un'altra cliente
+  g.state.undo = [
+    { id: 92, kind: 'cancel', label: 'Annullamento di Bea' },
+    { id: 91, kind: 'move', label: 'Spostamento di Maria' },
+    { id: 80, kind: 'move', label: 'Spostamento di Carla' },
+  ];
+  find(g.m.tree, (el) => el.type === 'button' && el.props['aria-label'] === 'Posticipa').props.onClick();
+  await settle(g);
+  assert.equal(g.moves().length, 1);
+  g.state.onPost = () => Promise.resolve({ label: 'Spostamento di Maria', date: DAY });
+  g.lastToast().undoFn();
+  await settle(g);
+  assert.deepEqual(g.calls.post.filter((p) => p.url === '/api/agenda/undo').map((p) => p.body), [{ entry_id: 91 }]);
+});
+
 test('il giorno scelto nel campo del pannello: l\'agenda di fianco lo mostra', async () => {
   const g = setup();
   await settle(g);

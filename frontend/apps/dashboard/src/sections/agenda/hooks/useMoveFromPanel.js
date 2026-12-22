@@ -79,9 +79,12 @@ export function useMoveFromPanel({ appt, apptRef, alive, adopt, fetchFresh, relo
       // chi sta al banco sa quando sta incastrando. L'idoneità (400) invece no.
       const { res } = await withForceRetry((force) => agendaApi.moveAppointment(base.id, { ...body, force }));
       if (alive.current) adopt(res);
-      // Il gesto da annullare è questo: se ne prende l'id subito, così
-      // «Annulla» non disfa un gesto fatto dopo da un'altra scheda.
-      const entry = agendaApi.getUndoStack().then((list) => (list?.[0]?.kind === 'move' ? list[0].id : null)).catch(() => null);
+      /* Il gesto da annullare è questo: se ne prende l'id subito, così
+       * «Annulla» non disfa un gesto fatto dopo da un'altra scheda. Si cerca lo
+       * spostamento più recente, non la prima voce: con lo stesso accesso su due
+       * postazioni la prima può essere già un'altra (la collega ha appena
+       * annullato una visita), e senza un id «Annulla» disfaceva proprio quella. */
+      const entry = agendaApi.getUndoStack().then((list) => (list || []).find((e) => e.kind === 'move')?.id ?? null).catch(() => null);
       const who = operators.find((x) => x.id === toOp);
       fireToast({
         // il giorno si scrive solo se cambia (panelMovedText)
