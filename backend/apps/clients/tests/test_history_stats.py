@@ -159,6 +159,9 @@ class ClientHistoryApiTests(TestCase):
         self.assertEqual(len(past_entry["sheets"]), 1)
         self.assertEqual(past_entry["operator_name"], "Giulia Bianchi")
         self.assertEqual(data["counts"], {"visits": 1, "upcoming": 1, "notes": 2, "sheets": 1, "sales": 0})
+        # la scheda conta quelle ancora da fare: l'archiviazione non le disdice, e lo dice prima
+        card = self.client.get(f"/api/clients/{self.client_obj.id}", **self.auth).json()
+        self.assertEqual(card["upcoming_visits"], 1)
 
     def test_history_of_other_salon_client_is_404(self):
         other = Salon.objects.create(name="Altro", slug="altro")

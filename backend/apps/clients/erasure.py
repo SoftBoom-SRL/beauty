@@ -33,11 +33,11 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.services import MAX_SUMMARY, log_activity
-from common.days import day_bounds
 from common.money import CENT
 
 from .models import Client, default_consents
 from .profiles import archive_profile, notify_marketing
+from .services import visits_ahead
 
 ERASED_NAME = ("Dati", "cancellati")
 ERASED_MESSAGE = (
@@ -96,9 +96,8 @@ def blockers(client: Client) -> list[dict]:
 
     deposits, orders = Appointment.DepositStatus, ShopOrder.Status
     visits = Appointment.objects.filter(client=client)
-    today, _ = day_bounds(timezone.localdate())
     pending = {
-        "visits": visits.filter(status__in=Appointment.OPEN_STATUSES, start__gte=today).count(),
+        "visits": visits_ahead(client).count(),
         "due": open_dues(client).count(),
         "refunds": visits.filter(deposit_status__in=(deposits.REFUND_DUE, deposits.REFUNDING)).count(),
         "orders": ShopOrder.objects.filter(client=client)

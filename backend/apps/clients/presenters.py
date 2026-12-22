@@ -11,7 +11,7 @@ from decimal import Decimal
 from common.permissions import has_scope
 
 from .models import Client
-from .services import client_stats, first_visit_days, new_client_badge_on, reliability_basis
+from .services import client_stats, first_visit_days, new_client_badge_on, reliability_basis, visits_ahead
 
 
 def contact_out(client: Client) -> dict:
@@ -46,6 +46,7 @@ def client_detail(ctx, client: Client) -> Client:
     client.last_visit = stats["last_visit"]
     client.stats_hidden = not may_see
     client.amount_due = client_amount_due(client) if may_see else None
+    client.upcoming_visits = visits_ahead(client).count()
 
     basis = reliability_basis(client)
     if basis["score"] != client.reliability:

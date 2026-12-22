@@ -57,13 +57,13 @@ test('la scheda manda le date solo se cambiate, vuote come null', () => {
   assert.deepEqual(changedOperatorFields({ ...formFromDetail(saved), employed_from: null }, saved), { employed_from: null }, 'svuotata: null');
 });
 
-function profile(form, firstWorkDay) {
+function profile(form, firstWorkDay, operator = null) {
   installDom();
   const state = { form };
   const setForm = (fn) => { state.form = typeof fn === 'function' ? fn(state.form) : fn; };
   const props = {
     form, setForm, canTeam: true, canPricing: true, locations: [], initials: 'VT', color: '#E53935', opPalette: [],
-    services: [], serviceCategories: [], toggleSvc: spy(), onServiceCreated: spy(), t, lang: 'it', fireToast: spy(), firstWorkDay,
+    services: [], serviceCategories: [], toggleSvc: spy(), onServiceCreated: spy(), t, lang: 'it', fireToast: spy(), firstWorkDay, operator,
   };
   const m = mount(ProfileTab, props);
   mounted.push(m);
@@ -95,6 +95,19 @@ test('la scheda avvisa se ci sono appuntamenti prima dell\'inizio, e se la fine 
   assert.ok(find(reversed.tree, (el) => el.props?.['data-employment-error'] !== undefined));
   const fine = profile({ ...base, employed_from: '2026-01-10' }, '2026-02-03').m;
   assert.equal(find(fine.tree, (el) => el.props?.['data-employment-warn'] !== undefined), null);
+});
+
+test('chi se ne va o si disattiva con visite ancora da fare: la scheda dice che restano in agenda', () => {
+  const booked = { id: 7, booked_visits: 2, last_booked_day: '2027-01-15' };
+  const said = (form, key, operator = booked) => {
+    const el = find(profile(form, '2026-02-03', operator).m.tree, (x) => x.props?.[key] !== undefined);
+    return el && textOf(el);
+  };
+  assert.match(said({ ...base, employed_until: '2026-12-31' }, 'data-employment-later'), /visite già prenotate fino al 15 gen 2027, dopo questa data/);
+  assert.equal(said({ ...base, employed_until: '2027-01-15' }, 'data-employment-later'), null, 'quel giorno c\'è ancora');
+  assert.match(said({ ...base, active: false }, 'data-inactive-booked'), /Ha ancora 2 visite da fare, l’ultima il 15 gen 2027/);
+  assert.equal(said(base, 'data-inactive-booked'), null);
+  assert.equal(said({ ...base, active: false }, 'data-inactive-booked', { id: 7, booked_visits: 0, last_booked_day: null }), null);
 });
 
 test('il calendario della scheda: prima di «nel team dal» non ha il turno del pattern', () => {

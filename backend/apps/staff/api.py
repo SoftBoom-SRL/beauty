@@ -73,6 +73,7 @@ from .stats import (
     performance_series,
     served_clients,
     today_clients_by_operator,
+    visits_ahead,
 )
 
 router = Router(tags=["staff"])
@@ -283,6 +284,7 @@ def get_operator(request, operator_id: int):
     out = _operator_out(op, request.auth)
     out["shifts"] = list(op.shifts.all())
     out["first_work_day"] = first_work_day(op)
+    out.update(visits_ahead(op))
     return out
 
 

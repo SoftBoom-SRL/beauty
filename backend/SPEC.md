@@ -377,7 +377,8 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
   un'etichetta (o una regola, o un'automazione) sparita nel frattempo è un 404.
 - GET `/categories` + CRUD (scope clients). GET `/{id}` → dettaglio + computed
   {visits (giorni), total_spent, last_visit, amount_due (`sales.dues`); a
-  zero/null con `stats_hidden` senza «vendite»}, `dependents` (le schede attive
+  zero/null con `stats_hidden` senza «vendite»}, `upcoming_visits` (gli appuntamenti
+  ancora da fare, da oggi in poi), `dependents` (le schede attive
   che si contattano tramite lei), `reliability_basis` {no_shows,
   late_cancellations, since}. Ogni `ClientOut` ha `contact` {id, full_name,
   phone} o null. POST/PUT (scope clients, log): telefono facoltativo,

@@ -392,11 +392,25 @@ test('i turni nuovi lasciano fuori una visita: si chiede, e il ciclo parte insie
   assert.equal(globalThis.__dash.fireToast.calls.at(-1)[0].msg, 'Turni salvati');
 });
 
+test('eliminare chi ha visite da fare: la conferma dice che restano in agenda', async () => {
+  const asked = [];
+  const ask = async (extra) => {
+    const { profile } = await profilePage({ is_owner: true }, null, extra);
+    globalThis.window.confirm = (msg) => { asked.push(msg); return false; };
+    await profile().onDelete();
+  };
+  await ask({ booked_visits: 1, last_booked_day: '2027-01-15' });
+  await ask({ booked_visits: 0, last_booked_day: null });
+  assert.match(asked[0], /Non comparirà più nel team e nelle prenotazioni\.\n\nHa ancora una visita da fare, il 15 gen 2027: resta in agenda/);
+  assert.match(asked[1], /Non comparirà più in agenda, nel team e nelle prenotazioni\.$/);
+  assert.equal(globalThis.__api.del.calls.length, 0, 'si è detto di no');
+});
+
 /* ---- profili sede: la scheda di chi gira su tutte le sedi (rilievo 17) ---- */
 
-async function profilePage(session, locationId) {
+async function profilePage(session, locationId, extra = {}) {
   installDom();
-  const detail = { id: 8, first_name: 'Lia', last_name: 'G', initials: 'LG', color: '#1A237E', role_title: '', location_id: locationId, user_id: null, service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts: [] };
+  const detail = { id: 8, first_name: 'Lia', last_name: 'G', initials: 'LG', color: '#1A237E', role_title: '', location_id: locationId, user_id: null, service_ids: [], hourly_cost: null, cycle_weeks: 1, active: true, order: 1, shifts: [], ...extra };
   globalThis.__api = {
     get: (url) => Promise.resolve(url === '/api/staff/8' ? detail : []),
     post: spy(), put: spy(), del: spy(), patch: spy(),

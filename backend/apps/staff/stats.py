@@ -39,6 +39,26 @@ def first_work_day(operator) -> date_cls | None:
     return timezone.localtime(first).date() if first else None
 
 
+def visits_ahead(operator) -> dict:
+    """Le visite ancora da fare con lei, da oggi in poi: quante, e il giorno dell'ultima.
+
+    La scheda lo dice prima di eliminarla, di spegnerla o di chiudere il suo
+    rapporto di lavoro: quelle visite restano in agenda, nella sua colonna, da
+    spostare a mano. La conferma diceva «Non comparirà più in agenda» e basta
+    (note dell'area 07, revisione del 22/12/2026).
+    """
+    found = AppointmentService.objects.filter(
+        operator=operator,
+        appointment__status__in=Appointment.OPEN_STATUSES,
+        appointment__removed_from_agenda_at__isnull=True,
+        appointment__start__gte=day_bounds(timezone.localdate())[0],
+    ).aggregate(count=Count("appointment", distinct=True), last=Max("appointment__start"))
+    return {
+        "booked_visits": found["count"],
+        "last_booked_day": timezone.localtime(found["last"]).date() if found["last"] else None,
+    }
+
+
 def month_revenue(operator, on_date: date_cls | None = None) -> Decimal:
     """Incasso del mese (di `on_date`, default oggi) per l'operatrice: somma SaleLine.amount."""
     on_date = on_date or timezone.localdate()

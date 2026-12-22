@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Avatar, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
-import { HIDDEN, eur, opName } from './lib.js';
+import { HIDDEN, bookedNotice, eur, opName } from './lib.js';
 import { useOperatorEditor } from './useOperatorEditor.js';
 import { staffApi } from '../../api/staff.js';
 import { canEditOperator } from '../../app/locationAccess.js';
@@ -54,10 +54,15 @@ export default function StaffPage({ id, onBack, initialTab = null, onSwitch = nu
 
   /* Elimina: senza storico la scheda sparisce; con appuntamenti o vendite
    * resta archiviata fra le non attive, perché incassi e visite passate
-   * restino a suo nome. */
+   * restino a suo nome. Le visite ancora da fare restano in agenda: prima la
+   * conferma diceva solo «Non comparirà più in agenda». */
   const removeOperator = async () => {
     const name = [form.first_name, form.last_name].filter(Boolean).join(' ');
-    if (!window.confirm(t(`Eliminare ${name}? Non comparirà più in agenda, nel team e nelle prenotazioni.`, `Delete ${name}? She will no longer appear in the calendar, team or bookings.`))) return;
+    const booked = bookedNotice(detail, t, lang);
+    const ask = booked
+      ? t(`Eliminare ${name}? Non comparirà più nel team e nelle prenotazioni.`, `Delete ${name}? She will no longer appear in the team or bookings.`) + '\n\n' + booked
+      : t(`Eliminare ${name}? Non comparirà più in agenda, nel team e nelle prenotazioni.`, `Delete ${name}? She will no longer appear in the calendar, team or bookings.`);
+    if (!window.confirm(ask)) return;
     try {
       const res = await staffApi.remove(id);
       fireToast({

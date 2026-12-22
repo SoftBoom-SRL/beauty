@@ -100,6 +100,16 @@ export function dependentsNotice(deps, t) {
     : t(`${list} si contattano tramite questa scheda: archiviandola perdono il collegamento e restano senza numero di contatto.`, `${list} are contacted via this profile: archiving it removes the link, leaving them with no contact number.`);
 }
 
+/** Archiviare chi ha appuntamenti da fare non li disdice, e i messaggi WhatsApp
+ *  automatici (conferme, promemoria) a una scheda archiviata non partono: la
+ *  conferma non ne parlava. `n` = `upcoming_visits` della scheda. → la frase, o ''. */
+export function upcomingNotice(n, t) {
+  if (!n) return '';
+  return n === 1
+    ? t('C’è ancora un appuntamento da fare: resta in agenda, ma senza più conferme e promemoria WhatsApp.', 'There is still one appointment to come: it stays in the calendar, but without WhatsApp confirmations and reminders.')
+    : t(`Ci sono ancora ${n} appuntamenti da fare: restano in agenda, ma senza più conferme e promemoria WhatsApp.`, `There are still ${n} appointments to come: they stay in the calendar, but without WhatsApp confirmations and reminders.`);
+}
+
 /** Quanto la cliente deve ancora (sales.dues), in euro; null se niente o se
  *  il dato è nascosto (senza il permesso «vendite» arriva null, mai 0). */
 export function amountDue(c) {

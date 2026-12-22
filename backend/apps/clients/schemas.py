@@ -174,6 +174,9 @@ class ClientDetailOut(ClientOut):
     # Totale ancora da saldare (sales.dues.client_amount_due): il saldo si fa
     # in cassa. null se nascosto (vedi `stats_hidden`).
     amount_due: Optional[Decimal] = None
+    # Gli appuntamenti ancora da fare, da oggi in poi: archiviandola restano in
+    # agenda, ma i messaggi WhatsApp automatici non le arrivano più.
+    upcoming_visits: int = 0
     # Le schede attive che si contattano tramite questa: archiviarla le lascia
     # senza numero di contatto.
     dependents: list[ClientContactOut] = []

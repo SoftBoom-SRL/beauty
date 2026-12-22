@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  amountDue, clientChanges, dependentsNotice, phoneHolderOf, phoneLine, reachPhone, reliabilityExplain,
+  amountDue, clientChanges, dependentsNotice, phoneHolderOf, phoneLine, reachPhone, reliabilityExplain, upcomingNotice,
 } from '../src/sections/clienti/helpers.js';
 
 const t = (it) => it;
@@ -72,6 +72,13 @@ test('«Da saldare» solo se c’è davvero qualcosa (null = nascosto, mai 0)', 
   assert.equal(amountDue({ amount_due: null }), null);
   assert.equal(amountDue({}), null);
   assert.equal(amountDue({ amount_due: '0.004' }), null);
+});
+
+test('archiviare chi ha appuntamenti da fare: la conferma lo dice', () => {
+  assert.equal(upcomingNotice(0, t), '');
+  assert.equal(upcomingNotice(undefined, t), '');
+  assert.match(upcomingNotice(1, t), /^C’è ancora un appuntamento da fare: resta in agenda, ma senza più conferme/);
+  assert.match(upcomingNotice(3, t), /^Ci sono ancora 3 appuntamenti da fare: restano in agenda/);
 });
 
 test('archiviare chi fa da contatto: la conferma dice chi perde il numero', () => {

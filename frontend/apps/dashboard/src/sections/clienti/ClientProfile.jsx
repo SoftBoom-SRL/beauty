@@ -9,7 +9,7 @@ import { Fragment, useState } from 'react';
 import { Icon } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { ConfirmModal } from './components.jsx';
-import { dependentsNotice } from './helpers.js';
+import { dependentsNotice, upcomingNotice } from './helpers.js';
 import { useClientDetail } from './useClientDetail.js';
 import ProfileHeader from './ProfileHeader.jsx';
 import { BlacklistBanner, BlacklistModal } from './BlacklistBox.jsx';
@@ -168,9 +168,9 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
           sub={c.full_name}
           body={<Fragment>
             {t('Il cliente viene disattivato (soft delete): sparisce dalle liste ma lo storico resta. Potrà essere riattivato in seguito.', 'The client is deactivated (soft delete): removed from the lists, history is kept. It can be reactivated later.')}
-            {dependentsNotice(c.dependents, t) && (
-              <span style={{ display: 'block', marginTop: 8, fontWeight: 600 }}>{dependentsNotice(c.dependents, t)}</span>
-            )}
+            {[upcomingNotice(c.upcoming_visits, t), dependentsNotice(c.dependents, t)].filter(Boolean).map((line) => (
+              <span key={line} style={{ display: 'block', marginTop: 8, fontWeight: 600 }}>{line}</span>
+            ))}
           </Fragment>}
           confirmLabel={t('Archivia', 'Archive')}
           busy={deleting}

@@ -137,6 +137,14 @@ class OperatorDetailOut(OperatorOut):
             "scheda lo propone come «nel team dal» quando manca"
         ),
     )
+    booked_visits: int = Field(
+        0,
+        description=(
+            "Le visite ancora da fare con lei, da oggi in poi: eliminandola o "
+            "chiudendo il suo rapporto restano in agenda, da spostare"
+        ),
+    )
+    last_booked_day: Optional[date] = Field(None, description="Il giorno dell'ultima di quelle visite")
 
 
 class PublicOperatorOut(Schema):

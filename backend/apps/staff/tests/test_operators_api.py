@@ -19,7 +19,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from apps.core.models import Location, Salon
-from common.testing import bearer
+from common.testing import aware, bearer
 
 from ..models import Operator, WeeklyShift
 from .base import StaffApiTestCase, _StaffSetup
@@ -422,6 +422,22 @@ class EmploymentPeriodApiTests(_StaffSetup):
         old.save(update_fields=["status"])
         detail = self.client.get(f"/api/staff/{self.bea.id}", **self.auth).json()
         self.assertEqual(detail["first_work_day"], "2026-02-03", "il giorno nel fuso del salone")
+
+    def test_the_card_says_the_visits_still_to_do_with_her(self):
+        """Note dell'area 07, revisione del 22/12/2026: eliminandola restano in agenda, da spostare."""
+        url = f"/api/staff/{self.bea.id}"
+        detail = self.client.get(url, **self.auth).json()
+        self.assertEqual((detail["booked_visits"], detail["last_booked_day"]), (0, None))
+        today = timezone.localdate()
+        self._visit(aware(today - dt.timedelta(days=2), 10), [(self.cut, self.bea)])  # già passata
+        self._visit(aware(today + dt.timedelta(days=3), 10), [(self.cut, self.anna), (self.color, self.bea), (self.cut, self.bea)])
+        last = today + dt.timedelta(days=9)
+        self._visit(aware(last, 23), [(self.cut, self.bea)])
+        off = self._visit(aware(last + dt.timedelta(days=5), 10), [(self.cut, self.bea)])
+        off.status = "cancelled"
+        off.save(update_fields=["status"])
+        detail = self.client.get(url, **self.auth).json()
+        self.assertEqual((detail["booked_visits"], detail["last_booked_day"]), (2, last.isoformat()))
 
     def test_today_status_and_the_public_list_know_the_period(self):
         today = timezone.localdate()

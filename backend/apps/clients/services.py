@@ -21,6 +21,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from apps.core.services import log_activity
+from common.days import day_bounds
 
 from .models import Client
 
@@ -202,6 +203,15 @@ def never_visited(salon):
         "client_id"
     )
     return ~Q(id__in=closed) & ~Q(id__in=counter)
+
+
+def visits_ahead(client: Client):
+    """Gli appuntamenti ancora da fare della cliente, da oggi in poi (queryset)."""
+    from apps.agenda.models import Appointment  # lazy
+
+    return Appointment.objects.filter(
+        client=client, status__in=Appointment.OPEN_STATUSES, start__gte=day_bounds(timezone.localdate())[0]
+    )
 
 
 def client_stats(client: Client) -> dict:

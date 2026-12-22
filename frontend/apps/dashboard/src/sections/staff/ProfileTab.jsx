@@ -6,7 +6,7 @@ import { Icon, NumInput, todayStr } from '@youty/shared';
 import { HexInput } from '../../ui/index.js';
 import ColorWheel from '../../ui/ColorWheel.jsx';
 import { GD_PALETTE } from '../../ui/palette.js';
-import { HIDDEN, dayShort, inputCss } from './lib.js';
+import { HIDDEN, bookedNotice, dayShort, inputCss } from './lib.js';
 import ServicesAssign from './ServicesAssign.jsx';
 import NewClientServices from './NewClientServices.jsx';
 import AccessCard from './AccessCard.jsx';
@@ -14,13 +14,15 @@ import AccessCard from './AccessCard.jsx';
 /** Da quando a quando è nel team. La data d'inizio conta: senza, il
  *  riempimento dei mesi passati metteva fra la capacità i turni di chi non
  *  c'era ancora, e lo sbagliava al ribasso (il titolare, 16/10). Quando manca
- *  si propone il giorno del primo appuntamento (`firstWorkDay`). */
-function EmploymentFields({ form, setForm, canTeam, firstWorkDay, t, lang }) {
+ *  si propone il giorno del primo appuntamento (`firstWorkDay`). La fine non
+ *  tocca le visite già prenotate: se ce n'è dopo (`lastBookedDay`) si dice. */
+function EmploymentFields({ form, setForm, canTeam, firstWorkDay, lastBookedDay, t, lang }) {
   const from = form.employed_from || '';
   const until = form.employed_until || '';
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value || null }));
   const reversed = from && until && until < from;
   const earlier = from && firstWorkDay && firstWorkDay < from;
+  const later = until && lastBookedDay && until < lastBookedDay;
   const ended = until && until < todayStr();
   const note = { fontSize: 12, lineHeight: 1.45, marginTop: 6 };
   return (
@@ -54,6 +56,12 @@ function EmploymentFields({ form, setForm, canTeam, firstWorkDay, t, lang }) {
         <div data-employment-warn className="t-sm" style={{ ...note, color: 'var(--warn)' }}>
           {t(`Ha già appuntamenti dal ${dayShort(firstWorkDay, lang)}, prima di questa data: quei giorni restano in agenda, ma senza il suo turno.`,
             `She already has appointments from ${dayShort(firstWorkDay, lang)}, before this date: those days stay in the calendar, without her shift.`)}
+        </div>
+      )}
+      {later && !reversed && (
+        <div data-employment-later className="t-sm" style={{ ...note, color: 'var(--warn)' }}>
+          {t(`Ha visite già prenotate fino al ${dayShort(lastBookedDay, lang)}, dopo questa data: restano in agenda, da spostare.`,
+            `She has visits already booked until ${dayShort(lastBookedDay, lang)}, after this date: they stay in the calendar, to be moved.`)}
         </div>
       )}
       {ended && !reversed && (
@@ -115,7 +123,7 @@ export default function ProfileTab({
               </select>
             </label>
           )}
-          <EmploymentFields form={form} setForm={setForm} canTeam={canTeam} firstWorkDay={firstWorkDay} t={t} lang={lang} />
+          <EmploymentFields form={form} setForm={setForm} canTeam={canTeam} firstWorkDay={firstWorkDay} lastBookedDay={operator?.last_booked_day || null} t={t} lang={lang} />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <label style={{ display: 'block' }}>
               <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 5 }}>{t('Costo orario €', 'Hourly cost €')}</div>
@@ -130,6 +138,9 @@ export default function ProfileTab({
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 600, fontSize: 14 }}>{t('Operatrice attiva', 'Active stylist')}</div>
               <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Se disattivata non compare in agenda né nelle prenotazioni.', 'When inactive she disappears from the calendar and bookings.')}</div>
+              {!form.active && bookedNotice(operator, t, lang) && (
+                <div data-inactive-booked className="t-sm" style={{ color: 'var(--warn)', marginTop: 4 }}>{bookedNotice(operator, t, lang)}</div>
+              )}
             </div>
             <button className={'swt press' + (form.active ? ' swt--on' : '')} disabled={!canTeam} onClick={() => canTeam && setForm((f) => ({ ...f, active: !f.active }))} aria-pressed={form.active} />
           </div>
