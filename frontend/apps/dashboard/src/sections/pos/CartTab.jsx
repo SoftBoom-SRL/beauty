@@ -401,7 +401,7 @@ export default function CartTab({ onGoHistory }) {
 
       {/* conferma prima di finalizzare la vendita */}
       <ConfirmPaymentModal open={confirmOpen} saving={saving} onBack={() => setConfirmOpen(false)} onConfirm={complete}
-        summary={<>{itemCount} {t('articoli', 'items')} · {money(centsToEur(collectCents), lang)}{clientSel ? ' · ' + clientSel.full_name : ''}{seller ? ' · ' + opName(seller) : ''}</>}
+        summary={<>{itemCount} {itemCount === 1 ? t('articolo', 'item') : t('articoli', 'items')} · {money(centsToEur(collectCents), lang)}{clientSel ? ' · ' + clientSel.full_name : ''}{seller ? ' · ' + opName(seller) : ''}</>}
         method={paymentsLabel(pay, totalCents, t, lang)}
         note={!(leftCents > 0) ? null
           : pay.writeOff ? t(`Abbuono (non incassato): ${money(centsToEur(leftCents), 'it')}`, `Written off (not cashed): ${money(centsToEur(leftCents), 'en')}`)

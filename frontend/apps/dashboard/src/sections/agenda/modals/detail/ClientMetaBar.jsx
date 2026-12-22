@@ -34,7 +34,7 @@ export default function ClientMetaBar({ appt, sm, clientDetail, t, lang, openCli
           {/* Lo storico si scrive solo se c'è: «visite · €0» era una riga che
               non diceva niente, e sulla scheda di una cliente nuova sembrava
               un errore. */}
-          {clientDetail?.visits > 0 && <span className="t-sm" style={{ color: 'var(--muted)' }}>{clientDetail.visits} {t('visite', 'visits')} · {fmtMoney(clientDetail.total_spent, lang)}</span>}
+          {clientDetail?.visits > 0 && <span className="t-sm" style={{ color: 'var(--muted)' }}>{clientDetail.visits} {clientDetail.visits === 1 ? t('visita', 'visit') : t('visite', 'visits')} · {fmtMoney(clientDetail.total_spent, lang)}</span>}
         </div>
         {appt.client?.phone && <a href={'tel:' + appt.client.phone} className="tabnum" style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-2)', textDecoration: 'none' }}>{appt.client.phone}</a>}
       </div>
