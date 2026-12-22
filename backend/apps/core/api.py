@@ -41,6 +41,7 @@ from .schemas import (
 from .services import (
     default_location,
     get_salon_by_slug,
+    keep_past_shifts_of,
     location_delete_blocker,
     log_activity,
     make_only_default_location,
@@ -134,13 +135,17 @@ def update_settings(request, data: SalonSettingsIn):
     require_owner(ctx)
     s = _settings(ctx.salon)
     payload, default_lang = clean_settings_payload(data.dict(exclude_unset=True), s)
+    new_hours = payload.get("opening_hours_week", s.opening_hours_week) != s.opening_hours_week
     for name, value in payload.items():
         setattr(s, name, value)
-    # Solo le colonne del payload: `s` è la copia letta a inizio richiesta, e un
-    # save() completo riscriveva anche quelle che altri hanno cambiato nel
-    # frattempo — il callback di Stripe Connect che salva `stripe_account_id`
-    # veniva annullato e il salone risultava scollegato.
-    s.save(update_fields=[*payload, "updated_at"])
+    with transaction.atomic():
+        if new_hours:
+            keep_past_shifts_of(ctx.salon)
+        # Solo le colonne del payload: `s` è la copia letta a inizio richiesta, e un
+        # save() completo riscriveva anche quelle che altri hanno cambiato nel
+        # frattempo — il callback di Stripe Connect che salva `stripe_account_id`
+        # veniva annullato e il salone risultava scollegato.
+        s.save(update_fields=[*payload, "updated_at"])
     if default_lang is not None:
         ctx.salon.default_lang = default_lang
         ctx.salon.save(update_fields=["default_lang"])

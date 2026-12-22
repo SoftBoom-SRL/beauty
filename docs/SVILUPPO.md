@@ -85,7 +85,8 @@ Le app, con i moduli di dominio principali:
   e gli orari di apertura per sede), `operators.py` (scheda, turni,
   assenze), `days.py` (l'orario di un giorno cambiato dall'agenda, visite
   fuori turno), `hr.py` (monte ferie e permessi, riepilogo dell'anno,
-  contratti, malattia mascherata a chi non ha «team»), `stats.py` (KPI,
+  contratti, malattia mascherata a chi non ha «team»; chi cambia turni o orari
+  di apertura chiama prima `keep_past_shifts`), `stats.py` (KPI,
   occupazione per operatrice).
 - **catalog** — servizi, categorie, pacchetti, cabine; `services.py` (righe dei
   pacchetti, ordine delle categorie, listino per sede con l'aiuto unico

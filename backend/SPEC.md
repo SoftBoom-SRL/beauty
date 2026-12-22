@@ -437,7 +437,8 @@ visite per giorno (`test_history_stats`), affidabilità e comando
   type vacation/holiday/other/sick/training/permit, note blank, start_time/end_time null
   (assenza a ore). `sick`, `training` e `permit` sono in coda: i valori di prima non
   cambiano. `holiday` è «Festività» (come l'ha sempre mostrata la dashboard: festività
-  e chiusure), `permit` è «Permesso».
+  e chiusure), `permit` è «Permesso». `past_shifts` JSON null: il turno dei giorni già
+  passati com'era prima dell'ultimo cambio, `{"2026-03-02": [[540, 780], …]}` (area HR).
 - `ShiftOverride`: operator FK related_name="shift_overrides", date, windows JSON
   `[[start_min, end_min], …]` (vuoto = riposo), note; unico per (operator, date).
   L'orario di quel giorno al posto del pattern; senza righe vale il pattern.
@@ -532,8 +533,13 @@ principale per una visita senza sede). Treatwell usa la firma senza sede.
   `/{id}/hr-summary?year=` → {allowance, vacation {used_days, residual_days|null,
   partial_hours}, permits {used_hours, residual_hours|null: solo le assenze `permit`,
   a ore o a giornata; le festività non scalano il monte}, sick {days,
-  work_days, episodes}, by_type, history, counted_on_shifts}; PUT
-  `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
+  work_days, episodes}, by_type, history, counted_on_shifts}. Ogni assenza di `history`
+  dice quanto conta (`work_days`, `hours`): i giorni già passati col turno di allora
+  (`Absence.past_shifts`, scritto da `hr.keep_past_shifts` prima di cambiare turni,
+  ciclo, sede o orari del centro), quelli da fare col turno di adesso. `with_shifts_now`
+  {work_days, hours} = quanto conterebbe col turno di adesso, null se è lo stesso; POST
+  `/{id}/absences/{aid}/recount` la riconta così (turno sbagliato, o aggiornato tardi).
+  PUT `/{id}/leave-allowance/{year}` {vacation_days, permit_hours}; CRUD
   `/{id}/contracts` (PUT parziale), POST/DELETE `/{id}/contracts/{cid}/document`
   (multipart `file`: PDF, Word, JPEG/PNG).
 - GET `/roster`: ogni cella ha anche `shift_override` (null = vale il pattern) e

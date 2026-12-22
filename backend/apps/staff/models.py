@@ -160,6 +160,13 @@ class Absence(models.Model):
     note = models.CharField(max_length=255, blank=True)
     start_time = models.TimeField(null=True, blank=True)
     end_time = models.TimeField(null=True, blank=True)
+    # Il turno previsto nei giorni già passati, com'era quando è stato cambiato
+    # (`hr.keep_past_shifts`): {"2026-03-02": [[540, 780], [840, 1080]]}, elenco
+    # vuoto = quel giorno riposava. Senza, passando a part-time a settembre anche
+    # le due settimane di ferie di marzo si contavano sul turno nuovo: da 12
+    # giorni diventavano 6 e il residuo saliva da solo. Un giorno che qui non c'è
+    # si conta col turno di adesso.
+    past_shifts = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-date_from"]

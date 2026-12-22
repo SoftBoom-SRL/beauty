@@ -1,13 +1,15 @@
 // HrTab — linguetta «HR» della scheda operatrice (solo con il permesso
 // «team», come il costo orario): ferie, permessi, malattia e formazione
 // dell'anno con lo storico, il monte annuo, i contratti col loro documento.
+// Le assenze passate restano contate col turno di allora: dove oggi darebbe un
+// altro conto lo storico lo dice, e si può ricontare (07-04, 22/12/2026).
 // Ferie e permessi residui si contavano a mano sul calendario e i contratti
 // stavano in un cassetto. Tutto facoltativo: senza monte non si mostrano
 // residui, senza contratti la sezione dice solo che non ce ne sono.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { amountText, cleanAmount, Icon, mediaUrl, numberField, toastApiError, todayStr } from '@youty/shared';
 import { hrApi } from '../../api/staff.js';
-import { AVAIL_META, CONTRACT_KINDS, absenceHours, contractBody, dayShort, eur, hrNum, inputCss, residualOf } from './lib.js';
+import { AVAIL_META, CONTRACT_KINDS, absenceHours, contractBody, countedThen, dayShort, eur, hrNum, inputCss, residualOf } from './lib.js';
 
 const card = { padding: 16, boxShadow: 'none', border: '1px solid var(--hair)' };
 const blankContract = () => ({ kind: 'permanent', start_date: todayStr(), end_date: '', weekly_hours: '', level: '', ccnl: '', gross_monthly_salary: '', note: '' });
@@ -39,6 +41,20 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
       await hrApi.setAllowance(operatorId, year, { vacation_days: amountText(allowance.vacation_days) || null, permit_hours: amountText(allowance.permit_hours) || null });
       setAllowance(null);
       fireToast({ msg: t('Monte salvato', 'Allowance saved'), icon: 'check' });
+      await loadSummary();
+    } catch (err) { toastErr(err); } finally { setBusy(false); }
+  };
+
+  const recount = async (a, { then, now }) => {
+    if (busy) return;
+    if (!window.confirm(t(
+      `Con i turni di oggi questa assenza conta ${now} invece di ${then}. Vuoi ricontarla così?`,
+      `With today’s shifts this absence counts ${now} instead of ${then}. Count it that way?`,
+    ))) return;
+    setBusy(true);
+    try {
+      await hrApi.recount(operatorId, a.id);
+      fireToast({ msg: t('Assenza ricontata', 'Absence counted again'), icon: 'check' });
       await loadSummary();
     } catch (err) { toastErr(err); } finally { setBusy(false); }
   };
@@ -176,15 +192,24 @@ export default function HrTab({ operatorId, t, lang, fireToast }) {
               <div className="t-sm" style={{ color: 'var(--muted-2)' }}>{t('Nessuna assenza in quest’anno.', 'No time off this year.')}</div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {summary.history.map((a) => (
+                {summary.history.map((a) => {
+                  const counted = countedThen(a, t, lang);
+                  return (
                   <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 13 }}>
                     <span style={{ width: 8, height: 8, borderRadius: 99, background: (AVAIL_META[a.type] || AVAIL_META.other).c, flexShrink: 0 }} />
                     <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{a.date_from === a.date_to ? dayShort(a.date_from, lang) : `${dayShort(a.date_from, lang)} – ${dayShort(a.date_to, lang)}`}</span>
                     <span style={{ flex: 1, minWidth: 0, color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {typeLabel(a.type)}{absenceHours(a) ? ' · ' + absenceHours(a) : ''}{a.note ? ' · ' + a.note : ''}
                     </span>
+                    {counted && (
+                      <span className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        {counted.then} {t('col turno di allora', 'on the shifts of the time')}
+                        <button type="button" data-recount={a.id} disabled={busy} onClick={() => recount(a, counted)} style={{ background: 'transparent', border: 'none', color: 'var(--clay-ink)', fontWeight: 700, cursor: 'pointer', fontSize: 12.5, padding: '0 0 0 8px' }}>{t('Riconta', 'Count again')}</button>
+                      </span>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

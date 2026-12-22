@@ -100,6 +100,7 @@ const CASES = [
   [() => staffDaysApi.absence(7, '2026-10-12', B, P), ['POST', '/api/staff/7/days/2026-10-12/absence', { body: B, params: P }]],
   [() => hrApi.summary(7, { year: 2026 }), ['GET', '/api/staff/7/hr-summary', { params: { year: 2026 } }]],
   [() => hrApi.setAllowance(7, 2026, B), ['PUT', '/api/staff/7/leave-allowance/2026', { body: B }]],
+  [() => hrApi.recount(7, 12), ['POST', '/api/staff/7/absences/12/recount']],
   [() => hrApi.contracts(7), ['GET', '/api/staff/7/contracts']],
   [() => hrApi.createContract(7, B), ['POST', '/api/staff/7/contracts', { body: B }]],
   [() => hrApi.updateContract(7, 4, B), ['PUT', '/api/staff/7/contracts/4', { body: B }]],

@@ -24,6 +24,7 @@ from common.permissions import allowed_location_ids, open_location, require_loca
 from common.utils import salon_get
 from common.validation import MAX_POSITIVE_INT, require_hex_color
 
+from .hr import keep_past_shifts
 from .models import Absence, Operator, WeeklyShift
 from .services import _subtract
 
@@ -167,6 +168,10 @@ def save_operator(operator: Operator, ctx, payload: dict) -> Operator:
             # Stesso lock di `replace_operator_shifts`: la pulizia dei turni
             # fuori ciclo e una sostituzione dei turni in corsa non si incrociano.
             Operator.objects.select_for_update().filter(pk=operator.pk).first()
+            if {"cycle_weeks", "location"}.intersection(fields):
+                # Ciclo e sede (con i suoi orari) decidono i giorni di turno:
+                # le assenze già passate restano contate com'erano.
+                keep_past_shifts(Operator.objects.filter(pk=operator.pk))
             if fields:
                 operator.save(update_fields=fields)
             if "cycle_weeks" in payload:
@@ -362,6 +367,7 @@ def replace_operator_shifts(operator: Operator, rows, ctx):
         reject_overlapping_shifts(rows)
         locations = shift_locations(operator, rows, ctx)
         keep_shifts_elsewhere(operator, rows, locations, ctx)
+        keep_past_shifts(Operator.objects.filter(pk=operator.pk))
         operator.shifts.all().delete()
         shifts = WeeklyShift.objects.bulk_create(
             [

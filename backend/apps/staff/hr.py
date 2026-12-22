@@ -18,12 +18,18 @@ Come si contano:
 Un giorno coperto da due assenze di giornata intera conta una volta sola, per
 quella iniziata più di recente: la malattia segnata durante le ferie le
 interrompe, come vuole il contratto.
+
+I giorni già passati si contano col turno di allora: chi cambia i turni o gli
+orari del centro chiama prima `keep_past_shifts`, che lo scrive sull'assenza.
+Se il turno era sbagliato e non cambiato, dallo storico si riconta con quello di
+adesso (`recount`).
 """
 
 from datetime import date as date_cls, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from common.media import signed_media_url, stored_upload_name
@@ -31,7 +37,7 @@ from common.money import MAX_MONEY
 from common.permissions import has_scope
 
 from .models import Absence, LeaveAllowance, Operator, OperatorContract
-from .services import _time_to_min, opening_windows, planned_windows
+from .services import _time_to_min, opening_windows, out_of_team, planned_windows
 
 HOURS = Decimal("0.01")
 MIN_YEAR, MAX_YEAR = 2000, 2100
@@ -120,11 +126,75 @@ def _overlap(windows, start: int, end: int) -> int:
     return sum(max(0, min(end, w_end) - max(start, w_start)) for w_start, w_end in windows)
 
 
-def _day_of_work(operator: Operator, day: date_cls, has_pattern: bool) -> tuple[bool, int]:
+def with_calendar(operators):
+    """Le operatrici della queryset con turni, assenze, orari del giorno e impostazioni
+    del salone già letti: riepiloghi e occupazione guardano centinaia di giorni, e
+    senza prefetch sarebbero tre query per giorno."""
+    return operators.select_related("salon", "salon__settings").prefetch_related(
+        "shifts", "absences", "shift_overrides"
+    )
+
+
+def _days(first: date_cls, last: date_cls):
+    while first <= last:
+        yield first
+        first += timedelta(days=1)
+
+
+def keep_past_shifts(operators) -> None:
+    """Scrive sulle assenze il turno dei giorni già passati, com'è adesso.
+
+    Da chiamare PRIMA di cambiare i turni di `operators` (una queryset) o gli
+    orari del centro, nella stessa transazione. I giorni già scritti restano com'erano.
+    Chi non ha ancora nessun turno si salta: i suoi giorni si contano sugli
+    orari del centro solo finché il turno non c'è, non perché allora fosse così.
+    """
+    yesterday = timezone.localdate() - timedelta(days=1)
+    for operator in with_calendar(operators):
+        if not operator.shifts.all():
+            continue
+        for absence in operator.absences.all():
+            kept = dict(absence.past_shifts or {})
+            for day in _days(max(absence.date_from, date_cls(MIN_YEAR, 1, 1)), min(absence.date_to, yesterday)):
+                # Fuori dal rapporto di lavoro non c'è turno da ricordare: se la
+                # data di arrivo si corregge, quel giorno torna a contare.
+                if day.isoformat() not in kept and out_of_team(operator, day) is None:
+                    kept[day.isoformat()] = planned_windows(operator, day)
+            if len(kept) > len(absence.past_shifts or {}):
+                Absence.objects.filter(pk=absence.pk).update(past_shifts=kept)
+
+
+def forget_past_day(operator: Operator, day: date_cls) -> None:
+    """L'orario di quel giorno è stato cambiato a mano: vale quello, non il turno ricordato."""
+    for absence in operator.absences.filter(date_from__lte=day, date_to__gte=day, past_shifts__isnull=False):
+        if absence.past_shifts.pop(day.isoformat(), None) is not None:
+            absence.save(update_fields=["past_shifts"])
+
+
+def recount(absence: Absence) -> None:
+    """Conta l'assenza col turno di adesso: quello di allora era sbagliato, o aggiornato tardi."""
+    absence.past_shifts = None
+    absence.save(update_fields=["past_shifts"])
+
+
+def _shifts_of(operator: Operator, absence: Absence, day: date_cls, has_pattern: bool, kept: bool):
+    """Le finestre di turno che l'assenza ha tolto quel giorno, None se non si conoscono.
+
+    `kept`: quelle di allora, se il turno nel frattempo è cambiato; falso = come
+    se fosse sempre stato quello di adesso. Senza turni si conosce solo il
+    passato (o niente).
+    """
+    if kept and absence.past_shifts and out_of_team(operator, day) is None:
+        then = absence.past_shifts.get(day.isoformat())
+        if then is not None:
+            return then
+    return planned_windows(operator, day) if has_pattern else None
+
+
+def _day_of_work(operator: Operator, day: date_cls, windows) -> tuple[bool, int]:
     """(giorno lavorativo?, minuti di turno previsti) per contare un'assenza."""
-    planned = planned_windows(operator, day)
-    if has_pattern:
-        minutes = sum(end - start for start, end in planned)
+    if windows is not None:
+        minutes = sum(end - start for start, end in windows)
         return minutes > 0, minutes
     # Senza turni si sa solo se il centro era aperto (e, se non ha orari, si
     # conta il giorno): le ore restano sconosciute. Il centro è la sua sede, se
@@ -133,23 +203,14 @@ def _day_of_work(operator: Operator, day: date_cls, has_pattern: bool) -> tuple[
     return (opening is None or bool(opening)), 0
 
 
-def hr_summary(operator: Operator, year: int) -> dict:
-    """Ferie, permessi, malattia e formazione dell'anno, con lo storico.
-
-    `operator` con turni, assenze, orari del giorno e impostazioni del salone
-    già letti (vedi `api._hr_operator`): si guardano fino a 366 giorni.
-    """
-    year = check_year(year)
-    first, last = date_cls(year, 1, 1), date_cls(year, 12, 31)
-    absences = sorted(
-        (a for a in operator.absences.all() if a.date_from <= last and a.date_to >= first),
-        key=lambda a: (a.date_from, a.id),
-    )
+def _tally(operator: Operator, absences: list, first: date_cls, last: date_cls, *, kept: bool) -> tuple[dict, dict]:
+    """Quanto contano le assenze fra `first` e `last`: (per tipo, per id dell'assenza)."""
     # Senza nessuna riga di pattern non si sa quando avrebbe lavorato (vedi
     # `_day_of_work`); un orario del giorno isolato non basta a dirlo.
     has_pattern = bool(list(operator.shifts.all()))
 
     totals: dict[str, dict] = {}
+    counts = {absence.id: {"work_days": 0, "minutes": 0} for absence in absences}
 
     def row_of(absence_type: str) -> dict:
         # anche un tipo che non è (più) fra le scelte ha la sua riga, invece di
@@ -163,10 +224,7 @@ def hr_summary(operator: Operator, year: int) -> dict:
         row_of(value)
 
     def days_of(absence):
-        day, end = max(absence.date_from, first), min(absence.date_to, last)
-        while day <= end:
-            yield day
-            day += timedelta(days=1)
+        return _days(max(absence.date_from, first), min(absence.date_to, last))
 
     # Giorno → l'assenza di giornata intera che lo copre (quella iniziata più
     # di recente: la malattia dentro le ferie le interrompe).
@@ -188,20 +246,61 @@ def hr_summary(operator: Operator, year: int) -> dict:
         for day in days_of(absence):
             if day in full_days:
                 continue
-            if has_pattern:
-                minutes = _overlap(planned_windows(operator, day), start_min, end_min)
+            windows = _shifts_of(operator, absence, day, has_pattern, kept)
+            if windows is not None:
+                minutes = _overlap(windows, start_min, end_min)
             else:
                 minutes = max(0, end_min - start_min)
             row = row_of(absence.type)
             row["minutes"] += minutes
             row["partial_minutes"] += minutes
+            counts[absence.id]["minutes"] += minutes
     for day, absence in full_days.items():
         row = row_of(absence.type)
         row["calendar_days"] += 1
-        works, minutes = _day_of_work(operator, day, has_pattern)
+        works, minutes = _day_of_work(operator, day, _shifts_of(operator, absence, day, has_pattern, kept))
         if works:
-            row["work_days"] += 1
-            row["minutes"] += minutes
+            for into in (row, counts[absence.id]):
+                into["work_days"] += 1
+                into["minutes"] += minutes
+    return totals, counts
+
+
+def _history(absences: list, counts: dict, today: dict | None) -> list[dict]:
+    """Le assenze dell'anno, dalla più recente, con quanto conta ciascuna (HrAbsenceOut).
+
+    `today`: quanto conterebbero col turno di adesso, None se nessuna ricorda
+    quello di allora.
+    """
+    def count_out(count: dict) -> dict:
+        return {"work_days": count["work_days"], "hours": _hours(count["minutes"])}
+
+    out = []
+    for absence in sorted(absences, key=lambda a: (a.date_from, a.id), reverse=True):
+        count, other = counts[absence.id], (today or counts)[absence.id]
+        row = {name: getattr(absence, name) for name in (
+            "id", "date_from", "date_to", "type", "note", "start_time", "end_time",
+        )}
+        out.append({**row, **count_out(count), "with_shifts_now": count_out(other) if other != count else None})
+    return out
+
+
+def hr_summary(operator: Operator, year: int) -> dict:
+    """Ferie, permessi, malattia e formazione dell'anno, con lo storico.
+
+    `operator` con turni, assenze, orari del giorno e impostazioni del salone
+    già letti (vedi `with_calendar`): si guardano fino a 366 giorni.
+    """
+    year = check_year(year)
+    first, last = date_cls(year, 1, 1), date_cls(year, 12, 31)
+    absences = sorted(
+        (a for a in operator.absences.all() if a.date_from <= last and a.date_to >= first),
+        key=lambda a: (a.date_from, a.id),
+    )
+    totals, counts = _tally(operator, absences, first, last, kept=True)
+    counts_now = None
+    if any(a.past_shifts for a in absences):
+        counts_now = _tally(operator, absences, first, last, kept=False)[1]
 
     allowance = allowance_for(operator, year)
     vacation_allowed = allowance.vacation_days if allowance and _managed(allowance.vacation_days) else None
@@ -216,7 +315,7 @@ def hr_summary(operator: Operator, year: int) -> dict:
     return {
         "operator_id": operator.id,
         "year": year,
-        "counted_on_shifts": has_pattern,
+        "counted_on_shifts": bool(operator.shifts.all()),
         "allowance": {
             "year": allowance.year if allowance else None,
             "inherited": bool(allowance and allowance.year != year),
@@ -248,7 +347,7 @@ def hr_summary(operator: Operator, year: int) -> dict:
             }
             for row in totals.values()
         ],
-        "history": sorted(absences, key=lambda a: (a.date_from, a.id), reverse=True),
+        "history": _history(absences, counts, counts_now),
     }
 
 

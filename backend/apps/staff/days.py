@@ -25,6 +25,7 @@ from apps.agenda.models import Appointment
 from common.days import in_days
 from common.permissions import can_see_location, location_q, open_location, require_location
 
+from .hr import forget_past_day
 from .models import Absence, Operator, ShiftOverride
 from .services import (
     _current_absence,
@@ -338,6 +339,7 @@ def set_day_override(
             override.note = note or ""
             override.location_id = location_id
             override.save(update_fields=["windows", "note", "location", "updated_at"])
+        forget_past_day(operator, day)
         fresh = _reloaded(operator)
         outside = visits_outside(visits_of_day(fresh, day), [], _windows_by_location(fresh, day))
         if outside and not force:
@@ -349,6 +351,8 @@ def set_day_override(
 def clear_day_override(operator: Operator, day: date_cls) -> bool:
     """Toglie l'orario del giorno: torna a valere il pattern. True se c'era."""
     deleted, _ = ShiftOverride.objects.filter(operator=operator, date=day).delete()
+    if deleted:
+        forget_past_day(operator, day)
     return bool(deleted)
 
 

@@ -405,6 +405,23 @@ class AbsenceTypeSummaryOut(Schema):
     hours: Decimal
 
 
+class AbsenceCountOut(Schema):
+    """Giorni di turno e ore che un'assenza toglie."""
+
+    work_days: int
+    hours: Decimal
+
+
+class HrAbsenceOut(AbsenceOut, AbsenceCountOut):
+    """Un'assenza nello storico dell'anno, con quanto conta.
+
+    I giorni già passati si contano col turno di allora, anche se poi è
+    cambiato. `with_shifts_now`: quanto conterebbe col turno di adesso, null se è
+    lo stesso; per passare a quello `POST /{id}/absences/{absence_id}/recount`."""
+
+    with_shifts_now: Optional[AbsenceCountOut] = None
+
+
 class HrSummaryOut(Schema):
     """GET /api/staff/{id}/hr-summary?year=: ferie godute e residue, ore di
     permesso, malattia e formazione dell'anno, con lo storico delle assenze.
@@ -420,7 +437,7 @@ class HrSummaryOut(Schema):
     permits: PermitSummaryOut
     sick: SickSummaryOut
     by_type: list[AbsenceTypeSummaryOut]
-    history: list[AbsenceOut]
+    history: list[HrAbsenceOut]
 
 
 class ContractIn(Schema):

@@ -566,6 +566,18 @@ export function residualOf(value) {
   return { value: n, over: n < 0 };
 }
 
+/** Un'assenza passata che col turno di adesso conterebbe diversamente (il turno è
+ *  cambiato dopo: `with_shifts_now` del riepilogo) → { then, now }, nella misura
+ *  che conta per quel tipo: ore per permessi, formazione e assenze a ore, giorni
+ *  per le altre. null se in quella misura non cambia niente. */
+export function countedThen(a, t, lang) {
+  if (!a.with_shifts_now) return null;
+  const inHours = !!a.start_time || a.type === 'permit' || a.type === 'training';
+  const say = (c) => (inHours ? `${hrNum(c.hours, lang)} h` : `${c.work_days} ${t('gg', 'd')}`);
+  const then = say(a), now = say(a.with_shifts_now);
+  return then === now ? null : { then, now };
+}
+
 /** Le tipologie di contratto, con le parole della scheda. */
 export const CONTRACT_KINDS = [
   ['permanent', 'Tempo indeterminato', 'Permanent'],

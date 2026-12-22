@@ -43,6 +43,8 @@ export const staffDaysApi = {
 export const hrApi = {
   summary: (operatorId, params) => api.get(`/api/staff/${operatorId}/hr-summary`, { params }),
   setAllowance: (operatorId, year, body) => api.put(`/api/staff/${operatorId}/leave-allowance/${year}`, body),
+  /** Conta l'assenza col turno di adesso, non con quello di allora. */
+  recount: (operatorId, absenceId) => api.post(`/api/staff/${operatorId}/absences/${absenceId}/recount`),
   contracts: (operatorId) => api.get(`/api/staff/${operatorId}/contracts`),
   createContract: (operatorId, body) => api.post(`/api/staff/${operatorId}/contracts`, body),
   updateContract: (operatorId, id, body) => api.put(`/api/staff/${operatorId}/contracts/${id}`, body),
