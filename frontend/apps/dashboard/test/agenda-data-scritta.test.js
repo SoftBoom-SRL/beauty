@@ -73,6 +73,20 @@ test('«Nuova prenotazione»: il giorno scelto dalla data, mai prima di oggi, to
   assert.deepEqual(props.choose.calls, [[null, null, false]]);
 });
 
+test('cliccando la data si apre il calendario, e un browser che lo rifiuta non rompe niente (09-09)', () => {
+  installDom();
+  const props = { date: plus(3), dateLabel: 'ven 25 dic', shiftDate: spy(), setDate: spy(), choose: spy(), req: null, reqOp: null, t: (it) => it };
+  const f = dateField(DateBar(props));
+  const input = mount(f.type, f.props);
+  mounted.push(input);
+  const click = (showPicker) => input.tree.props.onClick({ currentTarget: { showPicker } });
+  const open = spy();
+  click(open);
+  assert.equal(open.calls.length, 1);
+  click(() => { throw new Error('NotAllowedError'); });
+  click(undefined);
+});
+
 test('«Riprogramma»: gli orari si chiedono per il giorno scelto', async () => {
   installDom();
   const asked = [];
