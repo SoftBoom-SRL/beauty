@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import { fmtDateIt, parseISO, timeLabel } from '@youty/shared';
 import { DOW_EN, DOW_IT, firstName } from '../src/sections/agenda/lib.js';
 import {
-  breakAddedText, movedText, nothingToUndoText, panelMovedText, pauseMovedText, restoredText, splitText, undoneText,
-  weekMovedText,
+  breakAddedText, calledBackText, movedText, nothingToUndoText, panelMovedText, pauseMovedText, restoredText, splitText,
+  undoneText, weekMovedText,
 } from '../src/sections/agenda/lib/toastText.js';
 
 const LANGS = ['it', 'en'];
@@ -42,7 +42,7 @@ test('spostamento in vista giorno: stesso giorno, altro giorno, altra operatrice
   assert.equal(movedText(tFor('en'), { opName: 'Bea', reassigned: true, otherDay: true, date: DATE, startMin: 600 }), 'Moved to Bea, Fri 2, 10:00');
 });
 
-test('stacco, pause e ripristino', () => {
+test('stacco e pause', () => {
   for (const lang of LANGS) {
     const t = tFor(lang);
     for (const otherDay of [false, true]) {
@@ -53,11 +53,22 @@ test('stacco, pause e ripristino', () => {
     for (const first of ['Anna', undefined]) {
       assert.equal(breakAddedText(t, first, 780), t(`Pausa aggiunta · ${firstName(first)} alle ${timeLabel(780)}`, `Break added · ${firstName(first)} at ${timeLabel(780)}`));
     }
-    for (const name of ['Maria Russo', undefined]) {
-      assert.equal(restoredText(t, name), t(`Appuntamento di ${firstName(name)} ripristinato`, `${firstName(name)}'s appointment restored`));
-    }
   }
   assert.equal(breakAddedText(tFor('it'), undefined, 780), 'Pausa aggiunta ·  alle 13:00');
+});
+
+test('«da richiamare»: il ripristino dice quando, e se si è forzato perché; «Fatto» dice chi (09-11)', () => {
+  const at = { date: DATE, startMin: 945 };
+  const [it, en] = LANGS.map(tFor);
+  assert.equal(restoredText(it, 'Luisa Barbieri', at), 'Appuntamento di Luisa ripristinato · Ven 2, 15:45');
+  assert.equal(restoredText(en, 'Luisa Barbieri', at), 'Luisa\'s appointment restored · Fri 2, 15:45');
+  const busy = { ok: false, code: 'busy', label: 'Occupata fino alle 16:15', detail: 'Anna De Luca · Manicure' };
+  assert.equal(restoredText(it, 'Luisa Barbieri', { ...at, forced: true, clash: busy }),
+    'Appuntamento di Luisa ripristinato · Ven 2, 15:45 · si sovrappone a: Anna De Luca · Manicure');
+  assert.match(restoredText(it, 'Luisa Barbieri', { ...at, forced: true, clash: { ok: false, code: 'closed', label: 'Fuori turno' } }), / · Fuori turno$/);
+  // un motivo che la giornata non mostra (la cabina), o la giornata non riletta
+  assert.match(restoredText(it, 'Luisa Barbieri', { ...at, forced: true }), / · l’orario non era più libero$/);
+  assert.equal(calledBackText(it, 'Luisa Barbieri'), 'Fatto · Luisa non è più da richiamare');
 });
 
 test('settimana e pannello di dettaglio', () => {

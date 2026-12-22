@@ -34,9 +34,20 @@ export const pauseMovedText = (t, startMin) => t('Pausa spostata alle ' + timeLa
 export const breakAddedText = (t, opFirst, startMin) =>
   t(`Pausa aggiunta · ${firstName(opFirst)} alle ${timeLabel(startMin)}`, `Break added · ${firstName(opFirst)} at ${timeLabel(startMin)}`);
 
-/** Slot «da richiamare» rimesso in agenda. */
-export const restoredText = (t, clientName) =>
-  t(`Appuntamento di ${firstName(clientName)} ripristinato`, `${firstName(clientName)}'s appointment restored`);
+/** Slot «da richiamare» rimesso in agenda: giorno e ora, perché di solito si sta
+ *  guardando un altro giorno, e se si è dovuto forzare (`forced`) perché: chi
+ *  c'è già a quell'ora, o il turno. `clash` = il verdetto di clashOf, o null. */
+export function restoredText(t, clientName, { date, startMin, forced = false, clash = null }) {
+  const what = t(`Appuntamento di ${firstName(clientName)} ripristinato`, `${firstName(clientName)}'s appointment restored`)
+    + ' · ' + dayTimeLabel(date, startMin, t);
+  if (!forced) return what;
+  if (clash?.code === 'busy') return what + ' · ' + t(`si sovrappone a: ${clash.detail}`, `overlaps with: ${clash.detail}`);
+  return what + ' · ' + (clash?.label || t('l’orario non era più libero', 'the time was no longer free'));
+}
+
+/** «Fatto» su una scheda «da richiamare». */
+export const calledBackText = (t, clientName) =>
+  t(`Fatto · ${firstName(clientName)} non è più da richiamare`, `Done · ${firstName(clientName)} no longer needs a call`);
 
 /** Spostamento in vista settimana: `where` = whereLabel (lib/week.js). */
 export const weekMovedText = (t, where) => t('Spostato · ', 'Moved · ') + where;

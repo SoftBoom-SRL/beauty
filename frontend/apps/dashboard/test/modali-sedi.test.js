@@ -204,6 +204,20 @@ test('il cassetto prenota nella sede con cui è stato aperto, e la scrive in alt
   assert.equal(textOf(find(group.m.tree, (el) => el.props?.['data-place'] === '')), 'Africano');
 });
 
+test('«da richiamare»: «Fatto» toglie la scheda, solo a chi può scrivere in agenda (09-11)', () => {
+  installDom();
+  const released = [visit({ id: 8, deposit_amount: '10.00', client: { id: 9, full_name: 'Sonia Ruggiero' } })];
+  const onCalledBack = spy();
+  const done = (canWrite) => {
+    globalThis.__dash = { t: (it) => it, lang: 'it', showRevenue: false, hasScope: () => canWrite, salon: SALON, location: SALON.locations[0] };
+    const el = find(mount(RightRail, { released, onCalledBack }).tree, (x) => x.type?.name === 'ReleasedRail');
+    return find(mount(el.type, el.props).tree, (x) => x.props?.['data-called-back'] === 8);
+  };
+  assert.equal(done(false), null);
+  done(true).props.onClick();
+  assert.deepEqual(onCalledBack.calls, [[released[0]]]);
+});
+
 test('nella colonna di destra lista d\'attesa e «da richiamare» dicono la sede', () => {
   installDom();
   globalThis.__dash = { t: (it) => it, lang: 'it', showRevenue: false, hasScope: () => true, salon: SALON, location: SALON.locations[0] };

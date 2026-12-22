@@ -780,6 +780,13 @@ risposte in `presenters.py`.
   supplier_cost/product_cost da Service (snapshot corrente); labor = Σ(duration/60 × operator.hourly_cost);
   → {revenue, supplier_cost, product_cost, labor_cost, margin, margin_pct}.
 - CRUD `/pauses` (scope agenda).
+- GET `/released` (scope agenda) → «da richiamare»: le visite liberate da sole per caparra non
+  pagata negli ultimi 30 giorni, senza quelle di chi dopo il rilascio ha preso un'altra visita.
+  POST `/appointments/{id}/restore` {force?} → di nuovo confermata alla stessa ora, con un termine
+  e un link nuovi per la caparra (409 se il posto non è più libero: la dashboard forza e dice chi
+  c'è). POST `/appointments/{id}/called-back` → «Fatto»: esce dall'elenco e resta annullata. Tutti e
+  due si annullano con `/undo`: disfatto un ripristino la visita torna fra le «da richiamare», e
+  alla cliente si riscrive «posto liberato» solo se la nuova conferma le era già arrivata.
 - GET `/undo` (scope agenda) → i gesti che CHI CHIEDE può ancora annullare
   (`agenda.UndoEntry`, ultimi 20, finestra di 10 minuti, solo i propri).
   POST `/undo` {entry_id?} → rimette le cose com'erano (`agenda.undo.perform`):

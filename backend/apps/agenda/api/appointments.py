@@ -200,6 +200,16 @@ def restore_appointment(request, appointment_id: int, data: RestoreIn):
     return _appointment_out(appointment, viewer=ctx)
 
 
+@router.post("/appointments/{int:appointment_id}/called-back", auth=staff_auth, response=AppointmentOut)
+def called_back(request, appointment_id: int):
+    """Toglie dalla lista «da richiamare» una visita liberata per caparra non
+    pagata: la cliente è stata sentita, e la visita resta annullata."""
+    ctx = request.auth
+    require_scope(ctx, "agenda")
+    appointment = _get_appointment(ctx, appointment_id)
+    return _appointment_out(deposit_holds.mark_called_back(appointment, actor=ctx.user), viewer=ctx)
+
+
 @router.post("/appointments/{int:appointment_id}/check-in", auth=staff_auth, response=AppointmentOut)
 def check_in_appointment(request, appointment_id: int, start: bool = False):
     """Check-in della cliente; con `?start=true` parte anche il trattamento,

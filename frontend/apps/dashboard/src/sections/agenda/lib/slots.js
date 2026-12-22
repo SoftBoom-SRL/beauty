@@ -179,3 +179,16 @@ export function explainSlot(row, startMin, durMin, opts = {}) {
   }
   return { ok: true, code: 'ok', label: t('Disponibile', 'Available'), detail: '' };
 }
+
+/** Perché il posto di `appt` non era libero, sulle righe del suo giorno: il
+ *  verdetto di explainSlot per il primo servizio che non ci sta, o null (tutto
+ *  libero, o un motivo che la giornata non mostra, come la cabina occupata). */
+export function clashOf(rows, appt, t) {
+  for (const b of itemBlocks(appt)) {
+    const row = (rows || []).find((r) => r.operator?.id === b.opId);
+    if (!row) continue;
+    const verdict = explainSlot(row, b.startMin, b.activeMin, { rows, excludeApptId: appt.id, sameClientId: appt.client?.id, t });
+    if (!verdict.ok) return verdict;
+  }
+  return null;
+}

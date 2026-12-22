@@ -19,9 +19,9 @@ import { ApiError, isoAtMin, toastApiError, toDateStr } from '@youty/shared';
 import { BREAK_DEFAULT_MIN } from '../constants.js';
 import * as agendaApi from '../agendaApi.js';
 import { aStartMin, firstName } from '../lib/appt.js';
-import { isConflict, retryForced } from '../lib/retry.js';
-import { moveHereTarget, moveIsNoop } from '../lib/slots.js';
-import { breakAddedText, movedText, pauseMovedText, restoredText, splitText } from '../lib/toastText.js';
+import { isConflict, retryForced, withForceRetry } from '../lib/retry.js';
+import { clashOf, moveHereTarget, moveIsNoop } from '../lib/slots.js';
+import { breakAddedText, calledBackText, movedText, pauseMovedText, restoredText, splitText } from '../lib/toastText.js';
 
 /** I gesti leggono ciò che serve dal render in cui si fanno (giorno a video,
  *  operatrici, permessi) e ricaricano con `fetchDay`/`fetchUndo`/`refetchAll`
@@ -213,19 +213,37 @@ export function useAgendaMutations({
     }
   };
 
-  /* «da richiamare»: ripristino di uno slot liberato per caparra non pagata */
-  const restoreReleased = async (a, force = false) => {
+  /* «da richiamare»: ripristino di uno slot liberato per caparra non pagata.
+   * Se nel frattempo si è riempito si rimette comunque dov'era: chi preme
+   * «Ripristina» ha già deciso, e la barra di conferma era l'ennesima finestra
+   * da chiudere. L'avviso però dice chi c'è già a quell'ora, e ha «Annulla»:
+   * guardando un altro giorno si leggeva solo «ripristinato», con due clienti
+   * alla stessa ora (09-11 della revisione del 22/12/2026). */
+  const restoreReleased = async (a) => {
+    const mark = undoMark();
+    const day = toDateStr(a.start);
     try {
-      await agendaApi.restoreAppointment(a.id, force);
-      fireToast({ msg: restoredText(t, a.client?.full_name), icon: 'check' });
+      const { forced } = await withForceRetry((force) => agendaApi.restoreAppointment(a.id, force));
       refetchAll();
-    } catch (err) {
-      // Lo slot nel frattempo si è riempito: si rimette comunque dov'era. Chi
-      // preme «ripristina» ha già deciso, e la barra di conferma era l'ennesima
-      // finestra da chiudere.
-      if (retryForced(err, force)) { restoreReleased(a, true); return; }
-      toastApiError(err, fireToast, t);
-    }
+      // la visita può essere di un altro giorno o di un'altra sede: la giornata a video non basta
+      const rows = forced ? await agendaApi.getDay(day, a.location_id ?? undefined).catch(() => null) : null;
+      fireToast({
+        msg: restoredText(t, a.client?.full_name, { date: day, startMin: aStartMin(a), forced, clash: clashOf(rows, a, t) }),
+        icon: forced ? 'alert' : 'check',
+        undo: t('Annulla', 'Undo'),
+        undoFn: undoAfter(mark),
+      });
+    } catch (err) { toastApiError(err, fireToast, t); }
+  };
+
+  /* «Fatto»: la cliente è stata sentita, la sua scheda esce dall'elenco. */
+  const markCalledBack = async (a) => {
+    const mark = undoMark();
+    try {
+      await agendaApi.markCalledBack(a.id);
+      fireToast({ msg: calledBackText(t, a.client?.full_name), icon: 'check', undo: t('Annulla', 'Undo'), undoFn: undoAfter(mark) });
+      refetchAll();
+    } catch (err) { toastApiError(err, fireToast, t); }
   };
 
   const movePause = async (p, startMin, opId) => {
@@ -326,7 +344,7 @@ export function useAgendaMutations({
   };
 
   return {
-    pending, moveAppt, splitItem, moveOpenApptHere, moveApptToDate, onInvalidDrop, restoreReleased,
+    pending, moveAppt, splitItem, moveOpenApptHere, moveApptToDate, onInvalidDrop, restoreReleased, markCalledBack,
     movePause, resizePause, deletePause, resizeItem, addBreak,
   };
 }

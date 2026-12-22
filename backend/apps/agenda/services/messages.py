@@ -315,6 +315,23 @@ def _withdraw_deposit_messages(appointment: Appointment) -> int:
     return supersede_events(waiting)
 
 
+def _knows_it_is_off(appointment: Appointment) -> bool:
+    """L'ultima cosa che la cliente sa è che la visita non c'è più.
+
+    Un link della caparra arrivato dopo dice il contrario: per lei la visita è
+    tornata in piedi, e se si toglie di nuovo va avvisata.
+    """
+    told = _told_event(appointment)
+    if told is None or told.event_type not in _TERMINAL_EVENTS:
+        return False
+    return not (
+        _deposit_messages(appointment)
+        .filter(event_type="deposit.payment_link", id__gt=told.id)
+        .exclude(status__in=_NEVER_DELIVERED)
+        .exists()
+    )
+
+
 def _client_aware(appointment: Appointment) -> bool:
     """La cliente sa dell'appuntamento anche senza una nostra conferma.
 
@@ -397,6 +414,10 @@ def emit_appointment_event(appointment: Appointment, event_type: str, payload: d
             # l'annullamento significherebbe raccontare un appuntamento che
             # la cliente non ha mai saputo di avere. Non vale per chi l'ha
             # prenotato dall'app o ha già in mano il link della caparra.
+            return None
+        if _knows_it_is_off(appointment):
+            # Rimessa in agenda e tolta di nuovo prima che partisse la nuova
+            # conferma: «posto liberato» l'ha già letto, non le arriva due volte.
             return None
     elif held and event_type in _CLIENT_EVENTS and all(e.event_type in _TERMINAL_EVENTS for e in held):
         # Un annullamento (o un rilascio) ancora trattenuto e poi rimesso a

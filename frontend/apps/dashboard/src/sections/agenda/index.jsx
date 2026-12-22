@@ -262,7 +262,7 @@ export default function AgendaSection() {
 
   /* ---- mutations (drag & drop, pauses) ---- */
   const {
-    pending, moveAppt, splitItem, moveOpenApptHere, moveApptToDate, onInvalidDrop, restoreReleased,
+    pending, moveAppt, splitItem, moveOpenApptHere, moveApptToDate, onInvalidDrop, restoreReleased, markCalledBack,
     movePause, resizePause, deletePause, resizeItem, addBreak,
   } = useAgendaMutations({
     canWrite, noWrite, date, operators, t, fireToast,
@@ -439,7 +439,8 @@ export default function AgendaSection() {
           summary={summary}
           waitlist={waitlist}
           released={released}
-          onRestore={(a) => restoreReleased(a)}
+          onRestore={restoreReleased}
+          onCalledBack={markCalledBack}
           onRebook={(a) => openNewAppt({ clientId: a.client?.id, clientName: a.client?.full_name, serviceIds: (a.items || []).map((i) => i.service_id), date }, a.location_id)}
           onOpenAppt={(a) => openApptDetail(a)}
           onOpenLog={() => { setDeepLink && setDeepLink('log-today'); setTab('impostazioni'); }}

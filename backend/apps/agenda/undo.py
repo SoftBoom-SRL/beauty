@@ -68,6 +68,10 @@ _FALLBACK_EVENT = {
     UndoEntry.Kind.STATUS: "",  # check-in e inizio trattamento restano in salone
 }
 
+# Gesti sulla lista «da richiamare»: annullati, la visita torna liberata e in
+# agenda non c'è niente da mostrare.
+_CALL_BACK_KINDS = (UndoEntry.Kind.RESTORE, UndoEntry.Kind.CALLED_BACK)
+
 
 # ---------------------------------------------------------------------------
 # Istantanee
@@ -600,6 +604,18 @@ def _renew_links_for_restored_amount(appointments, after_snapshots) -> None:
         )
 
 
+def _release_again(appointment, previous_spans: dict) -> None:
+    """Dopo aver annullato un ripristino: il posto è di nuovo libero, come al rilascio.
+
+    Il link della caparra partito col ripristino si ritira, o si chiude su
+    Stripe se è già uscito. Alla cliente si dice «posto liberato» solo se nel
+    frattempo le era arrivata la conferma: l'emissione normale lo sa da sola.
+    """
+    _withdraw_deposit_messages(appointment)
+    close_deposit_link_after_commit(appointment)
+    emit_with_freed_slots(appointment, "appointment.released_unpaid", before=previous_spans, after={})
+
+
 def _refresh_reliability(appointments, actor=None) -> None:
     """Dopo aver annullato un no-show o un annullamento: l'affidabilità si ricalcola.
 
@@ -731,7 +747,8 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
                 previous_payloads[live.id] = _event_payload(live)
             appointment = _restore_appointment(snap)
             touched.append(appointment)
-            days.append(appointment.start)
+            if entry.kind not in _CALL_BACK_KINDS:
+                days.append(appointment.start)
         for snap in entry.before.get("pauses", []):
             _ensure_pause_slot_free(snap, salon)
             _restore_pause({**snap, "salon_id": salon.id})
@@ -748,6 +765,11 @@ def perform(entry: UndoEntry, *, actor=None) -> dict:
         fallback = _FALLBACK_EVENT.get(entry.kind, "appointment.updated")
         for appointment in touched:
             appointment.refresh_from_db()
+            if entry.kind == UndoEntry.Kind.CALLED_BACK:
+                continue  # si è solo tolta una scheda dall'elenco: la cliente non c'entra
+            if entry.kind == UndoEntry.Kind.RESTORE:
+                _release_again(appointment, previous_spans.get(appointment.id, {}))
+                continue
             seen = previous_payloads.get(appointment.id)
             # Tolta solo una nota interna: per lei non è cambiato niente (05-09).
             unseen = seen is not None and _same_for_client(seen, _event_payload(appointment))

@@ -488,6 +488,9 @@ def agenda_range(request, start: str, end: str, location_id: int = None):
 def list_released(request, days: int = 30):
     """Appuntamenti liberati automaticamente per caparra non pagata: la lista «da richiamare».
 
+    Non ci sono quelli già ripristinati o segnati «fatto» (`called-back`), né le
+    clienti che dopo il rilascio hanno prenotato un'altra visita.
+
     Come ogni altra vista dell'agenda richiede il permesso «agenda»: era l'unica
     rotta senza, e un ruolo «Magazzino» ci leggeva nomi e telefoni delle
     clienti (e faceva girare le scadenze delle caparre, che scrivono).

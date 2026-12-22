@@ -254,6 +254,70 @@ class DepositHoldTests(AgendaTestBase):
         self.assertEqual(res.json()["status"], "confirmed")
         self.assertEqual(self.client.get("/api/agenda/released", **auth).json(), [])
 
+    def _released(self) -> Appointment:
+        from ..services.deposit_holds import process_deposit_holds
+
+        appointment = self._book()
+        process_deposit_holds(self.salon, now=timezone.now() + dt.timedelta(minutes=31))
+        appointment.refresh_from_db()
+        return appointment
+
+    def _to_call_back(self) -> list[int]:
+        from ..services.deposit_holds import released_appointments
+
+        return [a.id for a in released_appointments(self.salon)]
+
+    def test_who_books_again_is_no_longer_to_call_back(self):
+        """09-11: dopo «Riprenota» la scheda restava trenta giorni, con «Ripristina» acceso."""
+        from ..services.transitions import cancel_appointment
+
+        first = self._released()
+        self.assertEqual(self._to_call_back(), [first.id])
+        with patch("apps.clients.services.client_facts", return_value={}):
+            with self._windows({self.op1.id: [(9 * 60, 18 * 60)]}):
+                again = create_appointment(
+                    self.salon, self.client_obj, [{"service_id": self.svc30.id, "operator_id": self.op1.id}],
+                    _aware(self.day, 15), via="dashboard",
+                )
+        self.assertEqual(self._to_call_back(), [])
+        cancel_appointment(again)
+        self.assertEqual(self._to_call_back(), [], "con lei si è già parlato")
+
+    def test_a_visit_booked_before_the_release_does_not_count(self):
+        """La visita del mese prossimo era già in agenda: del posto perso va avvisata lo stesso."""
+        with self._windows({self.op1.id: [(9 * 60, 18 * 60)]}):
+            other = create_appointment(
+                self.salon, self.client_obj, [{"service_id": self.svc30.id, "operator_id": self.op1.id}],
+                _aware(self.day, 15), via="dashboard",
+            )
+        Appointment.objects.filter(pk=other.pk).update(deposit_status=Appointment.DepositStatus.NONE)
+        released = self._released()
+        self.assertEqual(self._to_call_back(), [released.id])
+
+    def test_done_takes_the_card_away_and_undo_brings_it_back(self):
+        from apps.accounts.models import Membership, Role, User
+
+        user = User.objects.create_user(email="rail@theparlour.it", password="x" * 10)
+        role = Role.objects.create(salon=self.salon, name="Front desk di prova", scopes=["agenda"])
+        Membership.objects.create(user=user, salon=self.salon, role=role)
+        auth = bearer(user, self.salon)
+        released = self._released()
+        waiting = list(OutboxEvent.objects.filter(status=OutboxEvent.Status.PENDING).values_list("id", flat=True))
+        for _ in range(2):  # due postazioni che premono insieme: la seconda non è un errore
+            res = post_json(self.client, f"/api/agenda/appointments/{released.id}/called-back", {}, **auth)
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertEqual((res.json()["status"], res.json()["auto_released"]), ("cancelled", False))
+        self.assertEqual(self._to_call_back(), [])
+        self.assertEqual(ActivityLog.objects.filter(salon=self.salon, type="appointment.called_back").count(), 1)
+        res = post_json(self.client, "/api/agenda/undo", {}, **auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIsNone(res.json()["date"])  # in agenda non c'è niente da mostrare
+        self.assertEqual(self._to_call_back(), [released.id])
+        # l'avviso «posto liberato» era ancora in coda, e parte lo stesso
+        self.assertEqual(
+            list(OutboxEvent.objects.filter(status=OutboxEvent.Status.PENDING).values_list("id", flat=True)), waiting
+        )
+
 
 class DepositFitsTheVisitTests(AgendaTestBase):
     """La caparra non può superare quello che resta da pagare: il conto va chiuso."""

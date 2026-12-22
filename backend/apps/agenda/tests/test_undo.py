@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.core.models import DepositRule, OutboxEvent, Salon, SalonSettings
-from common.testing import bearer, put_json
+from common.testing import bearer, post_json, put_json
 
 from ..models import Appointment, Pause, UndoEntry, WaitlistEntry
 from ..services.appointments import create_appointment, edit_appointment, move_appointment, split_appointment
@@ -733,3 +733,83 @@ class UndoOfANoShowSendsANewLinkTests(UndoTestBase):
         self.assertEqual(sent, [""])  # la sessione di prima è chiusa: se ne apre una nuova
         appointment.refresh_from_db()
         self.assertEqual(appointment.status, Appointment.Status.CONFIRMED)
+
+
+class UndoOfARestoreTests(MessagesTestBase):
+    """09-11: ripristinata una visita sopra chi ha preso il posto, «Indietro» la toglie di nuovo."""
+
+    def setUp(self):
+        super().setUp()
+        enabled = patch("apps.sales.stripe_service.payments_enabled", return_value=True)
+        enabled.start()
+        self.addCleanup(enabled.stop)
+        SalonSettings.objects.update_or_create(salon=self.salon, defaults={"deposit_hold_minutes": 30})
+        DepositRule.objects.create(
+            salon=self.salon, name="Sempre", conditions={}, amount_type="fixed", amount=Decimal("10.00")
+        )
+        self.salon = Salon.objects.get(pk=self.salon.pk)
+        with patch("apps.clients.services.client_facts", return_value={}):
+            self.appointment = self._book(10, via="app")
+        # la visita è vera anche per lei: la conferma le è arrivata
+        self._all_sent()
+        process_deposit_holds(self.salon, now=timezone.now() + dt.timedelta(minutes=31))
+
+    def _restore(self, force=True):
+        with patch("apps.sales.stripe_service.ensure_deposit_link", return_value="") as link:
+            res = post_json(
+                self.client, f"/api/agenda/appointments/{self.appointment.id}/restore", {"force": force}, **self.auth
+            )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(link.called)
+
+    def _undo_restore(self) -> list[str]:
+        """Annulla il ripristino; ritorna i messaggi per la cliente rimasti in coda."""
+        res = self._undo()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.appointment.refresh_from_db()
+        self.assertEqual(self.appointment.status, Appointment.Status.CANCELLED)
+        self.assertTrue(self.appointment.auto_released, "torna fra le «da richiamare»")
+        self.assertEqual(self.appointment.cancel_reason, "Caparra non versata entro il termine")
+        self.assertFalse(self.appointment.forced)
+        return [e.event_type for e in self._pending()]
+
+    def test_before_the_new_confirmation_leaves_nobody_hears_of_it(self):
+        self._all_sent()  # «posto liberato» le è arrivato
+        self._restore()
+        self.assertEqual([e.event_type for e in self._pending()], ["appointment.created"])
+        self.assertEqual(self._undo_restore(), [])
+
+    def test_after_the_new_confirmation_she_is_told_again(self):
+        self._all_sent()
+        self._restore()
+        self._all_sent()
+        self.assertEqual(self._undo_restore(), ["appointment.released_unpaid"])
+        # e il posto torna a chi aspetta
+        self.assertEqual(self._freed(), [(self.op1.id, _aware(self.day, 10), 60)])
+
+    def test_a_new_payment_link_told_her_the_visit_was_back(self):
+        """Il link della caparra parte subito, la conferma no: tolta di nuovo, va avvisata."""
+        self._all_sent()
+        self._restore()
+        OutboxEvent.objects.create(
+            salon=self.salon, event_type="deposit.payment_link", status=OutboxEvent.Status.SENT,
+            payload={"appointment_id": self.appointment.id},
+        )
+        self.assertEqual(self._undo_restore(), ["appointment.released_unpaid"])
+
+    def test_restored_before_she_knew_of_the_release(self):
+        """Liberata, ripristinata e tolta di nuovo prima che partisse qualcosa: le arriva solo «posto liberato»."""
+        self._restore()
+        self.assertEqual(self._pending(), [])
+        self.assertEqual(self._undo_restore(), ["appointment.released_unpaid"])
+
+    def test_the_payment_link_of_the_restored_visit_is_closed(self):
+        self._all_sent()
+        self._restore()
+        Appointment.objects.filter(pk=self.appointment.pk).update(
+            deposit_checkout_session_id="cs_2", deposit_payment_link="https://pay.test/cs_2"
+        )
+        with patch("apps.sales.stripe_service.expire_deposit_checkout") as expire:
+            with self.captureOnCommitCallbacks(execute=True):
+                self._undo_restore()
+        self.assertTrue(expire.called, "il link restava pagabile per una visita annullata")

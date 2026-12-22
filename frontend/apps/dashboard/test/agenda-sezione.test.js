@@ -65,6 +65,7 @@ function setup({ modal = null, undo = [], rows = null, storage = {}, dash = {}, 
     },
     post: (url, body) => {
       calls.post.push({ url, body });
+      if (state.onPost?.[url]) return state.onPost[url](body);
       if (url === '/api/agenda/undo') return state.undoPost ? state.undoPost(body) : Promise.resolve({ ok: true, label: 'fatto' });
       if (url.endsWith('/move') && state.onMovePost) state.onMovePost(body);
       return Promise.resolve({});
@@ -215,6 +216,46 @@ test('l\'«Annulla» dell\'avviso annulla quel gesto (con l\'id della sua voce)'
   await flush();
   const undo = g.calls.post.filter((p) => p.url === '/api/agenda/undo');
   assert.deepEqual(undo.map((p) => p.body), [{ entry_id: 8 }]);
+});
+
+/* Luisa: la visita di giovedì alle 15:45, liberata per la caparra; nel suo posto adesso c'è Sara. */
+const luisa = {
+  id: 51, status: 'cancelled', auto_released: true, operator_id: 1, location_id: 2, start: isoAtMin(THU, 945), total_duration_min: 60,
+  client: { id: 9, full_name: 'Luisa Barbieri' }, items: [it(511, 'Manicure', 1, 60, 0)],
+};
+const luisaSection = async (restore) => {
+  const g = setup({ storage: { 'dk-agenda-rail': '1' } });   // la colonna di destra aperta
+  g.state.days[THU + '@2'] = rowsFor([{ ...sara, start: isoAtMin(THU, 960) }]);
+  await ready(g);
+  let entry = 8;
+  const undoable = () => { g.state.undo = [{ id: ++entry, kind: 'restore', label: 'Ripristino' }]; return Promise.resolve({}); };
+  g.state.onPost = { '/api/agenda/appointments/51/restore': (body) => restore(g, body, undoable), '/api/agenda/appointments/51/called-back': undoable };
+  g.rail = find(g.m.tree, (el) => el.type?.name === 'RightRail').props;
+  g.undone = async () => { await ready(g); g.lastToast().undoFn(); await flush(); return g.calls.post.at(-1); };
+  return g;
+};
+
+test('«Ripristina» sul posto preso da un\'altra: si rimette, ma l\'avviso dice chi c\'è e si annulla (09-11)', async () => {
+  const g = await luisaSection((g2, { force }, undoable) => (force ? undoable() : Promise.reject(new g2.ApiError(409, 'Orario non più disponibile'))));
+  g.rail.onRestore(luisa);
+  const undo = await g.undone();
+  assert.deepEqual(g.calls.post.filter((p) => p.url.endsWith('/restore')).map((p) => p.body), [{ force: false }, { force: true }]);
+  assert.match(g.dash.fireToast.calls[0][0].msg, /^Appuntamento di Luisa ripristinato · .+, 15:45 · si sovrappone a: Sara Bianchi · Manicure$/);
+  assert.deepEqual(undo, { url: '/api/agenda/undo', body: { entry_id: 9 } });
+});
+
+test('«Ripristina» sul posto ancora libero non forza e non rilegge la giornata; «Fatto» toglie la scheda (09-11)', async () => {
+  const g = await luisaSection((g2, body, undoable) => undoable());
+  g.rail.onRestore(luisa);
+  await ready(g);
+  assert.deepEqual(g.calls.post.map((p) => p.body), [{ force: false }]);
+  assert.match(g.lastToast().msg, /^Appuntamento di Luisa ripristinato · .+, 15:45$/);
+  assert.ok(!g.calls.get.some((c) => c.url === '/api/agenda/day' && c.opts.params.date === THU));
+  const reads = g.calls.get.filter((c) => c.url === '/api/agenda/released').length;
+  find(g.m.tree, (el) => el.type?.name === 'RightRail').props.onCalledBack(luisa);
+  assert.deepEqual(await g.undone(), { url: '/api/agenda/undo', body: { entry_id: 10 } });
+  assert.ok(g.calls.post.some((p) => p.url === '/api/agenda/appointments/51/called-back'));
+  assert.ok(g.calls.get.filter((c) => c.url === '/api/agenda/released').length > reads, 'l\'elenco si rilegge');
 });
 
 test('«Indietro» e poi «Annulla» durante la richiesta: un annullamento solo, e l\'avviso si chiude', async () => {

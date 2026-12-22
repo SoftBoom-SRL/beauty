@@ -10,12 +10,13 @@ import datetime as dt
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.core.services import emit_event, log_activity
 
-from ..models import Appointment
+from ..models import Appointment, UndoEntry
 from .deposits import close_deposit_link_after_commit, manual_deposit_amount, manual_deposit_method
 from .freed_slots import _appointment_spans, _sync_freed_slots, emit_with_freed_slots
 from .locking import _lock_and_reload, _lock_row, lock_salon
@@ -344,10 +345,20 @@ def process_deposit_holds(salon, *, now=None) -> dict:
 
 
 def released_appointments(salon, *, days: int = 30):
-    """Appuntamenti liberati automaticamente di recente: la lista «da richiamare»."""
+    """Appuntamenti liberati automaticamente di recente: la lista «da richiamare».
+
+    Senza chi dopo il rilascio ha preso un'altra visita, comunque sia andata:
+    con lei si è già parlato. Dopo «Riprenota» restava qui trenta giorni, con
+    «Ripristina» ancora acceso: un clic e aveva due visite (09-11 della
+    revisione del 22/12/2026).
+    """
     since = timezone.now() - dt.timedelta(days=days)
+    booked_again = Appointment.objects.filter(
+        salon=salon, client=OuterRef("client"), created_at__gt=OuterRef("updated_at")
+    )
     return (
         Appointment.objects.filter(
+            ~Exists(booked_again),
             salon=salon,
             status=Appointment.Status.CANCELLED,
             auto_released=True,
@@ -369,10 +380,17 @@ def restore_released(appointment: Appointment, *, actor=None, force: bool = Fals
     la caparra era stata pagata e rimborsata il save riportava «richiesta»
     cancellando l'id del PaymentIntent — con Stripe che aveva già restituito i
     soldi e il gestionale che rimandava il link.
+
+    Si annulla come ogni altro gesto dell'agenda: il ripristino può finire sopra
+    chi nel frattempo ha preso il posto (la dashboard forza da sé), ed era
+    l'unico senza «Indietro» (09-11 della revisione del 22/12/2026).
     """
+    from .. import undo as undo_log  # lazy: undo usa questo modulo
+
     _lock_row(appointment)
     if not (appointment.status == Appointment.Status.CANCELLED and appointment.auto_released):
         raise HttpError(400, "L'appuntamento non è stato liberato automaticamente")
+    before = undo_log.appointment_snapshot(appointment)
     items = list(appointment.items.select_related("operator", "service"))
     if not items:
         raise HttpError(400, "Appuntamento senza servizi")
@@ -425,4 +443,45 @@ def restore_released(appointment: Appointment, *, actor=None, force: bool = Fals
     # L'orario è di nuovo occupato: l'annuncio del rilascio, se non è ancora
     # partito, non parte più.
     _sync_freed_slots(appointment, {}, _appointment_spans(appointment))
+    undo_log.record_appointment_change(
+        appointment,
+        kind=UndoEntry.Kind.RESTORE,
+        label=f"Ripristino dell'appuntamento di {appointment.client.full_name}",
+        actor=actor,
+        before=before,
+    )
+    return appointment
+
+
+@transaction.atomic
+def mark_called_back(appointment: Appointment, *, actor=None) -> Appointment:
+    """«Fatto» sulla lista «da richiamare»: la visita ne esce e resta annullata.
+
+    La lista non aveva un'uscita per chi, richiamata, non vuole più venire: la
+    sua scheda restava trenta giorni fra quelle ancora da chiamare. Rifarlo su
+    una visita già tolta (due postazioni che premono insieme) non cambia niente.
+    """
+    from .. import undo as undo_log  # lazy: undo usa questo modulo
+
+    _lock_row(appointment)
+    if not (appointment.status == Appointment.Status.CANCELLED and appointment.auto_released):
+        return appointment
+    before = undo_log.appointment_snapshot(appointment)
+    appointment.auto_released = False
+    appointment.save(update_fields=["auto_released", "updated_at"])
+    log_activity(
+        appointment.salon,
+        "appointment.called_back",
+        f"Da richiamare, fatto: {appointment.client.full_name}",
+        actor=actor,
+        location=appointment.location_id,
+        payload={"appointment_id": appointment.id},
+    )
+    undo_log.record_appointment_change(
+        appointment,
+        kind=UndoEntry.Kind.CALLED_BACK,
+        label=f"«Da richiamare» di {appointment.client.full_name}",
+        actor=actor,
+        before=before,
+    )
     return appointment
