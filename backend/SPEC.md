@@ -983,7 +983,9 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   se non è fra quelle del membro, 400 se è chiusa); senza, quella della vendita o, per chi
   non la vede (o se è chiusa), l'unica sua (422 se ne ha più d'una).
 - POST `/{id}/void` (scope sales + titolare) → void_sale; response {sale_id, total,
-  reopened_appointment_ids}. Il dettaglio vendita porta `void_blocker` ("" = annullabile).
+  reopened_appointment_ids, overlapping_appointment_ids: quelle tolte dall'agenda il cui
+  posto è stato preso da un'altra cliente, che tornano `forced`}. Il dettaglio vendita porta
+  `void_blocker` ("" = annullabile).
 - GET `/dues?client_id=` (scope sales) → {client_id, amount_due, sales:[SaleOut]}: i
   conti da saldare della cliente, dal più vecchio.
 - Sedi: storico, `/register` e `/today-summary` contano le vendite delle sedi del membro e quelle

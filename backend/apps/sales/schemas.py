@@ -240,11 +240,15 @@ class SaleDetailOut(SaleOut):
 
 
 class VoidOut(Schema):
-    """Vendita annullata: l'id che aveva, il totale e le visite tornate da incassare."""
+    """Vendita annullata: l'id che aveva, il totale e le visite tornate da incassare.
+
+    `overlapping_appointment_ids`: quelle, fra le riaperte, che erano state tolte
+    dall'agenda e il cui posto intanto è di un'altra cliente (tornano `forced`)."""
 
     sale_id: int
     total: Decimal
     reopened_appointment_ids: list[int]
+    overlapping_appointment_ids: list[int] = []
 
 
 class OperatorBreakdownOut(Schema):

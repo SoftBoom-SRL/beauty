@@ -269,27 +269,37 @@ def _restock(sale: Sale, actor, reason: str = "") -> None:
         )
 
 
-def _reopen(visit: Appointment, sale: Sale, actor) -> None:
+def _reopen(visit: Appointment, sale: Sale, actor) -> bool:
     """La visita torna da incassare: anche quella tolta dall'agenda torna
-    visibile, se no non si potrebbe più rifare il conto.
+    visibile, se no non si potrebbe più rifare il conto. Ritorna vero se intanto
+    il suo posto l'ha preso un'altra cliente: la visita torna lo stesso, segnata
+    come forzata, e chi annulla lo legge (prima se ne accorgeva chi trovava due
+    clienti alle 10 con Giulia: 01-07 della revisione del 22/12/2026).
 
     Torna «in corso» quella di oggi o di ieri. Quella che deve ancora cominciare
     (la cliente aveva pagato oggi la visita di venerdì) torna «confermata»: «in
     corso» con tre giorni di anticipo non riceveva più il promemoria (03-16
     della revisione del 22/12/2026)."""
+    from apps.agenda.services.occupancy import place_taken  # lazy
+
+    overlaps = visit.removed_from_agenda_at is not None and place_taken(visit)
     ahead = visit.start > timezone.now()
     visit.status = Appointment.Status.CONFIRMED if ahead else Appointment.Status.IN_PROGRESS
     visit.paid_in_sale = None
     visit.removed_from_agenda_at = None
-    visit.save(update_fields=["status", "paid_in_sale", "removed_from_agenda_at", "updated_at"])
+    visit.forced = visit.forced or overlaps
+    visit.save(update_fields=["status", "paid_in_sale", "removed_from_agenda_at", "forced", "updated_at"])
     log_activity(
         visit.salon,
         "appointment.reopened",
         f"Visita di {visit.client.full_name} riaperta: incasso annullato",
         actor=actor,
         location=visit.location_id,
-        payload={"appointment_id": visit.id, "status": visit.status, "voided_sale_id": sale.id},
+        payload={
+            "appointment_id": visit.id, "status": visit.status, "voided_sale_id": sale.id, "overlaps": overlaps,
+        },
     )
+    return overlaps
 
 
 def void_sale(salon, sale_id: int, *, actor=None, from_shop: bool = False) -> dict:
@@ -337,8 +347,7 @@ def void_sale(salon, sale_id: int, *, actor=None, from_shop: bool = False) -> di
         _restock(sale, actor)
         _undo_issued(sale, actor)
         reverse_loyalty(sale)
-        for visit in visits:
-            _reopen(visit, sale, actor)
+        overlapping = [visit.id for visit in visits if _reopen(visit, sale, actor)]
         visit_completed.withdraw(salon, visits)
 
         client_label = f" — {sale.client.full_name}" if sale.client else ""
@@ -380,4 +389,9 @@ def void_sale(salon, sale_id: int, *, actor=None, from_shop: bool = False) -> di
         )
         voided_total = Decimal(sale.total)
         sale.delete()
-    return {"sale_id": sale_id, "total": voided_total, "reopened_appointment_ids": [v.id for v in visits]}
+    return {
+        "sale_id": sale_id,
+        "total": voided_total,
+        "reopened_appointment_ids": [v.id for v in visits],
+        "overlapping_appointment_ids": overlapping,
+    }

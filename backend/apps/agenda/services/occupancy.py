@@ -16,7 +16,7 @@ from ninja.errors import HttpError
 from common.intervals import merge_intervals
 
 from ..models import Appointment, Pause
-from .timegrid import day_and_minute
+from .timegrid import _is_free, day_and_minute
 
 
 def _busy_map(
@@ -86,6 +86,24 @@ def _busy_map(
             busy[pause.operator_id].append((start, end, True))
 
     return busy
+
+
+def place_taken(appointment: Appointment) -> bool:
+    """Vero se all'ora della visita una sua operatrice lavora già su un'altra cliente (o è in pausa).
+
+    Per le visite che tornano nell'agenda dopo che il loro posto si era liberato.
+    Turni e orari non contano: quelli non li ha cambiati nessuno.
+    """
+    day, cursor = day_and_minute(appointment.start)
+    busy = _busy_map(
+        appointment.salon, day, exclude_appointment_id=appointment.id, ignore_client_id=appointment.client_id
+    )
+    for item in appointment.items.all():
+        end = cursor + item.duration_min
+        if item.duration_min and not _is_free([(cursor, end)], busy.get(item.operator_id, ()), cursor, end, allow_soak=True):
+            return True
+        cursor = end + item.soak_min
+    return False
 
 
 def busy_elsewhere(salon, first_day: dt.date, last_day: dt.date, location_ids, operator_ids) -> dict:

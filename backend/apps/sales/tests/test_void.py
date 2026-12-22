@@ -113,9 +113,28 @@ class VoidSaleTests(TestCase):
     def test_la_visita_tolta_dall_agenda_torna_visibile(self):
         sale = self._checkout()
         Appointment.objects.filter(pk=self.visit.pk).update(removed_from_agenda_at=timezone.now())
-        self.assertEqual(self._void(sale).status_code, 200)
+        res = self._void(sale)
+        self.assertEqual((res.status_code, res.json()["overlapping_appointment_ids"]), (200, []))
         self.visit.refresh_from_db()
         self.assertIsNone(self.visit.removed_from_agenda_at)
+        self.assertFalse(self.visit.forced)
+
+    def test_la_visita_che_torna_sopra_un_altra_cliente_si_vede(self):
+        """01-07 della revisione del 22/12/2026: tolta dall'agenda Sofia, alle 10 con Giulia si
+        prenotava Bea; annullando l'incasso di Sofia erano in due, senza un avviso."""
+        sale = self._checkout()
+        Appointment.objects.filter(pk=self.visit.pk).update(removed_from_agenda_at=timezone.now())
+        bea = Client.objects.create(salon=self.salon, first_name="Bea", phone="+393339998877")
+        other = Appointment.objects.create(
+            salon=self.salon, client=bea, operator=self.giulia, start=self.visit.start + timezone.timedelta(minutes=30),
+        )
+        AppointmentService.objects.create(
+            appointment=other, service=self.manicure, operator=self.giulia, duration_min=45, price=Decimal("30.00"),
+        )
+        res = self._void(sale)
+        self.assertEqual((res.status_code, res.json()["overlapping_appointment_ids"]), (200, [self.visit.id]))
+        self.visit.refresh_from_db()
+        self.assertTrue(self.visit.forced)
 
     def test_toglie_i_punti_fedelta_accreditati(self):
         program = LoyaltyProgram.objects.create(
