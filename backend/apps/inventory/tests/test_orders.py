@@ -3,11 +3,12 @@ ricezione, ognuno una volta sola."""
 
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest import mock
 
 from django.test import TestCase
 from ninja.errors import HttpError
 
-from apps.core.models import Salon
+from apps.core.models import OutboxEvent, Salon
 from common.testing import post_json, put_json, staff_context
 
 from ..api import send_order, update_order
@@ -159,6 +160,22 @@ class OrderWorkflowTests(TestCase):
         self.assertEqual(caught.exception.status_code, 400)
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, PurchaseOrder.Status.SENT)
+
+    def test_an_order_is_sent_only_together_with_its_message(self):
+        """Nota dell'area 08 della revisione del 22/12/2026: l'evento si accodava
+        dopo la transazione. Se non riusciva, l'ordine restava «inviato» senza
+        messaggio al fornitore, e non si poteva più mandare."""
+        from ..schemas import OrderSendIn
+
+        with mock.patch("apps.inventory.api.emit_event", side_effect=RuntimeError("database giù")) as emit:
+            with self.assertRaises(RuntimeError):
+                send_order(self.request, self.order.id, OrderSendIn())
+        emit.assert_called_once()
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, PurchaseOrder.Status.DRAFT)
+
+        send_order(self.request, self.order.id, OrderSendIn())
+        self.assertEqual(OutboxEvent.objects.filter(event_type="supplier.order").count(), 1)
 
     def test_update_order_refuses_a_sent_order(self):
         from ..schemas import OrderLineUpdateIn, OrderSendIn, OrderUpdateIn
