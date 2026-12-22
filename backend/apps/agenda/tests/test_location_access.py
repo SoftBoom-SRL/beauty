@@ -197,6 +197,44 @@ class LocationAccessTests(RealShiftsTestBase):
         body = {"start": _aware(self.day, 12).isoformat(), "operator_id": self.marta.id}
         self.assertEqual(self.post(url, body, self.limited).status_code, 404)
 
+    def test_giving_a_visit_to_a_stylist_of_another_location_has_to_be_forced(self):
+        """01-10 della revisione del 22/12/2026: la visita del Centro passava a Marta, di Nord, senza dirlo."""
+        url = f"/api/agenda/appointments/{self.in_centro.id}/move"
+        at_noon = {"start": _aware(self.day, 12).isoformat()}
+        res = self.post(url, {**at_noon, "operator_id": self.marta.id}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["detail"]), (409, "Marta lavora in un'altra sede: Nord"))
+        # Lia gira fra le sedi: a lei va come sempre
+        res = self.post(url, {**at_noon, "operator_id": self.lia.id}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["forced"]), (200, False), res.content)
+        # e una visita senza sede va a chiunque, come in prenotazione
+        res = self.post(
+            f"/api/agenda/appointments/{self.nowhere.id}/move", {**at_noon, "operator_id": self.marta.id}, self.everywhere
+        )
+        self.assertEqual((res.status_code, res.json()["forced"]), (200, False), res.content)
+        # lo staff può deciderlo, e poi chi ce l'ha la tiene
+        at_four = {"start": _aware(self.day, 16).isoformat()}
+        res = self.post(url, {**at_four, "operator_id": self.marta.id, "force": True}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["forced"]), (200, True), res.content)
+        res = self.post(url, {"start": _aware(self.day, 17).isoformat()}, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["operator_id"]), (200, self.marta.id), res.content)
+
+    def test_splitting_to_a_stylist_of_another_location_has_to_be_forced(self):
+        visit = self.book(
+            self.bea, self.giulia, _aware(self.day, 16), [(self.cut30, 30, 0), (self.man60, 60, 0)]
+        )
+        visit.location = self.centro
+        visit.save(update_fields=["location"])
+        second = visit.items.get(service=self.man60)
+        url = f"/api/agenda/appointments/{visit.id}/split"
+        body = {"item_id": second.id, "start": _aware(self.day, 18).isoformat(), "operator_id": self.marta.id}
+        res = self.post(url, body, self.everywhere)
+        self.assertEqual((res.status_code, res.json()["detail"]), (409, "Marta lavora in un'altra sede: Nord"))
+        self.assertEqual(visit.items.count(), 2)
+        res = self.post(url, {**body, "force": True}, self.everywhere)
+        self.assertEqual(res.status_code, 200, res.content)
+        created = res.json()["created"]
+        self.assertEqual((created["operator_id"], created["forced"]), (self.marta.id, True))
+
     def test_the_search_finds_only_her_visits(self):
         res = self.client.get("/api/agenda/appointments/search", {"q": "Bea"}, **self.limited)
         self.assertEqual(res.json(), [])

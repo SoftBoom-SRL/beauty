@@ -29,7 +29,7 @@ from .deposits import (
 from .freed_slots import _appointment_spans, _chain_spans, _spans_union, emit_with_freed_slots
 from .locking import _lock_and_reload, lock_salon
 from .messages import _event_payload, _same_for_client, emit_appointment_event, held_messages
-from .occupancy import cabins_at
+from .occupancy import cabins_at, ensure_works_at
 from .resolution import (
     ResolvedItem,
     _reject_soak_overlap,
@@ -368,7 +368,8 @@ def move_appointment(
     devono cambiare mano i suoi, non quelli della principale. Rivalida lo slot
     escludendo l'appuntamento stesso; emette appointment.moved e slot.freed sul
     vecchio orario.
-    force=True (solo staff): salta la rivalidazione di turno e sovrapposizioni.
+    force=True (solo staff): salta la rivalidazione di turno e sovrapposizioni, e
+    il 409 di chi riceve la visita ma lavora in un'altra sede (`ensure_works_at`).
     allow_past=False (app cliente): come in creazione, un orario già trascorso è
     rifiutato. Lo staff può invece sistemare a posteriori un orario sbagliato.
     `client_overlap_ok=True` (gesti dello staff in agenda): due trattamenti
@@ -410,6 +411,8 @@ def move_appointment(
             target_operators.append(item.operator)
 
     if not force:
+        if operator is not None:
+            ensure_works_at(operator, place)
         # Verifica anche che la permanenza della cliente, posa finale compresa,
         # stia dentro l'apertura del centro (la fascia in cui la visita
         # comincia): il controllo c'era solo in creazione, e spostando si
@@ -538,7 +541,8 @@ def split_appointment(
     Ricompattare la catena faceva invece anticipare in silenzio i servizi
     rimasti, e con il 409→force della dashboard finivano sopra un'altra
     cliente. La caparra resta sull'appuntamento di partenza. Con force=True si
-    salta la verifica di disponibilità del servizio staccato.
+    salta la verifica di disponibilità del servizio staccato, sede di chi lo
+    riceve compresa (`ensure_works_at`).
     `client_overlap_ok=True` (gesti dello staff in agenda): due trattamenti
     sulla stessa cliente possono stare nella stessa fascia — è una seduta sola,
     non un conflitto — e l'appuntamento NON viene marcato come forzato.
@@ -596,6 +600,8 @@ def split_appointment(
         for row, who in movers
     ):
         raise HttpError(400, "Operatrice non idonea per il servizio selezionato")
+    if not force and target.id != item.operator_id:
+        ensure_works_at(target, appointment.location)
 
     # Minuto (dall'inizio della visita) di ogni servizio PRIMA dello stacco:
     # serve per lasciare gli altri dov'erano. Senza questo, staccando il primo

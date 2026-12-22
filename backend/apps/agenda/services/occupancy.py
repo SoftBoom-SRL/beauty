@@ -388,6 +388,20 @@ def bookable_operator_ids(salon, location=None) -> set[int]:
     return set(_operators_qs(salon, location).values_list("id", flat=True))
 
 
+def ensure_works_at(operator, location) -> None:
+    """409 (che lo staff può forzare) se chi riceve la visita lavora in un'altra sede.
+
+    In prenotazione e in modifica non la si trova nemmeno (`_operators_qs`), ma
+    spostando o staccando si poteva dare a Marta, di Mare, una visita del
+    Centro senza che niente lo dicesse: la visita restava al Centro, e nell'agenda
+    di Mare Marta risultava libera a quell'ora (01-10 della revisione del
+    22/12/2026). Vale solo per chi la riceve adesso: chi ce l'ha già la tiene. Una
+    visita senza sede può andare a chiunque, come in prenotazione.
+    """
+    if location is not None and operator.location_id not in (None, location.id):
+        raise HttpError(409, f"{operator.first_name} lavora in un'altra sede: {operator.location.name}")
+
+
 UNAVAILABLE_AT_LOCATION_MESSAGE = "Servizio non disponibile in questa sede"
 
 

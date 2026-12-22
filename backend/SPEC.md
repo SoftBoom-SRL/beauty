@@ -746,6 +746,9 @@ risposte in `presenters.py`.
   sposta (anche items stesso delta), log + emit `appointment.moved` + free_slot_event sul vecchio orario.
   La scadenza di una caparra richiesta si ricalcola sull'orario nuovo (anche con
   «Indietro» e con lo stacco del primo servizio).
+  Chi riceve la visita (o il servizio staccato) ma lavora in un'altra sede → 409 «Marta lavora
+  in un'altra sede: Nord», che lo staff può forzare; chi ce l'ha già la tiene, e una visita senza
+  sede va a chiunque (`occupancy.ensure_works_at`). La sede della visita non cambia.
 - POST `/appointments/{id}/check-in` (scope agenda) → status checked_in, log, emit `appointment.checked_in`.
 - POST `/appointments/{id}/start` (scope agenda) → status in_progress.
 - POST `/appointments/{id}/no-show` {reason} (scope agenda) → status no_show,
