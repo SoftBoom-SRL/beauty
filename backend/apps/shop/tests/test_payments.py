@@ -3,6 +3,8 @@
 from decimal import Decimal
 from unittest.mock import patch
 
+import stripe
+
 from apps.core.models import ActivityLog, OutboxEvent
 from apps.inventory.models import StockMovement
 from apps.marketing.models import LoyaltyAccount, LoyaltyProgram
@@ -10,7 +12,7 @@ from apps.sales.models import Payment, Sale, SaleLine
 from common.testing import postgres_row_locks
 
 from ..models import ShopOrder
-from .base import PATCH_EXPIRE, PATCH_REFUND, ShopTestBase
+from .base import PATCH_EXPIRE, PATCH_REFUND, FakeStripeHTTP, ShopTestBase
 
 
 class ShopPaymentTests(ShopTestBase):
@@ -241,11 +243,15 @@ class ShopPaymentTests(ShopTestBase):
 
     def test_deposit_events_are_untouched(self):
         """Un evento senza `kind=shop_order` non arriva al negozio (le caparre restano come sono)."""
+        # La visita non c'è, e la caparra si rimborsa: senza, la richiesta andava a Stripe per davvero.
+        self.restore_stripe_http()
+        stripe.default_http_client = http = FakeStripeHTTP([("POST", "/v1/refunds", {"id": "re_1", "object": "refund"})])
         with patch("apps.shop.payments.handle_stripe_event") as shop:
             obj = {"id": "pi_dep", "amount": 100, "amount_received": 100,
                    "metadata": {"appointment_id": "999999", "kind": "deposit", "salon_id": str(self.salon.id)}}
             self.post_event("payment_intent.succeeded", obj)
         shop.assert_not_called()
+        self.assertEqual(http.calls_to("/v1/refunds")[0]["data"]["payment_intent"], "pi_dep")
 
 
 class StripeDisconnectedTests(ShopTestBase):
