@@ -36,8 +36,8 @@ class Salon(TimeStampedModel):
     # Chiave dell'agente vocale Yourang che prenota al telefono
     # (integrations.voice): solo l'impronta sha256, la chiave in chiaro la vede
     # il titolare una volta sola. Vuota = assistente vocale spento. Sul salone
-    # e non sulla connessione OAuth: scollegare Yourang non deve spegnere
-    # l'agente, che la connessione non la usa.
+    # e non sulla connessione OAuth: l'agente la connessione non la usa, e un
+    # ricollegamento non deve spegnerlo. Scollegando Yourang si revoca.
     voice_api_key_hash = models.CharField(
         max_length=64, null=True, blank=True, unique=True, editable=False
     )

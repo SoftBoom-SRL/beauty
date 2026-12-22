@@ -164,6 +164,12 @@ def status(request):
 def disconnect(request):
     ctx = request.auth
     require_owner(ctx)
+    if ctx.salon.voice_api_key_hash:
+        # Prima di togliere la connessione, che serve a disinstallare gli strumenti.
+        # Restavano sull'org con una chiave ancora buona: l'agente continuava a
+        # prenotare nel salone scollegato (05-15 della revisione del 22/12/2026).
+        # Non è una scelta di tenerlo spento: ricollegando si riattiva da solo.
+        voice.uninstall(ctx.salon, ctx.user)
     YourangConnection.objects.filter(salon=ctx.salon).delete()
     # Via anche i riferimenti remoti: restavano appiccicati ai record locali e
     # dopo una riconnessione (org e catalogo nuovi) ogni cliente veniva saltato

@@ -200,6 +200,20 @@ class VoiceInstallTests(VoiceTestBase):
         self.assertEqual((status["active"], status["switched_off"]), (True, False))
         self._first_sync().assert_called()  # acceso, si reinstalla come prima
 
+    def test_disconnecting_yourang_takes_the_assistant_away(self):
+        """05-15: gli strumenti restavano sull'org con la chiave ancora buona, e l'agente prenotava."""
+        with self.yourang() as req:
+            res = self.client.delete("/api/integrations/yourang/connection", **self.owner)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(
+            [c.args[:2] for c in req.call_args_list],
+            [("DELETE", f"/external-tools/{n}") for n in voice.TOOL_NAMES],
+        )
+        self.assertEqual(self.services().status_code, 401)
+        # Non l'ha spento il salone: collegando di nuovo si riattiva da solo.
+        self.salon.refresh_from_db()
+        self.assertFalse(self.salon.voice_switched_off)
+
     def test_the_salons_that_had_already_switched_it_off(self):
         """La migrazione li riconosce dal registro: la scelta non era scritta da nessuna parte."""
         never = Salon.objects.create(name="Mai acceso", slug="mai-acceso")
