@@ -45,7 +45,7 @@ export default function MessageCard({ wa, event, value, onChange, canWrite, t, l
     const pick = (key) => {
       const tpl = wa.templates.find((x) => templateKey(x.name, x.language) === key);
       onChange(tpl
-        ? { template_name: tpl.name, template_language: tpl.language, template_parameters: defaultTemplateFields(tpl.parameters) }
+        ? { template_name: tpl.name, template_language: tpl.language, template_parameters: defaultTemplateFields(tpl.parameters, wa.fields.map((f) => f.value)) }
         : { template_name: '', template_language: '', template_parameters: [] });
     };
     const setField = (i, key) => {
@@ -86,7 +86,7 @@ export default function MessageCard({ wa, event, value, onChange, canWrite, t, l
           <div style={{ marginTop: 14 }}>
             <div className="t-meta" style={{ marginBottom: 8 }}>{t('Anteprima messaggio', 'Message preview')}</div>
             <div style={{ background: 'var(--paper-2)', borderRadius: '4px 12px 12px 12px', padding: '9px 12px', fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)', whiteSpace: 'pre-wrap' }}>
-              {renderTemplate(template, value.template_parameters)}
+              {renderTemplate(template, value.template_parameters, fieldLabel)}
             </div>
           </div>
         )}

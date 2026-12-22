@@ -178,3 +178,16 @@ test('YR-1391: anteprima del modello WhatsApp con i campi scelti', async () => {
   assert.equal(renderTemplate(tpl, ['first_name', 'date', 'time', 'salon']), 'Ciao Sofia, ti aspettiamo il 14/11/2026 alle 15:30.');
   assert.equal(renderTemplate(null, []), '');
 });
+
+test('anteprima e valori proposti anche per la sede e l’indirizzo (11-17 della revisione del 22/12/2026)', async () => {
+  const { renderTemplate, defaultTemplateFields } = await import('../src/sections/automazioni/catalog.js');
+  const parameters = ['nome', 'nome della sede', 'indirizzo'].map((label, i) => ({ key: `body:${i + 1}`, label }));
+  const tpl = { body: 'Ciao {{1}}, ti aspettiamo in {{2}}, {{3}}.', parameters };
+  const fields = defaultTemplateFields(parameters);
+  assert.deepEqual(fields, ['first_name', 'location_name', 'location_address']);
+  assert.equal(renderTemplate(tpl, fields), 'Ciao Sofia, ti aspettiamo in Centro, Via Roma 12, Milano.');
+  // con una sede sola il server non li offre: si propone come prima
+  assert.deepEqual(defaultTemplateFields(parameters, ['first_name', 'date', 'time', 'services', 'operator', 'salon', 'full_name']), ['first_name', 'first_name', 'time']);
+  // un campo nuovo del server si vede col suo nome, un valore senza campo con «…»
+  assert.equal(renderTemplate(tpl, ['first_name', 'cabin'], (f) => `[${f}]`), 'Ciao Sofia, ti aspettiamo in [cabin], ….');
+});

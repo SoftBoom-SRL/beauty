@@ -90,27 +90,34 @@ export const catLabel = (item, lang) => (item ? (lang === 'en' ? item.label_en :
 export const TEMPLATE_SAMPLE = {
   first_name: 'Sofia', full_name: 'Sofia Ricci', date: '14/11/2026', time: '15:30',
   services: 'Semipermanente', operator: 'Giulia', salon: 'The Parlour',
+  location_name: 'Centro', location_address: 'Via Roma 12, Milano',
 };
 // Il campo proposto per ogni valore, finché il titolare non sceglie: dal nome
 // che l'autore gli ha dato su Yourang («nome», «ora»…), altrimenti per posizione.
+// Sede e indirizzo per primi: «nome della sede» non è il nome della cliente.
 const DEFAULT_FIELDS = ['first_name', 'date', 'time', 'services', 'operator', 'salon', 'full_name'];
 const LABEL_FIELDS = [
+  [/indirizz|address/i, 'location_address'], [/\bsed[ei]\b|location|filiale|branch/i, 'location_name'],
   [/cognome|full|complet/i, 'full_name'], [/nome|name/i, 'first_name'], [/\bor[ae]\b|orario|time|hour/i, 'time'],
   [/data|giorno|date|day/i, 'date'], [/serviz|trattament|service/i, 'services'],
   [/operat|estetist|staff/i, 'operator'], [/salon|centro|negozio|shop/i, 'salon'],
 ];
-export const defaultTemplateFields = (parameters) => parameters.map((p, i) => {
-  const hit = LABEL_FIELDS.find(([re]) => re.test(p.label || ''));
+/** `offered`: i campi che il server propone (quelli della sede solo con più sedi). */
+export const defaultTemplateFields = (parameters, offered) => parameters.map((p, i) => {
+  const hit = LABEL_FIELDS.find(([re, field]) => re.test(p.label || '') && (!offered || offered.includes(field)));
   return hit ? hit[1] : DEFAULT_FIELDS[i % DEFAULT_FIELDS.length];
 });
 
-/** Testo del modello con i valori d'esempio dei campi scelti. */
-export function renderTemplate(template, fields) {
+/** Testo del modello con i valori d'esempio dei campi scelti. Un campo che non
+ *  ha ancora il suo esempio si vede col suo nome (`label`): «…» faceva pensare a
+ *  un dato mancante, com'era per la sede e l'indirizzo (11-17 della revisione
+ *  del 22/12/2026). */
+export function renderTemplate(template, fields, label = () => '') {
   if (!template || !template.body) return '';
   const byNumber = {};
   (template.parameters || []).forEach((p, i) => {
     const m = /^body:(\d+)$/.exec(p.key);
-    if (m) byNumber[m[1]] = TEMPLATE_SAMPLE[fields[i]] || '…';
+    if (m) byNumber[m[1]] = TEMPLATE_SAMPLE[fields[i]] || (fields[i] && label(fields[i])) || '…';
   });
   return template.body.replace(/\{\{\s*(\d+)\s*\}\}/g, (all, n) => byNumber[n] ?? all);
 }
