@@ -17,8 +17,11 @@ import datetime as dt
 
 from django.db import transaction
 from django.utils import timezone
+from ninja.errors import HttpError
 
-from ..models import Appointment
+from .. import undo as undo_log
+from ..models import Appointment, UndoEntry
+from .locking import _lock_and_reload
 
 STAY_GAP_MIN = 30
 
@@ -87,19 +90,55 @@ def move_stay(appointment, new_start, *, operator=None, from_operator=None, acto
     tutto). Lo scarto in avanti sposta prima gli ultimi, all'indietro prima i
     primi: spostati di mezz'ora nello stesso giorno, il primo finiva sul posto
     ancora occupato dal secondo con la stessa operatrice.
+
+    È un gesto solo anche per «Indietro»: con una voce per visita, «Indietro»
+    riportava la prima e lasciava l'altra a giovedì, dicendo «Annullato» (01-02
+    della revisione del 22/12/2026).
     → (appointment spostato, gli altri spostati)
     """
-    from .appointments import move_appointment  # lazy: i test lo sostituiscono
-
+    # Scarto e compagne si leggono sotto il lock: due postazioni che
+    # riprogrammavano la stessa seduta nello stesso momento partivano tutte e
+    # due dagli orari di prima.
+    _lock_and_reload(appointment)
     delta = new_start - appointment.start
     mates = movable_mates(appointment)
     group = sorted([appointment, *mates], key=lambda a: (a.start, a.pk), reverse=delta > dt.timedelta(0))
-    moved = {}
+    moved, steps = {}, []
     for a in group:
         main = a.pk == appointment.pk
-        moved[a.pk] = move_appointment(
-            a, a.start + delta,
+        moved[a.pk] = _move(
+            a, a.start + delta, force=force,
             operator=operator if main else None, from_operator=from_operator if main else None,
-            actor=actor, force=force, client_overlap_ok=True, any_operator=True,
+            actor=actor, client_overlap_ok=True, any_operator=True, undo_steps=steps,
         )
+    name = appointment.client.full_name
+    undo_log.record(
+        appointment.salon,
+        kind=UndoEntry.Kind.MOVE,
+        label=(
+            f"Spostamento dell'appuntamento di {name}" if len(steps) == 1
+            else f"Spostamento dei {len(steps)} appuntamenti di {name}"
+        ),
+        actor=actor,
+        before={"appointments": [before for before, _after in steps]},
+        after={"appointments": [after for _before, after in steps]},
+    )
     return moved[appointment.pk], [moved[a.pk] for a in mates]
+
+
+def _move(appointment, new_start, *, force, **options):
+    """Sposta forzando solo se serve.
+
+    Al giorno nuovo è occupata solo Mara e la reception conferma lo stesso: la
+    visita con Sole, finita in un posto libero, diventava «forzata» anche lei, e
+    una visita forzata «Indietro» non la ricontrolla più (01-13 della revisione
+    del 22/12/2026).
+    """
+    from .appointments import move_appointment  # lazy: i test lo sostituiscono
+
+    try:
+        return move_appointment(appointment, new_start, **options)
+    except HttpError as err:
+        if not force or err.status_code != 409:
+            raise
+    return move_appointment(appointment, new_start, force=True, **options)

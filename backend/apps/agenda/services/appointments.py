@@ -356,6 +356,7 @@ def move_appointment(
     allow_past: bool = True,
     client_overlap_ok: bool = False,
     any_operator: bool = False,
+    undo_steps: list | None = None,
 ) -> Appointment:
     """Sposta l'appuntamento (items con lo stesso delta, essendo sequenziali da start).
 
@@ -372,6 +373,8 @@ def move_appointment(
     `client_overlap_ok=True` (gesti dello staff in agenda): due trattamenti
     sulla stessa cliente possono stare nella stessa fascia — è una seduta sola,
     non un conflitto — e l'appuntamento NON viene marcato come forzato.
+    `undo_steps`: chi sposta più visite con un gesto solo (`stay.move_stay`) riceve
+    qui lo stato prima e dopo di ognuna, e registra lui il gesto annullabile.
     """
     if not allow_past and new_start < timezone.now():
         raise HttpError(400, "Non è possibile spostare l'appuntamento a un orario già passato")
@@ -485,6 +488,9 @@ def move_appointment(
         before=before_spans,
         after=_appointment_spans(appointment),
     )
+    if undo_steps is not None:
+        undo_steps.append((before, undo_log.appointment_snapshot(appointment)))
+        return appointment
     undo_log.record_appointment_change(
         appointment,
         kind=UndoEntry.Kind.MOVE,
