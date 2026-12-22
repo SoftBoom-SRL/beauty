@@ -1828,6 +1828,8 @@ acceso ma per le clienti è chiuso.
   della sede dell'ordine online (`shop.services.shop_stock`).
 - GET `/orders` (scope sales) `?status=` (uno stato, o `open` | `pending` | `done` |
   `closed`) `&q=` (cliente o numero) `&limit&offset` → `{items, count, open_count}`.
+  `open` e `open_count` = chi aspetta il salone: pagati, pronti, spediti e gli annullati
+  ancora da rimborsare (`refund_due`), che restano anche in `closed`.
   GET `/orders/{id}`. POST `/orders/{id}/status` `{status: ready|shipped|completed,
   tracking?}`. POST `/orders/{id}/cancel` (rimborso solo il titolare: 403).
 - Profili sede: come le vendite della cassa, chi è limitato ad alcune sedi vede in

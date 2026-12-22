@@ -59,13 +59,17 @@ PUBLIC_WINDOW_SECONDS = 300
 CHECKOUT_MAX_PER_WINDOW = 10
 CHECKOUT_WINDOW_SECONDS = 600
 
-# Gruppi di stati per il filtro della lista ordini.
+# Gruppi della lista ordini.
 STATUS_GROUPS = {
-    # pagati, pronti, spediti: da evadere
-    "open": (ShopOrder.Status.PAID, ShopOrder.Status.READY, ShopOrder.Status.SHIPPED),
-    "pending": (ShopOrder.Status.PENDING_PAYMENT,),
-    "done": (ShopOrder.Status.COMPLETED,),
-    "closed": (ShopOrder.Status.CANCELLED, ShopOrder.Status.REFUNDED),
+    # Chi aspetta qualcosa dal salone: pagati, pronti e spediti da evadere, e gli
+    # annullati con i soldi ancora da restituire. Questi stavano solo fra i chiusi,
+    # e il contatore non li diceva: se il rimborso automatico non riusciva, la
+    # cliente aspettava i suoi soldi e nessuno lo vedeva (02-17 della revisione
+    # del 22/12/2026).
+    "open": Q(status__in=(ShopOrder.Status.PAID, ShopOrder.Status.READY, ShopOrder.Status.SHIPPED)) | orders.REFUND_DUE,
+    "pending": Q(status=ShopOrder.Status.PENDING_PAYMENT),
+    "done": Q(status=ShopOrder.Status.COMPLETED),
+    "closed": Q(status__in=(ShopOrder.Status.CANCELLED, ShopOrder.Status.REFUNDED)),
 }
 
 
@@ -177,14 +181,15 @@ def list_orders(
     offset: int = Query(0, ge=0),
 ):
     """Ordini del negozio, dal più recente. `status`: uno stato, oppure un gruppo —
-    `open` (da evadere: pagati, pronti, spediti), `pending`, `done`, `closed`
-    (annullati e rimborsati). `q` cerca per nome della cliente o numero."""
+    `open` (da evadere: pagati, pronti, spediti, e quelli annullati ancora da
+    rimborsare, `refund_due`), `pending`, `done`, `closed` (annullati e rimborsati).
+    `open_count` conta il gruppo `open`. `q` cerca per nome della cliente o numero."""
     ctx = request.auth
     require_scope(ctx, "sales")
     in_my_locations = location_q(location_scope(ctx))
     qs = ShopOrder.objects.filter(salon=ctx.salon).filter(in_my_locations)
     if status in STATUS_GROUPS:
-        qs = qs.filter(status__in=STATUS_GROUPS[status])
+        qs = qs.filter(STATUS_GROUPS[status])
     elif status:
         if status not in ShopOrder.Status.values:
             raise HttpError(400, "Stato non valido")
@@ -202,9 +207,7 @@ def list_orders(
         .order_by("-created_at", "-id")[offset:offset + limit]
     )
     now = timezone.now()
-    open_count = (
-        ShopOrder.objects.filter(salon=ctx.salon, status__in=STATUS_GROUPS["open"]).filter(in_my_locations).count()
-    )
+    open_count = ShopOrder.objects.filter(STATUS_GROUPS["open"], salon=ctx.salon).filter(in_my_locations).count()
     return {"items": [presenters.order_out(o, now=now) for o in page], "count": count, "open_count": open_count}
 
 

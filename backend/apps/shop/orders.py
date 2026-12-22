@@ -13,7 +13,7 @@ import logging
 from decimal import Decimal
 
 from django.db import DatabaseError, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -355,6 +355,10 @@ def refund_due(order: ShopOrder) -> bool:
         and order.paid_at is not None
         and order.refund_status not in REFUND_DONE
     )
+
+
+# La stessa regola per le query: le due vanno cambiate insieme.
+REFUND_DUE = Q(status=ShopOrder.Status.CANCELLED, paid_at__isnull=False) & ~Q(refund_status__in=REFUND_DONE)
 
 
 def refunded_amount(order: ShopOrder) -> Decimal:

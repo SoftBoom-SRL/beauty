@@ -51,6 +51,23 @@ class StaffOrderTests(ShopTestBase):
         self.assertEqual(self.client.get("/api/shop/orders?status=boh", **self.cashier_auth).status_code, 400)
         self.assertEqual(self.client.get("/api/shop/orders", **self.stylist_auth).status_code, 403)
 
+    def test_what_is_open_is_the_same_for_the_list_and_for_the_order(self):
+        """`refund_due` (il segno rosso sull'ordine) e `REFUND_DUE` (il filtro della
+        lista) sono la stessa regola scritta due volte."""
+        from ..orders import REFUND_DUE, refund_due
+
+        for status in ShopOrder.Status.values:
+            for paid_at in (None, timezone.now()):
+                for refund_status in ("", "due", "failed", "pending", "requires_action", "succeeded"):
+                    ShopOrder.objects.filter(pk=self.order.pk).update(
+                        status=status, paid_at=paid_at, refund_status=refund_status,
+                    )
+                    self.assertEqual(
+                        ShopOrder.objects.filter(REFUND_DUE).exists(),
+                        refund_due(ShopOrder.objects.get(pk=self.order.pk)),
+                        (status, paid_at, refund_status),
+                    )
+
     def test_pickup_ready_then_collected(self):
         self.pay()
         res = self.status("ready")

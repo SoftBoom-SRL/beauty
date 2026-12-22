@@ -220,12 +220,23 @@ class ShopPaymentTests(ShopTestBase):
         data = self.client.get(f"/api/shop/orders/{order.id}", **self.owner_auth).json()
         self.assertTrue(data["refund_due"])
         self.assertTrue(ActivityLog.objects.filter(type="shop.order_refund_failed").exists())
+
+        def listed(status):
+            data = self.client.get(f"/api/shop/orders?status={status}", **self.owner_auth).json()
+            return [item["id"] for item in data["items"]], data["open_count"]
+
+        # Aspetta il titolare: è fra quelli da evadere, e nel contatore (02-17
+        # della revisione del 22/12/2026: stava solo fra gli annullati).
+        self.assertEqual(listed("open"), ([order.id], 1))
+        self.assertEqual(listed("closed"), ([order.id], 1))
         # il titolare lo rimborsa dal negozio
         with patch(PATCH_REFUND, return_value={"id": "re_2", "status": "succeeded"}) as retry:
             res = self.client.post(f"/api/shop/orders/{order.id}/cancel", **self.owner_auth)
         retry.assert_called_once()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json()["status"], "refunded")
+        self.assertEqual(listed("open"), ([], 0))
+        self.assertEqual(listed("closed"), ([order.id], 0))
 
     def test_paid_after_cancel_is_refunded(self):
         with patch(PATCH_EXPIRE, return_value=False) as expire:
