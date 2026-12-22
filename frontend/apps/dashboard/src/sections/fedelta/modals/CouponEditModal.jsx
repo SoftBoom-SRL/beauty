@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { fmtEur, Icon, NumInput, toastApiError } from '@youty/shared';
-import { DkModal } from '../../../ui/index.js';
+import { DkConfirm, DkModal } from '../../../ui/index.js';
 import ClientPicker from '../ClientPicker.jsx';
 import { inputCss, numCss, segBtn } from '../formStyles.js';
 import { COUPON_ORIGIN_META, COUPON_STATUS_META, couponUsesLabel, maxUsesFor, usesMode } from '../meta.js';
@@ -13,6 +13,9 @@ import { couponsApi } from '../../../api/marketing.js';
  * PUT only succeeds while status === 'active' (backend 422s otherwise) — read-only past that. */
 export default function CouponEditModal({ draft, setDraft, onClose, onSaved, onDeleted, onRedeemed, canWrite, t, lang, fireToast }) {
   const [saving, setSaving] = useState(false);
+  /* «Elimina» sta nella stessa riga di «Salva» e agiva al primo tocco: il buono già
+   * dato alla cliente spariva (10-14 della revisione del 22/12/2026). */
+  const [confirmDel, setConfirmDel] = useState(false);
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
   const isNew = !!draft._new;
   const locked = !isNew && draft.status !== 'active'; // backend refuses edits once redeemed/expired
@@ -62,6 +65,7 @@ export default function CouponEditModal({ draft, setDraft, onClose, onSaved, onD
       onDeleted();
     } catch (err) {
       toastApiError(err, fireToast, t);
+      setConfirmDel(false);
       setSaving(false);
     }
   };
@@ -85,10 +89,11 @@ export default function CouponEditModal({ draft, setDraft, onClose, onSaved, onD
   const sm = !isNew ? (COUPON_STATUS_META[draft.status] || COUPON_STATUS_META.active) : null;
 
   return (
+    <React.Fragment>
     <DkModal open onClose={onClose} title={isNew ? t('Nuovo coupon', 'New coupon') : t('Coupon', 'Coupon') + ' · ' + draft.code}
       sub={t('Valore, cliente e validità', 'Value, client and validity')} width={520}
       foot={<React.Fragment>
-        {!isNew && canWrite && <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)', borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--hair))', marginRight: 'auto' }} onClick={del} disabled={saving}><Icon name="x" size={16} color="var(--danger)" />{t('Elimina', 'Delete')}</button>}
+        {!isNew && canWrite && <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)', borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--hair))', marginRight: 'auto' }} onClick={() => setConfirmDel(true)} disabled={saving}><Icon name="x" size={16} color="var(--danger)" />{t('Elimina', 'Delete')}</button>}
         {!isNew && canWrite && draft.status === 'active' && <button className="dk-btn dk-btn--ghost" onClick={redeem} disabled={saving}>{draft.max_uses === 1 ? t('Segna come utilizzato', 'Mark as redeemed') : t('Registra un utilizzo', 'Record a use')}</button>}
         <button className="dk-btn dk-btn--ghost" onClick={onClose}>{t('Chiudi', 'Close')}</button>
         {(isNew || !locked) && canWrite && <button className="dk-btn dk-btn--clay" disabled={!canSave || saving} onClick={save}>{t('Salva', 'Save')}</button>}
@@ -142,5 +147,13 @@ export default function CouponEditModal({ draft, setDraft, onClose, onSaved, onD
       {/* draft.expires_at is always a YYYY-MM-DD string here (normalised by CouponSub.openExisting) */}
       <input type="date" disabled={locked} value={draft.expires_at || ''} onChange={(e) => set({ expires_at: e.target.value || null })} style={inputCss} />
     </DkModal>
+    <DkConfirm open={confirmDel} busy={saving} onClose={() => setConfirmDel(false)} onConfirm={del}
+      title={t('Eliminare il coupon?', 'Delete this coupon?')}
+      message={t(`Il codice ${draft.code} smette di valere e non si recupera.`, `Code ${draft.code} stops working and cannot be recovered.`)}
+      detail={draft.client
+        ? t(`Se ${draft.client.full_name} l'ha già ricevuto, in cassa non funzionerà più.`, `If ${draft.client.full_name} already received it, it will no longer work at checkout.`)
+        : t('Chi l\'ha già ricevuto non potrà più usarlo.', 'Anyone who already received it can no longer use it.')}
+      confirmLabel={t('Elimina', 'Delete')} cancelLabel={t('Indietro', 'Back')} />
+    </React.Fragment>
   );
 }

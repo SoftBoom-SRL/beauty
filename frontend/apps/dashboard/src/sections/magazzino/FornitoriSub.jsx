@@ -5,6 +5,7 @@ import { EmptyState, Icon, PhoneInput, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { ORDER_METHODS } from './lib.js';
 import { inputCss } from './bits.jsx';
+import { DkConfirm } from '../../ui/index.js';
 import { suppliersApi } from '../../api/inventory.js';
 
 const EMPTY = { name: '', email: '', phone: '', order_method: 'email', address: '', vat_number: '', sdi_pec: '', notes: '' };
@@ -50,6 +51,8 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
   const [addOpen, setAddOpen] = useState(false);
   const [nw, setNw] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
+  // il fornitore di cui si è premuto «Elimina» (10-14 della revisione del 22/12/2026)
+  const [toDelete, setToDelete] = useState(null);
 
   const countOf = (sid) => (allProds || []).filter((p) => p.supplier_id === sid && p.active).length;
 
@@ -100,7 +103,7 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
     } catch (err) {
       // 400 "Fornitore con prodotti o ordini associati: impossibile eliminarlo"
       toastApiError(err, fireToast, t);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setToDelete(null); }
   };
 
   return (
@@ -153,7 +156,7 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
                   <SupplierForm draft={draft} setDraft={setDraft} t={t} lang={lang} />
                   <div className="t-sm" style={{ color: 'var(--muted-2)', margin: '12px 0' }}>{t(`La modifica si applicherà a ${n} prodotti di questo fornitore.`, `Changes will apply to ${n} products from this supplier.`)}</div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)', borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--hair))', marginRight: 'auto' }} disabled={busy} onClick={() => del(s)}><Icon name="x" size={15} color="var(--danger)" />{t('Elimina', 'Delete')}</button>
+                    <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)', borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--hair))', marginRight: 'auto' }} disabled={busy} onClick={() => setToDelete(s)}><Icon name="x" size={15} color="var(--danger)" />{t('Elimina', 'Delete')}</button>
                     <button className="dk-btn dk-btn--ghost" onClick={() => { setEditId(null); setDraft(null); }}>{t('Annulla', 'Cancel')}</button>
                     <button className="dk-btn dk-btn--clay" disabled={!draft.name.trim() || busy} onClick={() => saveEdit(s)}><Icon name="check" size={16} color="#fff" />{t('Salva', 'Save')}</button>
                   </div>
@@ -171,6 +174,12 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
           </div>
         )}
       </div>
+
+      <DkConfirm open={!!toDelete} busy={busy} onClose={() => setToDelete(null)} onConfirm={() => del(toDelete)}
+        title={t('Eliminare il fornitore?', 'Delete this supplier?')}
+        message={t(`${toDelete?.name} sparisce dall'anagrafica, con contatti e note.`, `${toDelete?.name} is removed from the directory, with contacts and notes.`)}
+        detail={t('Non si recupera. Se ha prodotti o ordini collegati resta dov\'è.', 'It cannot be recovered. If it has linked products or orders, it stays where it is.')}
+        confirmLabel={t('Elimina', 'Delete')} cancelLabel={t('Indietro', 'Back')} />
     </React.Fragment>
   );
 }
