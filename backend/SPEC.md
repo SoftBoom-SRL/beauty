@@ -276,6 +276,8 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   deposit_always bool default False, is_active bool default True.
   Lista nera: blacklisted_at datetime null (null = no), blacklist_reason
   char(255) blank db_default "", blacklisted_by FK user SET_NULL null.
+  erased_at datetime null: quando i suoi dati personali sono stati cancellati
+  (sotto, «Cancella i dati personali»).
   property `full_name`; property `contact_phone` (il numero a cui scrivere: il
   suo, altrimenti quello di `contact_client`, un livello solo, altrimenti "").
   Regole del contatto (`profiles.resolve_contact`): stesso salone, non sé
@@ -327,6 +329,24 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
   prenotare (la dashboard chiede conferma). Treatwell: solo una scheda NATA
   dall'import con `blacklisted_at` su Treatwell entra in lista nera.
 
+- «Cancella i dati personali» (`clients.erasure`, diritto all'oblio): una cliente
+  venuta almeno una volta non si elimina (`Appointment.client` è PROTECT), si svuota.
+  In una transazione, col lock del salone: via note, allegati, schede tecniche, foto,
+  firme e moduli, dichiarazione di salute con le revisioni, preferenze e registro dei
+  consensi, codici d'accesso, lista d'attesa, gli eventi in uscita già scritti su di
+  lei, l'abbinamento con Treatwell; svuotati nome, numero, email, compleanno,
+  etichette, lista nera, note degli appuntamenti, indirizzo degli ordini online,
+  nome sulle gift card, «torna indietro» delle sue visite; tolti nome e numero dal
+  registro attività. Restano visite, vendite, carte, fedeltà e statistiche su una
+  scheda archiviata di nome «Dati cancellati», con `erased_at`. Le tabelle legate
+  alla cliente stanno in uno di due elenchi, `DELETED` o `KEPT`: un test lo pretende
+  anche per quelle nuove. Il consenso marketing è tolto prima del numero, così
+  Yourang riceve la revoca; il contatto su Yourang va eliminato là a mano, e finché
+  c'è la sincronizzazione lo riconosce dall'id e non lo riporta in rubrica. La carta
+  salvata si toglie da Stripe (`Customer.delete`) dopo la transazione: se Stripe non
+  risponde resta `stripe_customer_id`, e ripetendo la chiamata si riprova.
+  Chi torna in salone ha una scheda nuova.
+
 **Comando** `python manage.py recompute_reliability [--salon ID]`: ricalcola
 l'affidabilità di tutte le schede (una query per salone, un UPDATE per
 punteggio; log `client.reliability_recomputed` con `{changed}`). Da lanciare
@@ -343,7 +363,9 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
 - GET `/` accetta anche blacklisted (true/false: in lista nera o no) e is_new
   (true/false: mai venuta in salone, o già venuta); ogni riga ha `is_new`.
   Senza questi parametri l'elenco è quello di sempre.
-- Ogni `ClientOut` ha anche `blacklisted`, `blacklisted_at`, `blacklist_reason`.
+- Ogni `ClientOut` ha anche `blacklisted`, `blacklisted_at`, `blacklist_reason`,
+  `erased_at`. Le schede con i dati cancellati non sono mai nell'elenco; si aprono per
+  id (dalle loro visite) e ogni scrittura risponde 409.
 - POST `/{id}/blacklist` {reason?} (scope clients) → `ClientOut`: mette in lista
   nera (di nuovo: cambia solo il motivo, la data resta). DELETE `/{id}/blacklist`
   (scope clients) → `ClientOut`: la toglie.
@@ -366,6 +388,12 @@ gesto lo dica (la scheda aperta si corregge da sola, la lista no).
   DELETE (scope clients) → soft: is_active=False + log `client.deleted`; chi si
   contattava tramite lei perde il collegamento → {ok, unlinked_dependents:
   [{id, full_name, phone}]} (e un `client.updated` per ognuna).
+- GET `/{id}/erasure` (solo il titolare) → {erased_at, blockers: [{code: visits | due |
+  refunds | orders, count, amount}], visits, sales, credit, card_saved, on_yourang}: che
+  cosa succederebbe cancellando i dati personali, e che cosa lo impedisce (appuntamenti
+  aperti da oggi in poi, conti da saldare, caparre da rimborsare, ordini non conclusi).
+  POST `/{id}/erasure` (solo il titolare, log `client.erased` senza nome) → {client,
+  unlinked_dependents, card_left}; 409 con dei `blockers`. Non si torna indietro.
 - POST `/import` {rows:[{first_name,last_name,email,phone,…,name_index}]} (scope
   clients) → upsert per telefono (poi email, poi per nome fra le schede senza
   numero, la n-esima omonima con `name_index`); le righe senza telefono entrano
@@ -1753,8 +1781,9 @@ quello. Il lato staff non dipende dagli interruttori.
   user_agent, content_hash (copia di quello del modulo), actor, appointment,
   health_snapshot, revoked_at/revoked_reason/revoked_by. Non si cancella: si
   revoca. Nell'admin firme, dichiarazioni, revisioni, preferenze e registro sono
-  in sola lettura e non si cancellano una per una; eliminare la cliente (diritto
-  all'oblio) o il salone le porta via a cascata. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
+  in sola lettura e non si cancellano una per una; le portano via la cancellazione
+  dei dati personali (§4) e, a cascata, l'eliminazione dall'admin del salone o di una
+  cliente senza visite. Firma elettronica SEMPLICE (disegno + hash + data/ora + IP); la firma
   digitale qualificata richiede un fornitore certificato e non c'è.
 - `HealthProfile` (OneToOne cliente): allergies, sensitivities,
   contraindications, medications, pregnancy ""|no|pregnant|breastfeeding,

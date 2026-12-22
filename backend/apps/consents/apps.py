@@ -6,8 +6,9 @@ class ConsentsConfig(AppConfig):
     verbose_name = "Consensi (moduli firmati, dichiarazione di salute, preferenze marketing)"
 
     def ready(self):
-        # Diritto all'oblio: eliminata la cliente (o il salone), le righe delle
-        # firme spariscono in cascata, e con loro i PNG della firma su disco.
+        # Diritto all'oblio: le firme se ne vanno con i dati personali della
+        # cliente (`clients.erasure`), o in cascata con lei o col salone eliminati
+        # dall'admin, e con le righe i PNG della firma su disco.
         from common.media import delete_files_with_rows
 
         from .models import ConsentSignature

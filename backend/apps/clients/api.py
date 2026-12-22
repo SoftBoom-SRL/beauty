@@ -9,7 +9,8 @@ della risposta; le regole sono nei moduli accanto: `labels` (etichette),
 `search` (ricerca), `fields` e `profiles` (la scheda, il telefono e il
 contatto), `presenters` (i campi calcolati di dettaglio ed elenco), `importer`
 (import CSV), `history` (storico), `records` (note, allegati, schede
-tecniche), `hook` (form pubblico). `services` resta il modulo di
+tecniche), `hook` (form pubblico), `erasure` (cancellazione dei dati
+personali su richiesta della cliente). `services` resta il modulo di
 `client_stats`/`client_facts` e dell'affidabilità, che leggono le altre app.
 """
 
@@ -28,11 +29,12 @@ from apps.agenda.schemas import AppointmentOut
 from apps.core.services import get_salon_by_slug, log_activity
 from common import ratelimit
 from common.auth import staff_auth
-from common.permissions import require_scope
+from common.permissions import require_owner, require_scope
 from common.phone import canonical_phone
 from common.schemas import OkOut
 from common.utils import salon_get
 
+from .erasure import erase, preview, refuse_if_erased
 from .fields import birthday_on, client_payload
 from .history import build_history, client_appointments
 from .hook import record_lead
@@ -70,6 +72,8 @@ from .schemas import (
     ClientCategoryIn,
     ClientCategoryOut,
     ClientCountsOut,
+    ClientErasedOut,
+    ClientErasureOut,
     HookLeadIn,
     HookLeadOut,
     ClientDetailOut,
@@ -105,6 +109,14 @@ class ClientPagination(LimitOffsetPagination):
         rows = attach_amounts_due(request.auth, list(page[self.items_attribute]))
         page[self.items_attribute] = attach_new_flags(request.auth.salon, rows)
         return page
+
+
+def _editable(ctx, client_id: int) -> Client:
+    """La scheda da modificare: serve il permesso «clienti», e che i suoi dati non siano stati cancellati."""
+    require_scope(ctx, "clients")
+    client = salon_get(Client, ctx, client_id)
+    refuse_if_erased(client)
+    return client
 
 
 def _phone_taken(holder: Client, *, client: Optional[Client] = None):
@@ -203,10 +215,11 @@ def list_clients(
     chi è nata il 29 febbraio, negli anni non bisestili, il 28). Con
     `blacklisted=true|false` solo chi è (o non è) in lista nera; con
     `is_new=true|false` solo le nuove (o le già venute). Senza questi
-    parametri l'elenco è quello di sempre."""
+    parametri l'elenco è quello di sempre. Le schede con i dati personali
+    cancellati (`erased_at`) non ci sono mai."""
     ctx = request.auth
     qs = (
-        Client.objects.filter(salon=ctx.salon)
+        Client.objects.filter(salon=ctx.salon, erased_at__isnull=True)
         .select_related("contact_client")
         .prefetch_related("categories")
     )
@@ -280,8 +293,7 @@ def update_client(request, client_id: int, data: ClientUpdateIn):
     (18-07).
     """
     ctx = request.auth
-    require_scope(ctx, "clients")
-    client = salon_get(Client, ctx, client_id)
+    client = _editable(ctx, client_id)
     payload, category_ids = client_payload(data, partial=True)
     phone = payload.get("phone")
     if phone and phone != client.phone:
@@ -297,10 +309,37 @@ def delete_client(request, client_id: int):
     lei perdono il collegamento: tornano in `unlinked_dependents`, da dire a chi
     archivia (restano senza numero di contatto)."""
     ctx = request.auth
-    require_scope(ctx, "clients")
-    client = salon_get(Client, ctx, client_id)
+    client = _editable(ctx, client_id)
     unlinked = archive_profile(ctx, client)
     return {"ok": True, "unlinked_dependents": [contact_out(d) for d in unlinked]}
+
+
+@router.get("/{int:client_id}/erasure", auth=staff_auth, response=ClientErasureOut)
+def client_erasure(request, client_id: int):
+    """Che cosa succederebbe cancellando i dati personali della cliente (diritto
+    all'oblio), e che cosa lo impedisce. Solo il titolare."""
+    ctx = request.auth
+    require_owner(ctx)
+    return preview(salon_get(Client, ctx, client_id))
+
+
+@router.post("/{int:client_id}/erasure", auth=staff_auth, response=ClientErasedOut)
+def erase_client(request, client_id: int):
+    """Cancella i dati personali della cliente che lo chiede. Non si torna indietro.
+
+    Se ne vanno nome, contatti, compleanno, note, schede tecniche, foto, moduli
+    firmati, dichiarazione di salute, consensi e la carta salvata su Stripe;
+    visite e vendite restano nei conti del salone su una scheda senza nome, che
+    non si modifica né si riattiva. 409 se con lei c'è ancora qualcosa in
+    sospeso (`GET /clients/{id}/erasure`, `blockers`). Solo il titolare."""
+    ctx = request.auth
+    require_owner(ctx)
+    client, unlinked = erase(ctx, salon_get(Client, ctx, client_id))
+    return {
+        "client": client,
+        "unlinked_dependents": [contact_out(d) for d in unlinked],
+        "card_left": bool(client.stripe_customer_id),
+    }
 
 
 @router.post("/{int:client_id}/blacklist", auth=staff_auth, response=ClientOut)
@@ -313,8 +352,7 @@ def blacklist_client(request, client_id: int, data: BlacklistIn):
     resta interno. Permesso «clienti».
     """
     ctx = request.auth
-    require_scope(ctx, "clients")
-    client = salon_get(Client, ctx, client_id)
+    client = _editable(ctx, client_id)
     return set_blacklist(ctx, client, data.reason)
 
 
@@ -410,8 +448,7 @@ def list_notes(request, client_id: int):
 @router.post("/{int:client_id}/notes", auth=staff_auth, response=NoteOut)
 def create_note(request, client_id: int, data: NoteIn):
     ctx = request.auth
-    require_scope(ctx, "clients")
-    client = salon_get(Client, ctx, client_id)
+    client = _editable(ctx, client_id)
     if not data.text.strip():
         raise HttpError(400, "Il testo della nota è obbligatorio")
     note = ClientNote.objects.create(
@@ -442,8 +479,7 @@ def create_note_with_files(
 ):
     """Nota di trattamento con foto/documenti allegati (multipart)."""
     ctx = request.auth
-    require_scope(ctx, "clients")
-    client = salon_get(Client, ctx, client_id)
+    client = _editable(ctx, client_id)
     if not files and not text.strip():
         raise HttpError(400, "Scrivi una nota o allega almeno un file")
     for f in files:
@@ -545,8 +581,7 @@ def list_sheets(request, client_id: int):
 @router.post("/{int:client_id}/sheets", auth=staff_auth, response=TechnicalSheetOut)
 def create_sheet(request, client_id: int, data: TechnicalSheetIn):
     ctx = request.auth
-    require_scope(ctx, "clients")
-    client = salon_get(Client, ctx, client_id)
+    client = _editable(ctx, client_id)
     payload = data.dict()
     # Come l'endpoint gemello delle note: l'appuntamento va risolto, non
     # passato grezzo. Un id inesistente usciva come 500 sulla chiave esterna e

@@ -126,6 +126,10 @@ class Client(models.Model):
         blank=True,
         related_name="+",
     )
+    # Quando i suoi dati personali sono stati cancellati, su sua richiesta
+    # (clients.erasure): restano le visite e gli incassi, su una scheda senza
+    # nome né numero che non si modifica e non si riattiva. Null = mai.
+    erased_at = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")

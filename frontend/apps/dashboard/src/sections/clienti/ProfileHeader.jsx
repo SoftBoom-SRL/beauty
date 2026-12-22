@@ -4,7 +4,8 @@
 // pulsanti di contatto. Senza numero o email i pulsanti restano e dicono con
 // un avviso perché non possono aprire niente; la cliente senza un numero suo
 // che si contatta tramite un'altra («tramite Laura») si chiama e si scrive al
-// numero di lei.
+// numero di lei. Sulla scheda con i dati personali cancellati resta la sola
+// testata: non c'è più nessuno da chiamare né niente da modificare.
 import { Avatar, Icon, fmtEur } from '@youty/shared';
 import { initialsOf, waHref, daysToBirthday, phoneLine, reachPhone, amountDue } from './helpers.js';
 import { genderLabel, genderGlyph } from '../../ui/GenderPicker.jsx';
@@ -55,7 +56,7 @@ export default function ProfileHeader({ c, onWaitlist, canWrite, archived, openE
         <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 6, textTransform: 'none' }}>
           {subtitle || t('Cliente', 'Client')}
         </div>
-        {line.kind !== 'phone' && (
+        {line.kind !== 'phone' && !c.erased_at && (
           <div className="t-sm" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--muted)' }}>
             <Icon name="phone" size={12} color="var(--muted-2)" />
             {line.kind === 'contact' ? (
@@ -72,7 +73,7 @@ export default function ProfileHeader({ c, onWaitlist, canWrite, archived, openE
           </div>
         )}
       </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+      {!c.erased_at && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
         {c.wa && wa
           ? <a className="dk-btn dk-btn--ghost" style={btnA} href={wa} target="_blank" rel="noreferrer" title={viaTitle}><Icon name="whatsapp" size={17} color="#3F9D58" />WhatsApp</a>
           : <button className="dk-btn dk-btn--ghost" onClick={() => fireToast({ msg: t('WhatsApp non disponibile', 'WhatsApp unavailable'), icon: 'whatsapp' })}><Icon name="whatsapp" size={17} color="#3F9D58" />WhatsApp</button>}
@@ -98,7 +99,7 @@ export default function ProfileHeader({ c, onWaitlist, canWrite, archived, openE
             <Icon name="x" size={16} color="var(--danger)" />
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -108,7 +108,10 @@ class ClientOut(Schema):
     blacklisted: bool = False
     blacklisted_at: Optional[datetime] = None
     blacklist_reason: str = ""
-
+    # Quando i suoi dati personali sono stati cancellati (`POST
+    # /clients/{id}/erasure`): resta lo storico delle visite, la scheda non si
+    # modifica più e nell'elenco non c'è. null = mai.
+    erased_at: Optional[datetime] = None
 
     @staticmethod
     def resolve_birthday(obj):
@@ -193,6 +196,43 @@ class ClientArchiveOut(Schema):
 
     ok: bool = True
     unlinked_dependents: list[ClientContactOut] = []
+
+
+class ErasureBlockerOut(Schema):
+    """Che cosa c'è ancora in sospeso con la cliente: `visits` appuntamenti da
+    oggi in poi, `due` conti da saldare (`amount` quanto), `refunds` caparre da
+    rimborsare, `orders` ordini online non conclusi."""
+
+    code: Literal["visits", "due", "refunds", "orders"]
+    count: int
+    amount: Optional[Decimal] = None
+
+
+class ClientErasureOut(Schema):
+    """Che cosa succede cancellando i dati personali.
+
+    Con dei `blockers` non si può ancora. `visits` e `sales` restano, senza nome;
+    `credit` è il saldo delle sue carte, che poi si spendono solo con il codice;
+    `card_saved` dice che su Stripe c'è una sua carta, `on_yourang` che il
+    contatto è anche su Yourang, da dove si toglie a mano. `erased_at` non null:
+    già fatto."""
+
+    erased_at: Optional[datetime] = None
+    blockers: list[ErasureBlockerOut]
+    visits: int
+    sales: int
+    credit: Decimal
+    card_saved: bool
+    on_yourang: bool
+
+
+class ClientErasedOut(Schema):
+    """La scheda senza più dati, e chi si contattava tramite lei. `card_left`: Stripe
+    non ha confermato di aver tolto la carta; ripetendo la chiamata si riprova."""
+
+    client: ClientOut
+    unlinked_dependents: list[ClientContactOut] = []
+    card_left: bool = False
 
 
 class ClientIn(Schema):

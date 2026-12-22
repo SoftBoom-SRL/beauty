@@ -178,4 +178,6 @@ def mark_as_hook_lead(salon, client: Client) -> None:
         "client.created",
         {"client_id": client.id, "name": client.full_name, "phone": client.phone, "source": "hook"},
     )
-    log_activity(salon, "client.created", f"Contatto dal form: {client.full_name}")
+    log_activity(
+        salon, "client.created", f"Contatto dal form: {client.full_name}", payload={"client_id": client.id}
+    )

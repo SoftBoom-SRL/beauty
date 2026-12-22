@@ -18,6 +18,7 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from apps.agenda.models import Appointment
+from apps.clients.erasure import refuse_if_erased
 from apps.clients.models import Client
 from common import ratelimit
 from common.auth import client_auth, staff_auth
@@ -178,9 +179,12 @@ def remove_document(request, document_id: int):
 # ---- La cliente (staff) ------------------------------------------------------
 
 
-def _client(ctx, client_id: int) -> Client:
+def _client(ctx, client_id: int, *, writing: bool = False) -> Client:
     require_scope(ctx, "clients")
-    return salon_get(Client, ctx, client_id)
+    client = salon_get(Client, ctx, client_id)
+    if writing:
+        refuse_if_erased(client)
+    return client
 
 
 @router.get("/clients/{int:client_id}", auth=staff_auth, response=ClientConsentsOut)
@@ -223,7 +227,7 @@ def sign_in_salon(request, client_id: int, data: ConsentSignIn):
     firma è sul foglio). Con `content_hash` (l'impronta del testo mostrato) un
     modulo corretto nel frattempo risponde 409."""
     ctx = request.auth
-    client = _client(ctx, client_id)
+    client = _client(ctx, client_id, writing=True)
     document = salon_get(ConsentDocument, ctx, data.document_id)
     appointment = None
     if data.appointment_id:
@@ -273,7 +277,7 @@ def revoke_signature(request, client_id: int, signature_id: int, data: ConsentRe
 def update_client_health(request, client_id: int, data: HealthIn):
     """Dichiarazione di salute: scrive i campi presenti e ne lascia la revisione."""
     ctx = request.auth
-    client = _client(ctx, client_id)
+    client = _client(ctx, client_id, writing=True)
     payload = data.dict(exclude_unset=True)
     expected = payload.pop("expected_updated_at", None)
     profile = health.update_health(
@@ -295,7 +299,7 @@ def update_client_preferences(request, client_id: int, data: MarketingPrefsIn):
     """Consenso marketing principale (facoltativo) e canali. Il principale passa
     dal marketing (invii in coda, evento a Yourang); ogni cambio va nel registro."""
     ctx = request.auth
-    client = _client(ctx, client_id)
+    client = _client(ctx, client_id, writing=True)
     ip = ratelimit.client_ip(request)
     if data.marketing is not None:
         preferences.set_main_marketing(ctx.salon, client, data.marketing, source="dashboard", actor=ctx.user, ip=ip)

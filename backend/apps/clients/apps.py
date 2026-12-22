@@ -6,8 +6,8 @@ class ClientsConfig(AppConfig):
     verbose_name = "Clienti (anagrafica, etichette, note, schede tecniche)"
 
     def ready(self):
-        # La cliente eliminata (diritto all'oblio) porta via note e schede in
-        # cascata: con le righe se ne vanno dal disco allegati e foto.
+        # Note e schede se ne vanno con la cliente eliminata dall'admin o con i
+        # suoi dati personali (`erasure`): con le righe, dal disco, allegati e foto.
         from common.media import delete_files_with_rows
 
         from .models import ClientNoteAttachment, TechnicalSheet

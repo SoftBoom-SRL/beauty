@@ -107,6 +107,42 @@ export function amountDue(c) {
   return Number.isFinite(v) && Math.round(v * 100) > 0 ? v : null;
 }
 
+/* ---- «Cancella i dati personali» (ErasureBox) ---- */
+
+/** Che cosa è ancora in sospeso con la cliente (`blockers` di GET …/erasure),
+ *  una riga l'uno con quello che c'è da fare; `eur` scrive l'importo. */
+export function erasureBlocks(blockers, t, eur) {
+  const say = {
+    visits: (n) => (n === 1
+      ? t('un appuntamento in agenda, da disdire o chiudere', 'one appointment in the agenda, to cancel or close')
+      : t(`${n} appuntamenti in agenda, da disdire o chiudere`, `${n} appointments in the agenda, to cancel or close`)),
+    due: (n, amount) => t(`${eur(Number(amount))} da saldare in cassa`, `${eur(Number(amount))} to settle at the till`),
+    refunds: (n) => (n === 1 ? t('una caparra da rimborsare', 'one deposit to refund') : t(`${n} caparre da rimborsare`, `${n} deposits to refund`)),
+    orders: (n) => (n === 1 ? t('un ordine online da concludere', 'one online order to complete') : t(`${n} ordini online da concludere`, `${n} online orders to complete`)),
+  };
+  return (blockers || []).map((b) => say[b.code](b.count, b.amount));
+}
+
+/** Quello che resta sulla scheda senza nome: «12 visite e 10 vendite, per i conti del salone». */
+export function erasureKeeps({ visits, sales }, t) {
+  const v = visits === 1 ? t('una visita', 'one visit') : t(`${visits} visite`, `${visits} visits`);
+  const s = sales === 1 ? t('una vendita', 'one sale') : t(`${sales} vendite`, `${sales} sales`);
+  const kept = [visits ? v : '', sales ? s : ''].filter(Boolean);
+  return kept.length
+    ? t(`${kept.join(' e ')}, per i conti del salone.`, `${kept.join(' and ')}, for the salon’s books.`)
+    : t('niente, non è mai venuta.', 'nothing, she has never visited.');
+}
+
+/** L'avviso dopo la cancellazione: chi si contattava tramite lei resta senza
+ *  numero, e la carta può essere rimasta su Stripe (si riprova dalla scheda). */
+export function erasureToast({ unlinked_dependents: unlinked, card_left: cardLeft }, t) {
+  const names = (unlinked || []).map((d) => d.full_name).join(', ');
+  const parts = [t('Dati personali cancellati', 'Personal data erased')];
+  if (names) parts.push(t(`senza più un numero di contatto: ${names}`, `no contact number any more: ${names}`));
+  if (cardLeft) parts.push(t('la carta salvata è ancora su Stripe: riprova dalla scheda', 'the saved card is still on Stripe: try again from the profile'));
+  return { msg: parts.join(' · '), icon: cardLeft ? 'alert' : 'check' };
+}
+
 /** Segnalazioni `client.reactivation_requested` ancora da gestire, una per
  *  scheda, dalla più recente. Gli eventi del feed arrivano dal più recente:
  *  una riattivazione successiva (`client.updated` con `is_active` fra i
