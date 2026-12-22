@@ -256,6 +256,14 @@ class VoidSaleTests(TestCase):
         self.assertEqual(card.status, GiftCard.Status.CANCELLED)
         self.assertEqual(card.balance, Decimal("0.00"))
 
+    def test_la_visita_pagata_in_anticipo_torna_confermata(self):
+        """03-16 della revisione del 22/12/2026: la visita di venerdì, pagata oggi per
+        sbaglio, risultava «in corso» con tre giorni di anticipo e senza promemoria."""
+        Appointment.objects.filter(pk=self.visit.pk).update(start=timezone.now() + timezone.timedelta(days=3))
+        self.assertEqual(self._void(self._checkout()).status_code, 200)
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.status, Appointment.Status.CONFIRMED)
+
     def test_la_carta_annullata_a_mano_non_blocca_l_annullo_del_conto(self):
         """03-13 della revisione del 22/12/2026: la carta alla cliente sbagliata si annulla da
         Promozioni, che manda in cassa per il rimborso, e la cassa la diceva «già usata»."""

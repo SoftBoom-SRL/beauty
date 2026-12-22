@@ -900,7 +900,8 @@ create_appointment collision → 409, cancel late → deposito forfeited.
   mai usata, non blocca: resta com'è), l'iscrizione Exclusive
   torna com'era (solo se è l'ultima operazione). Rimette a magazzino gli scarichi
   della vendita (movimento «adjustment»), `marketing.loyalty.reverse_loyalty`,
-  le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress` e
+  le visite chiuse (`appointment` e `paid_in_sale`) tornano `in_progress`
+  (`confirmed` se devono ancora cominciare) e
   visibili in agenda (log `appointment.reopened`); log `sale.voided` con righe e
   pagamenti, poi la vendita si cancella.
 - `refunds.refund_sale(salon, sale_id, amount, method, key, reason)`: rimborso in un

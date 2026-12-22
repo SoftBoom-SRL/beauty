@@ -43,7 +43,7 @@ export default function VoidSale({ sale, onVoided, fireToast, t, lang }) {
       <div className="t-sm" style={{ fontWeight: 600, color: 'var(--ink)' }}>
         {t('La vendita sparisce da storico, cassa del giorno e report; i prodotti tornano a magazzino.', 'The sale disappears from history, the day’s register and reports; products go back to stock.')}
         {' '}{hasVisit
-          ? t('La visita torna «in corso»: rifai il conto dall’agenda.', 'The visit goes back to «in progress»: redo the bill from the calendar.')
+          ? t('La visita torna da incassare: rifai il conto dall’agenda.', 'The visit goes back to unpaid: redo the bill from the calendar.')
           : t('Se serve, rifai la vendita dal banco.', 'If needed, redo the sale at the counter.')}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 10, justifyContent: 'flex-end' }}>

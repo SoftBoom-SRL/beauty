@@ -270,9 +270,15 @@ def _restock(sale: Sale, actor, reason: str = "") -> None:
 
 
 def _reopen(visit: Appointment, sale: Sale, actor) -> None:
-    """La visita torna «in corso», da incassare: anche quella tolta dall'agenda
-    torna visibile, se no non si potrebbe più rifare il conto."""
-    visit.status = Appointment.Status.IN_PROGRESS
+    """La visita torna da incassare: anche quella tolta dall'agenda torna
+    visibile, se no non si potrebbe più rifare il conto.
+
+    Torna «in corso» quella di oggi o di ieri. Quella che deve ancora cominciare
+    (la cliente aveva pagato oggi la visita di venerdì) torna «confermata»: «in
+    corso» con tre giorni di anticipo non riceveva più il promemoria (03-16
+    della revisione del 22/12/2026)."""
+    ahead = visit.start > timezone.now()
+    visit.status = Appointment.Status.CONFIRMED if ahead else Appointment.Status.IN_PROGRESS
     visit.paid_in_sale = None
     visit.removed_from_agenda_at = None
     visit.save(update_fields=["status", "paid_in_sale", "removed_from_agenda_at", "updated_at"])
