@@ -615,13 +615,17 @@ def generate_orders(request):
     ctx = request.auth
     require_scope(ctx, "inventory")
     orders = generate_draft_orders(ctx.salon, author=ctx.user)
-    log_activity(
-        ctx.salon,
-        "order.generated",
-        f"Generate {len(orders)} bozze d'ordine da soglie di magazzino",
-        actor=ctx.user,
-        payload={"order_ids": [o.id for o in orders]},
-    )
+    # Niente da ordinare, niente nelle Attività: ogni controllo delle scorte
+    # lasciava «Generate 0 bozze d'ordine».
+    if orders:
+        what = "Generata una bozza d'ordine" if len(orders) == 1 else f"Generate {len(orders)} bozze d'ordine"
+        log_activity(
+            ctx.salon,
+            "order.generated",
+            f"{what} da soglie di magazzino",
+            actor=ctx.user,
+            payload={"order_ids": [o.id for o in orders]},
+        )
     return orders
 
 

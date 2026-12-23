@@ -8,7 +8,7 @@ from unittest import mock
 from django.test import TestCase
 from ninja.errors import HttpError
 
-from apps.core.models import OutboxEvent, Salon
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from common.testing import post_json, put_json, staff_context
 
 from ..api import send_order, update_order
@@ -73,6 +73,28 @@ class DraftOrderThresholdTests(TestCase):
         line = order.lines.get()
         self.assertEqual(line.product_id, product.id)
         self.assertEqual(line.qty_ordered, Decimal("1"))
+
+
+class GeneratedOrdersActivityTests(_InventorySetup):
+    """«Genera ordini» nelle Attività: solo se una bozza è nata, e contata a parole."""
+
+    def _generate(self):
+        res = self.client.post("/api/inventory/orders/generate", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = ActivityLog.objects.filter(salon=self.salon, type="order.generated").order_by("id")
+        return len(res.json()), [row.summary for row in rows]
+
+    def test_only_generated_drafts_are_logged(self):
+        self.assertEqual(self._generate(), (0, []))
+
+        self._product("Shampoo", stock_qty=0, min_threshold=2, reorder_qty=6)
+        first = "Generata una bozza d'ordine da soglie di magazzino"
+        self.assertEqual(self._generate(), (1, [first]))
+
+        self._product("Maschera", stock_qty=0, min_threshold=2, reorder_qty=6)
+        self._product("Olio", supplier=self.sup_b, stock_qty=0, min_threshold=2, reorder_qty=6)
+        two = "Generate 2 bozze d'ordine da soglie di magazzino"
+        self.assertEqual(self._generate(), (2, [first, two]))
 
 
 class OrderWorkflowTests(TestCase):
