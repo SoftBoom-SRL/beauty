@@ -285,6 +285,11 @@ def _candidates(automation: Automation, now: dt.datetime):
         # chi era già in cabina (05-13 della revisione del 22/12/2026).
         if upcoming and due < appointment.start <= now:
             return False
+        # Prenotata quando il promemoria doveva già essere partito: lo riceveva
+        # insieme alla conferma (n. 5 della revisione del 23/12/2026). Non le
+        # visite importate, che la cliente ha preso settimane fa.
+        if upcoming and appointment.created_at > due and appointment.created_via != Appointment.CreatedVia.IMPORT:
+            return False
         return now - due <= on_time or _still_useful(appointment, due, now)
 
     waiting = {a.pk: send_key(automation, a) for a in qs if ready(a)}

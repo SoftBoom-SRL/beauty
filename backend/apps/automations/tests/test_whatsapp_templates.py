@@ -129,11 +129,36 @@ class RunTests(WhatsAppAutomationTestBase):
         Automation.objects.update(created_at=timezone.now() - dt.timedelta(days=1))
         start = timezone.now() + dt.timedelta(hours=1)
         self.appointment(start)
+        Appointment.objects.update(created_at=timezone.now() - dt.timedelta(days=1))
         with patch(SEND) as send:
             run(start + dt.timedelta(minutes=30))
             send.assert_not_called()
             # In ritardo ma ancora in tempo: si recupera.
             run(start - dt.timedelta(minutes=5))
+        send.assert_called_once()
+
+    def test_who_books_after_the_reminder_was_due_does_not_get_it_with_the_confirmation(self):
+        """N. 5 della revisione del 23/12/2026: «24 ore prima», prenotando 23 ore prima."""
+        self.automation()
+        now = timezone.now()
+        Automation.objects.update(created_at=now - dt.timedelta(days=30))
+        self.appointment(now + dt.timedelta(hours=23))
+        with patch(SEND) as send:
+            run(now + dt.timedelta(minutes=5))
+            send.assert_not_called()
+            # Presa in tempo e ritoccata adesso (una nota): il promemoria le serve.
+            Appointment.objects.update(created_at=now - dt.timedelta(days=5))
+            run(now + dt.timedelta(minutes=10))
+        send.assert_called_once()
+
+    def test_an_imported_visit_is_not_a_new_booking(self):
+        self.automation()
+        now = timezone.now()
+        Automation.objects.update(created_at=now - dt.timedelta(days=30))
+        self.appointment(now + dt.timedelta(hours=23))
+        Appointment.objects.update(created_via=Appointment.CreatedVia.IMPORT)
+        with patch(SEND) as send:
+            run(now + dt.timedelta(minutes=5))
         send.assert_called_once()
 
     def test_a_visit_cancelled_during_the_round_is_left_out(self):
@@ -366,6 +391,12 @@ class FixedTimeTests(WhatsAppAutomationTestBase):
     """
 
     MONDAY = dt.date(2026, 11, 16)
+
+    def appointment(self, start, **kwargs):
+        """Presa un mese prima: chi prenota a promemoria già partito non lo riceve."""
+        appointment = super().appointment(start, **kwargs)
+        Appointment.objects.filter(pk=appointment.pk).update(created_at=start - dt.timedelta(days=30))
+        return appointment
 
     def _due(self, event, direction, value, unit, at, hour, minute=0, day=MONDAY):
         """L'invio di una visita di un'ora che comincia (o è finita, o è nata) a quell'ora."""
