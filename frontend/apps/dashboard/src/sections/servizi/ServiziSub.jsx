@@ -107,8 +107,8 @@ export default function ServiziSub({ services, loading, categories, operators, c
         </div>
       ) : (
         <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 10, display: 'flex', gap: 14, alignItems: 'baseline' }}>
-          <span><b style={{ color: 'var(--ink)' }}>{filtered.length}</b> {t('servizi', 'services')}{filtered.length !== listed.length ? ` · ${t('su', 'of')} ${listed.length}` : ''}</span>
-          <span><b style={{ color: 'var(--ok)' }}>{activeCount}</b> {t('attivi', 'active')}</span>
+          <span><b style={{ color: 'var(--ink)' }}>{filtered.length}</b> {filtered.length === 1 ? t('servizio', 'service') : t('servizi', 'services')}{filtered.length !== listed.length ? ` · ${t('su', 'of')} ${listed.length}` : ''}</span>
+          <span><b style={{ color: 'var(--ok)' }}>{activeCount}</b> {t(activeCount === 1 ? 'attivo' : 'attivi', 'active')}</span>
           {listed.length - activeCount > 0 && <span><b style={{ color: 'var(--muted)' }}>{listed.length - activeCount}</b> {t('in pausa', 'paused')}</span>}
           {archived.length > 0 && (
             <button data-show-archived onClick={() => setStatusF('archived')} title={t('Mostra i servizi archiviati', 'Show the archived services')}

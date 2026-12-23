@@ -27,6 +27,7 @@ import { CopyField } from './lib.jsx';
 import { outboxApi } from '../../api/core.js';
 import { automationKeyApi, treatwellApi, voiceApi, yourangApi } from '../../api/integrations.js';
 import { YOURANG_MSG, openYourangPopup, usePopupMessage } from '../../oauth/popup.js';
+import { counted } from '../../ui/counted.js';
 
 /* Host dell'app cliente: la dashboard non può dedurlo (è un altro dominio),
  * arriva come build variable. Se manca, la sezione dei link non compare invece
@@ -265,7 +266,7 @@ export default function ImpostazioniSection() {
           onClick={() => setReasonsOpen(true)} />
         <Row icon="gift" label={t('Bonus carta VIP', 'VIP card bonus')}
           sub={t('Credito in più a chi carica almeno una soglia (es. paga 500 €, riceve 600 €)', 'Extra credit for whoever loads at least a threshold (e.g. pays €500, gets €600)')}
-          value={settings?.gift_card_bonus_rules?.length ? t(`${settings.gift_card_bonus_rules.length} soglie`, `${settings.gift_card_bonus_rules.length} thresholds`) : t('Off', 'Off')}
+          value={settings?.gift_card_bonus_rules?.length ? counted(settings.gift_card_bonus_rules.length, t, ['soglia', 'threshold'], ['soglie', 'thresholds']) : t('Off', 'Off')}
           onClick={() => setBonusOpen(true)} />
         <Row icon="star" label="Exclusive Card"
           sub={t('Iscrizione annuale a pagamento con sconto sui prodotti', 'Paid yearly membership with a discount on products')}
@@ -360,8 +361,13 @@ export default function ImpostazioniSection() {
                   prima di partire) arrivano a parte: un server che non li manda
                   li lascia fuori dal testo. */}
               {outbox.configured
-                ? t(`${outbox.sent_24h} messaggi consegnati nelle ultime 24 ore · ${outbox.pending} in coda${outbox.scheduled ? ` · ${outbox.scheduled} programmati per più tardi` : ''}${outbox.failed ? ` · ${outbox.failed} non riusciti` : ''}${outbox.expired ? ` · ${outbox.expired} scaduti prima dell’invio` : ''}.`,
-                    `${outbox.sent_24h} messages delivered in the last 24 hours · ${outbox.pending} queued${outbox.scheduled ? ` · ${outbox.scheduled} scheduled for later` : ''}${outbox.failed ? ` · ${outbox.failed} failed` : ''}${outbox.expired ? ` · ${outbox.expired} expired before sending` : ''}.`)
+                ? [
+                  counted(outbox.sent_24h, t, ['messaggio consegnato nelle ultime 24 ore', 'message delivered in the last 24 hours'], ['messaggi consegnati nelle ultime 24 ore', 'messages delivered in the last 24 hours']),
+                  t(`${outbox.pending} in coda`, `${outbox.pending} queued`),
+                  outbox.scheduled ? counted(outbox.scheduled, t, ['programmato per più tardi', 'scheduled for later'], ['programmati per più tardi', 'scheduled for later']) : null,
+                  outbox.failed ? counted(outbox.failed, t, ['non riuscito', 'failed'], ['non riusciti', 'failed']) : null,
+                  outbox.expired ? counted(outbox.expired, t, ['scaduto prima dell’invio', 'expired before sending'], ['scaduti prima dell’invio', 'expired before sending']) : null,
+                ].filter(Boolean).join(' · ') + '.'
                 : t(`Codici OTP, conferme e promemoria restano in coda (${outbox.pending} in attesa) e non vengono inviati: manca l’indirizzo di consegna verso Yourang (YOURANG_API_URL) sul server. È questo il motivo se una cliente non riceve il codice per accedere all’app. Nel frattempo il codice si legge nel registro dell’outbox dall’amministrazione.`,
                     `OTP codes, confirmations and reminders stay queued (${outbox.pending} waiting) and are not sent: the delivery address to Yourang (YOURANG_API_URL) is missing on the server. That is why a client does not receive the code to sign in to the app. Meanwhile the code can be read in the outbox log from the admin.`)}
             </div>

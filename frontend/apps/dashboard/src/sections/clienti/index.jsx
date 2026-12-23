@@ -3,7 +3,7 @@
 // Ported from desktop-clienti.jsx (DkClienti) onto the real API.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, EmptyState, Icon, fmtEur, toastApiError, todayStr } from '@youty/shared';
-import { GroupedFilterMenu, appendPage } from '../../ui/index.js';
+import { GroupedFilterMenu, appendPage, counted } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import ClientProfile from './ClientProfile.jsx';
 import { CatChip, RelBadge } from './components.jsx';
@@ -106,7 +106,7 @@ export default function ClientiSection() {
       a.href = url; a.download = `contatti-${todayStr()}.csv`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      fireToast({ msg: t(`${all.length} contatti esportati`, `${all.length} contacts exported`), icon: 'check' });
+      fireToast({ msg: counted(all.length, t, ['contatto esportato', 'contact exported'], ['contatti esportati', 'contacts exported']), icon: 'check' });
     } catch (err) {
       toastApiError(err, fireToast, t);
     } finally {
@@ -214,7 +214,7 @@ export default function ClientiSection() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 10 }}>
               <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600 }}>
-                {items == null ? '…' : count} {t('clienti', 'clients')}{seg !== 'all' ? ' · ' + activeLabel : ''}
+                {counted(items == null ? '…' : count, t, ['cliente', 'client'], ['clienti', 'clients'])}{seg !== 'all' ? ' · ' + activeLabel : ''}
               </span>
               {(seg !== 'all' || relFilt !== 'all') && <button onClick={() => { setSeg('all'); setRelFilt('all'); }} style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'transparent', border: 'none' }}>{t('Azzera', 'Clear')}</button>}
             </div>
@@ -255,7 +255,7 @@ export default function ClientiSection() {
                       })()}
                       {cl.lang === 'en' ? <span>· EN</span> : null}
                       {cl.gender && <span title={genderLabel(cl.gender, t)} style={{ color: 'var(--muted-2)' }}>{genderGlyph(cl.gender)}</span>}
-                      {(() => { const n = daysToBirthday(cl.birthday); return n != null && n <= 7 ? <span title={n === 0 ? t('Compleanno oggi', 'Birthday today') : t(`Compleanno tra ${n} giorni`, `Birthday in ${n} days`)} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--warn)', fontWeight: 700, fontSize: 11 }}><Icon name="cake" size={11} color="var(--warn)" />{n === 0 ? t('oggi', 'today') : t(`${n}g`, `${n}d`)}</span> : null; })()}
+                      {(() => { const n = daysToBirthday(cl.birthday); return n != null && n <= 7 ? <span title={n === 0 ? t('Compleanno oggi', 'Birthday today') : n === 1 ? t('Compleanno domani', 'Birthday tomorrow') : t(`Compleanno tra ${n} giorni`, `Birthday in ${n} days`)} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--warn)', fontWeight: 700, fontSize: 11 }}><Icon name="cake" size={11} color="var(--warn)" />{n === 0 ? t('oggi', 'today') : t(`${n}g`, `${n}d`)}</span> : null; })()}
                     </div>
                     <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
                       {cl.blacklisted && (

@@ -106,6 +106,6 @@ test('l’ordine al fornitore si stampa dalla stessa finestra, con i nomi scritt
   }), true));
   assert.match(html, /<title>Ordine — Rossi &amp; Figli<\/title>/);
   assert.match(html, /Olio &lt;argan&gt;/);
-  assert.match(html, /1 righe senza prezzo/);
+  assert.match(html, /1 riga senza prezzo a catalogo: .* non inclusa nei totali/);
   assert.match(html, /window\.print\(\)/);
 });

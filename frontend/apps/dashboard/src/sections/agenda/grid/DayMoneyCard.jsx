@@ -5,6 +5,7 @@
 // titolare, 16/10). Senza hook: la mostra WeekView, che carica i dati.
 import { fmtMoney } from '../lib.js';
 import { dayLabel } from '../lib/calendar.js';
+import { counted } from '../../../ui/counted.js';
 
 export const DAY_MONEY_W = 280;
 
@@ -33,7 +34,7 @@ export default function DayMoneyCard({ tip, money, t, lang }) {
     <div role="tooltip" style={{ position: 'fixed', top: tip.y, left, width: DAY_MONEY_W, zIndex: 90, background: 'var(--surface)', border: '1px solid var(--hair)', borderRadius: 14, boxShadow: 'var(--sh-pop)', padding: '12px 14px 10px', pointerEvents: 'none', boxSizing: 'border-box' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
         <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{dayLabel(tip.date, t)}</span>
-        {ready && <span className="t-sm" style={{ color: 'var(--muted)' }}>{t(`${money.visits} visite`, `${money.visits} visits`)}</span>}
+        {ready && <span className="t-sm" style={{ color: 'var(--muted)' }}>{counted(money.visits, t, ['visita', 'visit'], ['visite', 'visits'])}</span>}
       </div>
       {money === 'error' && <div className="t-sm" style={{ color: 'var(--muted)', padding: '6px 0' }}>{t('Conti non disponibili ora: riprova fra poco.', 'Figures not available right now: try again shortly.')}</div>}
       {!ready && money !== 'error' && [0, 1, 2, 3].map((i) => <div key={i} className="skel" style={{ height: 30, borderRadius: 8, margin: '6px 0' }} />)}

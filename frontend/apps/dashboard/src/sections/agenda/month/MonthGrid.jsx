@@ -8,6 +8,7 @@ import { parseISO, statusMeta } from '@youty/shared';
 import { fmtMoney } from '../lib.js';
 import { loadRatio, loadTone, LOAD_TONES, statusCounts, sortByStart, operatorRows, dayLabel, pctLabel, EMPTY_DAY } from '../monthLib.js';
 import { ApptLine, Bar, OpRow } from './DayParts.jsx';
+import { counted } from '../../../ui/counted.js';
 
 const MAX_OP_ROWS = 5;      // righe operatrice in cella, poi "+N"
 const MAX_APPTS = 3;        // appuntamenti in cella, poi "+N altri"
@@ -41,7 +42,7 @@ function DayCell({ iso, day, inMonth, isToday, isWeekend, t, lang, showRevenue, 
   const appts = sortByStart(day.appointments);
   const aria = [
     dayLabel(iso, lang),
-    day.count ? t(`${day.count} appuntamenti`, `${day.count} appointments`) : t('nessun appuntamento', 'no appointments'),
+    day.count ? counted(day.count, t, ['appuntamento', 'appointment'], ['appuntamenti', 'appointments']) : t('nessun appuntamento', 'no appointments'),
     ratio == null ? t('nessun turno', 'no shifts') : t(`occupazione ${pctLabel(ratio)}`, `${pctLabel(ratio)} booked`),
   ].join(', ');
 
@@ -106,7 +107,7 @@ function DayCell({ iso, day, inMonth, isToday, isWeekend, t, lang, showRevenue, 
       {appts.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 'auto' }}>
           {appts.slice(0, MAX_APPTS).map((a) => <ApptLine key={a.id} a={a} color={opColors[a.operator_id]} t={t} />)}
-          {appts.length > MAX_APPTS && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', paddingLeft: 7 }}>+{appts.length - MAX_APPTS} {t('altri', 'more')}</span>}
+          {appts.length > MAX_APPTS && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', paddingLeft: 7 }}>+{counted(appts.length - MAX_APPTS, t, ['altro', 'more'], ['altri', 'more'])}</span>}
         </div>
       )}
     </button>

@@ -1,6 +1,7 @@
 // lib.js — Magazzino: API-enum metadata + pure helpers shared by the sub-tabs.
 import { amountText, fmtNumber, fmtTime, salonTzOpts } from '@youty/shared';
 import { parseCsvLines } from '../clienti/importCsv.js';
+import { counted } from '../../ui/counted.js';
 import { escHtml as esc, openPrint } from '../../ui/print.js';
 
 /* ---- stock_state (server-computed: low / warning / ok) ---- */
@@ -208,7 +209,7 @@ export function openOrderPrint({ salonName, order, supplier, lines, lang }) {
     <div class="head"><div><h1>${esc(salonName || '')}</h1><div class="muted">${tt("Buono d'ordine", 'Purchase order')} · ${today}</div></div><div class="muted r">${tt('Rif.', 'Ref.')} PO-${order.id}</div></div>
     <div class="to"><div class="lbl">${tt('Fornitore', 'Supplier')}</div><div class="name">${esc(order.supplier_name)}</div>${contact ? '<div class="muted">' + esc(contact) + '</div>' : ''}</div>
     <table><thead><tr><th>${tt('Prodotto', 'Product')}</th><th class="r">${tt('Quantità', 'Qty')}</th><th class="r">${tt('Prezzo un.', 'Unit price')}</th><th class="r">IVA</th><th class="r">${tt('Totale', 'Total')}</th></tr></thead><tbody>${rows}</tbody></table>
-    ${unknown ? '<div class="muted" style="margin-top:10px">' + esc(tt(`${unknown} righe senza prezzo a catalogo: da concordare con il fornitore, non incluse nei totali.`, `${unknown} lines with no catalogue price: to be agreed with the supplier, not included in the totals.`)) + '</div>' : ''}
+    ${unknown ? '<div class="muted" style="margin-top:10px">' + esc(counted(unknown, tt, ['riga senza prezzo a catalogo: da concordare con il fornitore, non inclusa nei totali.', 'line with no catalogue price: to be agreed with the supplier, not included in the totals.'], ['righe senza prezzo a catalogo: da concordare con il fornitore, non incluse nei totali.', 'lines with no catalogue price: to be agreed with the supplier, not included in the totals.'])) + '</div>' : ''}
     <div class="tot"><div class="row"><span class="muted">${tt('Imponibile', 'Net')}</span><span>${eur(net)}</span></div><div class="row"><span class="muted">IVA</span><span>${eur(vat)}</span></div><div class="row grand"><span>${tt('Totale', 'Total')}</span><span>${eur(round2(net + vat))}</span></div></div>`;
   return openPrint({ title: `${tt('Ordine', 'Order')} — ${order.supplier_name}`, css, body });
 }

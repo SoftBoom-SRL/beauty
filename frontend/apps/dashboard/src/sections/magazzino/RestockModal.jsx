@@ -6,7 +6,7 @@
 import React, { useMemo, useState } from 'react';
 import { EmptyState, Icon, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
-import { DkModal } from '../../ui/index.js';
+import { DkModal, counted } from '../../ui/index.js';
 import { fmtQty, matchRestockRow, num, parseRestockCsv, restockRowsBody, round2 } from './lib.js';
 import { LocationChips, NumBox, inputCss } from './bits.jsx';
 import { productsApi } from '../../api/inventory.js';
@@ -82,13 +82,13 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
       }, { on: byLocation, locationId: locId });
       const res = await productsApi.loadCsv(body);
       setResults(res);
-      const itMsg = `Carico registrato · ${res.loaded} righe` +
-        (res.created ? ` · ${res.created} ${res.created === 1 ? 'nuovo prodotto' : 'nuovi prodotti'}` : '') +
-        (res.errors ? ` · ${res.errors} errori` : '');
-      const enMsg = `Stock received · ${res.loaded} rows` +
-        (res.created ? ` · ${res.created} new ${res.created === 1 ? 'product' : 'products'}` : '') +
-        (res.errors ? ` · ${res.errors} errors` : '');
-      fireToast({ msg: t(itMsg, enMsg), icon: res.errors ? 'alert' : 'check' });
+      const msg = [
+        t('Carico registrato', 'Stock received'),
+        counted(res.loaded, t, ['riga', 'row'], ['righe', 'rows']),
+        res.created ? counted(res.created, t, ['nuovo prodotto', 'new product'], ['nuovi prodotti', 'new products']) : null,
+        res.errors ? counted(res.errors, t, ['errore', 'error'], ['errori', 'errors']) : null,
+      ].filter(Boolean).join(' · ');
+      fireToast({ msg, icon: res.errors ? 'alert' : 'check' });
       onDone();
     } catch (err) {
       toastApiError(err, fireToast, t);

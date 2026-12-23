@@ -9,7 +9,7 @@
 // da sapere quando chiama o arriva.
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon, ProgressBar, fmtEurNoFree } from '@youty/shared';
-import { DkModal } from '../../../ui/index.js';
+import { DkModal, counted } from '../../../ui/index.js';
 import { useDash, useLive } from '../../../ctx.jsx';
 import { dateLabel, rewardLabel } from '../helpers.js';
 import { couponsApi, giftCardsApi, loyaltyApi } from '../../../api/marketing.js';
@@ -312,7 +312,7 @@ export default function WalletTab({ c }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '26px 0 10px', paddingTop: 20, borderTop: '1px solid var(--hair)' }}>
         <Icon name="gift" size={15} color="var(--clay-ink)" />
         <span className="t-meta">{t('Gift card · buoni regalo', 'Gift cards')}</span>
-        {activeGifts > 0 && <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ok)', background: 'var(--ok-tint)', padding: '2px 8px', borderRadius: 99 }}>{activeGifts} {t('attive', 'active')}</span>}
+        {activeGifts > 0 && <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ok)', background: 'var(--ok-tint)', padding: '2px 8px', borderRadius: 99 }}>{counted(activeGifts, t, ['attiva', 'active'], ['attive', 'active'])}</span>}
       </div>
       {gifts == null ? <div className="skel" style={{ height: 76, borderRadius: 12 }} /> : gifts === FAILED ? (
         <LoadFailed t={t} onRetry={retry} msg={t('Gift card non caricate: non è detto che non ce ne siano.', 'Gift cards not loaded: there may be some.')} />

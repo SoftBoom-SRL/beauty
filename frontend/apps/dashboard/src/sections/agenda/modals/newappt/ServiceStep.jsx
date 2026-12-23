@@ -20,6 +20,7 @@ import { addonGroups, addonMinutes, addonsForService, firstName, isAddonRow } fr
 import { creditIcon, creditLabel, creditTitle } from '../../../fedelta/credits.js';
 import StepLabel from './StepLabel.jsx';
 import { inkOn, pillVars } from '../../../../ui/colorTools.js';
+import { counted } from '../../../../ui/counted.js';
 
 export default function ServiceStep({
   stepRef, items, activeServices, filteredServices, svcQ, setSvcQ, inputCss, isSelected, toggleService, eligibleOps, svcColor, svcOf,
@@ -57,7 +58,7 @@ export default function ServiceStep({
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontWeight: 700, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
                   <span className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-                    {f.items.length} {t('servizi', 'services')}{picked ? ' · ' + picked + ' ' + t('scelti', 'picked') : ''}
+                    {counted(f.items.length, t, ['servizio', 'service'], ['servizi', 'services'])}{picked ? ' · ' + counted(picked, t, ['scelto', 'picked'], ['scelti', 'picked']) : ''}
                   </span>
                 </span>
               </button>

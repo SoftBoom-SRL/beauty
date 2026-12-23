@@ -26,6 +26,7 @@ import StepLabel from './newappt/StepLabel.jsx';
 import ServiceStep from './newappt/ServiceStep.jsx';
 import TimeStep from './newappt/TimeStep.jsx';
 import NoteFlexible from './newappt/NoteFlexible.jsx';
+import { counted } from '../../../ui/counted.js';
 
 const svcName = (s, lang) => (lang === 'en' && s?.name_en ? s.name_en : s?.name_it || '');
 const rowPrice = (row, services) => row.items.reduce((sum, it) => sum + Number((services || []).find((s) => s.id === it.service_id)?.price || 0), 0);
@@ -146,7 +147,7 @@ export default function GroupBookingDrawer({ date, onClose, onCreated }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 16px', borderRadius: 14, background: 'var(--ok-tint)', marginBottom: 16 }}>
           <div style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--ok)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="check" size={20} color="#fff" stroke={2.6} /></div>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>{t(`${doneCount} prenotazioni create`, `${doneCount} bookings created`)}</div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>{counted(doneCount, t, ['prenotazione creata', 'booking created'], ['prenotazioni create', 'bookings created'])}</div>
             <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Il gruppo è stato inserito in agenda.', 'The group has been added to the agenda.')}</div>
           </div>
         </div>

@@ -3,6 +3,8 @@
 // (solo i campi cambiati), l'avviso della versione nuova e gli interruttori
 // della web app (spenti di serie).
 
+import { counted } from '../../ui/counted.js';
+
 const TEXT_FIELDS = ['title_it', 'title_en', 'body_it', 'body_en', 'warnings_it', 'warnings_en'];
 
 export const emptyDocForm = () => ({
@@ -58,8 +60,8 @@ export function versionNotice(original, t) {
   if (!original?.signatures_count) return '';
   const next = original.version + 1;
   return t(
-    `Già firmato ${original.signatures_count} volte: cambiando il testo nasce la versione ${next}. Chi ha firmato la versione ${original.version} resta con quella, che resta leggibile.`,
-    `Already signed ${original.signatures_count} times: changing the text creates version ${next}. Whoever signed version ${original.version} keeps that one, which stays readable.`,
+    `Già firmato ${counted(original.signatures_count, t, ['volta', 'time'], ['volte', 'times'])}: cambiando il testo nasce la versione ${next}. Chi ha firmato la versione ${original.version} resta con quella, che resta leggibile.`,
+    `Already signed ${counted(original.signatures_count, t, ['volta', 'time'], ['volte', 'times'])}: changing the text creates version ${next}. Whoever signed version ${original.version} keeps that one, which stays readable.`,
   );
 }
 
