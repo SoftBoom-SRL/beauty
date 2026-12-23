@@ -253,11 +253,12 @@ export default function TeamDrawer({ onClose, onRoles }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <Avatar initials={initialsOf(m.user.name, m.user.email)} size={40} color={m.is_owner ? 'var(--clay)' : 'var(--paper-2)'} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                      <span style={{ fontWeight: 700, fontSize: 14 }}>{m.user.name || m.user.email}</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
+                      {/* senza nome si vede l'email, che non va a capo da sola e finiva sotto il menu del ruolo */}
+                      <span style={{ fontWeight: 700, fontSize: 14, minWidth: 0, overflowWrap: 'anywhere' }}>{m.user.name || m.user.email}</span>
                       {m.is_owner && <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '1px 7px', borderRadius: 99 }}>{t('titolare', 'owner')}</span>}
                     </div>
-                    <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.user.email}</div>
+                    {m.user.name && m.user.name !== m.user.email && <div className="t-sm" title={m.user.email} style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.user.email}</div>}
                   </div>
                   {m.is_owner ? (
                     <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600, flexShrink: 0 }}>{t('Accesso totale', 'Full access')}</span>

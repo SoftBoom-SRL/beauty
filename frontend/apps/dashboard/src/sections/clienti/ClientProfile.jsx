@@ -167,7 +167,7 @@ export default function ClientProfile({ clientId, onChanged, onDeleted }) {
           title={t('Archiviare il cliente?', 'Archive this client?')}
           sub={c.full_name}
           body={<Fragment>
-            {t('Il cliente viene disattivato (soft delete): sparisce dalle liste ma lo storico resta. Potrà essere riattivato in seguito.', 'The client is deactivated (soft delete): removed from the lists, history is kept. It can be reactivated later.')}
+            {t('Sparisce dalle liste, ma lo storico resta. Si può riattivare quando si vuole.', 'It disappears from the lists, but the history stays. It can be reactivated at any time.')}
             {[upcomingNotice(c.upcoming_visits, t), dependentsNotice(c.dependents, t)].filter(Boolean).map((line) => (
               <span key={line} style={{ display: 'block', marginTop: 8, fontWeight: 600 }}>{line}</span>
             ))}
