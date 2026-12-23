@@ -7,10 +7,12 @@ finché Stripe non attiva l'account nessun pagamento parte. Libreria stripe
 vera, finto solo l'HTTP (`FakeStripeHTTP` in base.py).
 """
 
+import datetime as dt
 import json
 
 from django.db import connection
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.core.models import ActivityLog, SalonSettings
 from common.auth import create_staff_tokens
@@ -183,6 +185,48 @@ class AccountLinksTests(StripeTestBase):
         from .. import stripe_service
 
         self.assertFalse(stripe_service.payments_enabled(self.salon))
+
+    def test_when_stripe_stops_the_payments_nobody_loses_her_place(self):
+        """N. 1 della revisione del 23/12/2026: il link non si paga più, e allo scadere il posto si liberava."""
+        from apps.agenda.models import Appointment
+        from apps.agenda.services.deposit_holds import process_deposit_holds, schedule_deposit_hold
+
+        self.fake(self._routes())
+        self._start()
+        active = {"details_submitted": True, "charges_enabled": True}
+        self.fake(self._routes(account=_account(**active)))
+        self._updated(**active)
+        SalonSettings.objects.filter(salon=self.salon).update(deposit_hold_minutes=60)
+        Appointment.objects.filter(pk=self.appointment.pk).update(
+            deposit_status="required", deposit_amount=10, start=timezone.now() + dt.timedelta(days=2),
+        )
+        appointment = Appointment.objects.get(pk=self.appointment.pk)
+        schedule_deposit_hold(appointment)
+        self.assertIsNotNone(appointment.deposit_due_at)
+
+        self.fake(self._routes(account=_account(details_submitted=True)))
+        self._updated(details_submitted=True)
+        appointment = Appointment.objects.select_related("salon__settings").get(pk=appointment.pk)
+        self.assertIsNone(appointment.deposit_due_at)
+        later = timezone.now() + dt.timedelta(minutes=61)
+        self.assertEqual(process_deposit_holds(appointment.salon, now=later)["released"], 0)
+
+    def test_a_deadline_left_behind_waits_while_payments_are_off(self):
+        from apps.agenda.models import Appointment
+        from apps.agenda.services.deposit_holds import process_deposit_holds
+
+        SalonSettings.objects.update_or_create(salon=self.salon, defaults={"deposit_hold_minutes": 60})
+        self.salon.refresh_from_db()
+        now = timezone.now()
+        Appointment.objects.filter(pk=self.appointment.pk).update(
+            deposit_status="required", deposit_amount=10, start=now + dt.timedelta(days=2),
+            deposit_due_at=now, deposit_hold_until=now,
+        )
+        later = now + dt.timedelta(minutes=1)
+        self.assertEqual(process_deposit_holds(self.salon, now=later)["released"], 0)
+        self.connect_stripe()
+        self.salon.refresh_from_db()
+        self.assertEqual(process_deposit_holds(self.salon, now=later)["released"], 1)
 
     def test_an_old_event_that_arrives_late_does_not_turn_payments_off(self):
         """02-03: l'evento di quando mancavano i dati, ritentato dopo quello dell'attivazione."""
