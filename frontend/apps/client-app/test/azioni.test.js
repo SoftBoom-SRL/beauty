@@ -48,6 +48,13 @@ test('Profilo: dati, lista d\'attesa e punti all\'apertura; i due extra che non 
     assert.match(text(t), /2 richieste attive · ti avvisiamo su WhatsApp/);
     assert.deepEqual(again.toasts, []);
   } finally { t.unmount(); }
+  fakeCtx({});
+  const one = mount(Profilo);
+  try {
+    await reply(pending('get', '/api/agenda/client/waitlist')[0], [{ status: 'active' }]);
+    one.render();
+    assert.match(text(one), /1 richiesta attiva · ti avvisiamo su WhatsApp/);   // «1 richieste attive»
+  } finally { one.unmount(); }
 });
 
 test('Profilo: promemoria e consenso subito a video, indietro se il server rifiuta; lingua; uscita', async () => {

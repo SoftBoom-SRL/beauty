@@ -156,7 +156,8 @@ export default function Profilo() {
             <div style={{ fontWeight: 700, fontSize: 16 }}>{t('Lista d’attesa', 'Waiting list')}</div>
             <div style={{ fontSize: 13, opacity: 0.85, marginTop: 2 }}>
               {waitlist.data > 0
-                ? waitlist.data + ' ' + t('richieste attive · ti avvisiamo su WhatsApp', 'active requests · we’ll ping you on WhatsApp')
+                ? (waitlist.data === 1 ? t('1 richiesta attiva', '1 active request') : `${waitlist.data} ${t('richieste attive', 'active requests')}`)
+                  + ' · ' + t('ti avvisiamo su WhatsApp', 'we’ll ping you on WhatsApp')
                 : t('Nessuno slot libero? Mettiti in lista', 'No free slot? Join the list')}
             </div>
           </div>

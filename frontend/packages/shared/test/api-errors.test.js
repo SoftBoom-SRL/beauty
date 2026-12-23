@@ -80,7 +80,10 @@ test('la pagina d\'errore del proxy o del server non finisce nel toast', () => {
   assert.deepEqual(say(503, null), DOWN);                     // senza corpo
   assert.deepEqual(say(413, '<html>413 Request Entity Too Large</html>'), ['Il file è troppo grande.', 'The file is too big.']);
   assert.deepEqual(say(404, '404 page not found\n'), ['Richiesta non riuscita (404).', 'The request failed (404).']);
+  // il 401 di serie di django-ninja si leggeva «Unauthorized», in italiano e in inglese
+  assert.deepEqual(say(401, { detail: 'Unauthorized' }), ['Accesso scaduto: entra di nuovo.', 'Your session has expired: sign in again.']);
   // quello che dice l'API resta com'è, anche quando è il server a non riuscire
+  assert.deepEqual(say(401, { detail: 'Codice non valido' }), ['Codice non valido', 'Codice non valido']);
   assert.deepEqual(say(503, { detail: 'Pagamenti non attivi' }), ['Pagamenti non attivi', 'Pagamenti non attivi']);
   const err = apiErrorFrom(409, { detail: 'Orario non più disponibile', conflicts: [1] });
   assert.deepEqual([err.status, err.message, err.data.conflicts], [409, 'Orario non più disponibile', [1]]);

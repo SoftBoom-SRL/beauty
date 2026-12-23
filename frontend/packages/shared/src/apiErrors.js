@@ -40,6 +40,8 @@ function foreignText(status, t) {
  *  (`err instanceof ApiError ? err.message : t('Errore di rete', 'Network error')`). */
 export function apiErrorText(err, t) {
   if (!(err instanceof ApiError)) return t('Errore di rete', 'Network error');
+  // Il testo di serie di django-ninja: nell'app delle clienti si leggeva accanto all'accesso.
+  if (err.status === 401 && err.message === 'Unauthorized') return t('Accesso scaduto: entra di nuovo.', 'Your session has expired: sign in again.');
   return err.foreign ? foreignText(err.status, t) : err.message;
 }
 
