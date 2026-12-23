@@ -39,7 +39,7 @@ log del backend.
 
 | Percorso | Cosa |
 |---|---|
-| `main.jsx`, `App.jsx`, `LoginPage.jsx` | avvio, sessione, accesso |
+| `main.jsx`, `App.jsx`, `LoginPage.jsx`, `NoRolePage.jsx` | avvio, sessione, accesso, e chi è entrata senza avere ancora un ruolo |
 | `InvitePage.jsx` | `/invito/<codice>`: chi è invitata entra nel team (fuori dalla shell, come i popup) |
 | `ctx.jsx` | il contesto (`DashboardProvider`, `useDash`, `useLive`): una facciata che mette insieme i pezzi di `app/` |
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, chi ha qualcosa di non salvato (`useGuard.js`), colori delle operatrici, schermate di avvio |

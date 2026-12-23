@@ -66,7 +66,8 @@ Le app, con i moduli di dominio principali:
   `invitations.py` (mail, link e accettazione), `credentials.py` (l'account
   nato da un invito passa a chi dimostra di avere quella email),
   `login_attempts.py` (il tetto ai tentativi di password, uguale per login e
-  inviti), `provisioning.py` (fondazione di un salone nuovo).
+  inviti), `forms.py` (l'accesso a `/admin/`, con lo stesso tetto),
+  `provisioning.py` (fondazione di un salone nuovo).
 - **clients** — anagrafica. `services.py` (`client_facts`, `client_stats`: il
   contratto usato da agenda e automazioni), `fields.py` (campi della scheda e
   consensi), `profiles.py` (creazione, modifica, archivio), `search.py`
@@ -180,9 +181,9 @@ Le app, con i moduli di dominio principali:
 
 | Modulo | Cosa |
 |---|---|
-| `auth.py` | JWT, `staff_auth` / `client_auth`, `StaffContext` / `ClientContext` |
-| `permissions.py` | `SCOPES`, `require_scope`, `require_owner`, `has_scope` (per decidere cosa mostrare) |
-| `ratelimit.py` | contatori su database: `hit`, `enforce` (429), `enforce_public` (per IP sugli endpoint pubblici) |
+| `auth.py` | JWT, `staff_auth` / `client_auth`, `StaffContext` / `ClientContext`; `session_auth` solo per ciò che riguarda chi chiama (chi sono, i miei saloni, la password, l'uscita): lì entra anche chi non ha ancora un ruolo, altrove è 403 |
+| `permissions.py` | `SCOPES`, `require_scope`, `require_owner`, `has_scope` (per decidere cosa mostrare); le sedi (sotto) |
+| `ratelimit.py` | contatori su database: `hit`, `enforce` (429), `enforce_public` (per IP sugli endpoint pubblici); `ip_key` è chi chiama (in IPv6 la linea, non il singolo indirizzo) |
 | `schemas.py` | `OkOut` (`{"ok": true}`), `SentOnceIn` (incassi da registrare una volta sola), `OptionalEmail` |
 | `money.py` | `CENT`, `MAX_MONEY`, `to_cents`, `from_cents` |
 | `intervals.py` | `merge_intervals` (turni, aperture, occupazioni) |
@@ -191,7 +192,7 @@ Le app, con i moduli di dominio principali:
 | `phone.py` | normalizzazione dei telefoni in E.164, `phone_key` |
 | `media.py` | upload e URL firmati dei file; `delete_files_with_rows` toglie dal disco i file di una riga cancellata (anche in cascata), dopo il commit |
 | `conditions.py` | valutatore delle condizioni E/O (regole caparra, automazioni) |
-| `utils.py` | `salon_get`, `human_code` |
+| `utils.py` | `salon_get`, `human_code`, `counted` (i conti a parole: «1 riga», «3 righe») |
 | `testing/` | aiuti comuni ai test (vedi §3.7) |
 
 Sedi (profili sede): un membro può vedere solo alcune sedi (`Membership.locations`,
@@ -207,7 +208,9 @@ non è mai dentro.
 Una sede con una storia non si elimina, si chiude (`Location.closed_at`). Le sedi
 fra cui si sceglie sono quelle di `core.services.open_locations(salon)`; la sede
 di una scrittura si legge con `open_location(ctx, id)` di `permissions.py` (400
-se è chiusa); chi legge lo storico le accetta tutte.
+se è chiusa); chi legge lo storico le accetta tutte. Una visita o un incasso
+nuovi prendono la sede da `writing_location`: chi lavora solo in alcune sedi deve
+dirla, perché senza sede comparirebbero in tutte.
 
 ## 2. Regole che valgono ovunque
 
