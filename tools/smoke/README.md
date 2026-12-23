@@ -14,12 +14,13 @@ Serve: il venv del backend (`backend/.venv`, con `requirements-dev.txt` per
 ## Cosa fa `smoke.sh <repo-o-worktree> <out-dir> <port-base>`
 1. database sqlite nuovo in `<out-dir>`, `migrate`, `createcachetable`, poi
    `seed.py` → `seed_demo --reset --password theparlour` con `secrets`/`random`/`uuid4`
-   a seme fisso (codici, token dei webhook, sali: identici a ogni giro);
+   a seme fisso (codici, token dei webhook, sali: identici a ogni giro), più una
+   visita fra qualche giorno;
 2. backend `runserver 127.0.0.1:<port-base> --noreload` (log in `server.log`);
 3. `vite build` delle due app in `<out-dir>/dist-*`, servite come SPA da `static.mjs`
    su `<port-base>+1` (dashboard) e `<port-base>+2` (app cliente, `/the-parlour`);
-4. `run.mjs` (Playwright, Chromium headless) esegue 103 passi: 75 in dashboard
-   (1440×900, login vero come sole@theparlour.it) e 28 nell'app cliente (390×844
+4. `run.mjs` (Playwright, Chromium headless) esegue 104 passi: 75 in dashboard
+   (1440×900, login vero come sole@theparlour.it) e 29 nell'app cliente (390×844
    mobile, OTP letto da `server.log`). Per ogni passo registra esito, URL, errori di
    console/pagina, richieste fallite e risposte ≥ 400, chiamate API (metodo, percorso,
    query ordinata, corpo JSON a chiavi ordinate, token/codici mascherati), toast,

@@ -8,6 +8,7 @@ Legge DATABASE_URL (sqlite:////percorso/assoluto) e SMOKE_NOW dall'ambiente
 `secrets`/`random`/`uuid.uuid4` con un generatore a seme fisso (smokeclock.py):
 due esecuzioni producono lo stesso database, riga per riga, compresi i codici
 generati a caso (gift card, coupon, token dei webhook delle automazioni).
+Ai dati della demo aggiunge una visita fra qualche giorno (`future_visit`).
 """
 
 import os
@@ -40,7 +41,31 @@ def main():
     call_command("migrate", interactive=False, verbosity=0)
     call_command("createcachetable", verbosity=0)
     call_command("seed_demo", reset=True, password="theparlour")
+    future_visit()
     print("[seed] fatto", flush=True)
+
+
+def future_visit():
+    """Un'altra visita di Giada Bellini fra tre giorni, uguale a quella di oggi.
+
+    Quella di oggi è fra mezz'ora, sotto il preavviso del salone (24 ore): l'app
+    cliente dice di chiamare, e i passi «Sposta» e «Annulla» non avrebbero niente
+    da provare. La domenica il salone è chiuso: allora il giorno dopo.
+    """
+    import datetime as dt
+
+    from apps.agenda.models import Appointment
+
+    visit = Appointment.objects.get(client__first_name="Giada", client__last_name="Bellini")
+    items = list(visit.items.all())
+    days = 3 if (visit.start + dt.timedelta(days=3)).isoweekday() != 7 else 4
+    visit.pk, visit._state.adding = None, True
+    visit.start += dt.timedelta(days=days)
+    visit.save()
+    for item in items:
+        item.pk, item._state.adding = None, True
+        item.appointment = visit
+        item.save()
 
 
 if __name__ == "__main__":
