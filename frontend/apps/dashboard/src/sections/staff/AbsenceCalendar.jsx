@@ -168,9 +168,9 @@ export default function AbsenceCalendar({ operatorId, absences, onChanged, canEd
       <div className="dk-card" style={{ padding: 20 }}>
         {/* month nav */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-          <button className="dk-iconbtn" onClick={() => setCursor(new Date(y, m - 1, 1))}><Icon name="chevL" size={18} /></button>
+          <button className="dk-iconbtn" aria-label={t('Mese precedente', 'Previous month')} onClick={() => setCursor(new Date(y, m - 1, 1))}><Icon name="chevL" size={18} /></button>
           <div style={{ fontFamily: 'var(--serif)', fontSize: 20, fontWeight: 500, flex: 1, textAlign: 'center' }}>{months[m]} {y}</div>
-          <button className="dk-iconbtn" onClick={() => setCursor(new Date(y, m + 1, 1))}><Icon name="chevR" size={18} /></button>
+          <button className="dk-iconbtn" aria-label={t('Mese successivo', 'Next month')} onClick={() => setCursor(new Date(y, m + 1, 1))}><Icon name="chevR" size={18} /></button>
         </div>
         {draft && (
           <div className="t-sm" style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, color: 'var(--clay-ink)', fontWeight: 600 }}>

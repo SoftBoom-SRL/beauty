@@ -9,7 +9,7 @@ export default function GroupedFilterMenu({ groups, t }) {
   const clearAll = () => groups.forEach((g) => g.set('all'));
   return (
     <div style={{ position: 'relative', flexShrink: 0 }}>
-      <button className="dk-iconbtn" onClick={() => setOpen((o) => !o)} style={{ background: activeCount || open ? 'var(--ink)' : 'var(--surface)', borderColor: activeCount || open ? 'var(--ink)' : 'var(--hair)', position: 'relative' }}>
+      <button className="dk-iconbtn" aria-label={t ? t('Filtri', 'Filters') : 'Filtri'} aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ background: activeCount || open ? 'var(--ink)' : 'var(--surface)', borderColor: activeCount || open ? 'var(--ink)' : 'var(--hair)', position: 'relative' }}>
         <Icon name="filter" size={18} color={activeCount || open ? '#fff' : 'var(--ink)'} />
         {activeCount > 0 && <span style={{ position: 'absolute', top: -5, right: -5, minWidth: 16, height: 16, padding: '0 4px', borderRadius: 99, background: 'var(--clay)', border: '2px solid var(--paper)', fontSize: 10, fontWeight: 800, color: '#fff', display: 'grid', placeItems: 'center' }}>{activeCount}</span>}
       </button>

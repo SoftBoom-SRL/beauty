@@ -20,4 +20,5 @@ export { useEscLayer, hasOpenLayer } from './layers.js';
 export { rebaseDraft, sameValue } from './rebase.js';
 export { dropCurrent } from './dropCurrent.js';
 export { appendPage } from './appendPage.js';
+export { counted } from './counted.js';
 export { GD_PALETTE, CAT_SWATCHES, TREATMENT_SWATCHES, gdHexFromHSL } from './palette.js';

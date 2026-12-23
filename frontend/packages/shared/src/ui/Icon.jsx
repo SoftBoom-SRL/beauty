@@ -36,7 +36,7 @@ export const ICON_PATHS = {
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.3 2.5 14.7 0 17M12 3.5c-2.5 2.3-2.5 14.7 0 17"/>',
   arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   arrowDn: '<path d="M12 5v14M6 13l6 6 6-6"/>',
-  undo: '<path d="M9 7H6.5a3.5 3.5 0 100 7H12"/><path d="M9 4 6 7l3 3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/>',
   send: '<path d="M4 12 20.5 4.5 16 20.5l-4-6z"/><path d="M12 14.5 20.5 4.5"/>',
   edit: '<path d="M5 19h3l9-9-3-3-9 9z"/><path d="M14 6l3 3"/>',
   pause: '<path d="M8.5 5v14M15.5 5v14"/>',

@@ -7,6 +7,7 @@ import { ORDER_METHODS, ORDER_STATUS_META, STOCK_META, eur0, fmtQty, fmtWhen, nu
 import { LocationChips, inputCss } from './bits.jsx';
 import { ordersApi } from '../../api/inventory.js';
 import { locationMissing, withLocation } from './locations.js';
+import { counted } from '../../ui/counted.js';
 
 /* ─────────────────────── single order card ─────────────────────── */
 export default function OrderCard({ order, prodById, supplier, salonName, canWrite, t, lang, fireToast, onChanged, onStockChanged, byLocation = false, locations = [], defaultLocationId = null }) {
@@ -125,7 +126,7 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
       if (hit) { next[hit.id] = r.qty; matched++; }
     });
     setRecv(next); setRecvCsv(null);
-    fireToast({ msg: matched ? t(`${matched} righe aggiornate dal CSV`, `${matched} rows updated from CSV`) : t('Nessuna corrispondenza trovata', 'No matches found'), icon: matched ? 'check' : 'alert' });
+    fireToast({ msg: matched ? counted(matched, t, ['riga aggiornata dal CSV', 'row updated from CSV'], ['righe aggiornate dal CSV', 'rows updated from CSV']) : t('Nessuna corrispondenza trovata', 'No matches found'), icon: matched ? 'check' : 'alert' });
   };
   const confirmReceive = async () => {
     if (busy) return;
@@ -141,7 +142,7 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
       const nDisc = res.discrepancies.length;
       fireToast({
         msg: nDisc
-          ? t(`Consegna registrata · ${nDisc} discrepanze`, `Delivery recorded · ${nDisc} discrepancies`)
+          ? t('Consegna registrata', 'Delivery recorded') + ' · ' + counted(nDisc, t, ['discrepanza', 'discrepancy'], ['discrepanze', 'discrepancies'])
           : t('Consegna registrata · magazzino aggiornato', 'Delivery recorded · stock updated'),
         icon: 'check',
       });
@@ -160,7 +161,7 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
             <span style={{ fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 500 }}>{order.supplier_name}</span>
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '2px 9px', borderRadius: 99 }}>#{order.id} · {order.lines.length} {t('articoli', 'items')}</span>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '2px 9px', borderRadius: 99 }}>#{order.id} · {counted(order.lines.length, t, ['articolo', 'item'], ['articoli', 'items'])}</span>
             {!isDraft && (
               <span style={{ fontSize: 11.5, fontWeight: 700, color: statusMeta.color, background: statusMeta.tint, padding: '2px 9px', borderRadius: 99, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Icon name={isDone ? 'box' : 'check'} size={12} color={statusMeta.color} stroke={2.4} />
@@ -301,7 +302,7 @@ export default function OrderCard({ order, prodById, supplier, salonName, canWri
               {noPrice > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--warn)', fontSize: 12, fontWeight: 600, alignSelf: 'center' }}>
                   <Icon name="alert" size={14} color="var(--warn)" />
-                  {t(`${noPrice} righe senza prezzo · escluse dai totali`, `${noPrice} lines without a price · excluded from the totals`)}
+                  {counted(noPrice, t, ['riga senza prezzo · esclusa dai totali', 'line without a price · excluded from the totals'], ['righe senza prezzo · escluse dai totali', 'lines without a price · excluded from the totals'])}
                 </div>
               )}
             </div>

@@ -41,7 +41,7 @@ export default [
   },
   {
     // Ogni pulsante ha un nome per chi usa un lettore di schermo (vedi lint/button-name.mjs).
-    files: ['apps/client-app/src/**/*.jsx', 'packages/shared/src/**/*.jsx'],
+    files: ['{apps/*,packages/shared}/src/**/*.jsx'],
     plugins: { youty: { rules: { 'button-name': buttonName } } },
     rules: { 'youty/button-name': 'error' },
   },

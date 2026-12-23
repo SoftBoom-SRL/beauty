@@ -58,7 +58,7 @@ export default function HoursDrawer({ onClose }) {
   const timeCss = { ...inputCss, width: 96, padding: '7px 8px', fontSize: 13.5, fontVariantNumeric: 'tabular-nums' };
   return (
     <DkDrawer open onClose={onClose}>
-      <DrawerHead padBottom={16} onClose={onClose} closeLabel={t('Chiudi', 'Close')}
+      <DrawerHead padBottom={16} onClose={onClose}
         title={t('Orari di apertura', 'Opening hours')}
         sub={t('Quando il centro è aperto al pubblico. I turni delle singole operatrici si impostano in Staff.', 'When the salon is open to the public. Individual staff shifts are set under Staff.')} />
       <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '16px 22px 22px' }}>
@@ -81,7 +81,7 @@ export default function HoursDrawer({ onClose }) {
             return (
               <div key={d} style={{ border: '1px solid var(--hair)', borderRadius: 12, padding: '10px 12px', background: open ? 'var(--surface)' : 'var(--surface-2)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <Toggle on={open} onChange={() => isOwner && toggleDay(d)} />
+                  <Toggle on={open} onChange={() => isOwner && toggleDay(d)} label={t(`${it}: aperto`, `${en}: open`)} />
                   <span style={{ fontWeight: 700, fontSize: 14, width: 84 }}>{t(it, en)}</span>
                   <span className="t-sm" style={{ color: open ? 'var(--ink-2)' : 'var(--muted-2)', flex: 1 }} >{dayLabel(week[d], t)}</span>
                   {isOwner && open && d < 5 && <button type="button" onClick={() => copyToWorkdays(d)} title={t('Copia su lunedì–venerdì', 'Copy to Monday–Friday')} style={{ fontSize: 12, fontWeight: 700, color: 'var(--clay-ink)', cursor: 'pointer', background: 'transparent', border: 'none' }}>{t('copia lun–ven', 'copy Mon–Fri')}</button>}

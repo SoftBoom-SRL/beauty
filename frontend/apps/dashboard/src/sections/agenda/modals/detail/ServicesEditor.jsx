@@ -272,7 +272,7 @@ export default function ServicesEditor({
           <div style={{ border: '1px dashed var(--line-strong)', borderRadius: 12, padding: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
               <span className="t-meta" style={{ margin: 0 }}>{t('Scegli un servizio', 'Choose a service')}</span>
-              <button onClick={() => setAddingSvc(false)} className="dk-iconbtn" style={{ width: 24, height: 24, borderRadius: 7, marginLeft: 'auto' }}><Icon name="x" size={13} /></button>
+              <button aria-label={t('Chiudi', 'Close')} onClick={() => setAddingSvc(false)} className="dk-iconbtn" style={{ width: 24, height: 24, borderRadius: 7, marginLeft: 'auto' }}><Icon name="x" size={13} /></button>
             </div>
             {activeServices.length ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

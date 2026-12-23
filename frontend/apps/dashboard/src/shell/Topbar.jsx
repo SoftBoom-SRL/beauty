@@ -97,7 +97,7 @@ export default function Topbar({ onAsk }) {
             onChange={(e) => { setSearch(e.target.value); setApptOpen(true); if (tab !== 'clienti') setTab('clienti'); }}
             onFocus={() => setApptOpen(true)}
             placeholder={canSeeAgenda ? t('Cerca clienti o appuntamenti…', 'Search clients or appointments…') : t('Cerca clienti…', 'Search clients…')} />
-          {search && <button onClick={() => { setSearch(''); setApptOpen(false); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
+          {search && <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => { setSearch(''); setApptOpen(false); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
         </div>
         {canSeeAgenda && apptOpen && <ApptSearchResults q={search} onPick={pickAppt} salon={salon} t={t} lang={lang} />}
       </div>

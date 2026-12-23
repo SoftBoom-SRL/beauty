@@ -25,7 +25,7 @@ export function MoneyBox({ value, onChange, suffix = '€', width = '100%', disa
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 12px', height: 42, background: disabled ? 'var(--surface-2)' : 'var(--surface)', width }}>
       <NumInput
-        min={0} value={value} disabled={disabled} onChange={onChange}
+        money={suffix === '€'} min={0} value={value} disabled={disabled} onChange={onChange}
         style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, width: '100%' }}
       />
       {suffix && <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>{suffix}</span>}
@@ -41,8 +41,8 @@ export function Pager({ count, offset, limit, onPage, t }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, padding: '12px 20px', borderTop: '1px solid var(--hair)' }}>
       <span className="t-sm" style={{ color: 'var(--muted)' }}>{from}–{to} {t('di', 'of')} {count}</span>
-      <button className="dk-iconbtn" disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - limit))} style={{ width: 32, height: 32, borderRadius: 9, opacity: offset === 0 ? 0.4 : 1 }}><Icon name="chevL" size={16} /></button>
-      <button className="dk-iconbtn" disabled={to >= count} onClick={() => onPage(offset + limit)} style={{ width: 32, height: 32, borderRadius: 9, opacity: to >= count ? 0.4 : 1 }}><Icon name="chevR" size={16} /></button>
+      <button className="dk-iconbtn" aria-label={t('Pagina precedente', 'Previous page')} disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - limit))} style={{ width: 32, height: 32, borderRadius: 9, opacity: offset === 0 ? 0.4 : 1 }}><Icon name="chevL" size={16} /></button>
+      <button className="dk-iconbtn" aria-label={t('Pagina successiva', 'Next page')} disabled={to >= count} onClick={() => onPage(offset + limit)} style={{ width: 32, height: 32, borderRadius: 9, opacity: to >= count ? 0.4 : 1 }}><Icon name="chevR" size={16} /></button>
     </div>
   );
 }

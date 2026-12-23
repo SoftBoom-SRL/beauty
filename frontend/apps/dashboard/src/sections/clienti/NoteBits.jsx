@@ -3,7 +3,7 @@
 // modifica testo, gestione allegati). Usati dalla scheda Note e dallo Storico
 // (note di trattamento legate alla visita).
 import React, { useEffect, useRef, useState } from 'react';
-import { Icon, mediaUrl, toastApiError } from '@youty/shared';
+import { Icon, fmtNumber, mediaUrl, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import DkConfirm from '../../ui/DkConfirm.jsx';
 import { dateTimeLabel, inputCss } from './helpers.js';
@@ -11,7 +11,9 @@ import { clientNotesApi } from '../../api/clients.js';
 
 const ACCEPT = 'image/*,.pdf,.doc,.docx,.txt';
 const isImg = (f) => /^image\//.test(f.type || '');
-export const fmtSize = (n) => (n > 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const fmtSize = (n, lang) => (n > 1024 * 1024
+  ? fmtNumber(n / 1024 / 1024, lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' MB'
+  : Math.max(1, Math.round(n / 1024)) + ' KB');
 const isAiVisible = (v) => v === 'ai' || v === 'shared';
 
 export function VisibilityToggle({ shared, onChange, t }) {
@@ -28,7 +30,7 @@ export function VisibilityToggle({ shared, onChange, t }) {
 }
 
 /* anteprima locale dei file scelti prima dell'invio */
-function PendingFiles({ files, onRemove }) {
+function PendingFiles({ files, onRemove, t, lang }) {
   const [urls, setUrls] = useState([]);
   useEffect(() => {
     const u = files.map((f) => (isImg(f) ? URL.createObjectURL(f) : null));
@@ -42,8 +44,8 @@ function PendingFiles({ files, onRemove }) {
         <div key={i} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, padding: isImg(f) ? 0 : '6px 10px', borderRadius: 10, border: '1px solid var(--hair)', background: 'var(--surface-2)', maxWidth: 220 }}>
           {isImg(f) && urls[i]
             ? <img src={urls[i]} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 10, display: 'block' }} />
-            : <React.Fragment><Icon name="box" size={15} color="var(--muted)" /><span className="t-sm" style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>{f.name}</span><span className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11 }}>{fmtSize(f.size)}</span></React.Fragment>}
-          <button type="button" onClick={() => onRemove(i)} aria-label="Rimuovi" style={{ position: 'absolute', top: -6, right: -6, width: 20, height: 20, borderRadius: 99, background: 'var(--ink)', color: '#fff', display: 'grid', placeItems: 'center', cursor: 'pointer', border: '2px solid var(--surface)' }}><Icon name="x" size={10} color="#fff" stroke={3} /></button>
+            : <React.Fragment><Icon name="box" size={15} color="var(--muted)" /><span className="t-sm" style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>{f.name}</span><span className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11 }}>{fmtSize(f.size, lang)}</span></React.Fragment>}
+          <button type="button" onClick={() => onRemove(i)} aria-label={t(`Togli ${f.name}`, `Remove ${f.name}`)} style={{ position: 'absolute', top: -6, right: -6, width: 20, height: 20, borderRadius: 99, background: 'var(--ink)', color: '#fff', display: 'grid', placeItems: 'center', cursor: 'pointer', border: '2px solid var(--surface)' }}><Icon name="x" size={10} color="#fff" stroke={3} /></button>
         </div>
       ))}
     </div>
@@ -52,7 +54,7 @@ function PendingFiles({ files, onRemove }) {
 
 /** Composer: nota di trattamento (appointmentId) o nota libera. */
 export function NoteComposer({ clientId, appointmentId = null, onSaved, onCancel, placeholder, autoFocus, compact }) {
-  const { t, fireToast } = useDash();
+  const { t, lang, fireToast } = useDash();
   const [text, setText] = useState('');
   const [shared, setShared] = useState(false);
   const [files, setFiles] = useState([]);
@@ -98,7 +100,7 @@ export function NoteComposer({ clientId, appointmentId = null, onSaved, onCancel
         placeholder={placeholder || (appointmentId ? t('Com’è andato il trattamento? Prodotti, tempi, reazioni, cosa rifare la prossima volta…', 'How did the treatment go? Products, timings, reactions, what to repeat next time…') : t('Aggiungi una nota su questo cliente…', 'Add a note about this client…'))}
         onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') save(); }}
         style={{ ...inputCss, border: 'none', padding: 0, resize: 'none', fontSize: 14.5, lineHeight: 1.5, background: 'transparent' }} />
-      <PendingFiles files={files} onRemove={(i) => setFiles((l) => l.filter((_, j) => j !== i))} />
+      <PendingFiles files={files} onRemove={(i) => setFiles((l) => l.filter((_, j) => j !== i))} t={t} lang={lang} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--hair)', flexWrap: 'wrap' }}>
         <input ref={fileRef} type="file" multiple accept={ACCEPT} onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} style={{ display: 'none' }} />
         <button type="button" className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} onClick={() => fileRef.current?.click()} title={t('Foto o documento (immagini, PDF, Word). Puoi anche trascinarli qui.', 'Photo or document (images, PDF, Word). You can also drop them here.')}>
@@ -107,7 +109,7 @@ export function NoteComposer({ clientId, appointmentId = null, onSaved, onCancel
         <VisibilityToggle shared={shared} onChange={setShared} t={t} />
         <div style={{ flex: 1 }} />
         {onCancel && <button type="button" className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5 }} onClick={onCancel}>{t('Annulla', 'Cancel')}</button>}
-        <button type="button" className="dk-btn dk-btn--clay" style={{ height: 34, fontSize: 12.5 }} aria-disabled={!canSave} onClick={save} title="⌘/Ctrl + Invio">
+        <button type="button" className="dk-btn dk-btn--clay" style={{ height: 34, fontSize: 12.5 }} aria-disabled={!canSave} onClick={save} title={t('⌘/Ctrl + Invio', '⌘/Ctrl + Enter')}>
           <Icon name="check" size={15} color="#fff" />{saving ? t('Salvo…', 'Saving…') : t('Salva nota', 'Save note')}
         </button>
       </div>
@@ -117,17 +119,17 @@ export function NoteComposer({ clientId, appointmentId = null, onSaved, onCancel
 
 /** Griglia allegati: immagini come miniature (clic → apre), documenti come chip. */
 export function AttachmentGrid({ attachments, onRemove, size = 76 }) {
-  const { t } = useDash();
+  const { t, lang } = useDash();
   if (!attachments?.length) return null;
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       {attachments.map((a) => (
         <div key={a.id} style={{ position: 'relative' }}>
-          <a href={mediaUrl(a.url)} target="_blank" rel="noreferrer" title={`${a.name} · ${fmtSize(a.size)}`}
+          <a href={mediaUrl(a.url)} target="_blank" rel="noreferrer" title={`${a.name} · ${fmtSize(a.size, lang)}`}
             style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none', color: 'var(--ink-2)', borderRadius: 10, border: '1px solid var(--hair)', background: 'var(--surface-2)', padding: a.is_image ? 0 : '7px 10px', overflow: 'hidden' }}>
             {a.is_image
               ? <img src={mediaUrl(a.url)} alt={a.name} loading="lazy" style={{ width: size, height: size, objectFit: 'cover', display: 'block' }} />
-              : <React.Fragment><Icon name={/pdf/.test(a.content_type) ? 'list' : 'box'} size={15} color="var(--muted)" /><span className="t-sm" style={{ fontWeight: 600, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span><span className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11 }}>{fmtSize(a.size)}</span></React.Fragment>}
+              : <React.Fragment><Icon name={/pdf/.test(a.content_type) ? 'list' : 'box'} size={15} color="var(--muted)" /><span className="t-sm" style={{ fontWeight: 600, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span><span className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11 }}>{fmtSize(a.size, lang)}</span></React.Fragment>}
           </a>
           {onRemove && (
             <button type="button" onClick={() => onRemove(a)} aria-label={t('Rimuovi allegato', 'Remove attachment')} style={{ position: 'absolute', top: -6, right: -6, width: 20, height: 20, borderRadius: 99, background: 'var(--ink)', display: 'grid', placeItems: 'center', cursor: 'pointer', border: '2px solid var(--surface)' }}><Icon name="x" size={10} color="#fff" stroke={3} /></button>

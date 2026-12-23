@@ -193,7 +193,7 @@ export default function ClientPicker({ value, onChange, autoFocus = false, place
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
           <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--clay-tint)', display: 'grid', placeItems: 'center' }}><Icon name="user" size={15} color="var(--clay-ink)" /></div>
           <div style={{ flex: 1, fontWeight: 700, fontSize: 13.5 }}>{t('Nuovo cliente', 'New client')}</div>
-          <button type="button" onClick={cancelCreate} className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} aria-label={t('Annulla', 'Cancel')} title="Esc"><Icon name="x" size={14} /></button>
+          <button type="button" onClick={cancelCreate} className="dk-iconbtn" style={{ width: 28, height: 28, borderRadius: 8 }} title={t('Annulla (Esc)', 'Cancel (Esc)')}><Icon name="x" size={14} /></button>
         </div>
 
         {/* essenziale: nome, cognome, telefono, genere */}
@@ -265,7 +265,7 @@ export default function ClientPicker({ value, onChange, autoFocus = false, place
                     <div style={{ fontWeight: 600, fontSize: 12.5 }}>{label}</div>
                     <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11 }}>{sub}</div>
                   </div>
-                  <Toggle on={draft[k]} onChange={(v) => setD({ [k]: v })} />
+                  <Toggle on={draft[k]} onChange={(v) => setD({ [k]: v })} label={label} />
                 </div>
               ))}
             </div>
@@ -326,7 +326,7 @@ export default function ClientPicker({ value, onChange, autoFocus = false, place
           onKeyDown={onKey}
           aria-expanded={open} aria-autocomplete="list" role="combobox"
         />
-        {q && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQ(''); inputRef.current?.focus(); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
+        {q && <button type="button" aria-label={t('Cancella la ricerca', 'Clear the search')} onMouseDown={(e) => e.preventDefault()} onClick={() => { setQ(''); inputRef.current?.focus(); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
       </div>
       {/* sempre a vista: quello che si è già scritto precompila la scheda */}
       {canCreate && (

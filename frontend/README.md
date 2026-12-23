@@ -39,7 +39,7 @@ log del backend.
 
 | Percorso | Cosa |
 |---|---|
-| `main.jsx`, `App.jsx`, `LoginPage.jsx` | avvio, sessione, accesso |
+| `main.jsx`, `App.jsx`, `LoginPage.jsx`, `NoRolePage.jsx` | avvio, sessione, accesso, e chi è entrata senza avere ancora un ruolo |
 | `InvitePage.jsx` | `/invito/<codice>`: chi è invitata entra nel team (fuori dalla shell, come i popup) |
 | `ctx.jsx` | il contesto (`DashboardProvider`, `useDash`, `useLive`): una facciata che mette insieme i pezzi di `app/` |
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, chi ha qualcosa di non salvato (`useGuard.js`), colori delle operatrici, schermate di avvio |
@@ -47,7 +47,7 @@ log del backend.
 | `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`; che cosa tocca chi è limitata: `withinMyLocations`, `canEditOperator`; le sedi di un invito), selettore del salone (`salons_count`) e chiave della dashboard (`dashboardKey`: persona e salone) |
 | `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `sendOnce` di `@youty/shared`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
 | `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useKeepOnScreen`, `useStoredState`, `useOnModalClosed`, `useLatest`, `useLeaveGuard` (prima di perdere qualcosa di non salvato si chiede) |
-| `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `ConflictBox` (il 409 delle visite che restano fuori: quali, e «Salva comunque»), `UnsavedDialog` (la domanda di `useLeaveGuard`), `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), `DateInput` (il campo «giorno» di ciò che si ricarica a ogni data: dice solo una data piena), …; `appendPage` per «Carica altre» (elenchi a blocchi, senza righe doppie); `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `print.js` la finestra da stampare (ordine al fornitore, gift card) e `qr.js` il QR di un codice, senza librerie; `layers.js` è lo stack unico del tasto Esc |
+| `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `ConflictBox` (il 409 delle visite che restano fuori: quali, e «Salva comunque»), `UnsavedDialog` (la domanda di `useLeaveGuard`), `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), `DateInput` (il campo «giorno» di ciò che si ricarica a ogni data: dice solo una data piena), …; `appendPage` per «Carica altre» (elenchi a blocchi, senza righe doppie); `counted` per i conti a parole («1 cliente», «3 clienti»); `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `print.js` la finestra da stampare (ordine al fornitore, gift card) e `qr.js` il QR di un codice, senza librerie; `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |
 | `modals/` | `registry.js` (nome → modale) e `DkModals.jsx` (chi li apre) |
 | `oauth/` | finestre di collegamento a Yourang e Stripe (`popup.js`) |
@@ -165,7 +165,7 @@ e colore.
   centesimi interi con l'arrotondamento del server (vedi
   `sections/pos/money.js`).
 - Un importo scritto a mano si legge solo con `amount.js` («1.250» sono
-  milleduecentocinquanta euro, non 1,25): o con `NumInput`, o in un campo di testo
+  milleduecentocinquanta euro, non 1,25): o con `<NumInput money>`, o in un campo di testo
   con `cleanAmount(testo, lang)` in `onChange`, `numberField(valore, lang)` per il
   valore di partenza e `toCents(testo)` (o `amountText`) per usarlo.
 
@@ -231,10 +231,10 @@ openModal('newappt', { prefill: { start, operatorId } });
 - Chip selezionabili: `.dk-pill` (`--on`, `--tint` con `--pill-c`, `--muted`);
   orari: `.dk-slot` / `.dk-slot--on`. Lo stato «scelto» deve essere
   inequivocabile (bordo scuro, grassetto, spunta), mai solo una tinta.
-- Un pulsante con la sola icona ha `aria-label={t('…', '…')}` (o `title`): senza, un
-  lettore di schermo dice solo «pulsante». Nella web app lo controlla il lint
-  (`lint/button-name.mjs`); i campi hanno il testo di almeno 16px, sotto Safari su
-  iPhone ingrandisce la pagina.
+- Un pulsante con la sola icona ha `aria-label={t('…', '…')}` (o `title`) e un
+  `Toggle` ha `label`: senza, un lettore di schermo dice solo «pulsante». Lo
+  controlla il lint (`lint/button-name.mjs`). Nella web app i campi hanno il testo di
+  almeno 16px, sotto Safari su iPhone ingrandisce la pagina.
 - Il pulsante principale non si spegne in silenzio: `aria-disabled` e, al clic,
   un toast che dice cosa manca (vedi la lista di controllo di `NewApptModal`).
 - Colori solo da variabili CSS (`var(--clay)`, `var(--ok-tint)`, …): il

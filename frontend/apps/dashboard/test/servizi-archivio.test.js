@@ -45,9 +45,9 @@ const statusGroup = (m) => find(find(m.tree, (el) => el.props?.extra).props.extr
 test('la lista non mostra gli archiviati, e li conta a parte', () => {
   const { m } = list();
   assert.deepEqual(rows(m), [1, 2]);
-  const counts = textOf(find(m.tree, (el) => el.type === 'div' && textOf(el).includes('attivi') && textOf(el).includes('servizi')));
+  const counts = textOf(find(m.tree, (el) => el.type === 'div' && textOf(el).includes('attivo') && textOf(el).includes('servizi')));
   assert.match(counts, /2 servizi/);
-  assert.match(counts, /1 attivi/);
+  assert.match(counts, /1 attivo/);
   assert.match(counts, /1 in pausa/);
   assert.match(counts, /1 archiviato/);
   // neanche «In pausa» li mescola ai servizi in pausa

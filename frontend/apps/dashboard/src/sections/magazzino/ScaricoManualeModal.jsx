@@ -8,7 +8,7 @@
 import React, { useState } from 'react';
 import { ApiError, Icon, Avatar, apiErrorText } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
-import { DkModal } from '../../ui/index.js';
+import { DkModal, counted } from '../../ui/index.js';
 import { fmtQty, num } from './lib.js';
 import { LocationChips, NumBox, inputCss } from './bits.jsx';
 import { SCARICO_REASONS } from './AdjModal.jsx';
@@ -68,11 +68,10 @@ export default function ScaricoManualeModal({ products, onClose, onDone, byLocat
       }
     }
     const ok = targets.length - failed;
-    fireToast(
-      failed
-        ? { msg: t(`${ok} scarichi registrati · ${failed} errori`, `${ok} issues recorded · ${failed} errors`), icon: 'alert' }
-        : { msg: t(`${ok} scarichi registrati`, `${ok} issues recorded`), icon: 'check' },
-    );
+    const done = counted(ok, t, ['scarico registrato', 'issue recorded'], ['scarichi registrati', 'issues recorded']);
+    fireToast(failed
+      ? { msg: `${done} · ${counted(failed, t, ['errore', 'error'], ['errori', 'errors'])}`, icon: 'alert' }
+      : { msg: done, icon: 'check' });
     setBusy(false);
     onDone();
   };

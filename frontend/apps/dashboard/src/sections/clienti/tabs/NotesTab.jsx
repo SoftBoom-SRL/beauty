@@ -7,6 +7,7 @@ import { useDash } from '../../../ctx.jsx';
 import { NoteCard, NoteComposer } from '../NoteBits.jsx';
 import { dateLabel } from '../helpers.js';
 import { clientNotesApi } from '../../../api/clients.js';
+import { counted } from '../../../ui/counted.js';
 
 export { VisibilityToggle } from '../NoteBits.jsx';
 
@@ -43,7 +44,7 @@ export default function NotesTab({ clientId }) {
           <button key={k} type="button" onClick={() => setFilter(k)} className={'dk-pill' + (filter === k ? ' dk-pill--on' : '')} style={{ padding: '4px 11px', fontSize: 12.5 }}>{l} <span style={{ opacity: 0.7 }}>· {n}</span></button>
         ))}
         <span className="t-sm" style={{ marginLeft: 'auto', color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Icon name="sparkle" size={13} color="var(--clay-ink)" />{aiCount} {t("visibili all'AI", 'visible to AI')} · <Icon name="camera" size={13} color="var(--muted)" />{filesCount} {t('allegati', 'files')}
+          <Icon name="sparkle" size={13} color="var(--clay-ink)" />{counted(aiCount, t, ["visibile all'AI", 'visible to AI'], ["visibili all'AI", 'visible to AI'])} · <Icon name="camera" size={13} color="var(--muted)" />{counted(filesCount, t, ['allegato', 'file'], ['allegati', 'files'])}
         </span>
       </div>
 

@@ -43,7 +43,7 @@ export default function BonusDrawer({ onClose }) {
 
   return (
     <DkDrawer open onClose={onClose}>
-      <DrawerHead variant="modal" onClose={onClose} closeLabel={t('Chiudi', 'Close')} title={t('Bonus carta VIP', 'VIP card bonus')}
+      <DrawerHead variant="modal" onClose={onClose} title={t('Bonus carta VIP', 'VIP card bonus')}
         sub={t('Chi carica almeno l’importo riceve il bonus in credito; in cassa entra solo quello che paga', 'Whoever loads at least the amount gets the bonus as credit; only what they pay goes into the register')} />
       <div className="dk-modalbody" style={{ padding: '0 22px 22px' }}>
         {!isOwner && <div style={{ marginBottom: 14 }}><LockNote t={t} msg={t('Solo il titolare può modificare il bonus.', 'Only the owner can edit the bonus.')} /></div>}

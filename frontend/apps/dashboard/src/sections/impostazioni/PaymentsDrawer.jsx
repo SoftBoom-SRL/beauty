@@ -86,7 +86,7 @@ export default function PaymentsDrawer({ onClose }) {
 
   return (
     <DkDrawer open onClose={onClose}>
-      <DrawerHead variant="modal" onClose={onClose} closeLabel={t('Chiudi', 'Close')} title={t('Pagamenti & caparre', 'Payments & deposits')}
+      <DrawerHead variant="modal" onClose={onClose} title={t('Pagamenti & caparre', 'Payments & deposits')}
         sub={t('Account Stripe del salone e scadenza della caparra', 'The salon Stripe account and the deposit deadline')} />
       <div className="dk-modalbody" style={{ padding: '0 22px 22px' }}>
         {!isOwner && <div style={{ marginBottom: 14 }}><LockNote t={t} msg={t('Solo il titolare può collegare Stripe e cambiare la scadenza della caparra.', 'Only the owner can connect Stripe and change the deposit deadline.')} /></div>}

@@ -95,7 +95,7 @@ class ContactPushTests(TestCase):
         self.assertEqual(req.call_args.kwargs["json"]["phone_number"], "+393331234567")
         self.assertEqual(report.pushed, 1)
         self.assertEqual(len(report.errors), 1)
-        self.assertIn("1 clienti con un numero di telefono inesistente (Anna Demo)", report.errors[0])
+        self.assertIn("1 cliente con un numero di telefono inesistente (Anna Demo) non è stato inviato", report.errors[0])
         self.assertNotIn("http", summarize_errors(report.errors))
 
     def test_a_refused_push_reports_the_yourang_detail_not_the_url(self):

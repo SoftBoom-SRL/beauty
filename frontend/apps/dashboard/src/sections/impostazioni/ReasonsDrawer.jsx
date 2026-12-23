@@ -82,7 +82,7 @@ export default function ReasonsDrawer({ onClose }) {
 
   return (
     <DkDrawer open onClose={onClose}>
-      <DrawerHead variant="modal" onClose={onClose} closeLabel={t('Chiudi', 'Close')} title={t('Motivazioni', 'Reasons')}
+      <DrawerHead variant="modal" onClose={onClose} title={t('Motivazioni', 'Reasons')}
         sub={t('Le opzioni proposte quando annulli un appuntamento o segni un no-show', 'The options offered when you cancel an appointment or mark a no-show')} />
       <div className="dk-modalbody" style={{ padding: '0 22px 22px' }}>
         {!isOwner && <div style={{ marginBottom: 14 }}><LockNote t={t} msg={t('Solo il titolare può modificare le motivazioni.', 'Only the owner can edit the reasons.')} /></div>}

@@ -45,7 +45,7 @@ export default function ClientPicker({ value, onChange, t }) {
         <Icon name="search" size={16} color="var(--muted-2)" />
         <input value={query} onChange={(e) => { setQuery(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
           placeholder={t('Cerca o scegli dall\'elenco · "da banco"', 'Search or pick from list · "walk-in"')} />
-        <button onClick={() => setOpen((v) => !v)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
+        <button aria-label={t('Apri l’elenco', 'Open the list')} onClick={() => setOpen((v) => !v)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
           <Icon name="chevD" size={15} color="var(--muted-2)" />
         </button>
       </div>

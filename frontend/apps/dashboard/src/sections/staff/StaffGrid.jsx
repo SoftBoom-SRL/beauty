@@ -7,6 +7,7 @@ import { useDash, useLive } from '../../ctx.jsx';
 import { HIDDEN, todayStatus, opName, eur } from './lib.js';
 import NewOperatorModal from './NewOperatorModal.jsx';
 import { staffApi } from '../../api/staff.js';
+import { counted } from '../../ui/counted.js';
 
 /** `top` = la scelta fra le viste dello Staff (index.jsx). */
 export default function StaffGrid({ onOpen, top = null }) {
@@ -34,7 +35,7 @@ export default function StaffGrid({ onOpen, top = null }) {
       {top}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
         <div style={{ flex: 1 }}>
-          <div className="t-meta">{t('Team', 'Team')} · {operators.length} {t('operatrici', 'stylists')}</div>
+          <div className="t-meta">{t('Team', 'Team')} · {counted(operators.length, t, ['operatrice', 'stylist'], ['operatrici', 'stylists'])}</div>
         </div>
         {canTeam && (
           <button className="dk-btn dk-btn--clay" onClick={() => setNewOpen(true)}>

@@ -33,7 +33,7 @@ export default function AskYoutyPanel({ t, onOpenAnalyst }) {
             placeholder={t('es. Qual è il giorno più scarico?', 'e.g. Which day is quietest?')}
             style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 13.5, fontFamily: 'var(--sans)', minWidth: 0 }}
           />
-          <button onClick={submit} style={{ width: 34, height: 34, borderRadius: 99, background: 'var(--ink)', display: 'grid', placeItems: 'center', cursor: 'pointer', flexShrink: 0 }}>
+          <button aria-label={t('Invia', 'Send')} onClick={submit} style={{ width: 34, height: 34, borderRadius: 99, background: 'var(--ink)', display: 'grid', placeItems: 'center', cursor: 'pointer', flexShrink: 0 }}>
             <Icon name="send" size={15} color="#fff" />
           </button>
         </div>

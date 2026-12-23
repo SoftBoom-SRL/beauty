@@ -16,6 +16,7 @@ from ninja.errors import HttpError
 from apps.clients.models import Client
 from apps.core.models import OutboxEvent
 from apps.core.services import emit_event, log_activity, supersede_events
+from common.utils import counted
 
 from .models import Communication
 from .schemas import CommunicationIn
@@ -255,14 +256,14 @@ def send_communication(comm: Communication, *, scheduled_at=_UNSET, actor=None):
         payload["scheduled_at"] = scheduled_at.isoformat()
         # Per eccesso: l'evento non deve diventare consegnabile prima della data.
         delay = math.ceil((scheduled_at - now).total_seconds())
-        summary = f"Comunicazione «{comm.title}» programmata ({len(clients)} destinatari)"
+        summary = f"Comunicazione «{comm.title}» programmata ({counted(len(clients), 'destinatario', 'destinatari')})"
     else:
         comm.status = Communication.Status.SENT
         comm.sent_at = timezone.now()
         # Inviata adesso: la data programmata non vale più, lasciarla scritta
         # farebbe credere all'interfaccia che parta una seconda volta.
         comm.scheduled_at = None
-        summary = f"Comunicazione «{comm.title}» inviata a {len(clients)} clienti"
+        summary = f"Comunicazione «{comm.title}» inviata a {counted(len(clients), 'cliente', 'clienti')}"
     comm.save(update_fields=["status", "scheduled_at", "sent_at"])
 
     emit_event(

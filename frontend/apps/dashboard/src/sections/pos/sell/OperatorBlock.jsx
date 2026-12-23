@@ -50,7 +50,7 @@ export default function OperatorBlock({ lines, subtotal, color, initials, label,
               {canEditPrice(l) && (
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, border: '1px solid var(--hair)', borderRadius: 8, padding: '3px 6px', height: 26, boxSizing: 'border-box', background: 'var(--surface)', flexShrink: 0 }} title={priceTitle(l, t)}>
                   <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-                  <NumInput min={0} max={99999} value={l.unit_price} aria-label={priceTitle(l, t)}
+                  <NumInput money min={0} max={99999} value={l.unit_price} aria-label={priceTitle(l, t)}
                     onChange={(price) => onPatch(l.key, pricePatch(l, price))}
                     style={{ width: 52, textAlign: 'right', border: 'none', outline: 'none', background: 'transparent', fontSize: 12.5, fontWeight: 700, fontFamily: 'ui-monospace, monospace' }} />
                 </div>
@@ -70,7 +70,7 @@ export default function OperatorBlock({ lines, subtotal, color, initials, label,
                 </button>
               )}
               {l.extra && (
-                <button onClick={() => onRemove(l.key)} className="dk-iconbtn" style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 7 }}>
+                <button aria-label={t('Togli', 'Remove')} onClick={() => onRemove(l.key)} className="dk-iconbtn" style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 7 }}>
                   <Icon name="x" size={13} color="var(--muted-2)" />
                 </button>
               )}

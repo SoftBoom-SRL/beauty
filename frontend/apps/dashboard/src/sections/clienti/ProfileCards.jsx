@@ -33,7 +33,7 @@ export function ProfileKpis({ c, t, lang }) {
         value={statsHidden ? '—' : (totalSpent ? fmtEur(totalSpent / Math.max(1, visits), lang) : '€0')}
         hint={statsHidden ? hiddenNote : null} />
       <div className="dk-card" title={why.rule} style={{ padding: 16, boxShadow: 'none', border: '1px solid var(--hair)' }}>
-        <div className="t-meta" style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
+        <div className="t-meta" style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 5 }}>
           {t('Affidabilità', 'Reliability')}
           <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0, color: 'var(--muted-2)' }}>· {t('calcolata', 'calculated')}</span>
         </div>

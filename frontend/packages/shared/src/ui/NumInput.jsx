@@ -18,6 +18,8 @@
 //   value      number | '' | null           valore del modello
 //   onChange   (n:number) => void            riceve sempre un numero, e solo se si è scritto
 //   integer    bool  (default false)         solo interi (niente decimali)
+//   money      bool  (default false)         un importo: i centesimi, se ci sono, si
+//              scrivono tutti e due («14,90», non «14,9»)
 //   min, max   number                        clamp applicato all'uscita (blur)
 //   placeholder string (default '0')         testo grigio a campo vuoto
 //   zeroIsValue bool (default false)         lo 0 è un valore, non «vuoto»:
@@ -33,6 +35,7 @@ export function NumInput({
   value,
   onChange,
   integer = false,
+  money = false,
   min,
   max,
   placeholder = '0',
@@ -53,7 +56,8 @@ export function NumInput({
 
   // A campo non attivo il display deriva dal modello: vuoto quando 0/blank, e
   // senza i decimali a zero dell'API («10.00») dove si scrivono solo interi.
-  const model = integer && Number.isInteger(Number(value)) ? Number(value) : value;
+  const whole = Number.isInteger(Number(value));
+  const model = integer && whole ? Number(value) : money && !whole ? Number(value).toFixed(2) : value;
   const shown = isBlankNum(value, zeroIsValue) ? '' : numberField(model, lang);
 
   const read = (text) => {

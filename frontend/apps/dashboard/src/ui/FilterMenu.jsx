@@ -8,7 +8,7 @@ export default function FilterMenu({ options, active, onChange, title }) {
   const activeNotAll = active !== allKey;
   return (
     <div style={{ position: 'relative', flexShrink: 0 }}>
-      <button className="dk-iconbtn" onClick={() => setOpen((o) => !o)} style={{ background: activeNotAll || open ? 'var(--ink)' : 'var(--surface)', borderColor: activeNotAll || open ? 'var(--ink)' : 'var(--hair)', position: 'relative' }}>
+      <button className="dk-iconbtn" aria-label={title} aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ background: activeNotAll || open ? 'var(--ink)' : 'var(--surface)', borderColor: activeNotAll || open ? 'var(--ink)' : 'var(--hair)', position: 'relative' }}>
         <Icon name="filter" size={18} color={activeNotAll || open ? '#fff' : 'var(--ink)'} />
         {activeNotAll && <span style={{ position: 'absolute', top: -4, right: -4, width: 16, height: 16, borderRadius: 99, background: 'var(--clay)', border: '2px solid var(--paper)' }} />}
       </button>

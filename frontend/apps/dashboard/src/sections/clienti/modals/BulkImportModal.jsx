@@ -17,6 +17,7 @@ import {
   FIELDS, buildRows, decodeCsvBytes, detectDelimiter, fileLineOf, guessMapping,
   looksLikeHeader, looksMojibake, parseCsvLines,
 } from '../importCsv.js';
+import { counted } from '../../../ui/counted.js';
 
 /* ---------- componente ---------- */
 /* Fuori dal componente: ridefinito a ogni render sarebbe un tipo nuovo ogni
@@ -201,7 +202,7 @@ export default function BulkImportModal({ onClose }) {
     <DkModal open onClose={close} title={t('Importa clienti', 'Import clients')} sub={stepTitle} width={820}
       foot={<React.Fragment>
         <span className="t-sm" style={{ marginRight: 'auto', color: 'var(--muted)' }}>
-          {table.length ? t(`${dataRows.length} righe · ${ready.length} importabili`, `${dataRows.length} rows · ${ready.length} importable`) : ''}
+          {table.length ? counted(dataRows.length, t, ['riga', 'row'], ['righe', 'rows']) + ' · ' + counted(ready.length, t, ['importabile', 'importable'], ['importabili', 'importable']) : ''}
         </span>
         {step > 1 && <button className="dk-btn dk-btn--ghost" onClick={() => setStep(step - 1)} disabled={busy}><Icon name="chevL" size={15} />{t('Indietro', 'Back')}</button>}
         <button className="dk-btn dk-btn--ghost" onClick={onClose} disabled={busy}>{t('Annulla', 'Cancel')}</button>
@@ -239,7 +240,7 @@ export default function BulkImportModal({ onClose }) {
                 </select>
               </label>
               {encodingPicker}
-              <span className="t-sm" style={{ color: 'var(--muted)' }}>{table.length} {t('righe rilevate', 'rows detected')}</span>
+              <span className="t-sm" style={{ color: 'var(--muted)' }}>{counted(table.length, t, ['riga rilevata', 'row detected'], ['righe rilevate', 'rows detected'])}</span>
             </div>
           )}
         </div>
@@ -250,7 +251,7 @@ export default function BulkImportModal({ onClose }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} />{t('La prima riga è l’intestazione', 'First row is the header')}
+              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} label={t('La prima riga è l’intestazione', 'First row is the header')} />{t('La prima riga è l’intestazione', 'First row is the header')}
               {hasHeader == null && <span className="t-sm" style={{ color: 'var(--muted-2)' }}>· {t('rilevato', 'detected')}</span>}
             </label>
             {encodingPicker}
@@ -298,7 +299,7 @@ export default function BulkImportModal({ onClose }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <Toggle on={updateExisting} onChange={setUpdateExisting} />
+              <Toggle on={updateExisting} onChange={setUpdateExisting} label={t('Aggiorna i clienti già in rubrica', 'Update clients already on file')} />
               <span>{t('Aggiorna i clienti già in rubrica', 'Update clients already on file')} <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 500 }}>· {t('stesso telefono e nome, o stessa email; senza numero, stesso nome; i campi vuoti nel file non cancellano nulla', 'same phone and name, or same email; without a number, same name; blank cells never erase data')}</span></span>
             </label>
             <div style={{ flex: 1 }} />
@@ -328,7 +329,7 @@ export default function BulkImportModal({ onClose }) {
             {rows.length > 200 && <div className="t-sm" style={{ padding: '8px 12px', color: 'var(--muted-2)' }}>{t(`… e altre ${rows.length - 200} righe`, `… and ${rows.length - 200} more rows`)}</div>}
           </div>
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 8 }}>
-            {t(`${ready.length} righe verranno importate`, `${ready.length} rows will be imported`)}{rows.length - ready.length > 0 ? t(` · ${rows.length - ready.length} saltate (senza nome)`, ` · ${rows.length - ready.length} skipped (no name)`) : ''}. {t('Le etichette non ancora esistenti vengono create; le note diventano note private sulla scheda.', 'Labels that do not exist yet are created; notes become private notes on the profile.')}
+            {counted(ready.length, t, ['riga verrà importata', 'row will be imported'], ['righe verranno importate', 'rows will be imported'])}{rows.length - ready.length > 0 ? ' · ' + counted(rows.length - ready.length, t, ['saltata (senza nome)', 'skipped (no name)'], ['saltate (senza nome)', 'skipped (no name)']) : ''}. {t('Le etichette non ancora esistenti vengono create; le note diventano note private sulla scheda.', 'Labels that do not exist yet are created; notes become private notes on the profile.')}
           </div>
         </div>
       )}

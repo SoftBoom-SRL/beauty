@@ -25,7 +25,7 @@ export default function BookingShell({ title, place = '', sub, foot, onClose, cl
           )}
           {sub && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 3 }}>{sub}</div>}
         </div>
-        <button className="dk-iconbtn" style={{ flexShrink: 0, marginLeft: 12, width: 36, height: 36 }} onClick={onClose} disabled={closeDisabled} aria-label={t('Chiudi', 'Close')} title="Esc"><Icon name="x" size={17} /></button>
+        <button className="dk-iconbtn" style={{ flexShrink: 0, marginLeft: 12, width: 36, height: 36 }} onClick={onClose} disabled={closeDisabled} title={t('Chiudi (Esc)', 'Close (Esc)')}><Icon name="x" size={17} /></button>
       </div>
       <div className="dk-modalbody" style={{ flex: 1, minHeight: 0, padding: '0 22px 22px' }}>{children}</div>
       {foot && <div style={{ padding: '12px 22px 14px', borderTop: '1px solid var(--hair)', background: 'var(--surface-2)' }}>{foot}</div>}

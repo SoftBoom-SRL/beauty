@@ -6,6 +6,7 @@ import { placeName, siteCount } from '../../app/locationAccess.js';
 import { useDash } from '../../ctx.jsx';
 import { fmtMoney, initialsOf, prefLabel, svcLabel } from './lib.js';
 import { cashUpLines } from './modals/rules.js';
+import { counted } from '../../ui/counted.js';
 
 export default function RightRail({ summary, waitlist, released, onRestore, onCalledBack, onRebook, onOpenAppt, onOpenLog, onOpenWaitlist, onOpenOpportunity }) {
   const { t, lang, showRevenue, hasScope, salon, location } = useDash();
@@ -84,7 +85,7 @@ function DailyCashUp({ t, lang, summary, onOpenLog, locationName }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <Icon name="wallet" size={16} color="var(--clay-ink)" />
         <div className="t-meta" style={{ flex: 1 }}>{t('Riepilogo di cassa · oggi', 'Cash-up · today')}{locationName ? ' · ' + locationName : ''}</div>
-        <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>{summary.count} {t('transazioni', 'txns')}</span>
+        <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>{counted(summary.count, t, ['transazione', 'txn'], ['transazioni', 'txns'])}</span>
       </div>
       {/* total → opens today's activity log */}
       <button onClick={onOpenLog} title={t('Apri il registro attività di oggi', 'Open today’s activity log')} style={{ display: 'block', width: '100%', textAlign: 'left', background: 'var(--ink)', borderRadius: 16, padding: '16px 18px', marginBottom: 12, border: 'none', cursor: 'pointer' }}>
@@ -222,7 +223,7 @@ function WaitListRail({ t, salon, waitlist, contacted, onOpen }) {
             </div>
           </button>
         ))}
-        {waitlist.length > 3 && <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 2 }}>+{waitlist.length - 3} {t('altre', 'more')}</div>}
+        {waitlist.length > 3 && <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 2 }}>+{counted(waitlist.length - 3, t, ['altra', 'more'], ['altre', 'more'])}</div>}
       </div>
     </div>
   );

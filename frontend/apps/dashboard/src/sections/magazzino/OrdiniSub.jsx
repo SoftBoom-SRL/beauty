@@ -12,6 +12,7 @@ import OrderCard from './OrderCard.jsx';
 import { defaultMoveLocation, locationShortages } from './locations.js';
 import { fmtQty } from './lib.js';
 import { useResource } from '../../hooks/useResource.js';
+import { counted } from '../../ui/counted.js';
 
 const PAGE = 20;
 const SHOWN_TO_MOVE = 6; // quante scorte da spostare si scrivono per nome
@@ -59,7 +60,7 @@ export default function OrdiniSub({ suppliers, allProds, canWrite, refreshShared
       const orders = await ordersApi.generate();
       setChecked(true);
       if (orders.length) {
-        fireToast({ msg: t(`${orders.length} bozze d'ordine generate dai prodotti sotto soglia`, `${orders.length} order drafts generated from below-threshold products`), icon: 'check' });
+        fireToast({ msg: counted(orders.length, t, ["bozza d'ordine generata dai prodotti sotto soglia", 'order draft generated from below-threshold products'], ["bozze d'ordine generate dai prodotti sotto soglia", 'order drafts generated from below-threshold products']), icon: 'check' });
         setStatusF('all'); setOffset(0); refresh();
       } else if ((allProds || []).some((p) => p.active && p.stock_state === 'low')) {
         // il server non riordina due volte: anche qui si leggeva «tutti sopra soglia»

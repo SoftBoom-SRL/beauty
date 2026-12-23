@@ -8,7 +8,7 @@ from unittest import mock
 from django.test import TestCase
 from ninja.errors import HttpError
 
-from apps.core.models import OutboxEvent, Salon
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from common.testing import post_json, put_json, staff_context
 
 from ..api import send_order, update_order
@@ -73,6 +73,51 @@ class DraftOrderThresholdTests(TestCase):
         line = order.lines.get()
         self.assertEqual(line.product_id, product.id)
         self.assertEqual(line.qty_ordered, Decimal("1"))
+
+
+class OrderActivityTests(_InventorySetup):
+    """Gli ordini nelle Attività: solo quello che è successo, con i conti a parole."""
+
+    def _log(self, kind):
+        rows = ActivityLog.objects.filter(salon=self.salon, type=kind).order_by("id")
+        return [row.summary for row in rows]
+
+    def _generate(self):
+        res = self.client.post("/api/inventory/orders/generate", **self.auth)
+        self.assertEqual(res.status_code, 200, res.content)
+        return len(res.json()), self._log("order.generated")
+
+    def test_only_generated_drafts_are_logged(self):
+        self.assertEqual(self._generate(), (0, []))
+
+        self._product("Shampoo", stock_qty=0, min_threshold=2, reorder_qty=6)
+        first = "Generata 1 bozza d'ordine da soglie di magazzino"
+        self.assertEqual(self._generate(), (1, [first]))
+
+        self._product("Maschera", stock_qty=0, min_threshold=2, reorder_qty=6)
+        self._product("Olio", supplier=self.sup_b, stock_qty=0, min_threshold=2, reorder_qty=6)
+        two = "Generate 2 bozze d'ordine da soglie di magazzino"
+        self.assertEqual(self._generate(), (2, [first, two]))
+
+    def test_a_received_order_says_the_discrepancies_and_no_english_status(self):
+        # si leggeva «Ordine #3 ricevuto (partial) — 1 discrepanze»
+        summaries = []
+        for received in ("4", "3"):
+            order = PurchaseOrder.objects.create(
+                salon=self.salon, supplier=self.sup_a, status=PurchaseOrder.Status.SENT
+            )
+            line = PurchaseOrderLine.objects.create(
+                order=order, product=self._product(f"Shampoo {received}"), qty_ordered=Decimal("4")
+            )
+            body = {"lines": [{"id": line.id, "qty_received": received}]}
+            res = post_json(self.client, f"/api/inventory/orders/{order.id}/receive", body, **self.auth)
+            self.assertEqual(res.status_code, 200, res.content)
+            summaries.append((order.id, res.json()["order"]["status"]))
+        [(whole, first), (partial, second)] = summaries
+        self.assertEqual((first, second), ("received", "partial"))
+        self.assertEqual(self._log("order.received"), [
+            f"Ordine #{whole} ricevuto", f"Ordine #{partial} ricevuto — 1 discrepanza",
+        ])
 
 
 class OrderWorkflowTests(TestCase):

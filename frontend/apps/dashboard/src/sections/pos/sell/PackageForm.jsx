@@ -20,7 +20,7 @@ export default function PackageForm({ packages, services, form, setForm, onAdd, 
         <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} disabled={!chosen} onClick={() => onAdd(chosen)}>
           <Icon name="plus" size={13} />{t('Aggiungi', 'Add')}
         </button>
-        {onCancel && <button className="dk-iconbtn" style={{ width: 30, height: 30 }} onClick={onCancel}><Icon name="x" size={14} /></button>}
+        {onCancel && <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} style={{ width: 30, height: 30 }} onClick={onCancel}><Icon name="x" size={14} /></button>}
       </div>
       {chosen && (
         <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 6 }}>

@@ -87,7 +87,7 @@ export default function DkCondRow({ c, onChange, onRemove, t, lang, fields, oper
         </React.Fragment>
       )}
       <div style={{ flex: 1 }} />
-      <button className="dk-iconbtn" onClick={onRemove} aria-label="remove" style={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: 9, cursor: 'pointer', color: 'var(--muted)' }}><Icon name="x" size={16} /></button>
+      <button className="dk-iconbtn" onClick={onRemove} aria-label={t('Togli la condizione', 'Remove the condition')} style={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: 9, cursor: 'pointer', color: 'var(--muted)' }}><Icon name="x" size={16} /></button>
     </div>
   );
 }

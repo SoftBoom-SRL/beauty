@@ -176,7 +176,7 @@ export default function Builder({ rule, catalog, canWrite, onSaved }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: draft.active ? 'var(--ok)' : 'var(--muted)' }}>{draft.active ? t('Attiva', 'Active') : t('In pausa', 'Paused')}</span>
-          <Toggle on={draft.active} onChange={(v) => canWrite && set('active', v)} />
+          <Toggle on={draft.active} onChange={(v) => canWrite && set('active', v)} label={t('Automazione attiva', 'Automation active')} />
           {canWrite && (
             <button className="dk-btn dk-btn--primary" disabled={saving} onClick={save} style={{ opacity: saving ? 0.6 : 1 }}>
               {saving ? t('Salvataggio…', 'Saving…') : t('Salva', 'Save')}

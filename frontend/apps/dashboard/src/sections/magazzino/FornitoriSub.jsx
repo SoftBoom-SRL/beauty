@@ -5,7 +5,7 @@ import { EmptyState, Icon, PhoneInput, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { ORDER_METHODS } from './lib.js';
 import { inputCss } from './bits.jsx';
-import { DkConfirm } from '../../ui/index.js';
+import { DkConfirm, counted } from '../../ui/index.js';
 import { suppliersApi } from '../../api/inventory.js';
 
 const EMPTY = { name: '', email: '', phone: '', order_method: 'email', address: '', vat_number: '', sdi_pec: '', notes: '' };
@@ -55,6 +55,7 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
   const [toDelete, setToDelete] = useState(null);
 
   const countOf = (sid) => (allProds || []).filter((p) => p.supplier_id === sid && p.active).length;
+  const productsCount = (n) => counted(n, t, ['prodotto', 'product'], ['prodotti', 'products']);
 
   const openEdit = (s) => {
     setEditId(s.id);
@@ -71,7 +72,8 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
     setBusy(true);
     try {
       await suppliersApi.update(s.id, trimmed(draft));
-      fireToast({ msg: t(`Fornitore ${draft.name.trim()} aggiornato · si applica a ${countOf(s.id)} prodotti`, `Supplier ${draft.name.trim()} updated · applies to ${countOf(s.id)} products`), icon: 'check' });
+      const n = productsCount(countOf(s.id));
+      fireToast({ msg: t(`Fornitore ${draft.name.trim()} aggiornato · si applica a ${n}`, `Supplier ${draft.name.trim()} updated · applies to ${n}`), icon: 'check' });
       setEditId(null); setDraft(null);
       refreshShared();
     } catch (err) {
@@ -135,7 +137,7 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 3 }}>
                     <span style={{ fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 500 }}>{s.name}</span>
-                    <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '2px 9px', borderRadius: 99 }}>{n} {t('prodotti', 'products')}</span>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '2px 9px', borderRadius: 99 }}>{productsCount(n)}</span>
                   </div>
                   {!isEdit && (
                     <div className="t-sm" style={{ color: 'var(--muted)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
@@ -154,7 +156,7 @@ export default function FornitoriSub({ suppliers, allProds, canWrite, refreshSha
               {isEdit && draft && (
                 <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--hair)' }}>
                   <SupplierForm draft={draft} setDraft={setDraft} t={t} lang={lang} />
-                  <div className="t-sm" style={{ color: 'var(--muted-2)', margin: '12px 0' }}>{t(`La modifica si applicherà a ${n} prodotti di questo fornitore.`, `Changes will apply to ${n} products from this supplier.`)}</div>
+                  <div className="t-sm" style={{ color: 'var(--muted-2)', margin: '12px 0' }}>{t(`La modifica si applicherà a ${productsCount(n)} di questo fornitore.`, `Changes will apply to ${productsCount(n)} from this supplier.`)}</div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button className="dk-btn dk-btn--ghost" style={{ color: 'var(--danger)', borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--hair))', marginRight: 'auto' }} disabled={busy} onClick={() => setToDelete(s)}><Icon name="x" size={15} color="var(--danger)" />{t('Elimina', 'Delete')}</button>
                     <button className="dk-btn dk-btn--ghost" onClick={() => { setEditId(null); setDraft(null); }}>{t('Annulla', 'Cancel')}</button>

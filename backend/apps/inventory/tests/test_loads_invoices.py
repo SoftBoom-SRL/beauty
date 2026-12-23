@@ -21,7 +21,7 @@ from django.db import DataError
 from django.test import TestCase, override_settings
 from ninja.errors import HttpError
 
-from apps.core.models import Salon
+from apps.core.models import ActivityLog, Salon
 from common.testing import staff_context
 
 from .. import csv_load
@@ -192,6 +192,8 @@ class LoadCsvRowIsolationTests(_InventorySetup):
             out = self._load_csv([{"name": "Nuovo siero", "qty": 3}], supplier_id=self.sup_a.id)
         self.assertEqual((out["created"], out["errors"]), (0, 1))
         self.assertFalse(Product.objects.filter(name="Nuovo siero").exists())
+        [row] = ActivityLog.objects.filter(salon=self.salon, type="stock.csv_loaded")
+        self.assertEqual(row.summary, "Carico CSV: 0 righe caricate, 0 prodotti creati, 1 errore")
 
     def test_an_ean_read_as_quantity_is_refused_before_writing(self):
         gel = self._product("Gel", sku="G1")

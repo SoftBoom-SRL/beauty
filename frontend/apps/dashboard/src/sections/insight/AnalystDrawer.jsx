@@ -68,7 +68,7 @@ export default function AnalystDrawer({ t, lang, fireToast, onClose, initialQues
           <div className="t-h3">Youty</div>
           <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Il tuo analista AI', 'Your AI analyst')}</div>
         </div>
-        <button className="dk-iconbtn" onClick={onClose}><Icon name="x" size={18} /></button>
+        <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} onClick={onClose}><Icon name="x" size={18} /></button>
       </div>
 
       <div ref={scroller} className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '16px 18px' }}>
@@ -107,7 +107,7 @@ export default function AnalystDrawer({ t, lang, fireToast, onClose, initialQues
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <div className="dk-search" style={{ flex: 1, width: 'auto', paddingRight: 6 }}>
             <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendTyped()} placeholder={t('Scrivi una domanda…', 'Type a question…')} />
-            <button onClick={sendTyped} style={{ width: 32, height: 32, borderRadius: 99, background: text.trim() ? 'var(--clay)' : 'var(--paper-2)', display: 'grid', placeItems: 'center', cursor: 'pointer', flexShrink: 0 }}>
+            <button aria-label={t('Invia', 'Send')} onClick={sendTyped} style={{ width: 32, height: 32, borderRadius: 99, background: text.trim() ? 'var(--clay)' : 'var(--paper-2)', display: 'grid', placeItems: 'center', cursor: 'pointer', flexShrink: 0 }}>
               <Icon name="send" size={15} color={text.trim() ? '#fff' : 'var(--muted-2)'} />
             </button>
           </div>

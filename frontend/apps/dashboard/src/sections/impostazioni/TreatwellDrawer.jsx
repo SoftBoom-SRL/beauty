@@ -342,7 +342,8 @@ export default function TreatwellDrawer({ onClose, onChange }) {
             <Section title={t('Scritture sul gestionale', 'Writes to the front-desk software')}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
                 <span style={{ opacity: busy ? 0.55 : 1, pointerEvents: busy ? 'none' : 'auto', marginTop: 2 }}>
-                  <Toggle on={!!status.writes_enabled} onChange={(on) => act(async () => setStatus(await treatwellApi.setWrites(on, connId)))} />
+                  <Toggle on={!!status.writes_enabled} onChange={(on) => act(async () => setStatus(await treatwellApi.setWrites(on, connId)))}
+                    label={t('Scritture sul gestionale', 'Writes to the front-desk software')} />
                 </span>
                 <span className="t-sm" style={{ lineHeight: 1.5 }}>
                   <b>{t('Scrivi sul gestionale le prenotazioni prese qui', 'Write bookings made here to the front-desk software')}</b><br />

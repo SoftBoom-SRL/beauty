@@ -30,14 +30,14 @@ export default function PrepaidForm({ services, form, setForm, onAdd, onCancel, 
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--hair)', borderRadius: 9, padding: '7px 9px', background: 'var(--surface)', width: 92, boxSizing: 'border-box' }}>
           <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-          <NumInput min={0} value={amt} onChange={(v) => set({ amt: v, edited: true })}
+          <NumInput money min={0} value={amt} onChange={(v) => set({ amt: v, edited: true })}
             aria-label={t('Prezzo di tutte le sedute', 'Price of all sessions')}
             style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: '100%' }} />
         </div>
         <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} disabled={!ready} onClick={() => onAdd(service, form.sessions, amt)}>
           <Icon name="plus" size={13} />{t('Aggiungi', 'Add')}
         </button>
-        {onCancel && <button className="dk-iconbtn" style={{ width: 30, height: 30 }} onClick={onCancel}><Icon name="x" size={14} /></button>}
+        {onCancel && <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} style={{ width: 30, height: 30 }} onClick={onCancel}><Icon name="x" size={14} /></button>}
       </div>
       <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 6 }}>
         {t('Il prezzo è quello di tutte le sedute: ogni visita ne scala una.', 'The price covers all sessions: each visit uses one.')}

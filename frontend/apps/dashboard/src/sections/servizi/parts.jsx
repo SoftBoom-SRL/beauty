@@ -31,7 +31,7 @@ export function PriceBox({ value, onChange, width = 110 }) {
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 12px', height: 42, background: 'var(--surface)', width }}>
       <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>€</span>
       <NumInput
-        min={0} value={value}
+        money min={0} value={value}
         onChange={onChange}
         style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, width: '100%' }}
       />

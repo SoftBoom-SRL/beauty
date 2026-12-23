@@ -66,7 +66,8 @@ const CHROMIUM_ARGS = [
 
 const SALON_SLUG = 'the-parlour';
 const OWNER = { email: 'sole@theparlour.it', password: 'theparlour' };
-// Cliente del seed con un appuntamento più tardi oggi (11:00, Taglio + Piega).
+// Cliente del seed con un appuntamento più tardi oggi (11:00, Taglio + Piega) e
+// uno fra qualche giorno (lo aggiunge seed.py).
 const OTP_CLIENT = { name: 'Giada Bellini', phone: '333 884 1120', e164: '+393338841120' };
 
 /* ------------------------------------------------------- normalizzazioni */
@@ -472,6 +473,13 @@ async function pickView(page, label, value) {
   else await content(page).getByRole('combobox', { name: 'Vista' }).selectOption(value);
 }
 
+/** «Ven 25»: la pillola di un giorno nella striscia dell'agenda. */
+function dayPill(d) {
+  const part = (opts) => new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', ...opts }).format(d);
+  const dow = part({ weekday: 'short' });
+  return new RegExp(`^${dow[0].toUpperCase()}${dow.slice(1, 3)}\\s*${part({ day: 'numeric' })}$`);
+}
+
 /* =========================================================== PASSI · dashboard */
 chain('dash', 'accesso', async (app) => {
   await app.page.goto(DASH + '/', { waitUntil: 'domcontentloaded' });
@@ -512,6 +520,10 @@ chain('dash', 'agenda', dashReset, [
     const d = dlg(page);
     await d.getByPlaceholder('Cerca per nome o telefono…').fill('Giada');
     await d.getByRole('option', { name: /Giada Bellini/ }).first().click();
+    // I servizi stanno in cartelle, una per categoria: si apre quella giusta.
+    // Nelle versioni di prima erano tutti in vista, e la cartella non c'è.
+    const folder = d.getByRole('button', { name: /^Capelli/ });
+    if (await folder.count()) await folder.click();
     await d.getByRole('button', { name: 'Taglio', exact: true }).click();
   }],
   ['dash.agenda.lista-attesa', async ({ page }) => {
@@ -541,7 +553,10 @@ chain('dash', 'agenda', dashReset, [
   }],
   ['dash.agenda.giorno-dopo', async ({ page }) => {
     await pickView(page, 'Giorno', 'day');
-    await content(page).getByRole('button', { name: /^Ven\s*25$/ }).click();
+    // la striscia finisce con la domenica: da lì si va avanti con la freccia
+    const pill = content(page).getByRole('button', { name: dayPill(new Date(NOW.getTime() + 24 * 3600 * 1000)) });
+    if (await pill.count()) await pill.click();
+    else await content(page).getByRole('button', { name: 'Giorno successivo' }).click();
   }],
   ['dash.notifiche', async ({ page }) => {
     await page.getByRole('button', { name: 'Notifiche' }).click();
@@ -559,7 +574,8 @@ chain('dash', 'agenda', dashReset, [
 ]);
 
 chain('dash', 'ricerca', dashReset, [
-  ['dash.ricerca', async ({ page }) => { await page.getByPlaceholder('Cerca clienti…').first().fill('Ricci'); }],
+  // «Cerca clienti o appuntamenti…»; nelle versioni di prima «Cerca clienti…»
+  ['dash.ricerca', async ({ page }) => { await page.getByPlaceholder(/^Cerca clienti/).first().fill('Ricci'); }],
 ]);
 
 chain('dash', 'cassa', dashReset, [
@@ -794,13 +810,14 @@ chain('client', 'accesso', clientReset, [
   }],
 ], { always: true });
 
-// L'app cliente naviga a stato, senza URL, e i sottotitoli hanno un «indietro»
-// senza nome accessibile: invece di tornare indietro, ogni ramo riparte dalla
-// home ricaricata (la sessione resta nel localStorage).
+// L'app cliente naviga a stato, senza URL: ogni ramo riparte dalla home
+// ricaricata (la sessione resta nel localStorage).
+// L'ultimo «Sposta» e l'ultimo «Annulla» sono della visita fra qualche giorno:
+// quella di oggi è sotto il preavviso del salone, e dall'app non si tocca più.
 chain('client', 'prenotazioni', clientReset, [
   ['client.prenotazioni', async ({ page }) => { await navTo(page, 'Prenotazioni'); }],
   ['client.sposta', async ({ page }) => {
-    await page.getByRole('button', { name: 'Sposta', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Sposta', exact: true }).last().click();
     await page.getByText('Scegli un nuovo orario', { exact: false }).waitFor();
   }],
   // si sceglie un orario e ci si ferma su «Conferma nuovo orario»
@@ -816,10 +833,18 @@ chain('client', 'home-azioni', clientReset, [
   }],
 ]);
 chain('client', 'annulla', clientReset, [
-  // dalla scheda del prossimo appuntamento in home; ci si ferma su «Sì, annulla»
+  // ci si ferma su «Sì, annulla»
   ['client.annulla', async ({ page }) => {
-    await page.getByRole('button', { name: 'Annulla appuntamento', exact: true }).click();
+    await navTo(page, 'Prenotazioni');
+    await page.getByRole('button', { name: 'Annulla', exact: true }).last().click();
     await page.getByRole('button', { name: 'Sì, annulla', exact: true }).waitFor();
+  }],
+]);
+chain('client', 'annulla-oggi', clientReset, [
+  // dalla scheda del prossimo appuntamento in home, quello di oggi
+  ['client.annulla.oggi', async ({ page }) => {
+    await page.getByRole('button', { name: 'Annulla appuntamento', exact: true }).click();
+    await page.getByText('Taglio + Piega').waitFor();
   }],
 ]);
 chain('client', 'portafoglio', clientReset, [
@@ -847,8 +872,9 @@ chain('client', 'prenota-loggata', clientReset, [
 ]);
 
 chain('client', 'lingua', clientReset, [
-  ['client.lingua.en', async ({ page }) => { await page.getByRole('button', { name: 'IT', exact: true }).click(); }],
-  ['client.lingua.it', async ({ page }) => { await page.getByRole('button', { name: 'EN', exact: true }).click(); }],
+  // il pulsante si chiama «Lingua: IT. Passa a EN»; nelle versioni di prima «IT»
+  ['client.lingua.en', async ({ page }) => { await page.getByRole('button', { name: /^(IT$|Lingua:)/ }).click(); }],
+  ['client.lingua.it', async ({ page }) => { await page.getByRole('button', { name: /^(EN$|Language:)/ }).click(); }],
 ]);
 // ultimo: l'uscita chiude la sessione della cliente
 chain('client', 'uscita', clientReset, [

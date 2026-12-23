@@ -173,7 +173,7 @@ export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, on
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div style={numCss}>
               {draft.reward_type !== 'discount_pct' && <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>}
-              <NumInput min={0} max={draft.reward_type === 'discount_pct' ? 100 : undefined} value={draft.reward_value} onChange={(reward_value) => set({ reward_value })}
+              <NumInput money={draft.reward_type !== 'discount_pct'} min={0} max={draft.reward_type === 'discount_pct' ? 100 : undefined} value={draft.reward_value} onChange={(reward_value) => set({ reward_value })}
                 style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 16, fontWeight: 700, width: 64 }} />
               {draft.reward_type === 'discount_pct' && <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>%</span>}
             </div>
@@ -242,7 +242,7 @@ export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, on
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', background: 'var(--surface-2)', borderRadius: 12 }}>
         <div style={{ flex: 1, fontWeight: 600, fontSize: 14 }}>{t('Programma attivo', 'Program active')}</div>
-        <Toggle on={!!draft.active} onChange={(v) => set({ active: v })} />
+        <Toggle on={!!draft.active} onChange={(v) => set({ active: v })} label={t('Programma attivo', 'Program active')} />
       </div>
     </DkModal>
   );

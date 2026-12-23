@@ -4,7 +4,7 @@
 // per tipo. Il registro si legge e basta: non si modifica né si cancella.
 import React, { useEffect, useState } from 'react';
 import { Icon, toastApiError } from '@youty/shared';
-import { DateInput, DkModal, appendPage } from '../../ui/index.js';
+import { DateInput, DkModal, appendPage, counted } from '../../ui/index.js';
 import { salesApi } from '../../api/sales.js';
 import { useLatestRequest } from '../../hooks/useLatestRequest.js';
 import { inputCss, methodLabel, money, saleDateLabel } from './lib.js';
@@ -66,7 +66,7 @@ export default function CorrectionsModal({ onClose, fireToast, t, lang }) {
         </div>
       ) : (
         <React.Fragment>
-          <div className="t-sm" style={{ color: 'var(--muted-2)', marginBottom: 8 }}>{data.count} {t('rettifiche', 'corrections')}</div>
+          <div className="t-sm" style={{ color: 'var(--muted-2)', marginBottom: 8 }}>{counted(data.count, t, ['rettifica', 'correction'], ['rettifiche', 'corrections'])}</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {data.items.map((item, i) => (
               <div key={item.id} style={{ display: 'flex', gap: 12, padding: '10px 4px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>

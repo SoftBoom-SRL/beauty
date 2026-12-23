@@ -27,7 +27,7 @@ const Cons = ({ label, sub, on, onChange }) => (
       <div style={{ fontWeight: 600, fontSize: 13.5 }}>{label}</div>
       {sub && <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5 }}>{sub}</div>}
     </div>
-    <Toggle on={on} onChange={onChange} />
+    <Toggle on={on} onChange={onChange} label={label} />
   </div>
 );
 
@@ -226,7 +226,7 @@ export default function NewClientModal({ client, onClose, onSaved, afterSave = '
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 42 }}>
           <Icon name="whatsapp" size={16} color="#3F9D58" />
           <span className="t-sm" style={{ fontWeight: 600, color: 'var(--ink-2)' }}>WhatsApp</span>
-          <Toggle on={f.wa} onChange={(v) => set('wa', v)} />
+          <Toggle on={f.wa} onChange={(v) => set('wa', v)} label="WhatsApp" />
         </div>
       </div>
       {phoneBad && <div className="t-sm" style={{ color: 'var(--danger)', fontWeight: 600, marginTop: 6 }}>{phoneBadMsg}</div>}
@@ -316,7 +316,7 @@ export default function NewClientModal({ client, onClose, onSaved, afterSave = '
           <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t('Caparra sempre richiesta', 'Deposit always required')}</div>
           <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5 }}>{t('Per chi ha saltato appuntamenti: la caparra scatta a ogni prenotazione.', 'For no-show prone clients: a deposit is required on every booking.')}</div>
         </div>
-        <Toggle on={f.deposit_always} onChange={(v) => set('deposit_always', v)} />
+        <Toggle on={f.deposit_always} onChange={(v) => set('deposit_always', v)} label={t('Caparra sempre richiesta', 'Deposit always required')} />
       </div>
 
       {!isEdit && (

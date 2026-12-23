@@ -105,7 +105,7 @@ export default function CouponSub() {
         <div className="dk-search" style={{ flex: 1, minWidth: 0, width: 'auto' }}>
           <Icon name="search" size={18} color="var(--muted-2)" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={codesVisible ? t('Cerca per codice o cliente…', 'Search by code or client…') : t('Cerca per cliente…', 'Search by client…')} />
-          {q && <button onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
+          {q && <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
         </div>
         <GroupedFilterMenu t={t} groups={[
           { label: t('Origine', 'Origin'), value: originF, set: setFilter(setOriginF), opts: [['all', t('Tutte', 'All')], ['manual', t('Manuale', 'Manual')], ['auto', t('Automatico', 'Automatic')], ['loyalty', t('Da fedeltà', 'From loyalty')]] },

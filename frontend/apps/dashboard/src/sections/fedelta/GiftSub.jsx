@@ -188,7 +188,7 @@ export default function GiftSub() {
             ? t('Cerca per codice, cliente, trattamento o pacchetto…', 'Search by code, client, treatment or package…')
             // codici mascherati (C21): il server non cerca per codice
             : t('Cerca per cliente, trattamento o pacchetto…', 'Search by client, treatment or package…')} />
-          {q && <button onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
+          {q && <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
         </div>
         <GroupedFilterMenu t={t} groups={[
           { label: t('Tipo', 'Type'), value: kindF, set: setFilter(setKindF), opts: [['all', t('Tutte', 'All')], ['gift', t('Regali', 'Gifts')], ['prepaid', t('Già pagati', 'Prepaid')], ['package', t('Pacchetti', 'Packages')]] },

@@ -31,6 +31,7 @@ from apps.staff.models import Operator
 # import CSV, così il telefono che è la chiave naturale dei contatti Yourang
 # coincide con quello con cui il cliente accede all'app.
 from common.phone import find_client_by_phone, is_real_number, normalize_phone, phone_key
+from common.utils import counted
 
 from .client import YourangClient
 from .connection import same_link
@@ -366,10 +367,12 @@ def _sync_clients(conn: YourangConnection, client: YourangClient, *, push: bool)
         # In testa: summarize_errors tiene i primi tre, e questo è l'unico che
         # il salone può correggere da sé.
         names = ", ".join(invalid[:3]) + (f" e altri {len(invalid) - 3}" if len(invalid) > 3 else "")
+        who = counted(len(invalid), "cliente", "clienti")
+        fate = "non è stato inviato" if len(invalid) == 1 else "non sono stati inviati"
         report.errors.insert(
             0,
-            f"{len(invalid)} clienti con un numero di telefono inesistente ({names}) "
-            "non sono stati inviati a Yourang: correggi il numero nella scheda",
+            f"{who} con un numero di telefono inesistente ({names}) {fate} a Yourang: "
+            "correggi il numero nella scheda",
         )
     return report
 

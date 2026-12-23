@@ -19,7 +19,7 @@ export default function ServedClients({ clients, q, setQ, onOpen, rev, t, lang }
         <Icon name="search" size={16} color="var(--muted-2)" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Cerca per nome o telefono…', 'Search by name or phone…')} />
         {q && (
-          <button onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center', background: 'transparent' }}>
+          <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center', background: 'transparent' }}>
             <Icon name="x" size={14} color="var(--muted-2)" />
           </button>
         )}

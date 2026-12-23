@@ -18,6 +18,7 @@ import { kindLabel } from '../clienti/consents.js';
 import {
   appOffNotice, appSwitches, changesSignedText, docBody, docForm, docProblems, emptyDocForm, listState, versionNotice,
 } from './consentDocs.js';
+import { counted } from '../../ui/counted.js';
 
 const areaCss = { ...inputCss, width: '100%', boxSizing: 'border-box', resize: 'vertical', lineHeight: 1.5 };
 
@@ -139,7 +140,7 @@ export default function ConsentDocsPage({ onBack }) {
   return (
     <div className="dk-page" style={{ maxWidth: 760 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
-        <button className="dk-iconbtn" onClick={onBack} style={{ width: 38, height: 38, borderRadius: 10, display: 'grid', placeItems: 'center', border: '1px solid var(--hair)', background: 'var(--surface)' }}><Icon name="chevL" size={18} /></button>
+        <button className="dk-iconbtn" aria-label={t('Indietro', 'Back')} onClick={onBack} style={{ width: 38, height: 38, borderRadius: 10, display: 'grid', placeItems: 'center', border: '1px solid var(--hair)', background: 'var(--surface)' }}><Icon name="chevL" size={18} /></button>
         <div style={{ flex: 1 }}>
           <div style={{ fontFamily: 'var(--serif)', fontSize: 26, fontWeight: 500 }}>{t('Moduli e consensi', 'Forms & consents')}</div>
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{t('Informativa privacy, consenso informato per trattamento, consenso marketing: le clienti li firmano sul tablet o dall’app.', 'Privacy notice, per-treatment informed consent, marketing consent: clients sign them on the tablet or in the app.')}</div>
@@ -219,7 +220,7 @@ export default function ConsentDocsPage({ onBack }) {
                 </div>
                 <div className="t-sm" style={{ color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {[
-                    d.signatures_count ? t(`${d.signatures_count} firme su questa versione`, `${d.signatures_count} signatures on this version`) : t('Non ancora firmato', 'Not signed yet'),
+                    d.signatures_count ? counted(d.signatures_count, t, ['firma su questa versione', 'signature on this version'], ['firme su questa versione', 'signatures on this version']) : t('Non ancora firmato', 'Not signed yet'),
                     d.service_ids.length ? d.service_ids.map(serviceName).join(', ') : null,
                   ].filter(Boolean).join(' · ')}
                 </div>
@@ -314,7 +315,7 @@ export default function ConsentDocsPage({ onBack }) {
                   style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '11px 13px', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left' }}>
                   <span style={{ fontWeight: 700 }}>v{v.version}</span>
                   {v.is_current && <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ok)', background: 'var(--ok-tint)', padding: '1px 8px', borderRadius: 99 }}>{t('in uso', 'in use')}</span>}
-                  <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{fmtDate(v.published_at, lang, { weekday: false })} · {t(`${v.signatures_count} firme`, `${v.signatures_count} signatures`)}</span>
+                  <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{fmtDate(v.published_at, lang, { weekday: false })} · {counted(v.signatures_count, t, ['firma', 'signature'], ['firme', 'signatures'])}</span>
                   <Icon name={versions.open === v.id ? 'chevU' : 'chevD'} size={15} color="var(--muted)" />
                 </button>
                 {versions.open === v.id && (

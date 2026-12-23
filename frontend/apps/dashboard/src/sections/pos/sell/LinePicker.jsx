@@ -26,7 +26,7 @@ export default function LinePicker({ type, q, onQ, onClose, items, products, sea
         <Icon name="search" size={15} color="var(--muted-2)" />
         <input autoFocus value={q} onChange={(e) => onQ(e.target.value)}
           placeholder={type === 'product' ? t('Cerca un prodotto…', 'Search a product…') : t('Cerca un servizio…', 'Search a service…')} />
-        <button onClick={onClose} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
+        <button aria-label={t('Chiudi', 'Close')} onClick={onClose} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
           <Icon name="x" size={14} color="var(--muted-2)" />
         </button>
       </div>

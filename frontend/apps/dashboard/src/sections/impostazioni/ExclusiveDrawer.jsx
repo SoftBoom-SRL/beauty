@@ -62,7 +62,7 @@ export default function ExclusiveDrawer({ onClose }) {
 
   return (
     <DkDrawer open onClose={onClose}>
-      <DrawerHead variant="modal" onClose={onClose} closeLabel={t('Chiudi', 'Close')} title="Exclusive Card"
+      <DrawerHead variant="modal" onClose={onClose} title="Exclusive Card"
         sub={t('Iscrizione annuale a pagamento con sconto sui prodotti in cassa', 'Paid yearly membership with a discount on products at the till')} />
       <div className="dk-modalbody" style={{ padding: '0 22px 22px' }}>
         {!isOwner && <div style={{ marginBottom: 14 }}><LockNote t={t} msg={t('Solo il titolare può modificare la Exclusive Card.', 'Only the owner can edit the Exclusive Card.')} /></div>}

@@ -276,13 +276,13 @@ export default function SvcEditModal({ service, categories, operators, services 
           In agenda va sotto il servizio durante il quale si fa, col suo
           prezzo, senza allungare l'appuntamento; da solo non si prenota. */}
       <FRow label={t('Aggiuntivo', 'Add-on')} hint={t('Si fa durante un altro servizio: aggiunge il prezzo, non il tempo', 'Done during another service: adds the price, not the time')}>
-        <Toggle on={draft.is_addon} onChange={(v) => set({ is_addon: v })} />
+        <Toggle on={draft.is_addon} onChange={(v) => set({ is_addon: v })} label={t('Aggiuntivo', 'Add-on')} />
       </FRow>
       {/* La variante che allunga il servizio («Capelli lunghi +15'»): stessa
           operatrice, subito dopo, e la visita dura di più. */}
       {draft.is_addon && (
         <FRow label={t('Allunga la durata', 'Adds time')} hint={t('La visita si allunga del suo tempo, subito dopo il servizio e con la stessa operatrice', 'The visit gets longer by its time, right after the service and with the same stylist')}>
-          <Toggle on={draft.addon_adds_time} onChange={(v) => set({ addon_adds_time: v })} />
+          <Toggle on={draft.addon_adds_time} onChange={(v) => set({ addon_adds_time: v })} label={t('Allunga la durata', 'Adds time')} />
         </FRow>
       )}
       {/* A quali servizi si aggiunge: nessuno scelto = a tutti, come prima.
@@ -355,7 +355,7 @@ export default function SvcEditModal({ service, categories, operators, services 
               <span style={{ flex: 1, minWidth: 110, fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 10px', height: 38, background: 'var(--surface)', width: 104 }}>
                 <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 600 }}>€</span>
-                <NumInput min={0} value={r.price} emptyValue="" zeroIsValue placeholder={numberField(draft.price || '', lang)} aria-label={t(`Prezzo a ${r.name}`, `Price at ${r.name}`)}
+                <NumInput money min={0} value={r.price} emptyValue="" zeroIsValue placeholder={numberField(draft.price || '', lang)} aria-label={t(`Prezzo a ${r.name}`, `Price at ${r.name}`)}
                   onChange={(v) => setLocRow(r.location_id, { price: v })}
                   style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 14, fontWeight: 600, width: '100%' }} />
               </span>
@@ -438,7 +438,7 @@ export default function SvcEditModal({ service, categories, operators, services 
       <FRow label={t('Servizio attivo', 'Service active')} hint={draft.active
         ? (archived ? t('Prenotabile: salvando esce dall’archivio', 'Bookable: saving takes it out of the archive') : t('Prenotabile', 'Bookable'))
         : (archived ? t('Archiviato, non prenotabile', 'Archived, not bookable') : t('In pausa, non prenotabile', 'Paused, not bookable'))}>
-        <Toggle on={draft.active} onChange={(v) => set({ active: v })} />
+        <Toggle on={draft.active} onChange={(v) => set({ active: v })} label={t('Servizio attivo', 'Service active')} />
       </FRow>
 
       {Number(draft.price) > 0 && (

@@ -4,7 +4,7 @@
 // fields and operators come from GET /api/automations/events-catalog.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon, Toggle, EmptyState, toastApiError } from '@youty/shared';
-import { DkModal } from '../../ui/index.js';
+import { DkModal, counted } from '../../ui/index.js';
 import { useDash, useLive } from '../../ctx.jsx';
 import Builder from './Builder.jsx';
 import { eventIcon, timingPhrase, catLabel, impossibleTiming } from './catalog.js';
@@ -111,7 +111,7 @@ export default function AutomazioniSection() {
             <div style={{ flex: 1, minWidth: 0 }}>
               {loading
                 ? <div className="skel" style={{ height: 16, width: 140 }} />
-                : <div className="t-meta" style={{ color: 'var(--clay-ink)' }}>{activeCount} {t('attive', 'active')} · {rules.length} {t('totali', 'total')}</div>}
+                : <div className="t-meta" style={{ color: 'var(--clay-ink)' }}>{counted(activeCount, t, ['attiva', 'active'], ['attive', 'active'])} · {counted(rules.length, t, ['totale', 'total'], ['totali', 'total'])}</div>}
               <div className="t-body" style={{ color: 'var(--muted)', marginTop: 4 }}>{t('Decidi quando partono, a chi e quale messaggio WhatsApp inviano.', 'Decide when they fire, to whom and which WhatsApp message they send.')}</div>
             </div>
             {canWrite && !loading && (
@@ -167,7 +167,7 @@ export default function AutomazioniSection() {
                       )}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
-                      <Toggle on={r.active} onChange={() => toggle(r)} />
+                      <Toggle on={r.active} onChange={() => toggle(r)} label={`${r.name}: ${t('attiva', 'active')}`} />
                       {canWrite && (
                         <button className="dk-iconbtn" title={t('Elimina', 'Delete')} onClick={() => setConfirmDel(r)} style={{ width: 28, height: 28, borderRadius: 8, color: 'var(--muted)' }}>
                           <Icon name="x" size={14} />

@@ -7,6 +7,7 @@ import { useKeepOnScreen } from '../../../hooks/useKeepOnScreen.js';
 import { fmtMoney, opDisplay } from '../lib.js';
 import { loadRatio, loadTone, LOAD_TONES, statusCounts, sortByStart, operatorRows, dayLabel, pctLabel } from '../monthLib.js';
 import { ApptLine, Bar, OpRow } from './DayParts.jsx';
+import { counted } from '../../../ui/counted.js';
 
 export const POP_W = 320;
 const POP_MAX_APPTS = 12;   // appuntamenti nel popover, poi "+N"
@@ -33,7 +34,7 @@ export default function DayPopover({ hover, day, t, lang, showRevenue, opById, o
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 700, fontSize: 14, textTransform: 'capitalize' }}>{label}</div>
           <div className="t-sm" style={{ fontSize: 12 }}>
-            {day.count ? t(`${day.count} appuntamenti`, `${day.count} appointments`) : t('Nessun appuntamento', 'No appointments')}
+            {day.count ? counted(day.count, t, ['appuntamento', 'appointment'], ['appuntamenti', 'appointments']) : t('Nessun appuntamento', 'No appointments')}
             {showRevenue && day.count > 0 && ` · ${fmtMoney(day.revenue, lang)}`}
           </div>
         </div>
@@ -79,7 +80,7 @@ export default function DayPopover({ hover, day, t, lang, showRevenue, opById, o
             const svc = (a.services || []).join(' + ');
             return <ApptLine key={a.id} a={a} color={opColors[a.operator_id]} t={t} detail={[who, svc].filter(Boolean).join(' · ')} />;
           })}
-          {appts.length > POP_MAX_APPTS && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', paddingLeft: 8 }}>+{appts.length - POP_MAX_APPTS} {t('altri', 'more')}</span>}
+          {appts.length > POP_MAX_APPTS && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', paddingLeft: 8 }}>+{counted(appts.length - POP_MAX_APPTS, t, ['altro', 'more'], ['altri', 'more'])}</span>}
         </div>
       )}
 

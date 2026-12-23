@@ -18,6 +18,7 @@ import {
   DURATION_UNITS, FIELDS, REQUIRED, buildRows, distinctNames, groupVisits, guessDurationUnit, guessMapping,
   looksLikeHeader, matchNames, operatorOptions, serviceOptions, visitPayload,
 } from '../lib/importVisits.js';
+import { counted } from '../../../ui/counted.js';
 
 /* Ogni visita rivalida turni e sovrapposizioni sul server: blocchi piccoli,
  * così la barra avanza e una richiesta non resta appesa per un minuto. */
@@ -141,7 +142,7 @@ export default function ImportApptsModal({ onClose }) {
         setProgress(Math.min(100, Math.round(((i + CHUNK) / visits.length) * 100)));
       }
       setResult(total);
-      fireToast({ msg: t(`${total.created} appuntamenti importati`, `${total.created} appointments imported`), icon: 'check' });
+      fireToast({ msg: counted(total.created, t, ['appuntamento importato', 'appointment imported'], ['appuntamenti importati', 'appointments imported']), icon: 'check' });
     } catch (err) {
       const msg = apiErrorText(err, t);
       setResult({ ...total, failedAt: i, failMsg: msg });
@@ -217,7 +218,7 @@ export default function ImportApptsModal({ onClose }) {
     <DkModal open onClose={close} title={t('Importa appuntamenti', 'Import appointments')} sub={stepTitle} width={860}
       foot={<React.Fragment>
         <span className="t-sm" style={{ marginRight: 'auto', color: 'var(--muted)' }}>
-          {table.length ? t(`${dataRows.length} righe · ${visits.length} visite importabili`, `${dataRows.length} rows · ${visits.length} importable visits`) : ''}
+          {table.length ? counted(dataRows.length, t, ['riga', 'row'], ['righe', 'rows']) + ' · ' + counted(visits.length, t, ['visita importabile', 'importable visit'], ['visite importabili', 'importable visits']) : ''}
         </span>
         {step > 1 && <button className="dk-btn dk-btn--ghost" onClick={() => setStep(step - 1)} disabled={busy}><Icon name="chevL" size={15} />{t('Indietro', 'Back')}</button>}
         <button className="dk-btn dk-btn--ghost" onClick={onClose} disabled={busy}>{t('Annulla', 'Cancel')}</button>
@@ -256,7 +257,7 @@ export default function ImportApptsModal({ onClose }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} />{t('La prima riga è l’intestazione', 'First row is the header')}
+              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} label={t('La prima riga è l’intestazione', 'First row is the header')} />{t('La prima riga è l’intestazione', 'First row is the header')}
             </label>
             {encodingPicker}
             <div style={{ flex: 1 }} />
@@ -318,7 +319,7 @@ export default function ImportApptsModal({ onClose }) {
           </div>
           {unmatched > 0 && (
             <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', color: 'var(--warn)', fontSize: 12.5, fontWeight: 600 }}>
-              <Icon name="alert" size={14} color="var(--warn)" />{t(`${unmatched} nomi non abbinati: ${excluded} righe resteranno fuori`, `${unmatched} unmatched names: ${excluded} rows will be left out`)}
+              <Icon name="alert" size={14} color="var(--warn)" />{counted(unmatched, t, ['nome non abbinato', 'unmatched name'], ['nomi non abbinati', 'unmatched names'])}: {counted(excluded, t, ['riga resterà fuori', 'row will be left out'], ['righe resteranno fuori', 'rows will be left out'])}
             </div>
           )}
         </div>
@@ -346,8 +347,8 @@ export default function ImportApptsModal({ onClose }) {
             {visits.length > 200 && <div className="t-sm" style={{ padding: '8px 12px', color: 'var(--muted-2)' }}>{t(`… e altre ${visits.length - 200} visite`, `… and ${visits.length - 200} more visits`)}</div>}
           </div>
           <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 8, lineHeight: 1.5 }}>
-            {t(`${visits.length} visite da ${visits.reduce((n, v) => n + v.items.length, 0)} righe: i servizi in fila della stessa cliente diventano una visita sola.`, `${visits.length} visits from ${visits.reduce((n, v) => n + v.items.length, 0)} rows: back-to-back services of the same client become one visit.`)}
-            {excluded > 0 ? t(` ${excluded} righe fuori perché non abbinate.`, ` ${excluded} rows left out as unmatched.`) : ''}
+            {counted(visits.length, t, ['visita', 'visit'], ['visite', 'visits'])} {t('da', 'from')} {counted(visits.reduce((n, v) => n + v.items.length, 0), t, ['riga', 'row'], ['righe', 'rows'])}: {t('i servizi in fila della stessa cliente diventano una visita sola.', 'back-to-back services of the same client become one visit.')}
+            {excluded > 0 ? ' ' + counted(excluded, t, ['riga fuori perché non abbinata.', 'row left out as unmatched.'], ['righe fuori perché non abbinate.', 'rows left out as unmatched.']) : ''}
             {' '}{t('Una cliente senza numero entra solo se in rubrica c’è una sola scheda con quel nome; con il numero, se manca viene creata.', 'A client without a number is imported only if exactly one profile has that name; with a number, a missing client is created.')}
           </div>
           {skippedRows.length > 0 && (

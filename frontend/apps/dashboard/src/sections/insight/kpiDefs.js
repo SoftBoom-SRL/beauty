@@ -1,6 +1,6 @@
 // kpiDefs.js — maps GET /api/insights/kpis fields onto the prototype's customizable
 // 4-of-N KPI band (`ALL_KPIS` in desktop-insight.jsx). Favorites persist to localStorage.
-import { todayStr } from '@youty/shared';
+import { fmtNumber, todayStr } from '@youty/shared';
 
 export const KPI_FAVS_KEY = 'dk-insight-kpi-favs';
 export const DEFAULT_FAVS = ['revenue', 'appointments_count', 'avg_ticket', 'occupancy_pct'];
@@ -135,7 +135,7 @@ export function buildAllKpis(cur, prev, t, lang, eur, curCmp) {
     },
     avg_frequency: {
       label: t('Frequenza media', 'Avg frequency'),
-      value: Number(cur.avg_frequency).toFixed(1) + ' ' + t('visite/cliente', 'visits/client'),
+      value: fmtNumber(cur.avg_frequency, lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' ' + t('visite/cliente', 'visits/client'),
       delta: pctDelta(cc.avg_frequency, prev?.avg_frequency),
     },
   };

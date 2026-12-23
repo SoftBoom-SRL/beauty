@@ -202,7 +202,7 @@ function RuleCard({ rule, fields, open, onToggleOpen, onSave, onDelete, drafts, 
     <div className="dk-card" style={{ boxShadow: 'none', border: '1px solid var(--hair)', borderLeft: '3px solid ' + (rule.active ? 'var(--clay)' : 'var(--faint)'), opacity: rule.active ? 1 : 0.65 }}>
       {/* compact row — the rule as a sentence */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '12px 14px', cursor: 'pointer' }} onClick={onToggleOpen}>
-        <span onClick={(e) => e.stopPropagation()}><Toggle on={rule.active} onChange={toggleActive} /></span>
+        <span onClick={(e) => e.stopPropagation()}><Toggle on={rule.active} onChange={toggleActive} label={t('Regola attiva', 'Rule active')} /></span>
         <div style={{ flex: 1, minWidth: 0, fontSize: 13.5, lineHeight: 1.45 }}>
           <span style={{ fontWeight: 800, fontSize: 11, letterSpacing: '0.08em', color: 'var(--clay-ink)', background: 'var(--clay-tint)', padding: '2px 7px', borderRadius: 6, marginRight: 7 }}>{t('SE', 'IF')}</span>
           <strong>{sentence}</strong>

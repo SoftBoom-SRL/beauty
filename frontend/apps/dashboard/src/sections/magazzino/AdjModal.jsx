@@ -157,7 +157,7 @@ export default function AdjModal({ prod, type, onClose, onDone, byLocation = fal
           <Icon name="arrowDn" size={14} color={file ? 'var(--clay-ink)' : 'var(--muted-2)'} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}>{file ? file.name : t('Allega fattura (opz.)', 'Attach invoice (opt.)')}</span>
           <input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files[0] || null)} style={{ display: 'none' }} />
-          {file && <button onClick={(e) => { e.preventDefault(); setFile(null); }} style={{ border: 'none', background: 'transparent', cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={13} color="var(--muted-2)" /></button>}
+          {file && <button aria-label={t('Togli il file', 'Remove the file')} onClick={(e) => { e.preventDefault(); setFile(null); }} style={{ border: 'none', background: 'transparent', cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={13} color="var(--muted-2)" /></button>}
         </label>
       )}
     </DkModal>

@@ -3,7 +3,7 @@
 // split, clients-by-category breakdown). No chart library — plain divs/SVG, same as the
 // prototype.
 import React from 'react';
-import { ProgressBar, WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, fmtEur, fmtEurNoFree } from '@youty/shared';
+import { ProgressBar, WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_IT, fmtEur, fmtEurNoFree, fmtNumber } from '@youty/shared';
 import { occupancyStats } from './chartMath.js';
 
 export const CATEGORY_PALETTE = [
@@ -130,7 +130,7 @@ export function OccupancyByWeekday({ rows, lang, t }) {
 }
 
 /** New vs returning split — from kpis.new_clients / kpis.returning_clients. */
-export function NewVsReturning({ cur, t }) {
+export function NewVsReturning({ cur, lang, t }) {
   const nw = cur?.new_clients || 0;
   const rt = cur?.returning_clients || 0;
   const tot = nw + rt || 1;
@@ -157,7 +157,7 @@ export function NewVsReturning({ cur, t }) {
         </div>
         <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
           <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Frequenza media', 'Avg frequency')}</div>
-          <div className="t-num" style={{ fontSize: 20, marginTop: 3 }}>{Number(cur?.avg_frequency || 0).toFixed(1)} {t('visite', 'visits')}</div>
+          <div className="t-num" style={{ fontSize: 20, marginTop: 3 }}>{fmtNumber(cur?.avg_frequency || 0, lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} {t('visite', 'visits')}</div>
         </div>
       </div>
     </React.Fragment>
