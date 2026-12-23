@@ -55,7 +55,8 @@ CURSOR_MAX_AGE = dt.timedelta(hours=3)
 CURSOR_MARGIN = dt.timedelta(minutes=1)
 # Quanti giorni si rileggono: dopo una pausa, e la prima volta o su richiesta.
 RESYNC_DAYS, WIDE_DAYS = 91, 182
-# Quante volte si ricomincia prima di fare a meno di un appuntamento che non si lascia leggere.
+# Quante volte si ricomincia prima di fare a meno di un appuntamento che non si lascia
+# leggere, o che non entra in agenda.
 LOOKUP_FAILURES = 3
 BATCH = 200
 CUSTOMERS_BATCH = 500
@@ -289,7 +290,13 @@ class Worker:
         await self._take(*news)
 
     async def _take(self, *packets: dict) -> None:
-        """Porta qui le modifiche di Treatwell: dati di riferimento, clienti, appuntamenti."""
+        """Porta qui le modifiche di Treatwell: dati di riferimento, clienti, appuntamenti.
+
+        Se uno non entra (un inciampo del database) il lavoro si interrompe dopo gli
+        altri, e il recupero lo ritrova: il cursore non avanza. Prima avanzava, la
+        prenotazione restava fuori e il suo orario si rivendeva (n. 3 della revisione
+        del 23/12/2026). Se non entra mai se ne fa a meno, e lo si dice al salone.
+        """
         def every(key):
             return [row for data in packets for row in data.get(key) or []]
 
@@ -304,8 +311,15 @@ class Worker:
             return
         theirs = {row["customer_id"] for row in rows if row["customer_id"] and row["state"] in ACTIVE_STATES}
         cards = await self.driver.customers(await self.store.unknown_customers(theirs)) if theirs else []
+        failed = set()
         for chunk in _chunks(rows):
-            await self.store.apply(chunk, [normalize_customer(card) for card in cards])
+            report = await self.store.apply(chunk, [normalize_customer(card) for card in cards])
+            failed.update(report["failed"])
+        if not failed:
+            return
+        if self._failures < LOOKUP_FAILURES:
+            raise TreatwellError("Una prenotazione non è entrata in agenda: si riprova da solo", code="NOT_APPLIED")
+        await self.store.not_applied([row for row in rows if as_int(row["id"]) in failed])
 
     def _normalized(self, appointment) -> dict | None:
         try:

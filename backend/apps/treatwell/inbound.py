@@ -82,6 +82,7 @@ class ApplyReport:
     skipped: int = 0
     unmapped_staff: set = field(default_factory=set)
     errors: list = field(default_factory=list)
+    failed: list[int] = field(default_factory=list)   # gli appuntamenti di `errors`
 
     @property
     def changed(self) -> bool:
@@ -97,6 +98,7 @@ class ApplyReport:
             "skipped": self.skipped,
             "unmapped_staff": sorted(self.unmapped_staff),
             "errors": self.errors[:20],
+            "failed": self.failed,
         }
 
 
@@ -176,6 +178,7 @@ class _Arrivals:
         except Exception as exc:  # noqa: BLE001
             logger.exception("Treatwell: appuntamento %s non applicato", tw_id)
             self.report.errors.append(f"#{tw_id}: {exc}"[:200])
+            self.report.failed.append(tw_id)
 
     def _read(self, appointments: list[dict]) -> dict[int, Row]:
         """Gli appuntamenti che dicono qualcosa; di due annunci dello stesso vale il più recente."""
