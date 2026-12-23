@@ -200,7 +200,7 @@ export default function ServiziSub({ services, loading, categories, operators, c
                             : <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, fontSize: 12 }}>{t('Archiviato', 'Archived')}</span>
                         ) : (
                           <React.Fragment>
-                            {canEdit ? <Toggle on={s.active} onChange={(v) => onToggleActive(s, v)} /> : null}
+                            {canEdit ? <Toggle on={s.active} onChange={(v) => onToggleActive(s, v)} label={`${svcName(s, lang)}: ${t('attivo', 'active')}`} /> : null}
                             <span className="t-sm" style={{ color: s.active ? 'var(--ok)' : 'var(--muted)', fontWeight: 600, fontSize: 12 }}>{s.active ? t('Attivo', 'Active') : t('In pausa', 'Paused')}</span>
                           </React.Fragment>
                         )}

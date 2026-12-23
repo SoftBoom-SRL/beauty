@@ -4,7 +4,7 @@
 // primo clic, senza chiedere niente: un clic sbagliato su una riga accanto e il
 // lavoro era fatto. Le azioni distruttive chiedono, le altre no.
 import React from 'react';
-import { Icon } from '@youty/shared';
+import { Icon, useT } from '@youty/shared';
 import DkModal from './DkModal.jsx';
 
 /* `confirmDisabled`: spegne solo il pulsante di conferma (per esempio mentre si
@@ -15,6 +15,7 @@ export default function DkConfirm({
   open, onClose, onCancel, onConfirm, title, message, detail,
   confirmLabel, cancelLabel, busy = false, danger = true, confirmDisabled = false,
 }) {
+  const { t } = useT();
   return (
     <DkModal
       open={open}
@@ -24,7 +25,7 @@ export default function DkConfirm({
       foot={(
         <React.Fragment>
           <button className="dk-btn dk-btn--ghost" onClick={onCancel || onClose} disabled={busy}>
-            {cancelLabel || 'Annulla'}
+            {cancelLabel || t('Annulla', 'Cancel')}
           </button>
           <button
             className={danger ? 'dk-btn dk-btn--danger' : 'dk-btn dk-btn--clay'}
@@ -33,7 +34,7 @@ export default function DkConfirm({
             style={danger ? { background: 'var(--danger)', color: '#fff' } : undefined}
           >
             <Icon name={danger ? 'alert' : 'check'} size={16} color="#fff" />
-            {confirmLabel || 'Conferma'}
+            {confirmLabel || t('Conferma', 'Confirm')}
           </button>
         </React.Fragment>
       )}

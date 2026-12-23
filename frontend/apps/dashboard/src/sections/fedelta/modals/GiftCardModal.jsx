@@ -122,7 +122,7 @@ export default function GiftCardModal({ onClose, onSaved, t, lang, fireToast, se
               <Icon name={prepaid ? 'wallet' : 'gift'} size={16} color="var(--clay-ink)" />
               <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{svcName(service)}</span>
               <span className="t-num" style={{ fontWeight: 700 }}>{fmtEur(Number(service.price), lang)}</span>
-              <button onClick={() => setService(null)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>
+              <button aria-label={t('Cambia servizio', 'Change service')} onClick={() => setService(null)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>
             </div>
           ) : (
             <div style={{ position: 'relative', marginBottom: 10 }}>

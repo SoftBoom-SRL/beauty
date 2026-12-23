@@ -242,7 +242,7 @@ export default function LoyaltyEditModal({ draft, setDraft, onClose, onSaved, on
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', background: 'var(--surface-2)', borderRadius: 12 }}>
         <div style={{ flex: 1, fontWeight: 600, fontSize: 14 }}>{t('Programma attivo', 'Program active')}</div>
-        <Toggle on={!!draft.active} onChange={(v) => set({ active: v })} />
+        <Toggle on={!!draft.active} onChange={(v) => set({ active: v })} label={t('Programma attivo', 'Program active')} />
       </div>
     </DkModal>
   );

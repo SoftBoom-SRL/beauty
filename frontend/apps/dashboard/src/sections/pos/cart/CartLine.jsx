@@ -59,15 +59,15 @@ export default function CartLine({ l, val, d, onPatch, onStep, onRemove, t, lang
         )}
         {countable ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-            <button className="dk-iconbtn" style={{ width: 26, height: 26, fontSize: 16, fontWeight: 700, lineHeight: 1, color: 'var(--ink-2)' }}
+            <button className="dk-iconbtn" aria-label={l.qty === 1 ? t('Togli', 'Remove') : t('Uno in meno', 'One less')} style={{ width: 26, height: 26, fontSize: 16, fontWeight: 700, lineHeight: 1, color: 'var(--ink-2)' }}
               onClick={() => (l.qty === 1 ? onRemove(l.key) : onStep(l, -1))}>
               {l.qty === 1 ? <Icon name="x" size={13} /> : '−'}
             </button>
             <span className="t-num" style={{ minWidth: 18, textAlign: 'center', fontWeight: 700, fontSize: 13.5 }}>{l.qty}</span>
-            <button className="dk-iconbtn" style={{ width: 26, height: 26 }} onClick={() => onStep(l, 1)}><Icon name="plus" size={13} /></button>
+            <button className="dk-iconbtn" aria-label={t('Uno in più', 'One more')} style={{ width: 26, height: 26 }} onClick={() => onStep(l, 1)}><Icon name="plus" size={13} /></button>
           </div>
         ) : (
-          <button className="dk-iconbtn" style={{ width: 26, height: 26, flexShrink: 0 }} onClick={() => onRemove(l.key)}><Icon name="x" size={13} /></button>
+          <button className="dk-iconbtn" aria-label={t('Togli', 'Remove')} style={{ width: 26, height: 26, flexShrink: 0 }} onClick={() => onRemove(l.key)}><Icon name="x" size={13} /></button>
         )}
       </div>
     </div>

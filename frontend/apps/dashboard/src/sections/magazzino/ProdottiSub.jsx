@@ -213,7 +213,7 @@ export default function ProdottiSub({ cats, suppliers, allProds, prodsPartial, c
                       <span className="t-num" style={{ fontSize: 14.5, minWidth: 24, textAlign: 'center' }}>{fmtQty(qtyN, lang)}</span>
                       <button className="dk-iconbtn" disabled={!canWrite} style={{ width: 30, height: 30, borderRadius: 9, fontSize: 19, fontWeight: 600, border: 'none', background: 'var(--clay)', color: '#fff', opacity: canWrite ? 1 : 0.4 }} onClick={() => setAdj({ prod: p, type: 'carico' })} title={t('Carico', 'Receive')}>+</button>
                     </div>
-                    <button className="dk-iconbtn" style={{ width: 32, height: 32, borderRadius: 9 }} onClick={(e) => { e.stopPropagation(); setSelProd(p); }}><Icon name="edit" size={15} /></button>
+                    <button className="dk-iconbtn" aria-label={t('Modifica', 'Edit')} style={{ width: 32, height: 32, borderRadius: 9 }} onClick={(e) => { e.stopPropagation(); setSelProd(p); }}><Icon name="edit" size={15} /></button>
                   </div>
                 );
               })}

@@ -250,7 +250,7 @@ export default function BulkImportModal({ onClose }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} />{t('La prima riga è l’intestazione', 'First row is the header')}
+              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} label={t('La prima riga è l’intestazione', 'First row is the header')} />{t('La prima riga è l’intestazione', 'First row is the header')}
               {hasHeader == null && <span className="t-sm" style={{ color: 'var(--muted-2)' }}>· {t('rilevato', 'detected')}</span>}
             </label>
             {encodingPicker}
@@ -298,7 +298,7 @@ export default function BulkImportModal({ onClose }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <Toggle on={updateExisting} onChange={setUpdateExisting} />
+              <Toggle on={updateExisting} onChange={setUpdateExisting} label={t('Aggiorna i clienti già in rubrica', 'Update clients already on file')} />
               <span>{t('Aggiorna i clienti già in rubrica', 'Update clients already on file')} <span className="t-sm" style={{ color: 'var(--muted)', fontWeight: 500 }}>· {t('stesso telefono e nome, o stessa email; senza numero, stesso nome; i campi vuoti nel file non cancellano nulla', 'same phone and name, or same email; without a number, same name; blank cells never erase data')}</span></span>
             </label>
             <div style={{ flex: 1 }} />

@@ -24,13 +24,13 @@ const AoPills = ({ value, onChange, options, disabled }) => (
   </div>
 );
 
-const AoStepper = ({ value, onChange, min = 0, max = 999, step = 5, suffix, disabled }) => (
+const AoStepper = ({ value, onChange, min = 0, max = 999, step = 5, suffix, disabled, t }) => (
   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 5px 0 10px', height: 40, background: 'var(--surface)', opacity: disabled ? 0.55 : 1 }}>
     <NumInput integer min={min} max={max} value={value} disabled={disabled} onChange={onChange} style={{ width: 46, border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 700, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }} />
     {suffix && <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700, marginRight: 2 }}>{suffix}</span>}
     <div style={{ display: 'flex', flexDirection: 'column' }}>
-      <button disabled={disabled} onClick={() => onChange(Math.min(max, value + step))} style={{ border: 'none', background: 'transparent', cursor: disabled ? 'default' : 'pointer', padding: '1px 4px', lineHeight: 1, color: 'var(--muted)' }}><Icon name="chevD" size={12} color="var(--muted)" style={{ transform: 'rotate(180deg)' }} /></button>
-      <button disabled={disabled} onClick={() => onChange(Math.max(min, value - step))} style={{ border: 'none', background: 'transparent', cursor: disabled ? 'default' : 'pointer', padding: '1px 4px', lineHeight: 1, color: 'var(--muted)' }}><Icon name="chevD" size={12} color="var(--muted)" /></button>
+      <button aria-label={t('Aumenta', 'Increase')} disabled={disabled} onClick={() => onChange(Math.min(max, value + step))} style={{ border: 'none', background: 'transparent', cursor: disabled ? 'default' : 'pointer', padding: '1px 4px', lineHeight: 1, color: 'var(--muted)' }}><Icon name="chevD" size={12} color="var(--muted)" style={{ transform: 'rotate(180deg)' }} /></button>
+      <button aria-label={t('Diminuisci', 'Decrease')} disabled={disabled} onClick={() => onChange(Math.max(min, value - step))} style={{ border: 'none', background: 'transparent', cursor: disabled ? 'default' : 'pointer', padding: '1px 4px', lineHeight: 1, color: 'var(--muted)' }}><Icon name="chevD" size={12} color="var(--muted)" /></button>
     </div>
   </div>
 );
@@ -205,7 +205,7 @@ export default function BookingsOptimPage({ onBack }) {
             {t('La sera prima, il sistema calcola se spostando solo chi ha aderito riesce a compattare la giornata. Se la cliente viene effettivamente spostata, riceve in automatico un coupon con la percentuale di sconto che imposti, valido sul prossimo appuntamento.', 'The evening before, the system calculates whether moving only those who opted in can compact the day. If the client is actually moved, she automatically receives a coupon with the discount percentage you set, valid on the next appointment.')}
           </React.Fragment>}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <span style={{ opacity: ro ? 0.55 : 1, pointerEvents: ro ? 'none' : 'auto' }}><Toggle on={flexOn} onChange={setFlexOn} /></span>
+            <span style={{ opacity: ro ? 0.55 : 1, pointerEvents: ro ? 'none' : 'auto' }}><Toggle on={flexOn} onChange={setFlexOn} label={t('Clienti flessibili', 'Flexible clients')} /></span>
             <span className="t-sm" style={{ fontWeight: 600, color: flexOn ? 'var(--ok)' : 'var(--muted)' }}>{flexOn ? t('Attivo', 'On') : t('Disattivato', 'Off')}</span>
           </div>
           {flexOn && (
@@ -215,14 +215,14 @@ export default function BookingsOptimPage({ onBack }) {
                   <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t('Finestra di spostamento', 'Move window')}</div>
                   <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 1 }}>{t('Di quanto al massimo può slittare l’orario', 'How far the time can shift at most')}</div>
                 </div>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>±</span><AoStepper value={flexWindow} onChange={setFlexWindow} min={5} max={120} step={5} suffix={t('min', 'min')} disabled={ro} /></div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>±</span><AoStepper t={t} value={flexWindow} onChange={setFlexWindow} min={5} max={120} step={5} suffix={t('min', 'min')} disabled={ro} /></div>
               </div>
               <div style={{ padding: '12px 15px', background: 'var(--surface-2)', borderRadius: 11, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ flex: 1, minWidth: 150 }}>
                   <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t('Coupon di cortesia se spostata', 'Courtesy coupon if moved')}</div>
                   <div className="t-sm" style={{ color: 'var(--muted-2)', marginTop: 1 }}>{t('Sconto sul prossimo appuntamento', 'Discount on the next appointment')}</div>
                 </div>
-                <AoStepper value={flexReward} onChange={setFlexReward} min={0} max={50} step={5} suffix="%" disabled={ro} />
+                <AoStepper t={t} value={flexReward} onChange={setFlexReward} min={0} max={50} step={5} suffix="%" disabled={ro} />
               </div>
             </div>
           )}

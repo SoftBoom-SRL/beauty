@@ -231,10 +231,10 @@ openModal('newappt', { prefill: { start, operatorId } });
 - Chip selezionabili: `.dk-pill` (`--on`, `--tint` con `--pill-c`, `--muted`);
   orari: `.dk-slot` / `.dk-slot--on`. Lo stato «scelto» deve essere
   inequivocabile (bordo scuro, grassetto, spunta), mai solo una tinta.
-- Un pulsante con la sola icona ha `aria-label={t('…', '…')}` (o `title`): senza, un
-  lettore di schermo dice solo «pulsante». Nella web app lo controlla il lint
-  (`lint/button-name.mjs`); i campi hanno il testo di almeno 16px, sotto Safari su
-  iPhone ingrandisce la pagina.
+- Un pulsante con la sola icona ha `aria-label={t('…', '…')}` (o `title`) e un
+  `Toggle` ha `label`: senza, un lettore di schermo dice solo «pulsante». Lo
+  controlla il lint (`lint/button-name.mjs`). Nella web app i campi hanno il testo di
+  almeno 16px, sotto Safari su iPhone ingrandisce la pagina.
 - Il pulsante principale non si spegne in silenzio: `aria-disabled` e, al clic,
   un toast che dice cosa manca (vedi la lista di controllo di `NewApptModal`).
 - Colori solo da variabili CSS (`var(--clay)`, `var(--ok-tint)`, …): il

@@ -88,8 +88,8 @@ export default function OrdiniSub({ isOwner, liveTick }) {
       {count > PAGE && (
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginTop: 12 }}>
           <span className="t-sm" style={{ color: 'var(--muted)' }}>{offset + 1}–{Math.min(offset + PAGE, count)} / {count}</span>
-          <button className="dk-btn dk-btn--ghost" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}><Icon name="chevL" size={15} /></button>
-          <button className="dk-btn dk-btn--ghost" disabled={offset + PAGE >= count} onClick={() => setOffset(offset + PAGE)}><Icon name="chevR" size={15} /></button>
+          <button className="dk-btn dk-btn--ghost" aria-label={t('Pagina precedente', 'Previous page')} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}><Icon name="chevL" size={15} /></button>
+          <button className="dk-btn dk-btn--ghost" aria-label={t('Pagina successiva', 'Next page')} disabled={offset + PAGE >= count} onClick={() => setOffset(offset + PAGE)}><Icon name="chevR" size={15} /></button>
         </div>
       )}
 

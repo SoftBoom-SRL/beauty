@@ -142,7 +142,7 @@ export default function ProfileTab({
                 <div data-inactive-booked className="t-sm" style={{ color: 'var(--warn)', marginTop: 4 }}>{bookedNotice(operator, t, lang)}</div>
               )}
             </div>
-            <button className={'swt press' + (form.active ? ' swt--on' : '')} disabled={!canTeam} onClick={() => canTeam && setForm((f) => ({ ...f, active: !f.active }))} aria-pressed={form.active} />
+            <button aria-label={t('Operatrice attiva', 'Active stylist')} className={'swt press' + (form.active ? ' swt--on' : '')} disabled={!canTeam} onClick={() => canTeam && setForm((f) => ({ ...f, active: !f.active }))} aria-pressed={form.active} />
           </div>
           {onDelete && (
             <button type="button" onClick={onDelete} data-delete-operator

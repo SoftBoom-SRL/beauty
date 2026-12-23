@@ -9,6 +9,22 @@ import { consentStamp, dateTimeLabel } from '../helpers.js';
 import ChannelPrefs from '../ChannelPrefs.jsx';
 import { ErasureCard } from '../ErasureBox.jsx';
 
+/* Fuori dal componente: ricreata a ogni disegno, dopo un tocco l'interruttore veniva
+ * rifatto da capo e perdeva il fuoco (come Cons in NewClientModal). */
+function Row({ label, sub, stamp, on, onChange, first, canWrite, t }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '15px 14px', borderTop: first ? 'none' : '1px solid var(--hair)' }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 600, fontSize: 14 }}>{label}</div>
+        {sub && <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5 }}>{sub}</div>}
+        {stamp && <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 2 }}>{stamp}</div>}
+      </div>
+      <span className="t-sm" style={{ fontWeight: 700, color: on ? 'var(--ok)' : 'var(--muted-2)' }}>{on ? t('Attivo', 'On') : 'Off'}</span>
+      {canWrite ? <Toggle on={!!on} onChange={onChange} label={label} /> : <span style={{ width: 8 }} />}
+    </div>
+  );
+}
+
 export default function ConsensiTab({ c, updateClient, canWrite, onErase }) {
   const { t, lang, hasScope } = useDash();
   const consents = c.consents || {};
@@ -33,40 +49,29 @@ export default function ConsensiTab({ c, updateClient, canWrite, onErase }) {
     { msg: v ? t('Promemoria WhatsApp attivati', 'WhatsApp reminders enabled') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders disabled'), icon: 'whatsapp' },
   );
 
-  const Row = ({ label, sub, stamp, on, onChange, first }) => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '15px 14px', borderTop: first ? 'none' : '1px solid var(--hair)' }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 600, fontSize: 14 }}>{label}</div>
-        {sub && <div className="t-sm" style={{ color: 'var(--muted-2)', fontSize: 11.5 }}>{sub}</div>}
-        {stamp && <div className="t-sm" style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 2 }}>{stamp}</div>}
-      </div>
-      <span className="t-sm" style={{ fontWeight: 700, color: on ? 'var(--ok)' : 'var(--muted-2)' }}>{on ? t('Attivo', 'On') : 'Off'}</span>
-      {canWrite ? <Toggle on={!!on} onChange={onChange} /> : <span style={{ width: 8 }} />}
-    </div>
-  );
-
+  const row = { t, canWrite };
   return (
     <div style={{ maxWidth: 520 }}>
       <div className="dk-card" style={{ padding: 8, boxShadow: 'none', border: '1px solid var(--hair)' }}>
-        <Row first
+        <Row {...row} first
           label={t('Autorizzazione addebito carta', 'Card charge authorization')}
           sub={t('Addebito no-show e cancellazioni tardive', 'No-show & late-cancel charge')}
           stamp={stampOf('card_charge')}
           on={consents.card_charge}
           onChange={(v) => setConsent('card_charge', v)} />
-        <Row
+        <Row {...row}
           label={t('Privacy & trattamento dati', 'Privacy & data')}
           sub={t("Obbligatorio per l'anagrafica", 'Required for records')}
           stamp={stampOf('privacy')}
           on={consents.privacy}
           onChange={(v) => setConsent('privacy', v)} />
-        <Row
+        <Row {...row}
           label={t('Comunicazioni marketing', 'Marketing messages')}
           sub={t('Promozioni e novità', 'Promotions and news')}
           stamp={stampOf('marketing')}
           on={consents.marketing}
           onChange={(v) => setConsent('marketing', v)} />
-        <Row
+        <Row {...row}
           label={t('Promemoria WhatsApp', 'WhatsApp reminders')}
           sub={t('Conferme e promemoria appuntamenti', 'Appointment confirmations and reminders')}
           on={c.whatsapp_reminders}

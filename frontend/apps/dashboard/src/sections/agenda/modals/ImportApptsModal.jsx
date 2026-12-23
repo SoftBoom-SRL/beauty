@@ -256,7 +256,7 @@ export default function ImportApptsModal({ onClose }) {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} />{t('La prima riga è l’intestazione', 'First row is the header')}
+              <Toggle on={effHeader} onChange={(v) => { setHasHeader(v); setMapping(null); }} label={t('La prima riga è l’intestazione', 'First row is the header')} />{t('La prima riga è l’intestazione', 'First row is the header')}
             </label>
             {encodingPicker}
             <div style={{ flex: 1 }} />

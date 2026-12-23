@@ -70,7 +70,7 @@ export default function OperatorBlock({ lines, subtotal, color, initials, label,
                 </button>
               )}
               {l.extra && (
-                <button onClick={() => onRemove(l.key)} className="dk-iconbtn" style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 7 }}>
+                <button aria-label={t('Togli', 'Remove')} onClick={() => onRemove(l.key)} className="dk-iconbtn" style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 7 }}>
                   <Icon name="x" size={13} color="var(--muted-2)" />
                 </button>
               )}

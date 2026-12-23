@@ -160,7 +160,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
             <div className="dk-search" style={{ flex: 1, width: 'auto' }}>
               <Icon name="search" size={17} color="var(--muted-2)" />
               <input value={pickQ} autoFocus onChange={(e) => setPickQ(e.target.value)} placeholder={t('Cerca un prodotto da ricaricare…', 'Search a product to restock…')} />
-              {pickQ && <button className="press" onClick={() => setPickQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
+              {pickQ && <button className="press" aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setPickQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
             </div>
             <button className="dk-btn dk-btn--ghost" onClick={() => setCsvOpen((v) => !v)} style={{ flexShrink: 0, ...(csvOpen ? { background: 'var(--surface-2)' } : {}) }}><Icon name="list" size={15} />CSV</button>
           </div>
@@ -246,7 +246,7 @@ export default function RestockModal({ allProds, suppliers, onClose, onDone, byL
                         <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>+</span>
                         <NumBox decimals value={num(l.qty)} onChange={(v) => setLine(l.key, { qty: v })} width={104} />
                       </div>
-                      <button className="dk-iconbtn" onClick={() => rmLine(l.key)} style={{ width: 32, height: 32, borderRadius: 8, flexShrink: 0, color: 'var(--muted-2)' }}><Icon name="x" size={15} /></button>
+                      <button className="dk-iconbtn" aria-label={t('Togli', 'Remove')} onClick={() => rmLine(l.key)} style={{ width: 32, height: 32, borderRadius: 8, flexShrink: 0, color: 'var(--muted-2)' }}><Icon name="x" size={15} /></button>
                     </div>
                   );
                 })}

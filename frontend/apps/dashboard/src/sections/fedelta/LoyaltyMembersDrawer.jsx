@@ -80,7 +80,7 @@ export default function LoyaltyMembersDrawer({ program, onClose, t, lang, fireTo
             <Icon name="plus" size={14} />{t('Iscrivi cliente', 'Enroll client')}
           </button>
         )}
-        <button className="dk-iconbtn" style={{ flexShrink: 0 }} onClick={onClose}><Icon name="x" size={18} /></button>
+        <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} style={{ flexShrink: 0 }} onClick={onClose}><Icon name="x" size={18} /></button>
       </div>
       {adding && (
         <div style={{ padding: '12px 24px', borderBottom: '1px solid var(--hair)', background: 'var(--surface-2)' }}>

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useEscLayer } from './layers.js';
-import { Icon } from '@youty/shared';
+import { Icon, useT } from '@youty/shared';
 
 /* ---- posto dei pannelli laterali ------------------------------------------
  * Pannelli aperti, dal più vecchio. Ognuno scriveva da sé la classe che
@@ -68,6 +68,7 @@ export function usePanelSlot(width) {
  * `foot` resta sempre visibile in fondo (le azioni non si cercano scorrendo).
  */
 export default function DkPanel({ title, sub, onClose, foot, width = 560, children, head }) {
+  const { t } = useT();
   // Esc chiude il pannello solo se è lui in primo piano (vedi layers.js)
   useEscLayer(true, () => onClose?.());
 
@@ -93,7 +94,7 @@ export default function DkPanel({ title, sub, onClose, foot, width = 560, childr
           <div className="t-title" style={{ fontSize: 19, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</div>
           {sub && <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 3 }}>{sub}</div>}
         </div>
-        <button className="dk-iconbtn" style={{ flexShrink: 0, marginLeft: 12, width: 34, height: 34 }} onClick={onClose} aria-label="Chiudi" title="Esc"><Icon name="x" size={16} /></button>
+        <button className="dk-iconbtn" style={{ flexShrink: 0, marginLeft: 12, width: 34, height: 34 }} onClick={onClose} title={t('Chiudi (Esc)', 'Close (Esc)')}><Icon name="x" size={16} /></button>
       </div>
       {head}
       <div className="dk-modalbody scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 20px 18px' }}>{children}</div>

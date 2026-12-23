@@ -18,7 +18,7 @@ export default function GiftCardForm({ form, setForm, onAdd, onCancel, t }) {
       <button className="dk-btn dk-btn--ghost" style={{ height: 34, fontSize: 12.5, padding: '0 11px' }} disabled={!(toCents(form.amt) > 0)} onClick={onAdd}>
         <Icon name="plus" size={13} />{t('Aggiungi', 'Add')}
       </button>
-      <button className="dk-iconbtn" style={{ width: 30, height: 30 }} onClick={onCancel}><Icon name="x" size={14} /></button>
+      <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} style={{ width: 30, height: 30 }} onClick={onCancel}><Icon name="x" size={14} /></button>
     </div>
   );
 }

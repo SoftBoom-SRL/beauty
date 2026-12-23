@@ -192,7 +192,7 @@ export default function CategoriesManagerModal({ onClose, kind: kindProp, scope:
             <div style={{ fontFamily: 'var(--serif)', fontSize: 22, fontWeight: 500 }}>{t('Categorie', 'Categories')}</div>
             <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 2 }}>{t('Crea e modifica le categorie', 'Create and edit categories')}</div>
           </div>
-          <button className="dk-iconbtn" onClick={onClose}><Icon name="x" size={18} /></button>
+          <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} onClick={onClose}><Icon name="x" size={18} /></button>
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
           {types.map(([k, l, ic]) => (
@@ -229,7 +229,7 @@ export default function CategoriesManagerModal({ onClose, kind: kindProp, scope:
                 <span style={{ flex: 1, fontWeight: 600, fontSize: 14.5 }}>{catName(c, kind, lang)}</span>
                 {canWrite && (
                   <React.Fragment>
-                    <button className="dk-iconbtn" style={{ width: 30, height: 30, borderRadius: 8 }} onClick={(e) => { e.stopPropagation(); setEdit({ ...c }); }}><Icon name="edit" size={14} /></button>
+                    <button className="dk-iconbtn" aria-label={t('Modifica', 'Edit')} style={{ width: 30, height: 30, borderRadius: 8 }} onClick={(e) => { e.stopPropagation(); setEdit({ ...c }); }}><Icon name="edit" size={14} /></button>
                     <button className="dk-iconbtn" title={t('Elimina', 'Delete')} style={{ width: 30, height: 30, borderRadius: 8 }} onClick={(e) => { e.stopPropagation(); askDelete(c); }}><Icon name="x" size={14} color="var(--danger)" /></button>
                   </React.Fragment>
                 )}

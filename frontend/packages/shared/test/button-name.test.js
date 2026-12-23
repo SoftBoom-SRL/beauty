@@ -26,13 +26,21 @@ test('un pulsante con la sola icona è senza nome', () => {
     '<button>×</button>',
     '<button />',
     '<div><button className="dk-iconbtn"><svg><path d="M0 0" /></svg></button></div>',
+    // un testo che c'è solo a volte: il numero dei filtri accesi, il pulsante occupato
+    '<button><Icon name="filter" />{n > 0 && <span>{n}</span>}</button>',
+    '<button>{busy ? <Icon name="clock" /> : label}</button>',
   ]) assert.deepEqual(found(jsx), ['unnamed'], jsx);
+});
+
+test('un interruttore vuole `label`', () => {
+  assert.deepEqual(found('<Toggle on={on} onChange={set} />'), ['toggle']);
+  assert.deepEqual(found('<Toggle on={on} onChange={set} label={t("Attivo", "Active")} />'), []);
 });
 
 test('con un testo, un nome o un componente che disegna da sé va bene', () => {
   for (const jsx of [
     '<button><Icon name="x" />{t("Chiudi", "Close")}</button>',
-    '<button>{busy ? <Icon name="clock" /> : label}</button>',
+    '<button>{busy ? t("Attendi…", "Wait…") : label}</button>',
     '<button>{label || <Icon name="x" />}</button>',
     '<button aria-label={t("Chiudi", "Close")}><Icon name="x" /></button>',
     '<button title={t("Esci", "Log out")}><Icon name="x" /></button>',
@@ -46,6 +54,9 @@ test('con un testo, un nome o un componente che disegna da sé va bene', () => {
 test('un nome scritto in una lingua sola non basta', () => {
   assert.deepEqual(found('<button aria-label="Chiudi"><Icon name="x" /></button>'), ['fixed']);
   assert.deepEqual(found('<button aria-label={"Chiudi"}><Icon name="x" /></button>'), ['fixed']);
+  assert.deepEqual(found('<span title="Esc" />'), ['fixed']);
+  // il titolo di una finestra non è un suggerimento
+  assert.deepEqual(found('<DrawerHead title="Exclusive Card" />'), []);
 });
 
 test('la web app si lascia ingrandire', () => {

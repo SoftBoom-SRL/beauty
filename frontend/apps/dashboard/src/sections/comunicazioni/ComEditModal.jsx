@@ -236,7 +236,7 @@ export default function ComEditModal({ comm, onClose, onSaved, onDeleted, onSend
           {/* CTA — optional, free-text */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 8 }}>
             <div className="t-meta" style={{ flex: 1 }}>{t('Pulsante azione', 'Action button')}</div>
-            <button disabled={locked} onClick={() => setCtaOn((o) => !o)} style={{ position: 'relative', width: 38, height: 22, borderRadius: 99, cursor: locked ? 'default' : 'pointer', border: 'none', background: ctaOn ? 'var(--clay)' : 'var(--hair)', transition: 'background 140ms' }}>
+            <button aria-pressed={ctaOn} aria-label={t('Pulsante azione', 'Action button')} disabled={locked} onClick={() => setCtaOn((o) => !o)} style={{ position: 'relative', width: 38, height: 22, borderRadius: 99, cursor: locked ? 'default' : 'pointer', border: 'none', background: ctaOn ? 'var(--clay)' : 'var(--hair)', transition: 'background 140ms' }}>
               <span style={{ position: 'absolute', top: 2, left: ctaOn ? 18 : 2, width: 18, height: 18, borderRadius: 99, background: '#fff', transition: 'left 140ms' }} />
             </button>
           </div>

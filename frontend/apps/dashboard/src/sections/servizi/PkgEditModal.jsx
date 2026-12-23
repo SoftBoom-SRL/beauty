@@ -122,7 +122,7 @@ export default function PkgEditModal({ pkg, services, onSave, onDelete, onClose,
                   <span style={{ minWidth: 62, textAlign: 'center', fontWeight: 700, fontSize: 13 }}>{sessionsText(it.qty, t)}</span>
                   <button className="dk-iconbtn" style={{ width: 26, height: 26, borderRadius: 7, fontSize: 14 }} onClick={() => setQty(it.service_id, it.qty + 1)} aria-label={t('Una seduta in più', 'One more session')}>+</button>
                 </div>
-                <button className="press" onClick={() => setQty(it.service_id, 0)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
+                <button className="press" aria-label={t('Togli', 'Remove')} onClick={() => setQty(it.service_id, 0)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
                   <Icon name="x" size={14} color="var(--muted-2)" />
                 </button>
               </div>
@@ -141,7 +141,7 @@ export default function PkgEditModal({ pkg, services, onSave, onDelete, onClose,
             onFocus={() => setSvcOpen(true)}
             placeholder={draft.items.length ? t('Aggiungi un altro servizio…', 'Add another service…') : t('Cerca e aggiungi servizi…', 'Search and add services…')}
           />
-          <button onClick={() => setSvcOpen((o) => !o)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
+          <button aria-label={t('Apri l’elenco', 'Open the list')} onClick={() => setSvcOpen((o) => !o)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
             <Icon name="chevD" size={15} color="var(--muted-2)" style={{ transform: svcOpen ? 'rotate(180deg)' : 'none', transition: 'transform 140ms' }} />
           </button>
         </div>
@@ -210,7 +210,7 @@ export default function PkgEditModal({ pkg, services, onSave, onDelete, onClose,
       <FRow label={t('Pacchetto attivo', 'Package active')} hint={!draft.active ? t('Nascosto', 'Hidden')
         : archivedIn(draft.items, services).length ? t('Non si vende finché contiene un servizio in archivio', 'Not on sale while it includes an archived service')
           : t('Visibile e vendibile', 'Visible and sellable')}>
-        <Toggle on={draft.active} onChange={(v) => set({ active: v })} />
+        <Toggle on={draft.active} onChange={(v) => set({ active: v })} label={t('Pacchetto attivo', 'Package active')} />
       </FRow>
     </DkModal>
   );

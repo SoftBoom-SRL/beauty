@@ -189,7 +189,7 @@ export default function HistoryTab() {
         <div className="dk-search" style={{ flex: 1, minWidth: 180 }}>
           <Icon name="search" size={17} color="var(--muted-2)" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Cerca per cliente…', 'Search by client…')} />
-          {q && <button className="press" onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
+          {q && <button className="press" aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
         </div>
         <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ ...inputCss, cursor: 'pointer', minWidth: 130 }}>
           <option value="">{t('Tutti i tipi', 'All types')}</option>

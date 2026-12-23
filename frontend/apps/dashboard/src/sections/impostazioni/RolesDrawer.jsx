@@ -155,7 +155,7 @@ export default function RolesDrawer({ onClose }) {
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{t('Riepilogo incassi visibile', 'Revenue summary visible')}</div>
                 <div className="t-sm" style={{ color: 'var(--muted)' }}>{t('Mostra la box "Vendite totali" in agenda su questo dispositivo.', 'Shows the "Total sales" box in the agenda on this device.')}</div>
               </div>
-              <button onClick={() => setShowRevenue(!showRevenue)} style={{ position: 'relative', width: 42, height: 24, borderRadius: 99, cursor: 'pointer', border: 'none', background: showRevenue ? 'var(--clay)' : 'var(--hair)', transition: 'background 140ms', flexShrink: 0 }}>
+              <button aria-pressed={showRevenue} aria-label={t('Riepilogo incassi visibile', 'Revenue summary visible')} onClick={() => setShowRevenue(!showRevenue)} style={{ position: 'relative', width: 42, height: 24, borderRadius: 99, cursor: 'pointer', border: 'none', background: showRevenue ? 'var(--clay)' : 'var(--hair)', transition: 'background 140ms', flexShrink: 0 }}>
                 <span style={{ position: 'absolute', top: 2, left: showRevenue ? 20 : 2, width: 20, height: 20, borderRadius: 99, background: '#fff', transition: 'left 140ms', boxShadow: '0 1px 2px rgba(0,0,0,0.2)' }} />
               </button>
             </div>
@@ -215,7 +215,7 @@ export default function RolesDrawer({ onClose }) {
                                     <Icon name="lock" size={12} color="var(--muted-2)" />{t('non tuo', 'not yours')}
                                   </span>
                                 )}
-                                <button onClick={() => !locked && toggleScope(r.id, p.id)} disabled={locked} style={{ width: 40, height: 23, borderRadius: 99, border: 'none', cursor: locked ? 'default' : 'pointer', background: on ? 'var(--clay)' : 'var(--hair)', opacity: locked ? 0.5 : 1, position: 'relative', transition: 'background 160ms', flexShrink: 0 }}>
+                                <button aria-pressed={on} aria-label={p[lang] || p.it} onClick={() => !locked && toggleScope(r.id, p.id)} disabled={locked} style={{ width: 40, height: 23, borderRadius: 99, border: 'none', cursor: locked ? 'default' : 'pointer', background: on ? 'var(--clay)' : 'var(--hair)', opacity: locked ? 0.5 : 1, position: 'relative', transition: 'background 160ms', flexShrink: 0 }}>
                                   <span style={{ position: 'absolute', top: 2, left: on ? 19 : 2, width: 19, height: 19, borderRadius: 99, background: '#fff', transition: 'left 160ms' }} />
                                 </button>
                               </div>

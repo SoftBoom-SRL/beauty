@@ -167,7 +167,7 @@ export default function AutomazioniSection() {
                       )}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
-                      <Toggle on={r.active} onChange={() => toggle(r)} />
+                      <Toggle on={r.active} onChange={() => toggle(r)} label={`${r.name}: ${t('attiva', 'active')}`} />
                       {canWrite && (
                         <button className="dk-iconbtn" title={t('Elimina', 'Delete')} onClick={() => setConfirmDel(r)} style={{ width: 28, height: 28, borderRadius: 8, color: 'var(--muted)' }}>
                           <Icon name="x" size={14} />

@@ -93,7 +93,7 @@ export default function ClientPicker({ client, onChange, placeholder, t }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 12px', height: 42, background: 'var(--surface)' }}>
         <Icon name="user" size={15} color="var(--muted-2)" />
         <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{client.full_name}</span>
-        <button onClick={() => onChange(null)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>
+        <button aria-label={t('Cambia cliente', 'Change client')} onClick={() => onChange(null)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>
       </div>
     );
   }
@@ -105,7 +105,7 @@ export default function ClientPicker({ client, onChange, placeholder, t }) {
       <div className="dk-search" style={{ width: '100%' }}>
         <Icon name="search" size={16} color="var(--muted-2)" />
         <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); setAdding(false); }} onFocus={() => setOpen(true)} placeholder={placeholder} />
-        {q && <button onClick={() => { setQ(''); close(); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
+        {q && <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => { setQ(''); close(); }} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={14} color="var(--muted-2)" /></button>}
       </div>
       {open && (adding || q.trim()) && (
         <React.Fragment>

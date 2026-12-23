@@ -68,7 +68,7 @@ export default function WaitlistModal({ onClose }) {
               {t('Quando si libera uno slot compatibile, proponi o contatta la prima cliente in lista. L’invio WhatsApp è gestito da Yourang.', 'When a matching slot frees up, propose it or contact the first client in line. WhatsApp sending is handled by Yourang.')}
             </div>
           </div>
-          <button className="dk-iconbtn" onClick={onClose} style={{ flexShrink: 0 }}><Icon name="x" size={19} /></button>
+          <button className="dk-iconbtn" aria-label={t('Chiudi', 'Close')} onClick={onClose} style={{ flexShrink: 0 }}><Icon name="x" size={19} /></button>
         </div>
       </div>
       <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '16px 22px' }}>

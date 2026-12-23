@@ -199,7 +199,7 @@ export default function ClientiSection() {
               <div className="dk-search" style={{ flex: 1, width: 'auto' }}>
                 <Icon name="search" size={18} color="var(--muted-2)" />
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('Cerca cliente…', 'Search client…')} />
-                {search && <button onClick={() => setSearch('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
+                {search && <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setSearch('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
               </div>
               <GroupedFilterMenu t={t} groups={[
                 { label: t('Categoria', 'Category'), value: seg, set: setSeg, opts: segOpts },

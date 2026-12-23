@@ -282,7 +282,7 @@ export default function CartTab({ onGoHistory }) {
         <div className="dk-search" style={{ width: '100%', marginBottom: 16 }}>
           <Icon name="search" size={18} color="var(--muted-2)" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Cerca per nome o codice a barre…', 'Search by name or barcode…')} />
-          {q && <button onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
+          {q && <button aria-label={t('Cancella la ricerca', 'Clear the search')} onClick={() => setQ('')} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="x" size={15} color="var(--muted-2)" /></button>}
         </div>
 
         <ProductGrid products={products} list={prodList} cart={cart} searching={searching} onAdd={addProduct} stockOf={stockOf} t={t} lang={lang} />

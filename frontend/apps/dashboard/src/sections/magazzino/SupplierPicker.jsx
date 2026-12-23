@@ -37,7 +37,7 @@ export default function SupplierPicker({ suppliers, value, onChange, canWrite, t
         <Icon name="search" size={16} color="var(--muted-2)" />
         <input value={query} disabled={!canWrite} onChange={(e) => { setQuery(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
           placeholder={t('Cerca fornitore…', 'Search supplier…')} />
-        <button onClick={() => canWrite && setOpen((v) => !v)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="chevD" size={15} color="var(--muted-2)" /></button>
+        <button aria-label={t('Apri l’elenco', 'Open the list')} onClick={() => canWrite && setOpen((v) => !v)} style={{ cursor: 'pointer', display: 'grid', placeItems: 'center' }}><Icon name="chevD" size={15} color="var(--muted-2)" /></button>
       </div>
       {open && canWrite && (
         <div className="dk-card scroll" style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 20, padding: 6, boxShadow: 'var(--sh-pop)', maxHeight: 220, overflowY: 'auto' }}>
