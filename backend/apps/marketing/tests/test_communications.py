@@ -16,7 +16,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from apps.core.outbox import _due
-from apps.core.models import OutboxEvent, Salon
+from apps.core.models import ActivityLog, OutboxEvent, Salon
 from common.auth import create_client_tokens, create_staff_tokens
 from common.testing import post_json
 
@@ -587,6 +587,14 @@ class RecipientsTests(_Base):
 
     def test_the_answer_says_how_many_receive_it(self):
         self.assertEqual(self._send().json()["recipients"], 2)
+
+    def test_the_activity_counts_them_in_words(self):
+        # si leggeva «inviata a 1 clienti»
+        Communication.objects.filter(pk=self.comm.pk).update(audience=[self.sofia.id])
+        self.assertEqual(self._send().status_code, 200)
+        self.assertTrue(ActivityLog.objects.filter(
+            salon=self.salon, type__startswith="communication.", summary__endswith="inviata a 1 cliente",
+        ).exists())
 
     def test_a_send_to_nobody_is_refused_and_can_be_corrected(self):
         for audience_type, audience, reason in [

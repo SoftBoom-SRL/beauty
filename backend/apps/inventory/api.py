@@ -27,7 +27,7 @@ from common.permissions import (
     require_scope,
 )
 from common.schemas import OkOut
-from common.utils import salon_get
+from common.utils import counted, salon_get
 from common.validation import MAX_POSITIVE_SMALL_INT, validate_category_in
 
 from . import alerts, locations
@@ -395,7 +395,11 @@ def load_csv(request, data: LoadCsvIn):
     log_activity(
         ctx.salon,
         "stock.csv_loaded",
-        f"Carico CSV: {loaded} righe caricate, {created} prodotti creati, {errors} errori",
+        "Carico CSV: " + ", ".join([
+            counted(loaded, "riga caricata", "righe caricate"),
+            counted(created, "prodotto creato", "prodotti creati"),
+            counted(errors, "errore", "errori"),
+        ]),
         actor=ctx.user,
         location=location,
         payload={"loaded": loaded, "created": created, "errors": errors},
@@ -618,11 +622,11 @@ def generate_orders(request):
     # Niente da ordinare, niente nelle Attività: ogni controllo delle scorte
     # lasciava «Generate 0 bozze d'ordine».
     if orders:
-        what = "Generata una bozza d'ordine" if len(orders) == 1 else f"Generate {len(orders)} bozze d'ordine"
+        drafts = counted(len(orders), "bozza d'ordine", "bozze d'ordine")
         log_activity(
             ctx.salon,
             "order.generated",
-            f"{what} da soglie di magazzino",
+            f"{'Generata' if len(orders) == 1 else 'Generate'} {drafts} da soglie di magazzino",
             actor=ctx.user,
             payload={"order_ids": [o.id for o in orders]},
         )
@@ -687,8 +691,8 @@ def receive_order_view(request, order_id: int, data: OrderReceiveIn):
     log_activity(
         ctx.salon,
         "order.received",
-        f"Ordine #{order.id} ricevuto ({order.status})"
-        + (f" — {len(discrepancies)} discrepanze" if discrepancies else ""),
+        f"Ordine #{order.id} ricevuto"
+        + (f" — {counted(len(discrepancies), 'discrepanza', 'discrepanze')}" if discrepancies else ""),
         actor=ctx.user,
         location=location,
         payload={
