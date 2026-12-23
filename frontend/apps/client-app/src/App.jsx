@@ -124,11 +124,15 @@ export function Root() {
 
   const Screen = screenFor(view);
   const showNav = hasNav(view);
+  // Il posto dei pulsanti in alto a destra (Utility.jsx, misurati a schermo): il titolo
+  // di ClientSubHead va a capo prima. «Pacchetti & offerte» finiva sotto «IT» e
+  // «Accedi» (APP-05 della revisione del 22/12/2026).
+  const utilityRoom = !showNav ? '0px' : session ? '111px' : '156px';
 
   return (
     <div className="app-viewport">
       <div className="app-frame" style={{ ...vars, fontFamily: 'var(--sans)' }}>
-        <div className="scroll" style={{ flex: 1, minHeight: 0, background: 'var(--paper-0)' }}>
+        <div className="scroll" style={{ flex: 1, minHeight: 0, background: 'var(--paper-0)', '--utility-room': utilityRoom }}>
           <div style={{ minHeight: '100%', paddingBottom: showNav ? 'calc(var(--safe-bottom) + 78px)' : 0 }}>
             <Screen />
           </div>
