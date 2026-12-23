@@ -2,7 +2,7 @@
 // JSON in/out, Bearer auth via pluggable token provider, 401 hook with
 // single retry (used by staffAuth for refresh-and-retry).
 // ApiError sta in apiErrors.js, modulo puro: così la importano anche i test.
-import { ApiError, readableDetail } from './apiErrors.js';
+import { apiErrorFrom } from './apiErrors.js';
 
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -73,13 +73,7 @@ async function request(method, path, opts = {}) {
     return request(method, path, { ...opts, _retried: true });
   }
 
-  const data = await parseBody(res);
-  const message =
-    (data && typeof data === 'object' && (readableDetail(data.detail) || readableDetail(data.message))) ||
-    (typeof data === 'string' && data) ||
-    res.statusText ||
-    `HTTP ${res.status}`;
-  throw new ApiError(res.status, message, data);
+  throw apiErrorFrom(res.status, await parseBody(res));
 }
 
 export const api = {

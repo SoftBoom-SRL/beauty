@@ -47,7 +47,7 @@ export function useCatalogs() {
         reload.clientCategories(),
       ]);
     } catch (err) {
-      setBootError(err?.message || 'Errore di caricamento');
+      setBootError(err);
     } finally {
       setBooting(false);
     }

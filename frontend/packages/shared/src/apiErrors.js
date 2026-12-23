@@ -16,12 +16,31 @@ export class ApiError extends Error {
   }
 }
 
+/** La risposta d'errore di una chiamata, stato e corpo letto → ApiError. Se il
+ *  corpo non dice il perché non ha risposto l'API ma chi le sta davanti (un 502
+ *  mentre il gestionale si aggiorna) o il server che si è rotto: nel toast finiva
+ *  la sua pagina com'era, «Bad Gateway» o tutto l'HTML. `foreign` lo dice ad
+ *  apiErrorText, che lo scrive nella lingua di chi legge. */
+export function apiErrorFrom(status, data) {
+  const text = data && typeof data === 'object' && (readableDetail(data.detail) || readableDetail(data.message));
+  const err = new ApiError(status, text || foreignText(status, (it) => it), data);
+  err.foreign = !text;
+  return err;
+}
+
+function foreignText(status, t) {
+  if (status === 413) return t('Il file è troppo grande.', 'The file is too big.');
+  if (status >= 500) return t('Il server non risponde: riprova tra poco.', 'The server isn’t responding: try again shortly.');
+  return t(`Richiesta non riuscita (${status}).`, `The request failed (${status}).`);
+}
+
 /** L'errore di una chiamata all'API → il testo da mostrare: il messaggio del
  *  server se una risposta è arrivata, altrimenti «Errore di rete». È la regola
  *  che le sezioni riscrivevano a mano in ogni catch
  *  (`err instanceof ApiError ? err.message : t('Errore di rete', 'Network error')`). */
 export function apiErrorText(err, t) {
-  return err instanceof ApiError ? err.message : t('Errore di rete', 'Network error');
+  if (!(err instanceof ApiError)) return t('Errore di rete', 'Network error');
+  return err.foreign ? foreignText(err.status, t) : err.message;
 }
 
 /** Il toast d'errore di una chiamata all'API:

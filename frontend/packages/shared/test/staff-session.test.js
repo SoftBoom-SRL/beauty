@@ -34,7 +34,7 @@ const EXPIRED = [401, { detail: 'Unauthorized' }];
 
 test('un 502 mentre si rinnova non butta fuori: l’errore è quello, e al colpo dopo si riparte', async () => {
   answers = [EXPIRED, [502, 'Bad Gateway']];
-  await assert.rejects(api.get('/api/sales/'), (err) => err.status === 502);
+  await assert.rejects(api.get('/api/sales/'), (err) => err.status === 502 && /^Il server non risponde/.test(err.message));
   assert.equal(staffAuth.getSession().refresh, 'r1');
   assert.ok(storage[KEY], 'nemmeno le altre schede escono');
 
