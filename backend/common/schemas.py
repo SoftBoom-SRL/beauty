@@ -35,7 +35,7 @@ class OkOut(Schema):
 
 
 class SentOnceIn(Schema):
-    """Il corpo di una richiesta che incassa: la stessa chiave non incassa due volte (`apps.core.once`)."""
+    """Il corpo di una richiesta da registrare una volta sola, anche se arriva due volte (`apps.core.once`)."""
 
     request_key: str = Field(
         "",

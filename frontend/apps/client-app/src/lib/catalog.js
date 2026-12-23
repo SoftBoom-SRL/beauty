@@ -9,6 +9,14 @@ export function svcLangName(obj, lang) {
   return obj ? nameIn(obj, lang) : '';
 }
 
+/** Lo stesso per le visite, la lista d'attesa e il portafoglio, che dicono il servizio
+ *  in due campi (`name` e `name_en`, `service_name` e `service_name_en`…): l'inglese se
+ *  l'app è in inglese e il salone l'ha scritto. Prenotava «Gel manicure» e nelle sue
+ *  prenotazioni leggeva «Manicure gel» (12-07 della revisione del 22/12/2026). */
+export function inLang(it, en, lang) {
+  return (lang === 'en' && en ? en : it) || '';
+}
+
 /** Icona della categoria dal nome: unghie, capelli, viso, il resto. */
 export function catIcon(name = '') {
   const n = String(name).toLowerCase();

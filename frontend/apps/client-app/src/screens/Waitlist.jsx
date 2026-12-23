@@ -7,6 +7,8 @@ import { getWaitlist, leaveWaitlist } from '../api/client.js';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { Meta } from '../components/Meta.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
+import { inLang } from '../lib/catalog.js';
 import { prefLabel } from '../lib/waitlist.js';
 import { fmtDayMed } from '../lib/dates.js';
 
@@ -15,7 +17,7 @@ export default function Waitlist() {
   // Con la guardia di useApiData: letta a mano, se la cliente tornava indietro
   // prima della risposta e la chiamata falliva, il toast «Errore di rete»
   // compariva sulla schermata dove si trovava intanto (voce 33).
-  const { data: list, error, setData: setList } = useApiData(getWaitlist, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: list, error, setData: setList, reload } = useApiData(getWaitlist, [], { onError: (e) => toastApiError(e, fireToast, t) });
   // Insieme di id: con un solo id «in rimozione» il primo tocco bloccava in
   // silenzio TUTTE le altre righe — che restavano attive all'aspetto ma non
   // rispondevano più finché la prima richiesta non tornava.
@@ -58,6 +60,8 @@ export default function Waitlist() {
             <div className="skel" style={{ height: 110, borderRadius: 'var(--r-md)' }} />
             <div className="skel" style={{ height: 110, borderRadius: 'var(--r-md)' }} />
           </div>
+        ) : !list ? (
+          <NotLoaded what={t('le tue richieste', 'your requests')} onRetry={reload} t={t} style={{ marginBottom: 24 }} />
         ) : entries.length > 0 && (
           <React.Fragment>
             <div className="t-meta" style={{ marginBottom: 12 }}>{t('Le tue richieste', 'Your requests')}</div>
@@ -65,7 +69,7 @@ export default function Waitlist() {
               {entries.map((w) => (
                 <div key={w.id} className="card" style={{ padding: 15, boxShadow: 'none', border: '1px solid var(--hair)' }}>
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 8 }}>
-                    <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{w.service_name}</div>
+                    <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{inLang(w.service_name, w.service_name_en, lang)}</div>
                     <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 99, background: w.status === 'contacted' ? 'var(--ok-tint)' : 'var(--brand-tint)', color: w.status === 'contacted' ? 'var(--ok)' : 'var(--brand-ink)', flexShrink: 0 }}>
                       {w.status === 'contacted' ? t('Contattata', 'Contacted') : t('In lista', 'Waiting')}
                     </span>

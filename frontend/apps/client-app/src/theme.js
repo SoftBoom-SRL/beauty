@@ -24,8 +24,9 @@ export { onColor };
 /** Build a brand object from a base color (from /api/core/public/branding).
  *  `cancelMinHours` è la soglia entro cui l'app non lascia più spostare o
  *  annullare: è configurabile per salone, quindi non va scritta nei testi. Il
- *  24 è solo il valore predefinito, per il branding che non la espone ancora. */
-export function makeBrand({ color, name, slug, logoUrl, address = '', phone = '', openingHours = '', privacyUrl = '', privacyHolder = '', cancelMinHours = 24, type = 'serif' }) {
+ *  24 è solo il valore predefinito, per il branding che non la espone ancora.
+ *  `multiLocation`: ci sono più sedi prenotabili, e la cliente sceglie in quale. */
+export function makeBrand({ color, name, slug, logoUrl, address = '', phone = '', openingHours = '', privacyUrl = '', privacyHolder = '', cancelMinHours = 24, multiLocation = false, type = 'serif' }) {
   return {
     color,
     ink: darken(color),
@@ -40,6 +41,7 @@ export function makeBrand({ color, name, slug, logoUrl, address = '', phone = ''
     privacyHolder, // ragione sociale, P.IVA, sede, email: titolare nell'informativa generata
     privacyUrl, // informativa privacy DEL SALONE (è lui il titolare del trattamento)
     cancelMinHours: Number(cancelMinHours) > 0 ? Number(cancelMinHours) : 24,
+    multiLocation: !!multiLocation,
     type, // 'serif' | 'grotesk' — heading typography flavour
   };
 }

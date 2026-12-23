@@ -250,7 +250,7 @@ saloni già creati così la migrazione `accounts 0006` crea quelli che mancano
 - POST `/client/verify-otp` {salon_slug, phone, code} → verifica non usato/non scaduto. Codice
   sbagliato → 400, dal nono in 15 minuti 429, con lo stesso conto per i numeri in rubrica e per
   gli altri; dopo 5 errori i codici validi si bruciano e serve chiederne uno nuovo. Altrimenti →
-  `create_client_tokens(client)` → {access, client:{id, first_name, lang}}. La sessione vale per
+  `create_client_tokens(client)` → {access, client:{id, first_name, last_name, lang}}. La sessione vale per
   quel numero: tolto o cambiato sulla scheda, il token non vale più (401) e si rientra col codice.
 - GET `/client/me` (client_auth) → profilo. PUT `/client/me` {lang?, email?, whatsapp_reminders?}.
 
@@ -889,13 +889,24 @@ risposte in `presenters.py`.
   operatrici (403 se la permanenza passa da una sede che chi chiama non vede).
 
 **Endpoint cliente** (client_auth)
-- GET `/client/appointments` → futuri e passati (compatti).
+- GET `/client/appointments` → futuri e passati (compatti). I servizi hanno `name` (italiano)
+  e `name_en` (vuoto se il salone non l'ha scritto); in lista d'attesa `service_name` e
+  `service_name_en`, nel portafoglio `gift_service_name` e `gift_service_name_en`.
 - GET `/client/availability?date=&items=<JSON urlencoded>` → get_free_slots.
 - POST `/client/appointments` {items, start} → create_appointment via app;
   response include deposit_amount e deposit_status.
   Facoltativo `client_note` (max 500): la nota della cliente per il salone.
   Cliente in lista nera → 403 «Per prenotare contatta il salone» (anche POST
   `/client/waitlist`).
+  Facoltativo `request_key`, come per gli incassi (`core.once.record_once`): la stessa
+  richiesta con la stessa chiave ritorna la visita già creata, senza un secondo messaggio
+  né un secondo link della caparra; se cambia solo `client_note` vale l'ultima; 409 se il
+  resto è un altro o se la visita intanto è stata annullata. L'app la manda sempre, la
+  ripete finché non ha una risposta, e prima di prenotare un altro orario controlla che
+  quella rimasta senza risposta non ci sia (`screens/prenota/bookOnce.js`).
+  Nella risposta, e in quella di `/move`, `confirmation_on_whatsapp`: la conferma alla
+  cliente parte (`YOURANG_API_URL` c'è, il salone non è una demo, lei usa WhatsApp e non ha
+  spento i promemoria). L'app lo promette solo allora.
 - POST `/client/appointments/{id}/move` {start} → consentito solo se mancano ≥
   settings.CLIENT_MOVE_CANCEL_MIN_HOURS ore (altrimenti 400 con messaggio policy); rivalida slot.
 - POST `/client/appointments/{id}/cancel` → stessa policy; oltre il limite → 400
@@ -930,7 +941,8 @@ risposte in `presenters.py`.
 **Endpoint pubblici della web app** (no auth, salone per slug)
 - GET `/public/locations?salon=slug` → `[{id, name, address, phone, is_default,
   opening_hours_week}]`: la predefinita per prima, poi le sedi `bookable_online`. Con
-  più di una l'app chiede «Scegli la sede». `opening_hours_week` sono gli orari propri
+  più di una l'app chiede «Scegli la sede»; lo sa da `multi_location` di
+  `/api/core/public/branding`, e senza l'elenco non prenota. `opening_hours_week` sono gli orari propri
   della sede (null = quelli del salone del branding): la Home li mostra. Tetto per IP
   come gli altri endpoint pubblici (120 ogni 5 minuti, poi 429).
 - GET `/public/availability?salon=&date=&items=<JSON>&location_id=` → come

@@ -29,12 +29,14 @@ export const WEEKDAY_LETTERS_EN = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 /** Il corpo dell'iscrizione: giorni e orario solo con «Orario preciso», la
  *  sede solo se scelta (più sedi prenotabili). Senza sede la richiesta è
- *  quella di prima e vale per qualsiasi sede. */
+ *  quella di prima e vale per qualsiasi sede. Senza l'ora vale tutto il giorno:
+ *  tolta dal campo partiva "", e il server rifiutava l'iscrizione (12-11 della
+ *  revisione del 22/12/2026). */
 export function waitlistBody({ serviceId, pref, exactDays, exactTime, locationId = null }) {
   const body = { service_id: serviceId, preference: pref };
   if (pref === 'exact') {
     body.exact_days = exactDays;
-    body.exact_time = exactTime;
+    body.exact_time = exactTime || null;
   }
   return withLocation(body, locationId);
 }

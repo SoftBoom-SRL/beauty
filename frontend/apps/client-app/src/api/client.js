@@ -53,7 +53,8 @@ export const getAvailability = (params) => api.get('/api/agenda/client/availabil
 /** I suoi appuntamenti: { upcoming, past }. */
 export const getAppointments = () => api.get('/api/agenda/client/appointments');
 
-/** Nuovo appuntamento: { items, start, location_id? }. */
+/** Nuovo appuntamento: { items, start, client_note?, location_id?, request_key? }. Da
+ *  chiamare con `bookOnce` (screens/prenota), che gli dà la chiave. */
 export const createAppointment = (body) => api.post('/api/agenda/client/appointments', body);
 
 export const moveAppointment = (id, start) => api.post(`/api/agenda/client/appointments/${id}/move`, { start });

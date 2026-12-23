@@ -10,6 +10,7 @@ import { getPublicPackages } from '../api/client.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useApiData } from '../hooks/useApiData.js';
 import { usePublicServices } from '../hooks/usePublicCatalog.js';
 import { svcLangName } from '../lib/catalog.js';
@@ -18,7 +19,7 @@ import { packageSessions, packageValidity } from '../lib/wallet.js';
 export default function Pacchetti() {
   const { t, lang, brand, setView, fireToast } = useApp();
   const { cats } = usePublicServices(SALON_SLUG);
-  const { data: pkgs, error } = useApiData(() => getPublicPackages(SALON_SLUG), [], {
+  const { data: pkgs, error, reload } = useApiData(() => getPublicPackages(SALON_SLUG), [], {
     onError: (e) => toastApiError(e, fireToast, t),
   });
 
@@ -49,6 +50,8 @@ export default function Pacchetti() {
             <div className="skel" style={{ height: 220, borderRadius: 'var(--r-md)' }} />
             <div className="skel" style={{ height: 220, borderRadius: 'var(--r-md)' }} />
           </div>
+        ) : !pkgs ? (
+          <NotLoaded what={t('i pacchetti', 'the packages')} onRetry={reload} t={t} />
         ) : list.length ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} className="stagger">
             {list.map((p) => {

@@ -242,7 +242,9 @@ def client_verify_otp(request, data: OTPVerifyIn):
     tokens = create_client_tokens(client)
     return {
         "access": tokens["access"],
-        "client": {"id": client.id, "first_name": client.first_name, "lang": client.lang},
+        "client": {
+            "id": client.id, "first_name": client.first_name, "last_name": client.last_name, "lang": client.lang,
+        },
     }
 
 

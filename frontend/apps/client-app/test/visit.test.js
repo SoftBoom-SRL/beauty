@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  apptMinutes, apptPlaceLabel, depositDueMs, depositExpired, sameBooking,
+  apptMinutes, apptPlaceLabel, depositDueMs, depositExpired, sameBooking, underNotice,
 } from '../src/lib/appointments.js';
 import { svcMinutes } from '../src/lib/catalog.js';
 
@@ -24,6 +24,16 @@ test('caparra: senza scadenza o già pagata non scade', () => {
   assert.equal(depositExpired({ deposit_status: 'required', deposit_due_at: null }, now), false);
   assert.equal(depositExpired({ deposit_status: 'paid', deposit_due_at: '2026-09-23T10:30:00+02:00' }, now), false);
   assert.equal(depositDueMs(null), null);
+});
+
+// 12-10 e APP-06 (22/12/2026): lo stesso limite di `client_notice_ok` sul server.
+test('preavviso: a 24 ore esatte si può ancora, un attimo dopo no', () => {
+  const appt = { start: '2026-12-23T11:00:00+01:00' };
+  const dayBefore = Date.parse('2026-12-22T10:00:00Z');
+  assert.equal(underNotice(appt, 24, dayBefore), false);
+  assert.equal(underNotice(appt, 24, dayBefore + 1), true);
+  assert.equal(underNotice(appt, 48, dayBefore), true);
+  assert.equal(underNotice(appt, 0, dayBefore + 23 * 3600000), false);
 });
 
 // 09-07 (contratto C4): colore 60' + 40' di posa si leggeva «1h» nel listino
@@ -51,13 +61,17 @@ test('durata di un appuntamento = dall\'inizio alla fine, posa compresa', () => 
 test('riprova: è la stessa prenotazione solo con lo stesso orario E gli stessi servizi', () => {
   const taglio = { start: '2026-09-24T10:00:00+02:00', status: 'confirmed', services: [{ service_id: 1 }] };
   const start = '2026-09-24T08:00:00.000Z'; // stesso istante, scritto come lo manda la disponibilità
-  assert.equal(sameBooking(taglio, start, [2]), false);
-  assert.equal(sameBooking(taglio, start, [1]), true);
+  assert.equal(sameBooking(taglio, { start, serviceIds: [2] }), false);
+  assert.equal(sameBooking(taglio, { start, serviceIds: [1] }), true);
   const coppia = { ...taglio, services: [{ service_id: 2 }, { service_id: 1 }] };
-  assert.equal(sameBooking(coppia, start, [1, 2]), true);
-  assert.equal(sameBooking(coppia, start, [1]), false);
-  assert.equal(sameBooking({ ...taglio, status: 'cancelled' }, start, [1]), false);
-  assert.equal(sameBooking(taglio, '2026-09-24T08:30:00.000Z', [1]), false);
+  assert.equal(sameBooking(coppia, { start, serviceIds: [1, 2] }), true);
+  assert.equal(sameBooking(coppia, { start, serviceIds: [1] }), false);
+  assert.equal(sameBooking({ ...taglio, status: 'cancelled' }, { start, serviceIds: [1] }), false);
+  assert.equal(sameBooking(taglio, { start: '2026-09-24T08:30:00.000Z', serviceIds: [1] }), false);
+  // la sede conta solo se si sanno tutte e due
+  const mare = { ...taglio, location: { id: 2 } };
+  assert.deepEqual([null, 2, 1].map((locationId) => sameBooking(mare, { start, serviceIds: [1], locationId })), [true, true, false]);
+  assert.equal(sameBooking(taglio, { start, serviceIds: [1], locationId: 1 }), true);
 });
 
 // Rilievo #34: la sede della visita si dice solo quando il server la manda

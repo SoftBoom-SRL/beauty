@@ -21,6 +21,7 @@ ritiro dei messaggi della caparra non ancora partiti.
 
 import datetime as dt
 
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -125,6 +126,17 @@ def _services_payload(appointment: Appointment, first_time: dict) -> list[dict]:
         })
         cursor = end
     return rows
+
+
+def reach_the_client(salon, client) -> bool:
+    """Una conferma alla cliente parte davvero, e su WhatsApp?
+
+    L'app diceva a tutte «Ti abbiamo inviato la conferma su WhatsApp»: anche a chi
+    ha spento i promemoria o non usa WhatsApp, in un salone dimostrativo (vedi
+    `emit_event`) e dove la consegna non è accesa (12-10 della revisione del
+    22/12/2026).
+    """
+    return bool(settings.YOURANG_API_URL) and not salon.is_demo and client.wa and client.whatsapp_reminders
 
 
 def _event_payload(appointment: Appointment) -> dict:

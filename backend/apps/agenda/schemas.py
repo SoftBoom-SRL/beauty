@@ -6,6 +6,7 @@ from ninja import Field, Schema
 from pydantic import field_validator
 
 from apps.core.services import location_opening_week
+from common.schemas import SentOnceIn
 
 # Servizi per richiesta. La ricerca di disponibilità prova ogni slot della
 # giornata per ogni servizio: senza tetto una sola richiesta con qualche
@@ -99,7 +100,7 @@ class AppointmentCreateIn(Schema):
 MAX_CLIENT_NOTE = 500
 
 
-class ClientAppointmentCreateIn(Schema):
+class ClientAppointmentCreateIn(SentOnceIn):
     items: list[ItemIn] = Field(..., max_length=MAX_ITEMS_PER_REQUEST)
     start: dt.datetime
     # «Note per il salone», facoltativa: finisce in `client_note`, accanto (non
@@ -350,6 +351,8 @@ class ClientServiceOut(Schema):
     service_id: int
     operator_id: int
     name: str
+    # Vuoto se il salone non l'ha scritto: l'app in inglese usa allora `name`.
+    name_en: str = ""
     duration_min: int
     price: Decimal
 
@@ -390,6 +393,10 @@ class ClientAppointmentOut(Schema):
     # mostra e la usa per «Indicazioni» e per il calendario. Con una sede sola
     # resta null e le schermate sono quelle di prima.
     location: Optional[ClientVisitLocationOut] = None
+    # Dopo la prenotazione e lo spostamento: la conferma le arriva su WhatsApp.
+    # Falso se i promemoria li ha spenti, se non usa WhatsApp, in un salone
+    # dimostrativo o se la consegna dei messaggi non è accesa.
+    confirmation_on_whatsapp: bool = False
 
 
 class SplitOut(Schema):
@@ -451,6 +458,7 @@ class WaitlistOut(Schema):
     client_name: str
     service_id: int
     service_name: str
+    service_name_en: str = ""
     operator_id: Optional[int] = None
     operator_name: Optional[str] = None
     preference: str

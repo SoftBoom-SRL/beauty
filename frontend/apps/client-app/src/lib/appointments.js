@@ -2,7 +2,7 @@
 // stessa prenotazione?» e le etichette degli elenchi.
 // Logica pura, senza React: la caricano anche i test con `node --test`.
 import { parseISO } from '@youty/shared';
-import { svcMinutes } from './catalog.js';
+import { inLang, svcMinutes } from './catalog.js';
 
 /** Scadenza della caparra da versare, in ms (null se non c'è). */
 export function depositDueMs(appt) {
@@ -29,22 +29,41 @@ export function apptMinutes(appt) {
   return (appt?.services || []).reduce((sum, x) => sum + svcMinutes(x), 0);
 }
 
+/** Mancano meno di `minHours` ore (`brand.cancelMinHours`): dall'app non si sposta e
+ *  non si annulla più, il server risponde 400 (`client_notice_ok`) e si chiama il
+ *  salone. L'app lo scriveva e offriva lo stesso «Sì, annulla» (12-10 e APP-06 della
+ *  revisione del 22/12/2026). */
+export function underNotice(appt, minHours, now = Date.now()) {
+  return parseISO(appt.start).getTime() - now < Number(minHours) * 3600000;
+}
+
 const sortedIds = (ids) => ids.map(Number).sort((a, b) => a - b).join(',');
 
 /** L'appuntamento `appt` (dall'elenco della cliente) è proprio quello tentato:
- *  stesso inizio E stessi servizi, e non annullato. Col solo orario, un taglio
- *  già fissato alle 10:00 passava per la manicure appena tentata alle 10:00 e
- *  compariva «Fatto!» per una prenotazione che non esisteva (16-08). */
-export function sameBooking(appt, startIso, serviceIds) {
+ *  stesso inizio E stessi servizi, e non annullato; e nella stessa sede, se si
+ *  sanno tutte e due. Col solo orario, un taglio già fissato alle 10:00 passava
+ *  per la manicure appena tentata alle 10:00 e compariva «Fatto!» per una
+ *  prenotazione che non esisteva (16-08). */
+export function sameBooking(appt, { start, serviceIds, locationId = null }) {
   if (!appt || appt.status === 'cancelled') return false;
-  if (new Date(appt.start).getTime() !== new Date(startIso).getTime()) return false;
+  if (new Date(appt.start).getTime() !== new Date(start).getTime()) return false;
+  if (locationId && appt.location && appt.location.id !== locationId) return false;
   const booked = (appt.services || []).map((s) => s.service_id);
   return sortedIds(booked) === sortedIds(serviceIds || []);
 }
 
-/** I servizi di un appuntamento dell'elenco, «Taglio + Piega». */
-export function apptServiceNames(appt) {
-  return (appt.services || []).map((s) => s.name).join(' + ');
+/** I servizi di un appuntamento dell'elenco, «Taglio + Piega», nella lingua dell'app. */
+export function apptServiceNames(appt, lang) {
+  return (appt.services || []).map((s) => inLang(s.name, s.name_en, lang)).join(' + ');
+}
+
+/** In coda a «Appuntamento confermato» e «Spostato!». La conferma su WhatsApp si promette
+ *  solo se parte (`confirmation_on_whatsapp` del server): la leggeva anche chi ha
+ *  spento i promemoria (12-10 della revisione del 22/12/2026). */
+export function whereItIs(appt, t) {
+  return appt?.confirmation_on_whatsapp
+    ? t('Ti arriva la conferma su WhatsApp 💫', 'You’ll get your confirmation on WhatsApp 💫')
+    : t('Lo trovi in «Prenotazioni» 💫', 'You’ll find it under “Bookings” 💫');
 }
 
 /** Dove si svolge la visita, «Mare · Lungomare 5»; '' se non lo si dice.

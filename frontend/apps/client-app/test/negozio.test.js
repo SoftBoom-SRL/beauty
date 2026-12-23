@@ -9,7 +9,7 @@ import {
   fitCart, orderStatusLabel, parseCart, productText, qtyInCart, setLineQty, shippingCentsFor, shippingMissing,
 } from '../src/lib/shop.js';
 import { fail, fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
-import { button, mount } from './load.mjs';
+import { button, findAll, mount } from './load.mjs';
 
 const t = (it) => it;
 const SHAMPOO = { id: 1, title_it: 'Shampoo', title_en: '', price: '18.50', max_qty: 3, in_stock: true };
@@ -115,10 +115,10 @@ test('Home: negozio aperto = la voce «Negozio» porta alla vetrina', async () =
 
 /** Il carrello con una maschera, aperto da una cliente con la sessione; `load`
  *  risponde all'ultima lettura della vetrina. */
-async function openCart(max_qty) {
+async function openCart(max_qty, client = { first_name: 'Sofia', last_name: 'Ricci' }) {
   globalThis.localStorage = { getItem: () => JSON.stringify({ lines: [{ listing_id: MASK.id, qty: 1 }] }), setItem() {} };
   const { default: Carrello } = await loadScreen('src/screens/Carrello.jsx');
-  const ctx = fakeCtx({ session: { access: 'x' }, client: { first_name: 'Sofia', last_name: 'Ricci' } });
+  const ctx = fakeCtx({ session: { access: 'x' }, client });
   const s = mount(Carrello);
   const [shop] = pending('get', '/api/shop/public/shop');
   if (shop) await reply(shop, SHOP);   // useShop lo chiede una volta sola per visita
@@ -170,6 +170,20 @@ test('Carrello: «Paga» si riaccende quando il browser ridà la pagina com\'era
     await tap(s, /^Paga/);
     assert.equal(pending('post', '/api/shop/client/checkout').length, 2);
   } finally { s.unmount(); globalThis.window = before; }
+});
+
+test('Carrello: a chi spedire si propone col cognome; se la sessione non lo ha, il nome si scrive', async () => {
+  // Il pacco partiva a nome «Sofia»: la sessione aveva solo il nome (12-06).
+  const recipient = async (client) => {
+    const { s } = await openCart(1, client);
+    try {
+      button(s.tree, /^Spedizione/).props.onClick();
+      s.render();
+      return findAll(s.tree, (el) => el.type === 'input' && el.props.autoComplete === 'name')[0].props.value;
+    } finally { s.unmount(); }
+  };
+  assert.equal(await recipient({ first_name: 'Sofia', last_name: 'Ricci' }), 'Sofia Ricci');
+  assert.equal(await recipient({ first_name: 'Sofia' }), '');
 });
 
 test('Negozio: con la sessione scaduta la vetrina si rilegge da sola, senza errori a video', async () => {

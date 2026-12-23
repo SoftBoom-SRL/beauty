@@ -26,18 +26,21 @@ export default function App() {
   );
 }
 
-function Root() {
+export function Root() {
   const { t, brand, brandError, reloadBrand, session, view, viewParams, toastProps, authOpen, openAuth, closeAuth, setView, fireToast } = useApp();
 
   /* Ritorno dal pagamento della caparra (Stripe Checkout rimanda a
-   * /<slug>?deposit=paid|cancelled): si avvisa una volta sola e si ripulisce
-   * la query, così un refresh non ripete il messaggio. */
+   * /<slug>?deposit=paid|cancelled&appointment=<id>): si avvisa una volta sola e si
+   * ripulisce la query, così un refresh non ripete il messaggio. `paid`, qui e per
+   * gli ordini, è quello che ha pagato: vedi useSettling.js. */
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const outcome = params.get('deposit');
     if (!outcome) return;
-    if (outcome === 'paid') fireToast({ msg: t('Caparra ricevuta, grazie! Ci vediamo in salone.', 'Deposit received, thank you! See you at the salon.'), icon: 'check' });
-    else fireToast({ msg: t('Pagamento non completato: puoi riprovare dalle tue prenotazioni.', 'Payment not completed: you can try again from your bookings.'), icon: 'info' });
+    if (outcome === 'paid') {
+      fireToast({ msg: t('Caparra ricevuta, grazie! Ci vediamo in salone.', 'Deposit received, thank you! See you at the salon.'), icon: 'check' });
+      setView('home', { paid: Number(params.get('appointment')) });
+    } else fireToast({ msg: t('Pagamento non completato: puoi riprovare dalle tue prenotazioni.', 'Payment not completed: you can try again from your bookings.'), icon: 'info' });
     params.delete('deposit');
     params.delete('appointment');
     const qs = params.toString();
@@ -45,8 +48,8 @@ function Root() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Ritorno dal pagamento di un ordine del negozio (Stripe Checkout rimanda a
-   * /<slug>?shop=paid|cancelled): pagato, il carrello si svuota e si aprono i
-   * suoi ordini; non completato, si torna al carrello, che è ancora lì. */
+   * /<slug>?shop=paid|cancelled&order=<id>): pagato, il carrello si svuota e si
+   * aprono i suoi ordini; non completato, si torna al carrello, che è ancora lì. */
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const outcome = params.get('shop');
@@ -56,7 +59,7 @@ function Root() {
       // Nessun messaggio parte ancora verso la cliente quando l'ordine è pronto
       // o spedito: si promette solo quello che c'è, «I miei ordini».
       fireToast({ msg: t('Ordine ricevuto, grazie! Puoi seguirlo in «I miei ordini».', 'Order received, thank you! You can follow it in «My orders».'), icon: 'check' });
-      setView('ordini', { from: 'home' });
+      setView('ordini', { from: 'home', paid: Number(params.get('order')) });
     } else {
       fireToast({ msg: t('Pagamento non completato: il carrello ti aspetta.', 'Payment not completed: your cart is still here.'), icon: 'info' });
       setView('carrello');
@@ -121,11 +124,15 @@ function Root() {
 
   const Screen = screenFor(view);
   const showNav = hasNav(view);
+  // Il posto dei pulsanti in alto a destra (Utility.jsx, misurati a schermo): il titolo
+  // di ClientSubHead va a capo prima. «Pacchetti & offerte» finiva sotto «IT» e
+  // «Accedi» (APP-05 della revisione del 22/12/2026).
+  const utilityRoom = !showNav ? '0px' : session ? '111px' : '156px';
 
   return (
     <div className="app-viewport">
       <div className="app-frame" style={{ ...vars, fontFamily: 'var(--sans)' }}>
-        <div className="scroll" style={{ flex: 1, minHeight: 0, background: 'var(--paper-0)' }}>
+        <div className="scroll" style={{ flex: 1, minHeight: 0, background: 'var(--paper-0)', '--utility-room': utilityRoom }}>
           <div style={{ minHeight: '100%', paddingBottom: showNav ? 'calc(var(--safe-bottom) + 78px)' : 0 }}>
             <Screen />
           </div>

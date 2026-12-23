@@ -35,6 +35,10 @@ html, body, #root { height: 100%; }
 }
 
 /* simple input style for auth screens */
+/* Il testo dei campi, qui e negli stili scritti negli schermi, mai sotto i 16px: Safari
+   su iPhone ingrandisce la pagina quando si tocca un campo più piccolo. Lo si impediva
+   con `maximum-scale=1` in index.html, che toglieva l'ingrandimento a chi ne ha bisogno
+   (12-09 della revisione del 22/12/2026). */
 .ca-input {
   width: 100%; box-sizing: border-box;
   border: 1.5px solid var(--hair); border-radius: 14px;

@@ -9,14 +9,15 @@ import { getWallet } from '../api/client.js';
 import { useApiData } from '../hooks/useApiData.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
 import { DashedEmpty } from '../components/DashedEmpty.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import {
   couponLabel, couponOrigin, fmtCredit, fmtExpiry, giftCardTotals, giftFromName, isUnpaid, myTreatments, sessionsLeftLabel,
-  treatmentIcon, treatmentOrigin,
+  treatmentIcon, treatmentName, treatmentOrigin,
 } from '../lib/wallet.js';
 
 export default function Wallet() {
   const { t, lang, brand, setView, fireToast } = useApp();
-  const { data: wallet, error } = useApiData(getWallet, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: wallet, error, reload } = useApiData(getWallet, [], { onError: (e) => toastApiError(e, fireToast, t) });
 
   const loading = !wallet && !error;
   const allCards = wallet?.gift_cards || [];
@@ -44,6 +45,8 @@ export default function Wallet() {
             <div className="skel" style={{ height: 74, borderRadius: 'var(--r-md)' }} />
             <div className="skel" style={{ height: 74, borderRadius: 'var(--r-md)' }} />
           </div>
+        ) : !wallet ? (
+          <NotLoaded what={t('il tuo portafoglio', 'your wallet')} onRetry={reload} t={t} />
         ) : (
           <React.Fragment>
             {/* ---- TRATTAMENTI GIÀ PAGATI — da venire a fare ---- */}
@@ -65,7 +68,7 @@ export default function Wallet() {
                             <Icon name={treatmentIcon(g)} size={19} color="var(--brand-ink)" />
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 700, fontSize: 14.5 }}>{g.gift_service_name}</div>
+                            <div style={{ fontWeight: 700, fontSize: 14.5 }}>{treatmentName(g, lang)}</div>
                             <div className="t-sm" style={{ color: 'var(--muted)' }}>{treatmentOrigin(g, t)}</div>
                           </div>
                           {total > 1 && (
@@ -122,7 +125,7 @@ export default function Wallet() {
                   {cards.map((g) => {
                     const initial = Number(g.initial_value || 0);
                     const used = initial > 0 ? Math.round((1 - Number(g.balance) / initial) * 100) : 0;
-                    const gifted = g.gift_service_name;      // carta «a trattamento»
+                    const gifted = treatmentName(g, lang);   // carta «a trattamento»
                     const unpaid = isUnpaid(g);
                     // «da…» solo se gliel'ha regalata un'altra persona
                     const from = giftFromName(g);

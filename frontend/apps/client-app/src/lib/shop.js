@@ -104,6 +104,9 @@ export function cartTotals(cart, products, shop, fulfilment) {
   };
 }
 
+/** Al posto della vetrina e del carrello, se il salone ha chiuso il negozio (404). */
+export const shopClosedText = (t) => t('Il negozio online non è disponibile in questo momento.', 'The online shop is not available right now.');
+
 /** Il modo di consegna di partenza: il ritiro se c'è, altrimenti la spedizione. */
 export function defaultFulfilment(shop) {
   return shop && !shop.pickup_enabled && shop.shipping_enabled ? 'shipping' : 'pickup';

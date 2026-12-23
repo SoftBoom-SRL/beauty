@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { fail, fakeCtx, loadScreen, lost, pending, reply, tap, text, calls } from './fake-app.mjs';
+import { BRAND, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text, calls } from './fake-app.mjs';
 import { button, findAll, mount, settle, textOf } from './load.mjs';
 
 const { default: Profilo } = await loadScreen('src/screens/Profilo.jsx');
@@ -17,7 +17,7 @@ const { DepositDue } = await loadScreen('src/components/DepositDue.jsx');
 const stubs = (s, name) => findAll(s.tree, (el) => el.type?.name === name);
 const ME = { first_name: 'Giada', last_name: 'Bellini', phone: '+39 333 884 1120', email: '', whatsapp_reminders: true, marketing_consent: true, lang: 'it' };
 
-test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non arrivano, 0 senza toast', async () => {
+test('Profilo: dati, lista d\'attesa e punti all\'apertura; i due extra che non arrivano non si dicono, senza toast', async () => {
   const { toasts } = fakeCtx({ client: { first_name: 'Giada' } });
   const s = mount(Profilo);
   try {
@@ -32,7 +32,7 @@ test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non a
     await fail(pending('get', '/api/marketing/client/wallet')[0], 500, 'Errore del server');
     s.render();
     assert.match(text(s), /GBGiada BelliniCliente di The Parlour/);
-    assert.match(text(s), /Telefono\+39 333 884 1120Email—Punti fedeltà0 pt/);
+    assert.match(text(s), /Telefono\+39 333 884 1120Email—Punti fedeltà—/);
     assert.match(text(s), /Nessuno slot libero\? Mettiti in lista/);
     assert.deepEqual(toasts, []);
   } finally { s.unmount(); }
@@ -46,16 +46,15 @@ test('Profilo: dati, lista d\'attesa e punti all\'apertura; se i due extra non a
     t.render();
     assert.match(text(t), /Punti fedeltà15 pt/);
     assert.match(text(t), /2 richieste attive · ti avvisiamo su WhatsApp/);
-    // i dati della cliente che non arrivano: un toast, e i segnaposto restano
-    const bad = fakeCtx({});
-    const u = mount(Profilo);
-    await fail(pending('get', '/api/auth/client/me')[0], 401, 'Sessione scaduta');
-    u.render();
-    assert.deepEqual(bad.toasts, [{ msg: 'Sessione scaduta', icon: 'alert' }]);
-    assert.equal(stubs(u, 'Toggle').length, 0);
-    u.unmount();
     assert.deepEqual(again.toasts, []);
   } finally { t.unmount(); }
+  fakeCtx({});
+  const one = mount(Profilo);
+  try {
+    await reply(pending('get', '/api/agenda/client/waitlist')[0], [{ status: 'active' }]);
+    one.render();
+    assert.match(text(one), /1 richiesta attiva · ti avvisiamo su WhatsApp/);   // «1 richieste attive»
+  } finally { one.unmount(); }
 });
 
 test('Profilo: promemoria e consenso subito a video, indietro se il server rifiuta; lingua; uscita', async () => {
@@ -65,6 +64,7 @@ test('Profilo: promemoria e consenso subito a video, indietro se il server rifiu
     await reply(pending('get', '/api/auth/client/me')[0], ME);
     s.render();
     const [wa] = stubs(s, 'Toggle');
+    assert.deepEqual(stubs(s, 'Toggle').map((x) => x.props.label), ['Promemoria WhatsApp', 'Offerte e promozioni']);   // per il lettore di schermo (12-09)
     wa.props.onChange(false);
     s.render();
     assert.equal(stubs(s, 'Toggle')[0].props.on, false);          // ottimistico
@@ -93,12 +93,9 @@ test('Profilo: promemoria e consenso subito a video, indietro se il server rifiu
     s.render();
     assert.equal(stubs(s, 'Toggle')[1].props.on, false);
     assert.deepEqual(toasts[3], { msg: 'Errore di rete', icon: 'alert' });
-    // lingua: si cambia subito e si salva sulla scheda
+    // lingua: la cambia e la salva sulla scheda il contesto (vedi lingua.test.js)
+    await tap(s, 'IT');                                          // già quella, a schermo e sulla scheda
     await tap(s, 'EN');
-    assert.deepEqual(langs, ['en']);
-    assert.deepEqual(pending('put', '/api/auth/client/me')[2].args, [{ lang: 'en' }]);
-    await reply(pending('put', '/api/auth/client/me')[2], { ...ME, lang: 'en', whatsapp_reminders: false });
-    await tap(s, 'IT');                                          // la lingua del contesto è ancora «it»
     assert.deepEqual(langs, ['en']);
     // uscita: prima la home, poi la sessione chiusa, poi il toast
     await tap(s, 'Esci');
@@ -108,56 +105,30 @@ test('Profilo: promemoria e consenso subito a video, indietro se il server rifiu
   } finally { s.unmount(); }
 });
 
-test('Profilo: la lingua scelta durante un salvataggio si salva dopo; se il server rifiuta torna quella salvata (voce 34)', async () => {
-  const { langs, toasts } = fakeCtx({});
-  // qui la lingua del contesto cambia davvero, come in ctx.jsx
+test('Profilo: se la scheda ha un’altra lingua lo dice, e toccare quella già a schermo la sistema (12-07)', async () => {
+  // Passata all'inglese dal pulsante in alto: EN era già scelto e toccarlo non faceva niente.
+  const { langs } = fakeCtx({ lang: 'en' });
   const ctx = globalThis.__ctx;
-  ctx.setLang = (l) => { langs.push(l); ctx.lang = l; };
   const s = mount(Profilo);
-  const puts = () => pending('put', '/api/auth/client/me');
+  const HINT = /I messaggi ti arrivano in inglese: tocca IT/;    // il `t` finto dà sempre l'italiano
   try {
-    await reply(pending('get', '/api/auth/client/me')[0], ME);          // sulla scheda «it»
+    await tap(s, 'EN');                                           // la scheda non è ancora arrivata
+    assert.deepEqual(langs, []);
+    assert.doesNotMatch(text(s), HINT);
+    await reply(pending('get', '/api/auth/client/me')[0], ME);
     s.render();
-    // EN e subito dopo IT, col primo salvataggio ancora in volo
+    s.render();
+    assert.equal(ctx.cardLang, 'it');
+    assert.match(text(s), HINT);
     await tap(s, 'EN');
+    assert.deepEqual(langs, ['en']);
+    ctx.cardLang = 'en';
+    s.render();
+    assert.doesNotMatch(text(s), HINT);
+    await tap(s, 'EN');
+    assert.deepEqual(langs, ['en']);
     await tap(s, 'IT');
-    assert.equal(ctx.lang, 'it');
-    assert.deepEqual(puts().map((c) => c.args), [[{ lang: 'en' }]]);
-    await reply(puts()[0], { ...ME, lang: 'en' });
-    s.render();
-    // finito il primo, si salva l'ultima scelta: sul server non resta «en»
-    assert.deepEqual(puts().map((c) => c.args), [[{ lang: 'en' }], [{ lang: 'it' }]]);
-    await reply(puts()[1], { ...ME, lang: 'it' });
-    s.render();
-    assert.equal(puts().length, 2);
-    // anche dietro al salvataggio dei promemoria
-    stubs(s, 'Toggle')[0].props.onChange(false);
-    s.render();
-    await tap(s, 'EN');
-    assert.equal(puts().length, 3);
-    await reply(puts()[2], { ...ME, whatsapp_reminders: false });
-    s.render();
-    assert.deepEqual(puts()[3].args, [{ lang: 'en' }]);
-    await reply(puts()[3], { ...ME, whatsapp_reminders: false, lang: 'en' });
-    s.render();
-    // IT, EN e di nuovo IT col salvataggio di IT in volo: l'ultima scelta è
-    // già quella salvata, niente da salvare
-    await tap(s, 'IT');
-    await tap(s, 'EN');
-    await tap(s, 'IT');
-    await reply(puts()[4], { ...ME, whatsapp_reminders: false, lang: 'it' });
-    s.render();
-    assert.equal(puts().length, 5);
-    assert.equal(ctx.lang, 'it');
-    // il salvataggio che non riesce: a schermo torna la lingua salvata
-    await tap(s, 'EN');
-    assert.equal(ctx.lang, 'en');
-    await fail(puts()[5], 500, 'Non salvato');
-    s.render();
-    assert.equal(ctx.lang, 'it');
-    assert.deepEqual(toasts.slice(-1), [{ msg: 'Non salvato', icon: 'alert' }]);
-    assert.equal(puts().length, 6);
-    assert.deepEqual(langs, ['en', 'it', 'en', 'it', 'en', 'it', 'en', 'it']);
+    assert.deepEqual(langs, ['en', 'it']);
   } finally { s.unmount(); }
 });
 
@@ -293,12 +264,20 @@ test('Aggiungersi alla lista d\'attesa: il servizio arrivato da Prenota, l\'orar
     findAll(t.tree, (el) => el.type === 'button' && textOf(el) === 'S')[0].props.onClick();   // tolto il sabato
     t.render();
     assert.equal(button(t.tree, /Conferma richiesta/).props.disabled, true);
+    // l'ora tolta dal campo: il server rifiutava "" (12-11 della revisione del 22/12/2026)
+    findAll(t.tree, (el) => el.type === 'button' && textOf(el) === 'S')[0].props.onClick();
+    findAll(t.tree, (el) => el.type === 'input' && el.props.type === 'time')[0].props.onChange({ target: { value: '' } });
+    t.render();
+    assert.match(text(t), /Scegli i giorni\. Senza un orario va bene tutto il giorno\./);
+    await tap(t, /Conferma richiesta/);
+    assert.deepEqual(pending('post', '/api/agenda/client/waitlist')[1].args, [{ service_id: 11, preference: 'exact', exact_days: [5], exact_time: null }]);
   } finally { t.unmount(); }
 });
 
+const LOCS = [{ id: 1, name: 'Centro', address: 'Via Roma 1', is_default: true }, { id: 2, name: 'Mare', address: 'Lungomare 5', is_default: false }];
+const CATS = [{ id: 1, name_it: 'Capelli', name_en: 'Hair', services: [{ id: 10, name_it: 'Taglio', price: '30.00', duration_min: 45 }] }];
+
 test('Lista d\'attesa con più sedi: si sceglie la sede, e listino e richiesta sono di quella (rilievo #1)', async () => {
-  const LOCS = [{ id: 1, name: 'Centro', address: 'Via Roma 1', is_default: true }, { id: 2, name: 'Mare', address: 'Lungomare 5', is_default: false }];
-  const CATS = [{ id: 1, name_it: 'Capelli', name_en: 'Hair', services: [{ id: 10, name_it: 'Taglio', price: '30.00', duration_min: 45 }] }];
   const services = (loc) => ['get', '/api/catalog/public/services', { params: { salon: 'the-parlour', location_id: loc }, auth: false }];
   // arriva da Prenota, dove aveva scelto il Mare
   fakeCtx({ viewParams: { serviceId: 10, locationId: 2 } });
@@ -324,6 +303,25 @@ test('Lista d\'attesa con più sedi: si sceglie la sede, e listino e richiesta s
     s.render();
     s.render();
     assert.equal(button(s.tree, /Conferma richiesta/).props.disabled, true);
+  } finally { s.unmount(); }
+});
+
+test('Lista d\'attesa con più sedi e l\'elenco che non arriva: si richiede, e senza sede non si manda', async () => {
+  fakeCtx({ viewParams: { serviceId: 10 }, brand: { ...BRAND, multiLocation: true } });
+  const s = mount(WaitlistNew);
+  const send = () => button(s.tree, /Conferma richiesta/).props.disabled;
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], CATS);
+    await lost(pending('get', '/api/agenda/public/locations')[0]);
+    s.render();
+    assert.match(text(s), /SedeNon siamo riusciti a caricare le sedi\.RiprovaServizio/);
+    assert.equal(send(), true);
+    await tap(s, 'Riprova');
+    await reply(pending('get', '/api/agenda/public/locations')[1], LOCS);
+    s.render();
+    s.render();
+    assert.match(text(s), /SedeCentro.*Mare/);
+    assert.equal(send(), false);
   } finally { s.unmount(); }
 });
 

@@ -8,7 +8,9 @@ import { useApp } from '../ctx.jsx';
 import { headFont, headWeight } from '../theme.js';
 import { Meta } from '../components/Meta.jsx';
 import { DepositDue } from '../components/DepositDue.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { useClientAppointments } from '../hooks/useClientAppointments.js';
+import { useSettling } from '../hooks/useSettling.js';
 import { apptMinutes, apptPlaceLabel, apptServiceNames } from '../lib/appointments.js';
 import { relLabel, fmtDayMed } from '../lib/dates.js';
 import { mapsUrl, downloadIcs } from '../lib/links.js';
@@ -123,7 +125,7 @@ export default function Home() {
 }
 
 function HomeLogged() {
-  const { t, lang, brand, client, setView, fireToast } = useApp();
+  const { t, lang, brand, client, setView, viewParams, fireToast } = useApp();
   const { data, error, reload } = useClientAppointments();
   const shop = useShop();
   const locations = useHomeLocations();
@@ -134,6 +136,8 @@ function HomeLogged() {
   const sm = next && statusMeta(next.status, t);
   const dm = next && depositMeta(next.deposit_status, t);
   const depAmt = next ? Number(next.deposit_amount || 0) : 0;
+  const justPaid = next?.id === viewParams?.paid && next?.deposit_status === 'required';
+  useSettling(justPaid, data, reload);
 
   return (
     <div style={{ paddingBottom: 40, position: 'relative' }}>
@@ -147,6 +151,8 @@ function HomeLogged() {
 
         {loading ? (
           <div className="skel" style={{ height: 220, borderRadius: 'var(--r-md)', marginBottom: 18 }} />
+        ) : !data ? (
+          <NotLoaded what={t('i tuoi appuntamenti', 'your bookings')} onRetry={reload} t={t} style={{ marginBottom: 18 }} />
         ) : next ? (
           <React.Fragment>
             <div className="t-meta" style={{ color: 'var(--brand-ink)', marginBottom: 12 }}>{t('Il tuo prossimo appuntamento', 'Your next appointment')}</div>
@@ -168,7 +174,7 @@ function HomeLogged() {
                 {relLabel(next.start, lang, t)}
               </div>
               {/* details */}
-              <div style={{ fontFamily: 'var(--sans)', fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{apptServiceNames(next)}</div>
+              <div style={{ fontFamily: 'var(--sans)', fontSize: 17, fontWeight: 700, lineHeight: 1.2 }}>{apptServiceNames(next, lang)}</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 12 }}>
                 <Meta icon="calendar" text={fmtDayMed(next.start, lang)} />
                 <Meta icon="clock" text={fmtTime(next.start) + ' · ' + fmtDur(apptMinutes(next))} />
@@ -177,7 +183,7 @@ function HomeLogged() {
                 {apptPlaceLabel(next) && <Meta icon="mapPin" text={apptPlaceLabel(next)} />}
               </div>
               {/* caparra da versare: l'orario resta bloccato solo fino alla scadenza */}
-              <DepositDue appt={next} t={t} lang={lang} fireToast={fireToast} onStale={reload} />
+              <DepositDue appt={next} t={t} lang={lang} fireToast={fireToast} onStale={reload} justPaid={justPaid} />
               {/* primary card action — Sposta */}
               <button className="press" onClick={() => setView('sposta', { appt: next })}
                 style={{ width: '100%', minHeight: 50, marginTop: 18, borderRadius: 'var(--r-pill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'transparent', border: '1.5px solid var(--brand)', color: 'var(--brand-ink)', fontWeight: 700, fontSize: 15 }}>
@@ -185,7 +191,7 @@ function HomeLogged() {
               </button>
               {/* quick icon actions */}
               <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-                <button className="press" onClick={() => { downloadIcs(next, brand.name); fireToast({ msg: t('Evento aggiunto al calendario', 'Calendar event downloaded'), icon: 'check' }); }}
+                <button className="press" onClick={() => { downloadIcs(next, brand.name, lang); fireToast({ msg: t('Evento aggiunto al calendario', 'Calendar event downloaded'), icon: 'check' }); }}
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '12px 8px', borderRadius: 'var(--r-md)', background: 'var(--paper-2)', color: 'var(--ink-2)' }}>
                   <Icon name="calendar" size={20} color="var(--brand-ink)" />
                   <span style={{ fontSize: 11.5, fontWeight: 600, textAlign: 'center', lineHeight: 1.2 }}>{t('Aggiungi al calendario', 'Add to calendar')}</span>

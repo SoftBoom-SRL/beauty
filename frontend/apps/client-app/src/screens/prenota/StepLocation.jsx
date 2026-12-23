@@ -2,10 +2,11 @@
 // Proposta quella dell'ultima volta (o la principale); da qui listino,
 // operatrici, orari e prenotazione sono quelli della sede scelta.
 import { Icon } from '@youty/shared';
+import { NotLoaded } from '../../components/NotLoaded.jsx';
 import { StickyCta } from '../../components/StickyCta.jsx';
 
 export function renderLocation(p) {
-  const { t, head, locations, location, chooseLocation, confirmLocation } = p;
+  const { t, head, locations, locationsFailed, retry, location, chooseLocation, confirmLocation } = p;
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       {head(t('Scegli la sede', 'Choose the location'))}
@@ -13,7 +14,9 @@ export function renderLocation(p) {
         <div className="t-body" style={{ color: 'var(--muted)', marginBottom: 18, maxWidth: 320 }}>
           {t('In quale sede vuoi venire?', 'Which location would you like to visit?')}
         </div>
-        {!locations ? (
+        {locationsFailed ? (
+          <NotLoaded what={t('le sedi', 'the locations')} onRetry={retry} t={t} />
+        ) : !locations ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {Array.from({ length: 2 }).map((_, i) => <div key={i} className="skel" style={{ height: 72, borderRadius: 'var(--r-md)' }} />)}
           </div>

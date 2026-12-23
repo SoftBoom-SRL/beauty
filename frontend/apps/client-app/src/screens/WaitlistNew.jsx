@@ -11,6 +11,7 @@ import { Icon, fmtEur, fmtDur, toastApiError } from '@youty/shared';
 import { useApp, SALON_SLUG } from '../ctx.jsx';
 import { joinWaitlist } from '../api/client.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import { StickyCta } from '../components/StickyCta.jsx';
 import { usePublicLocations, usePublicServices } from '../hooks/usePublicCatalog.js';
 import { WEEKDAY_LETTERS_EN, WEEKDAY_LETTERS_IT, waitlistBody } from '../lib/waitlist.js';
@@ -19,8 +20,9 @@ import { svcMinutes, svcLangName, catIcon } from '../lib/catalog.js';
 
 export default function WaitlistNew() {
   const { t, lang, brand, setView, viewParams, fireToast } = useApp();
-  const { locations, error: locError } = usePublicLocations(SALON_SLUG);
-  const multiLocation = !locError && hasLocationChoice(locations);
+  const { locations, error: locationsError, reload: reloadLocations } = usePublicLocations(SALON_SLUG);
+  // finché l'elenco non arriva lo dice il branding, come in Prenota
+  const multiLocation = locations ? hasLocationChoice(locations) : brand.multiLocation;
   const [locationId, setLocationId] = React.useState(null);
   React.useEffect(() => {
     // quella della prenotazione da cui si arriva, o dell'ultima volta, o la principale
@@ -29,7 +31,7 @@ export default function WaitlistNew() {
     }
   }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps -- si propone una volta, quando arrivano
   const chosenLocation = multiLocation ? locationId : null;
-  const { cats, error: catError } = usePublicServices(SALON_SLUG, chosenLocation);
+  const { cats, error: catError, reload: reloadCats } = usePublicServices(SALON_SLUG, chosenLocation);
   const [serviceId, setServiceId] = React.useState(viewParams?.serviceId || null);
   const [pref, setPref] = React.useState('any');
   const [exactDays, setExactDays] = React.useState([5]); // 0=lun … 6=dom
@@ -81,27 +83,34 @@ export default function WaitlistNew() {
         {multiLocation && (
           <React.Fragment>
             <div className="t-meta" style={{ marginBottom: 11 }}>{t('Sede', 'Location')}</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
-              {locations.map((loc) => {
-                const on = chosenLocation === loc.id;
-                return (
-                  <button key={loc.id} className="press" onClick={() => setLocationId(loc.id)} aria-pressed={on}
-                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 14, borderRadius: 'var(--r-md)', textAlign: 'left', border: '1.5px solid ' + (on ? 'var(--brand)' : 'var(--hair)'), background: on ? 'var(--brand-tint)' : 'var(--paper-0)' }}>
-                    <Icon name="mapPin" size={18} color="var(--brand-ink)" />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: on ? 800 : 700, fontSize: 15 }}>{loc.name}</div>
-                      {loc.address && <div className="t-sm" style={{ color: 'var(--muted)' }}>{loc.address}</div>}
-                    </div>
-                    {on && <Icon name="check" size={18} color="var(--brand)" stroke={2.4} />}
-                  </button>
-                );
-              })}
-            </div>
+            {!locations && locationsError ? (
+              <NotLoaded what={t('le sedi', 'the locations')} onRetry={reloadLocations} t={t} style={{ marginBottom: 22 }} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
+                {!locations && <div className="skel" style={{ height: 64, borderRadius: 'var(--r-md)' }} />}
+                {(locations || []).map((loc) => {
+                  const on = chosenLocation === loc.id;
+                  return (
+                    <button key={loc.id} className="press" onClick={() => setLocationId(loc.id)} aria-pressed={on}
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 14, borderRadius: 'var(--r-md)', textAlign: 'left', border: '1.5px solid ' + (on ? 'var(--brand)' : 'var(--hair)'), background: on ? 'var(--brand-tint)' : 'var(--paper-0)' }}>
+                      <Icon name="mapPin" size={18} color="var(--brand-ink)" />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: on ? 800 : 700, fontSize: 15 }}>{loc.name}</div>
+                        {loc.address && <div className="t-sm" style={{ color: 'var(--muted)' }}>{loc.address}</div>}
+                      </div>
+                      {on && <Icon name="check" size={18} color="var(--brand)" stroke={2.4} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </React.Fragment>
         )}
 
         <div className="t-meta" style={{ marginBottom: 11 }}>{t('Servizio', 'Service')}</div>
-        {!cats ? (
+        {!cats && catError ? (
+          <NotLoaded what={t('i servizi', 'the services')} onRetry={reloadCats} t={t} />
+        ) : !cats ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 22 }}>
             {Array.from({ length: 5 }).map((_, i) => <div key={i} className="skel" style={{ height: 64, borderRadius: 'var(--r-md)' }} />)}
           </div>
@@ -150,7 +159,9 @@ export default function WaitlistNew() {
             {pref === 'exact' && (
               <div style={{ marginTop: 12 }} className="fade-in">
                 <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 8 }}>
-                  {t('Scegli i giorni e l’orario. Ti avvisiamo se si libera (o il più vicino).', 'Pick the days and time. We’ll alert you if it frees up (or the closest).')}
+                  {exactTime
+                    ? t('Scegli i giorni e l’orario. Ti avvisiamo se si libera (o il più vicino).', 'Pick the days and time. We’ll alert you if it frees up (or the closest).')
+                    : t('Scegli i giorni. Senza un orario va bene tutto il giorno.', 'Pick the days. Without a time, any time of day is fine.')}
                 </div>
                 <div className="t-meta" style={{ marginBottom: 8 }}>{t('Giorni', 'Days')}</div>
                 <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>

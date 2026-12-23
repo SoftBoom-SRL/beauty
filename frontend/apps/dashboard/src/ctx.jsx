@@ -13,7 +13,7 @@
 // e il banco di prova dell'agenda (test/grid-harness.mjs) sostituisce ogni
 // file che finisce in `ctx.jsx` con un finto `useDash`.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { staffAuth, useT, useToastHost } from '@youty/shared';
+import { apiErrorText, staffAuth, useT, useToastHost } from '@youty/shared';
 import { createBatcher } from './liveSeen.js';
 import { useStoredState } from './hooks/useStoredState.js';
 import { useLatest } from './hooks/useLatest.js';
@@ -187,7 +187,8 @@ export function DashboardProvider({ children }) {
   ]);
 
   if (booting) return <BootSkeleton />;
-  if (bootError) return <BootError message={bootError} onRetry={bootLoad} t={t} />;
+  // con `err.message` senza rete compariva il testo del browser, «Failed to fetch»
+  if (bootError) return <BootError message={apiErrorText(bootError, t)} onRetry={bootLoad} t={t} />;
 
   return <DashCtx.Provider value={ctx}>{children}</DashCtx.Provider>;
 }

@@ -45,6 +45,7 @@ from .services import (
     location_delete_blocker,
     log_activity,
     make_only_default_location,
+    online_locations,
     open_locations,
     set_location_opening_hours,
 )
@@ -483,7 +484,8 @@ def activity_stream_ticket(request):
 def public_branding(request, salon: str):
     s = get_salon_by_slug(salon)
     st = _settings_readonly(s)
-    location = default_location(s)
+    places = online_locations(s)
+    location = places[0] if places else None  # la predefinita
     return {
         "name": s.name,
         "slug": s.slug,
@@ -498,4 +500,5 @@ def public_branding(request, salon: str):
         "privacy_holder": st.privacy_holder,
         "timezone": django_settings.TIME_ZONE,
         "cancel_min_hours": django_settings.CLIENT_MOVE_CANCEL_MIN_HOURS,
+        "multi_location": len(places) > 1,
     }

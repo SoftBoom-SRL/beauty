@@ -90,6 +90,19 @@ class PublicLocationsTests(ClientLocationsTestBase):
         names = [row["name"] for row in self.client.get("/api/agenda/public/locations", {"salon": self.salon.slug}).json()]
         self.assertEqual(names, ["Centro", "Mare"])
 
+    def test_the_branding_says_if_there_is_a_choice(self):
+        # L'app lo legge all'avvio: se poi l'elenco delle sedi non arriva, non
+        # prenota nella principale senza dirlo (12-04 della revisione del 22/12/2026).
+        def choice():
+            res = self.client.get("/api/core/public/branding", {"salon": self.salon.slug})
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertEqual(res.json()["address"], "Via Roma 1")
+            return res.json()["multi_location"]
+
+        self.assertIs(choice(), True)
+        Location.objects.filter(pk=self.mare.pk).update(bookable_online=False)
+        self.assertIs(choice(), False)
+
     def test_an_unknown_salon_is_404(self):
         self.assertEqual(self.client.get("/api/agenda/public/locations", {"salon": "nessuno"}).status_code, 404)
 

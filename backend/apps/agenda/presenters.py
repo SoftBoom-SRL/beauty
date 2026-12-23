@@ -252,6 +252,7 @@ def _waitlist_out(entry) -> dict:
         "client_name": entry.client.full_name,
         "service_id": entry.service_id,
         "service_name": entry.service.name_it,
+        "service_name_en": entry.service.name_en,
         "operator_id": entry.operator_id,
         "operator_name": entry.operator.full_name if entry.operator else None,
         "preference": entry.preference,
@@ -313,6 +314,7 @@ def _client_appointment_out(appointment, gifts_by_client=None, main_place=None) 
                 "service_id": item.service_id,
                 "operator_id": item.operator_id,
                 "name": item.service.name_it,
+                "name_en": item.service.name_en,
                 "duration_min": item.duration_min,
                 "price": item.price,
             }

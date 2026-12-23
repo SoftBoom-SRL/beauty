@@ -3,16 +3,16 @@
 // finta che risponde quando lo dice la prova. Si guarda quali chiamate
 // partono, con che cosa, e che cosa c'è a video: il giro del test di fumo si
 // ferma prima della conferma, qui si prenota davvero — senza sessione col
-// codice via SMS, con la sessione, col 409 dell'orario appena preso, col
-// secondo tentativo dopo una risposta persa (16-08) e con le risposte degli
-// orari arrivate fuori ordine.
+// codice via SMS, con la sessione, col 409 dell'orario appena preso, con la
+// risposta della prenotazione che si perde (16-08 e 12-02) e con le risposte
+// degli orari arrivate fuori ordine.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isoAtMin, todayStr, toDateStr, addDays, parseISO } from '@youty/shared';
 import { STEP, prevStep } from '../src/screens/prenota/steps.js';
-import { calls, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text } from './fake-app.mjs';
-import { button, findAll, mount, settle, textOf } from './load.mjs';
+import { bookingKey, bookingSent, calls, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text } from './fake-app.mjs';
+import { button, findAll, mount, textOf } from './load.mjs';
 
 const { default: Prenota } = await loadScreen('src/screens/prenota/index.jsx', ['DepositDue.jsx']);
 
@@ -31,6 +31,7 @@ const OPS = [
   { id: 5, first_name: 'Sole', last_name: 'Rossi', initials: 'SR', color: '#eee', service_ids: [10, 11] },
   { id: 6, first_name: 'Luna', last_name: 'Bianchi', initials: 'LB', color: '#ddd', service_ids: [20] },
 ];
+const APPTS = '/api/agenda/client/appointments';
 const today = todayStr();
 const dayStr = (i) => toDateStr(addDays(parseISO(today), i));
 const slotAt = (day, min) => ({ start: isoAtMin(day, min), assignment: [] });
@@ -129,10 +130,12 @@ test('senza sessione: servizio, orario, dati, codice via SMS, prenotazione', asy
     // poi la prenotazione, con l'operatrice scelta
     const post = pending('post', '/api/agenda/client/appointments');
     assert.equal(post.length, 1);
-    assert.deepEqual(post[0].args, [{ items: [{ service_id: 10, operator_id: 5 }], start: slotAt(today, 540).start }]);
+    assert.deepEqual(bookingSent(post[0]), { items: [{ service_id: 10, operator_id: 5 }], start: slotAt(today, 540).start });
     await reply(post[0], { id: 77, start: slotAt(today, 540).start, deposit_status: 'none', deposit_amount: '0.00' });
     s.render();
-    assert.match(text(s), /Fatto!Appuntamento confermato per .* alle 09:00\. Ti abbiamo inviato la conferma su WhatsApp/);
+    // La conferma su WhatsApp si promette solo se parte: chi ha spento i promemoria la aspettava (12-10).
+    assert.match(text(s), /Fatto!Appuntamento confermato per .* alle 09:00\. Lo trovi in «Prenotazioni»/);
+    assert.doesNotMatch(text(s), /WhatsApp/);
     await tap(s, 'Torna alla home');
     assert.deepEqual(views, [['home', undefined]]);
     assert.deepEqual(toasts, []);
@@ -164,8 +167,7 @@ test('con la sessione: regalo, orari personali, 409 e nuovo orario', async () =>
     await tap(s, 'Continua');
     assert.match(text(s), /Coperto da gift card: Manicure · regalo di Carla\. In salone non pagherai questa parte\./);
     // con la sessione si prenota subito
-    button(s.tree, /Conferma prenotazione/).props.onClick();
-    s.render();
+    await tap(s, /Conferma prenotazione/);
     assert.match(text(s), /Prenotazione…/);
     await fail(pending('post', '/api/agenda/client/appointments')[0], 409, 'Orario non disponibile');
     s.render();
@@ -184,72 +186,118 @@ test('con la sessione: regalo, orari personali, 409 e nuovo orario', async () =>
     assert.doesNotMatch(text(s), /11:00/);
     await tap(s, '11:30');
     await tap(s, 'Continua');
-    button(s.tree, /Conferma prenotazione/).props.onClick();
+    await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
     assert.equal(post.length, 2);
-    assert.deepEqual(post[1].args, [{ items: [{ service_id: 20, operator_id: null }], start: slotAt(today, 690).start }]);
+    assert.deepEqual(bookingSent(post[1]), { items: [{ service_id: 20, operator_id: null }], start: slotAt(today, 690).start });
     await reply(post[1], { id: 78, start: slotAt(today, 690).start, deposit_status: 'required', deposit_amount: '10.00' });
     s.render();
-    assert.match(text(s), /Fatto!.*Per confermare serve una caparra di €10,00, che verrà scalata dal totale\./);
+    // non «Appuntamento confermato» sopra e «Per confermare serve una caparra» sotto (12-10)
+    assert.match(text(s), /Quasi fatto!Ti teniamo il posto per .* alle 11:30\..*Per confermare serve una caparra di €10,00, che verrà scalata dal totale\./);
+    assert.doesNotMatch(text(s), /Appuntamento confermato|WhatsApp/);
     const dep = findAll(s.tree, (el) => el.type?.name === 'DepositDue');
     assert.equal(dep.length, 1);
     assert.equal(dep[0].props.appt.id, 78);
   } finally { s.unmount(); }
 });
 
-test('secondo tentativo dopo una risposta persa: prima si guarda se la prenotazione c\'è già (16-08)', async () => {
-  const { s, toasts } = setup({ access: 'jwt', client: { id: 1 } });
+/* Con la sessione, fino al tocco su «Conferma» per le 10:00 (gli orari del giorno: `mins`). */
+async function toConfirm(picks, mins = [600]) {
+  const app = setup({ access: 'jwt', client: { id: 1 } });
+  await reply(pending('get', '/api/marketing/client/wallet')[0], { gift_cards: [] });
+  await toTime(app.s, picks);
+  await reply(pending('get', AVAIL_CLIENT)[0], mins.map((m) => slotAt(today, m)));
+  app.s.render();
+  await tap(app.s, '10:00');
+  await tap(app.s, 'Continua');
+  await tap(app.s, /Conferma prenotazione/);
+  return app;
+}
+const visit = (min, ids) => ({
+  id: 12, start: new Date(slotAt(today, min).start).toISOString(), status: 'confirmed',
+  services: ids.map((id) => ({ service_id: id, name: CATS.flatMap((c) => c.services).find((x) => x.id === id).name_it })),
+});
+
+test('risposta persa: si guarda subito se la prenotazione c\'è, e il secondo tocco ripete la chiave (12-02)', async () => {
+  const { s, toasts } = await toConfirm([/^Taglio/, /^Colore/]);
   try {
-    await reply(pending('get', '/api/marketing/client/wallet')[0], { gift_cards: [] });
-    await toTime(s, [/^Taglio/, /^Colore/]);
-    await reply(pending('get', AVAIL_CLIENT)[0], [slotAt(today, 600)]);
-    s.render();
-    await tap(s, '10:00');
-    await tap(s, 'Continua');
-    const start = slotAt(today, 600).start;
-    button(s.tree, /Conferma prenotazione/).props.onClick();
-    await lost(pending('post', '/api/agenda/client/appointments')[0]);
+    await lost(pending('post', APPTS)[0]);
+    const list = pending('get', APPTS);
+    assert.equal(list.length, 1);
+    // c'è un taglio alle 10:00 ma senza il colore: non è questa prenotazione (16-08)
+    await reply(list[0], { upcoming: [visit(600, [10])] });
     s.render();
     assert.deepEqual(toasts, [{ msg: 'Errore di rete', icon: 'alert' }]);
-    // stesso orario, stessi servizi: prima l'elenco, e nessun secondo POST se c'è
-    button(s.tree, /Conferma prenotazione/).props.onClick();
-    await settle();
-    const list = pending('get', '/api/agenda/client/appointments');
-    assert.equal(list.length, 1);
-    assert.deepEqual(list[0].args, []);
-    // c'è un taglio alle 10:00 ma senza il colore: non è questa prenotazione
-    await reply(list[0], { upcoming: [{ id: 9, start, status: 'confirmed', services: [{ service_id: 10 }] }] });
-    const posts = pending('post', '/api/agenda/client/appointments');
+    assert.match(text(s), /Il salone non ha risposto\. Tocca di nuovo «Conferma prenotazione»/);
+    // il secondo tocco non richiede l'elenco: la visita, se c'è, la ritrova il server
+    await tap(s, /Conferma prenotazione/);
+    const posts = pending('post', APPTS);
     assert.equal(posts.length, 2);
-    await lost(posts[1]);
+    assert.equal(pending('get', APPTS).length, 1);
+    assert.equal(bookingKey(posts[1]), bookingKey(posts[0]));
+    assert.deepEqual(bookingSent(posts[1]), bookingSent(posts[0]));
+    await reply(posts[1], visit(600, [11, 10]));
     s.render();
-    // terzo tocco: questa volta la prenotazione c'è (stesso istante, stessi servizi)
-    button(s.tree, /Conferma prenotazione/).props.onClick();
-    await settle();
-    const booked = { id: 12, start: new Date(start).toISOString(), status: 'confirmed', services: [{ service_id: 11 }, { service_id: 10 }] };
-    await reply(pending('get', '/api/agenda/client/appointments')[1], { upcoming: [booked] });
-    s.render();
-    assert.equal(pending('post', '/api/agenda/client/appointments').length, 2);
-    assert.match(text(s), /Fatto!/);
-    // l'elenco che non arriva non blocca: si riprova il POST
+    assert.match(text(s), /^Fatto!/);
   } finally { s.unmount(); }
 });
 
-test('secondo tentativo con l\'elenco che non arriva: si rifà il POST', async () => {
-  const { s } = setup({ access: 'jwt', client: { id: 1 } });
+test('risposta persa ma visita fatta: «Fatto!» senza un altro tocco', async () => {
+  const { s, toasts } = await toConfirm([/^Taglio/]);
   try {
-    await reply(pending('get', '/api/marketing/client/wallet')[0], { gift_cards: [] });
-    await toTime(s, [/^Manicure/]);
-    await reply(pending('get', AVAIL_CLIENT)[0], [slotAt(today, 600)]);
+    await fail(pending('post', APPTS)[0], 504, 'Gateway Timeout');
+    await reply(pending('get', APPTS)[0], { upcoming: [visit(600, [10])] });
     s.render();
-    await tap(s, '10:00');
+    assert.match(text(s), /^Fatto!Appuntamento confermato/);
+    assert.deepEqual(toasts, []);
+  } finally { s.unmount(); }
+});
+
+test('tornata agli orari dopo una risposta persa: «Hai già prenotato», non un secondo orario (12-02)', async () => {
+  const { s } = await toConfirm([/^Taglio/], [600, 630]);
+  try {
+    await fail(pending('post', APPTS)[0], 502, 'Bad Gateway');
+    await lost(pending('get', APPTS)[0]);
+    s.render();
+    back(s).props.onClick();
+    s.render();
+    // le 10:00 non ci sono più: le ha prese lei
+    await reply(pending('get', AVAIL_CLIENT).at(-1), [slotAt(today, 630)]);
+    await reply(pending('get', APPTS)[1], { upcoming: [visit(600, [10])] });
+    s.render();
+    assert.match(text(s), /^Hai già prenotatoLa prenotazione di prima era arrivata: Taglio, .* alle 10:00\. Per un altro orario spostala/);
+    assert.equal(pending('post', APPTS).length, 1);
+  } finally { s.unmount(); }
+});
+
+test('un altro orario non parte finché non si sa com\'è andata la prenotazione di prima', async () => {
+  const { s, toasts } = await toConfirm([/^Taglio/], [600, 630]);
+  try {
+    await lost(pending('post', APPTS)[0]);
+    await lost(pending('get', APPTS)[0]);
+    s.render();
+    back(s).props.onClick();
+    s.render();
+    await lost(pending('get', APPTS)[1]);
+    await reply(pending('get', AVAIL_CLIENT).at(-1), [slotAt(today, 600), slotAt(today, 630)]);
+    s.render();
+    await tap(s, '10:30');
     await tap(s, 'Continua');
-    button(s.tree, /Conferma prenotazione/).props.onClick();
-    await fail(pending('post', '/api/agenda/client/appointments')[0], 502, 'Bad Gateway');
-    button(s.tree, /Conferma prenotazione/).props.onClick();
-    await settle();
-    await lost(pending('get', '/api/agenda/client/appointments')[0]);
-    assert.equal(pending('post', '/api/agenda/client/appointments').length, 2);
+    assert.doesNotMatch(text(s), /Il salone non ha risposto/);   // quella era delle 10:00
+    await tap(s, /Conferma prenotazione/);
+    await lost(pending('get', APPTS)[2]);
+    s.render();
+    assert.equal(pending('post', APPTS).length, 1);
+    assert.match(toasts.at(-1).msg, /^Non sappiamo ancora se la prenotazione di prima è passata/);
+    // l'elenco arriva e la visita non c'è: si prenota, con una chiave nuova
+    await tap(s, /Conferma prenotazione/);
+    await reply(pending('get', APPTS)[3], { upcoming: [] });
+    const posts = pending('post', APPTS);
+    assert.equal(posts.length, 2);
+    assert.notEqual(bookingKey(posts[1]), bookingKey(posts[0]));
+    await reply(posts[1], visit(630, [10]));
+    s.render();
+    assert.match(text(s), /^Fatto!.* alle 10:30/);
   } finally { s.unmount(); }
 });
 

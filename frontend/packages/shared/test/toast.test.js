@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { loadComponent, mount, textOf } from '../../../apps/dashboard/test/grid-harness.mjs';
 import { runUndo } from '../src/ui/useToastHost.js';
 
 // Lo stato del toast come lo tiene React: vince l'ultimo valore impostato
@@ -41,4 +42,18 @@ test('un secondo tocco non ripete l\'azione', () => {
   runUndo(h.undoRef, h.setToast);
   runUndo(h.undoRef, h.setToast);
   assert.equal(undone, 1);
+});
+
+test('l\'avviso compare dentro una zona già presente, o il lettore di schermo non lo legge (12-09)', async () => {
+  const { Toast } = await loadComponent('packages/shared/src/ui/primitives.jsx');
+  const { default: DkToast } = await loadComponent('apps/dashboard/src/ui/DkToast.jsx');
+  for (const Comp of [Toast, DkToast]) {
+    const m = mount(Comp, { toast: null, onDone() {} });
+    try {
+      assert.deepEqual([m.tree.props.role, textOf(m.tree)], ['status', '']);
+      m.props.toast = { msg: 'Errore di rete', icon: 'alert' };
+      m.render();
+      assert.deepEqual([m.tree.props.role, textOf(m.tree)], ['status', 'Errore di rete']);
+    } finally { m.unmount(); }
+  }
 });

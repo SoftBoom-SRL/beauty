@@ -8,8 +8,9 @@ import { depositDueMs, depositExpired } from '../lib/appointments.js';
  *  Il link si chiede al server a ogni tocco. 503 = il salone non ha i
  *  pagamenti online: si paga in sede. `onStale` (facoltativo) ricarica chi
  *  mostra l'appuntamento quando il tempo scade o il server dice che la visita
- *  non è più da pagare. */
-export function DepositDue({ appt, t, lang, fireToast, compact = false, onStale }) {
+ *  non è più da pagare. `justPaid`: torna adesso da Stripe e il server ancora non
+ *  lo sa (useSettling.js), quindi niente scadenza né pulsante. */
+export function DepositDue({ appt, t, lang, fireToast, compact = false, onStale, justPaid = false }) {
   const [busy, setBusy] = React.useState(false);
   // A scadenza passata «Paga ora» sparisce da solo, anche con la pagina ferma
   // lì: un timer fino alla scadenza (setTimeout regge al più ~24 giorni: oltre
@@ -72,9 +73,15 @@ export function DepositDue({ appt, t, lang, fireToast, compact = false, onStale 
       <Icon name="coupon" size={18} color="var(--warn, #B4761F)" />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>
-          {t(`Caparra di ${fmtEur(amount, lang)} da pagare`, `${fmtEur(amount, lang)} deposit to pay`)}
+          {justPaid
+            ? t(`Caparra di ${fmtEur(amount, lang)}: pagamento in registrazione`, `${fmtEur(amount, lang)} deposit: recording your payment`)
+            : t(`Caparra di ${fmtEur(amount, lang)} da pagare`, `${fmtEur(amount, lang)} deposit to pay`)}
         </div>
-        {expired ? (
+        {justPaid ? (
+          <div className="t-sm" style={{ color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.4 }}>
+            {t('Ci vuole un attimo: non serve pagare di nuovo.', 'It takes a moment: no need to pay again.')}
+          </div>
+        ) : expired ? (
           <div className="t-sm" style={{ color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.4 }}>
             {t('Il tempo per pagarla è scaduto e l’orario non è più tenuto: contatta il salone.',
               'The time to pay it has run out and the slot is no longer held: please contact the salon.')}
@@ -85,7 +92,7 @@ export function DepositDue({ appt, t, lang, fireToast, compact = false, onStale 
           </div>
         )}
       </div>
-      {!expired && (
+      {!expired && !justPaid && (
         <button className="press" onClick={pay} disabled={busy}
           style={{ flexShrink: 0, padding: '9px 14px', borderRadius: 'var(--r-pill)', background: 'var(--brand)', color: 'var(--brand-on)', fontWeight: 700, fontSize: 13, opacity: busy ? 0.6 : 1 }}>
           {busy ? t('Attendi…', 'Wait…') : t('Paga ora', 'Pay now')}

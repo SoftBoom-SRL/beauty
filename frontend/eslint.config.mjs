@@ -13,6 +13,8 @@ import js from '@eslint/js';
 import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 
+import buttonName from './lint/button-name.mjs';
+
 export default [
   {
     ignores: ['**/dist/**', '**/dist-check*/**', '**/node_modules/**'],
@@ -38,8 +40,14 @@ export default [
     },
   },
   {
+    // Ogni pulsante ha un nome per chi usa un lettore di schermo (vedi lint/button-name.mjs).
+    files: ['apps/client-app/src/**/*.jsx', 'packages/shared/src/**/*.jsx'],
+    plugins: { youty: { rules: { 'button-name': buttonName } } },
+    rules: { 'youty/button-name': 'error' },
+  },
+  {
     // Test (node --test), loader dei test e configurazioni di Vite girano in Node.
-    files: ['test/**', '**/test/**', '**/vite.config.js', 'eslint.config.mjs'],
+    files: ['test/**', '**/test/**', '**/vite.config.js', 'eslint.config.mjs', 'lint/**'],
     languageOptions: { globals: { ...globals.node } },
   },
 ];

@@ -1,13 +1,17 @@
 // StepTime.jsx — passo 1: operatrice, giorno e orario.
 import { Icon } from '@youty/shared';
 import { DayStrip } from '../../components/DayStrip.jsx';
+import { NotLoaded } from '../../components/NotLoaded.jsx';
 import { SlotPicker } from '../../components/SlotPicker.jsx';
 import { StickyCta } from '../../components/StickyCta.jsx';
 import { StepBar, SummaryChip } from './parts.jsx';
 import { STEP } from './steps.js';
 
 export function renderTime(p) {
-  const { t, lang, setView, head, svcs, dur, price, splitVisit, eligibleOperators, operatorId, setOperatorId, days, dayIdx, setDayIdx, slots, slot, setSlot, serviceIds, setStep, location } = p;
+  const {
+    t, lang, setView, head, svcs, dur, price, splitVisit, eligibleOperators, operatorsFailed, operatorId, setOperatorId,
+    days, dayIdx, setDayIdx, slots, slotsFailed, retry, slot, setSlot, serviceIds, setStep, location,
+  } = p;
   return (
     <div style={{ paddingBottom: 30, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       {head(t('Scegli giorno e ora', 'Choose day & time'))}
@@ -51,10 +55,15 @@ export function renderTime(p) {
             </div>
           </div>
         )}
+        {/* Gli orari sono di «Prima disponibile» e si può proseguire, ma chi
+          * vuole la sua operatrice deve sapere che la scelta c'è. */}
+        {operatorsFailed && !slotsFailed && (
+          <NotLoaded what={t('le operatrici', 'the stylists')} onRetry={retry} t={t} style={{ marginBottom: 20 }} />
+        )}
         {/* day strip — next 14 days */}
         <DayStrip days={days} dayIdx={dayIdx} onPick={setDayIdx} lang={lang} />
 
-        <SlotPicker slots={slots} slot={slot} onPick={setSlot} t={t} empty={(
+        <SlotPicker slots={slots} slot={slot} onPick={setSlot} t={t} onRetry={slotsFailed ? retry : null} empty={(
           <div style={{ padding: '28px 16px', borderRadius: 'var(--r-md)', border: '1px dashed var(--hair)', textAlign: 'center' }}>
             <Icon name="clock" size={26} color="var(--muted-2)" />
             <div className="t-sm" style={{ color: 'var(--muted)', marginTop: 8, marginBottom: 14 }}>

@@ -1,5 +1,6 @@
 // parts.jsx — i pezzi della prenotazione che servono a più passi.
 import { Icon, fmtDur, fmtEur } from '@youty/shared';
+import { CallSalon } from '../../components/CallSalon.jsx';
 import { catIcon, svcLangName } from '../../lib/catalog.js';
 import { STEP_INFO } from './steps.js';
 
@@ -36,25 +37,29 @@ export function SummaryChip({ svcs, dur, price, lang }) {
   );
 }
 
+/** Sopra «Conferma» dopo una risposta persa: l'avviso dell'errore sparisce in pochi
+ *  secondi, e senza questo la cliente non sa se ha prenotato né se può riprovare. */
+export function NoAnswerNotice({ t }) {
+  return (
+    <div role="status" style={{ display: 'flex', gap: 10, padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--warn-tint)', marginBottom: 12 }}>
+      <Icon name="alert" size={18} color="var(--warn)" />
+      <div style={{ flex: 1, fontSize: 13.5, lineHeight: 1.45, color: 'var(--ink-2)' }}>
+        {t('Il salone non ha risposto. Tocca di nuovo «Conferma prenotazione»: se la prima era arrivata, non ne facciamo un’altra.',
+          'The salon did not answer. Tap “Confirm booking” again: if the first one got through, we won’t make another.')}
+      </div>
+    </div>
+  );
+}
+
 /* «Numero già registrato»: o la scheda c'è ed è attiva (il codice chiesto
  * poco fa è arrivato davvero, basta inserirlo) o è disattivata e da qui non
  * si entra. Non potendo distinguere, si dicono entrambe le cose. La
  * prenotazione scelta resta dov'è: qui si spiega solo come sbloccarsi. */
 export function BlockedNotice({ t, brand }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 15, borderRadius: 'var(--r-md)', background: 'var(--danger-tint)', border: '1.5px solid var(--danger)' }}>
-      <div style={{ display: 'flex', gap: 10 }}>
-        <Icon name="alert" size={18} color="var(--danger)" />
-        <div style={{ fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)', flex: 1 }}>
-          {t('Questo numero è già in anagrafica: se hai ricevuto il codice, inseriscilo qui sotto. Se non ti arriva nulla la scheda potrebbe non essere attiva: contatta il salone per riattivarla — la prenotazione che hai scelto resta qui.',
-            'This number is already on file: if you got the code, enter it below. If nothing arrives your profile may not be active: contact the salon to reactivate it — the booking you picked stays here.')}
-        </div>
-      </div>
-      {brand.phone && (
-        <a href={`tel:${brand.phone}`} className="btn btn--brand press" style={{ textDecoration: 'none' }}>
-          <Icon name="phone" size={16} color="var(--brand-on)" />{t('Chiama il salone', 'Call the salon')}
-        </a>
-      )}
-    </div>
+    <CallSalon brand={brand} t={t}>
+      {t('Questo numero è già in anagrafica: se hai ricevuto il codice, inseriscilo qui sotto. Se non ti arriva nulla la scheda potrebbe non essere attiva: contatta il salone per riattivarla — la prenotazione che hai scelto resta qui.',
+        'This number is already on file: if you got the code, enter it below. If nothing arrives your profile may not be active: contact the salon to reactivate it — the booking you picked stays here.')}
+    </CallSalon>
   );
 }

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readableDetail } from '../src/apiErrors.js';
+import { apiErrorFrom, apiErrorText, readableDetail } from '../src/apiErrors.js';
 
 test('il 422 dice il campo e il problema, in italiano', () => {
   // La forma vera di una risposta del backend (POST /api/clients/public/hook).
@@ -69,4 +69,22 @@ test('i campi limitati di magazzino, listino ed etichette hanno il nome che si l
   }
   const packageRow = { type: 'less_than_equal', loc: ['body', 'data', 'items', 0, 'qty'], msg: '…', ctx: { le: 2147483647 } };
   assert.equal(readableDetail([packageRow]), 'Quantità (n. 1): al massimo 2147483647');
+});
+
+// Trovato durante la revisione del 22/12/2026: il toast scriveva la risposta com'era.
+test('la pagina d\'errore del proxy o del server non finisce nel toast', () => {
+  const say = (status, data) => ['it', 'en'].map((l) => apiErrorText(apiErrorFrom(status, data), (it, en) => (l === 'en' ? en : it)));
+  const DOWN = ['Il server non risponde: riprova tra poco.', 'The server isn’t responding: try again shortly.'];
+  assert.deepEqual(say(502, 'Bad Gateway'), DOWN);
+  assert.deepEqual(say(500, '<!doctype html><html lang="en"><body><h1>Server Error (500)</h1></body></html>'), DOWN);
+  assert.deepEqual(say(503, null), DOWN);                     // senza corpo
+  assert.deepEqual(say(413, '<html>413 Request Entity Too Large</html>'), ['Il file è troppo grande.', 'The file is too big.']);
+  assert.deepEqual(say(404, '404 page not found\n'), ['Richiesta non riuscita (404).', 'The request failed (404).']);
+  // il 401 di serie di django-ninja si leggeva «Unauthorized», in italiano e in inglese
+  assert.deepEqual(say(401, { detail: 'Unauthorized' }), ['Accesso scaduto: entra di nuovo.', 'Your session has expired: sign in again.']);
+  // quello che dice l'API resta com'è, anche quando è il server a non riuscire
+  assert.deepEqual(say(401, { detail: 'Codice non valido' }), ['Codice non valido', 'Codice non valido']);
+  assert.deepEqual(say(503, { detail: 'Pagamenti non attivi' }), ['Pagamenti non attivi', 'Pagamenti non attivi']);
+  const err = apiErrorFrom(409, { detail: 'Orario non più disponibile', conflicts: [1] });
+  assert.deepEqual([err.status, err.message, err.data.conflicts], [409, 'Orario non più disponibile', [1]]);
 });

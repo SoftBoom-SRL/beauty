@@ -1,64 +1,70 @@
 // usePrenota.js — lo stato e le azioni della prenotazione (schermo Prenota):
 // la sede (con più sedi), servizi scelti, operatrici idonee, orari del giorno
 // con la guardia sulle risposte superate, regali già pagati, il codice via SMS
-// di chi non ha la sessione e il POST dell'appuntamento a prova di secondo
-// tentativo.
+// di chi non ha la sessione e la prenotazione, mandata una volta sola (bookOnce.js).
 import React from 'react';
-import { ApiError, SALON_SLUG, isPlausiblePhone, toDateStr, toastApiError } from '@youty/shared';
-import { createAppointment, getAppointments, getAvailability, getPublicAvailability, getWallet } from '../../api/client.js';
+import { ApiError, SALON_SLUG, isPlausiblePhone, leftUnknown, toDateStr, toastApiError } from '@youty/shared';
+import { getAvailability, getPublicAvailability, getWallet } from '../../api/client.js';
 import { useOtpFlow } from '../../hooks/useOtpFlow.js';
 import { usePublicLocations, usePublicOperators, usePublicServices } from '../../hooks/usePublicCatalog.js';
 import { useTodayKey } from '../../hooks/useTodayKey.js';
-import { sameBooking } from '../../lib/appointments.js';
 import { visitMinutes } from '../../lib/catalog.js';
 import { nextDays } from '../../lib/dates.js';
 import { toastSlotTaken } from '../../lib/errors.js';
 import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../../lib/locations.js';
 import { giftServiceCards } from '../../lib/wallet.js';
 import { addonsOf, bookingItems, keepOffered, toggleAddon as toggleAddonIn, toggleMain } from './addons.js';
+import { bookOnce, findSent, isUnknown } from './bookOnce.js';
 import { bookingBody } from './note.js';
 import { STEP } from './steps.js';
 
-/** `app`: t, lang, session e fireToast dal contesto. Restituisce quello che
+/** `app`: t, lang, brand, session e fireToast dal contesto. Restituisce quello che
  *  disegnano i passi (vedi index.jsx). */
-export function usePrenota({ t, lang, session, fireToast }) {
+export function usePrenota({ t, lang, brand, session, fireToast }) {
   /* La sede: solo con più sedi, e allora listino, operatrici, orari e
    * prenotazione sono quelli della sede scelta. Finché resta null le chiamate
    * sono quelle di sempre e il backend usa la sede principale: con una sede
    * sola non cambia niente. */
   const [locationId, setLocationId] = React.useState(null);
-  const { cats, error: catError } = usePublicServices(SALON_SLUG, locationId);
-  const { operators } = usePublicOperators(SALON_SLUG, locationId);
-  const { locations, error: locError } = usePublicLocations(SALON_SLUG);
+  const { cats, error: catError, reload: reloadCats } = usePublicServices(SALON_SLUG, locationId);
+  const { operators, error: operatorsError, reload: reloadOperators } = usePublicOperators(SALON_SLUG, locationId);
+  const { locations, error: locationsError, reload: reloadLocations } = usePublicLocations(SALON_SLUG);
   const [step, setStep] = React.useState(STEP.CHOICE);  // vedi steps.js
   const [locationConfirmed, setLocationConfirmed] = React.useState(false);
-  // Con un errore sulle sedi si prenota nella principale, come prima.
-  const multiLocation = !locError && hasLocationChoice(locations);
+  // Finché l'elenco non arriva lo dice il branding: con più sedi senza elenco non
+  // si va avanti. Prima, se la chiamata non riusciva, il passo spariva e la visita
+  // nasceva nella principale senza che nessuno schermo lo dicesse (12-04 della
+  // revisione del 22/12/2026).
+  const multiLocation = locations ? hasLocationChoice(locations) : brand.multiLocation;
   // Proposta: quella dell'ultima volta su questo telefono, o la principale.
   React.useEffect(() => {
     if (multiLocation && locationId === null) setLocationId(pickLocation(locations, recallLocation(SALON_SLUG)));
   }, [locations]); // eslint-disable-line react-hooks/exhaustive-deps -- si propone una volta, quando arrivano
-  const location = multiLocation ? locations.find((l) => l.id === locationId) || null : null;
+  const location = (multiLocation && locations?.find((l) => l.id === locationId)) || null;
   const chooseLocation = (id) => setLocationId(id);
   const confirmLocation = () => {
     if (location) rememberLocation(SALON_SLUG, location.id);
     setLocationConfirmed(true);
     setStep(STEP.SERVICE);
   };
-  // «Prenota nell'app» porta alla sede solo con più sedi: con una sede sola (e
-  // finché le sedi non sono arrivate) si va ai servizi come sempre. Se le sedi
-  // arrivano quando la cliente è già ai servizi, si torna a chiedergliela.
+  // «Prenota nell'app» porta alla sede solo con più sedi: con una sede sola si va
+  // ai servizi come sempre. Se si scopre che sono più d'una quando la cliente è già
+  // più avanti (l'app era aperta da prima), si torna a chiedergliela: listino, orari
+  // e orario scelto erano della principale. E se intanto ne è rimasta una, si passa.
   const startBooking = () => setStep(multiLocation ? STEP.LOCATION : STEP.SERVICE);
   React.useEffect(() => {
-    if (multiLocation && !locationConfirmed && step === STEP.SERVICE) setStep(STEP.LOCATION);
+    if (multiLocation && !locationConfirmed && step >= STEP.SERVICE && step < STEP.DONE) setStep(STEP.LOCATION);
+    else if (!multiLocation && step === STEP.LOCATION) setStep(STEP.SERVICE);
   }, [multiLocation, locationConfirmed, step]);
   const [serviceIds, setServiceIds] = React.useState([]);
   const [dayIdx, setDayIdx] = React.useState(0);
   const [operatorId, setOperatorId] = React.useState(null); // null = "prima disponibile"
   const [slot, setSlot] = React.useState(null);         // SlotOut {start, assignment}
   const [slots, setSlots] = React.useState(null);       // null = loading
+  const [slotsFailed, setSlotsFailed] = React.useState(false);
   const [booking, setBooking] = React.useState(false);
   const [booked, setBooked] = React.useState(null);     // AppointmentOut on success
+  const [alreadyBooked, setAlreadyBooked] = React.useState(false);  // `booked` è di un invio di prima
   const [ident, setIdent] = React.useState({ first_name: '', last_name: '', phone: '' });
   const [clientNote, setClientNote] = React.useState('');  // «Note per il salone», facoltative
   const [otp, setOtp] = React.useState('');
@@ -161,6 +167,7 @@ export function usePrenota({ t, lang, session, fireToast }) {
   const loadSlots = React.useCallback(async (dIdx) => {
     const seq = ++slotsReq.current;
     setSlots(null);
+    setSlotsFailed(false);
     setSlot(null);
     try {
       // Da loggata si passa dall'endpoint personale: quello pubblico è limitato
@@ -174,43 +181,35 @@ export function usePrenota({ t, lang, session, fireToast }) {
       setSlots(list);
     } catch (err) {
       if (seq !== slotsReq.current) return;
-      setSlots([]);
+      setSlotsFailed(true);
       toastApiError(err, fireToast, t);
     }
   }, [days, session, locationId, JSON.stringify(items)]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (step === STEP.TIME) loadSlots(dayIdx); }, [step, dayIdx, loadSlots]);
+  // «Riprova»: tutto quello che non è arrivato, perché di solito manca insieme.
+  const retry = () => {
+    if (locationsError) reloadLocations();
+    if (catError) reloadCats();
+    if (operatorsError) reloadOperators();
+    if (slotsFailed) loadSlots(dayIdx);
+  };
 
-  /* ---- creazione dell'appuntamento, a prova di secondo tentativo ----
-   * Con la rete ballerina il primo POST può essere ANDATO A BUON FINE e la
-   * risposta perdersi: la cliente vede un errore, ritocca «Conferma» e si
-   * ritrova due appuntamenti (il backend non rifiuta due prenotazioni della
-   * stessa cliente sullo stesso orario, e con «Prima disponibile» il secondo
-   * prende un'altra operatrice, occupando due slot). Prima di riprovare LA
-   * STESSA prenotazione si va a vedere se l'appuntamento esiste già: stesso
-   * orario E stessi servizi. Col solo orario, il taglio già fissato alle 10:00
-   * passava per la manicure appena tentata alle 10:00, e dopo un primo POST
-   * perso per strada (rete, 502 durante un deploy) compariva «Fatto!» per una
-   * manicure che non esisteva (16-08).
-   * La via più pulita — una chiave di idempotenza inviata col POST — richiede
-   * un campo nuovo nello schema del backend: vedi rapporto. */
-  const postedFor = React.useRef(null);
-  const findBooked = async (startIso, ids) => {
-    try {
-      const data = await getAppointments();
-      return (data?.upcoming || []).find((a) => sameBooking(a, startIso, ids)) || null;
-    } catch { return null; }
+  const request = slot && withLocation(bookingBody(items, slot.start, clientNote), locationId);
+  // Mandata e rimasta senza risposta: lo dicono i passi con «Conferma» (NoAnswerNotice).
+  const noAnswer = !booking && !!request && isUnknown(request);
+  const finish = (visit, already = false) => {
+    setBooked(visit);
+    setAlreadyBooked(already);
+    setStep(STEP.DONE);
   };
-  const createAppointmentOnce = async () => {
-    // Anche la sede: stesso orario e stessi servizi in un'altra sede non sono
-    // la stessa prenotazione.
-    const attempt = slot.start + '|' + [...serviceIds].sort((a, b) => a - b).join(',') + '|' + (locationId || '');
-    if (postedFor.current === attempt) {
-      const existing = await findBooked(slot.start, serviceIds);
-      if (existing) return existing;
-    }
-    postedFor.current = attempt;
-    return createAppointment(withLocation(bookingBody(items, slot.start, clientNote), locationId));
-  };
+  // Tornata agli orari dopo una risposta persa: se la visita c'è, il suo orario
+  // non è più libero proprio perché è suo. Senza elenco si guarda alla conferma.
+  React.useEffect(() => {
+    if (step !== STEP.TIME || !session) return undefined;
+    let alive = true;
+    findSent().then((visit) => { if (alive && visit) finish(visit, true); }).catch(() => {});
+    return () => { alive = false; };
+  }, [step, session]);
 
   /* La prenotazione, uguale da «Conferma» con la sessione e dopo il codice
    * via SMS: il 409 vuol dire che l'orario l'ha appena preso un'altra, e si
@@ -223,18 +222,27 @@ export function usePrenota({ t, lang, session, fireToast }) {
    * per un disegno. */
   const book = async () => {
     try {
-      const appt = await createAppointmentOnce();
-      setBooked(appt);
-      setStep(STEP.DONE);
+      const before = await findSent(request);
+      if (before) { finish(before, true); return; }
+    } catch {
+      // Un'altra prenotazione è partita e non si sa com'è andata: mandarne una
+      // seconda alla cieca è proprio il modo di averne due.
+      fireToast({ msg: t('Non sappiamo ancora se la prenotazione di prima è passata: controlla la connessione e riprova', 'We still don’t know if your previous booking went through: check your connection and try again'), icon: 'alert' });
+      return;
+    }
+    try {
+      finish(await bookOnce(request));
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         toastSlotTaken(fireToast, t);
         setSlot(null);
         setSlots(null);
         setStep(STEP.TIME);
-      } else {
-        toastApiError(err, fireToast, t);
+        return;
       }
+      const made = leftUnknown(err) ? await findSent().catch(() => null) : null;
+      if (made) finish(made);
+      else toastApiError(err, fireToast, t);
     }
   };
 
@@ -310,10 +318,10 @@ export function usePrenota({ t, lang, session, fireToast }) {
   };
 
   return {
-    step, setStep, startBooking, locations, multiLocation, location, chooseLocation, confirmLocation,
-    cats, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
-    dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots,
-    booking, booked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
+    step, setStep, startBooking, locations, locationsFailed: !locations && !!locationsError, multiLocation, location, chooseLocation, confirmLocation,
+    cats, catsFailed: !cats && !!catError, retry, serviceIds, toggleSvc, addonSvcs, toggleAddon, addonsFor, mainIds,
+    dayIdx, setDayIdx, operatorId, setOperatorId, slot, setSlot, slots, slotsFailed, operatorsFailed: !operators && !!operatorsError,
+    booking, noAnswer, booked, alreadyBooked, ident, setIdent, otp, setOtp, otpErr, codeSurelySent, blocked, days, clientNote, setClientNote,
     giftFor, giftedSelected, svcs, s, dur, price, eligibleOperators, splitVisit, selectedOperator,
     confirm, sendBookingOtp, registerAndOtp, verifyAndBook,
   };

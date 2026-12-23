@@ -8,8 +8,8 @@ import { test } from 'node:test';
 
 import { isoAtMin, todayStr } from '@youty/shared';
 import { hasLocationChoice, pickLocation, recallLocation, rememberLocation, withLocation } from '../src/lib/locations.js';
-import { calls, fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
-import { findAll, mount } from './load.mjs';
+import { BRAND, bookingSent, calls, fail, fakeCtx, loadScreen, lost, pending, reply, tap, text } from './fake-app.mjs';
+import { button, findAll, mount } from './load.mjs';
 
 const { default: Prenota } = await loadScreen('src/screens/prenota/index.jsx', ['DepositDue.jsx']);
 
@@ -109,10 +109,10 @@ test('con più sedi: si sceglie la sede e listino, operatrici, orari e prenotazi
     assert.match(text(s), /SedeMare/);
     await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
-    assert.deepEqual(post[0].args, [{ items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600), location_id: 2 }]);
-    await reply(post[0], { id: 77, start: isoAtMin(today, 600), deposit_status: 'none', deposit_amount: '0.00' });
+    assert.deepEqual(bookingSent(post[0]), { items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600), location_id: 2 });
+    await reply(post[0], { id: 77, start: isoAtMin(today, 600), deposit_status: 'none', deposit_amount: '0.00', location: LOCS[1], confirmation_on_whatsapp: true });
     s.render();
-    assert.match(text(s), /Fatto!.*Mare · Lungomare 5/);
+    assert.match(text(s), /Fatto!.*Ti arriva la conferma su WhatsApp.*Mare · Lungomare 5/);
   } finally { s.unmount(); delete globalThis.localStorage; }
 });
 
@@ -160,6 +160,85 @@ test('se le sedi arrivano quando la cliente è già ai servizi, prima le si chie
   } finally { s.unmount(); }
 });
 
+test('più sedi, e l’elenco non arriva: si richiede, senza prenotare nella principale di nascosto (12-04)', async () => {
+  globalThis.localStorage = fakeStorage({ 'yt.location.the-parlour': '2' });
+  fakeCtx({ session: SESSION, brand: { ...BRAND, multiLocation: true } });
+  const s = mount(Prenota);
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], CATS);
+    await reply(pending('get', '/api/staff/public/operators')[0], [SOLE, LUNA]);
+    await fail(pending('get', '/api/agenda/public/locations')[0], 502, 'Il server non risponde');
+    s.render();
+    await tap(s, /Prenota nell’app/);
+    assert.match(text(s), /Scegli la sede.*Non siamo riusciti a caricare le sedi\.Riprova/);
+    assert.equal(button(s.tree, 'Continua').props.disabled, true);
+    await tap(s, 'Riprova');
+    await reply(pending('get', '/api/agenda/public/locations')[1], LOCS);
+    redraw(s);
+    assert.deepEqual(pressed(s), [2]);                 // quella dell'ultima volta
+    await tap(s, 'Continua');
+    assert.match(text(s), /Scegli il servizio/);
+    assert.deepEqual(last('get', '/api/catalog/public/services').args[0].params, { salon: 'the-parlour', location_id: 2 });
+  } finally { s.unmount(); delete globalThis.localStorage; }
+});
+
+test('più sedi per il branding, e intanto ne è rimasta una: si va ai servizi', async () => {
+  fakeCtx({ session: null, brand: { ...BRAND, multiLocation: true } });
+  const s = mount(Prenota);
+  try {
+    await tap(s, /Prenota nell’app/);
+    assert.match(text(s), /Scegli la sede/);
+    await reply(pending('get', '/api/agenda/public/locations')[0], [LOCS[0]]);
+    redraw(s);
+    assert.match(text(s), /Scegli il servizio/);
+  } finally { s.unmount(); }
+});
+
+test('la seconda sede si scopre al riepilogo: si chiede quale, e gli orari sono i suoi', async () => {
+  // L'app era aperta da prima che il salone aprisse Mare alle prenotazioni: cambiava la
+  // sede sotto l'orario già scelto, che era della principale (nota dell'area 12).
+  globalThis.localStorage = fakeStorage({ 'yt.location.the-parlour': '2' });
+  fakeCtx({ session: SESSION });
+  const s = mount(Prenota);
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], CATS);
+    await reply(pending('get', '/api/staff/public/operators')[0], [SOLE, LUNA]);
+    s.render();
+    await tap(s, /Prenota nell’app/);
+    await tap(s, /^Taglio/);
+    await tap(s, /^Continua/);
+    await reply(last('get', AVAIL_CLIENT), [{ start: isoAtMin(today, 600), assignment: [] }]);
+    s.render();
+    await tap(s, '10:00');
+    await tap(s, 'Continua');
+    assert.match(text(s), /Conferma prenotazione/);
+    await reply(pending('get', '/api/agenda/public/locations')[0], LOCS);
+    redraw(s);
+    assert.match(text(s), /Scegli la sede/);
+    await reply(last('get', '/api/catalog/public/services'), CATS);
+    await reply(last('get', '/api/staff/public/operators'), [LUNA]);
+    redraw(s);
+    await tap(s, 'Continua');
+    await tap(s, /^Continua/);                         // il taglio è rimasto scelto
+    assert.equal(last('get', AVAIL_CLIENT).args[0].params.location_id, 2);
+    assert.equal(button(s.tree, 'Continua').props.disabled, true);   // l'orario di prima no
+  } finally { s.unmount(); delete globalThis.localStorage; }
+});
+
+test('con una sede sola l’elenco che non arriva non ferma nessuno', async () => {
+  fakeCtx({ session: SESSION });
+  const s = mount(Prenota);
+  try {
+    await reply(pending('get', '/api/catalog/public/services')[0], CATS);
+    await lost(pending('get', '/api/agenda/public/locations')[0]);
+    s.render();
+    await tap(s, /Prenota nell’app/);
+    await tap(s, /^Taglio/);
+    await tap(s, /^Continua/);
+    assert.deepEqual(last('get', AVAIL_CLIENT).args[0].params, { date: today, items: [{ service_id: 10, operator_id: null }] });
+  } finally { s.unmount(); }
+});
+
 test('con una sede sola nessun passo in più e nessuna sede nelle chiamate', async () => {
   fakeCtx({ session: SESSION });
   const s = mount(Prenota);
@@ -182,7 +261,7 @@ test('con una sede sola nessun passo in più e nessuna sede nelle chiamate', asy
     // le chiamate di sempre: niente location_id da nessuna parte
     assert.doesNotMatch(JSON.stringify(calls()), /location_id/);
     assert.equal(pending('get', '/api/catalog/public/services').length, 1);
-    assert.deepEqual(pending('post', '/api/agenda/client/appointments')[0].args, [{ items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600) }]);
+    assert.deepEqual(bookingSent(pending('post', '/api/agenda/client/appointments')[0]), { items: [{ service_id: 10, operator_id: null }], start: isoAtMin(today, 600) });
   } finally { s.unmount(); }
 });
 

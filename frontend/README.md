@@ -10,6 +10,7 @@ frontend/
   apps/client-app/     web app delle clienti, su /<slug-del-salone> (porta 5174)
   packages/shared/     @youty/shared: client API, sessioni, date, soldi, telefoni, UI di base (ESM senza build)
   test/                caricatore dei test e sostituto di @youty/shared per node --test
+  lint/                regole di ESLint di questo progetto
 ```
 
 Il backend è l'API Django su `VITE_API_URL` (in sviluppo `http://localhost:8000`,
@@ -22,7 +23,7 @@ sono scritte nel bundle al build: cambiarle richiede un build nuovo.
 npm ci                   # la prima volta
 npm run dev:dashboard    # http://localhost:5173 (anteprima dell'agenda con dati finti: /preview.html)
 npm run dev:client       # http://localhost:5174/the-parlour
-npm run lint             # ESLint: identificatori non definiti anche nel JSX, import inutilizzati, regole degli hook
+npm run lint             # ESLint: identificatori non definiti anche nel JSX, import inutilizzati, regole degli hook, pulsanti senza nome
 npm test                 # node --test
 npm run build            # entrambe le app
 ```
@@ -44,7 +45,7 @@ log del backend.
 | `app/` | feed live (`liveFeed.js`), cataloghi di base (`useCatalogs.js`), sede attiva, chi ha qualcosa di non salvato (`useGuard.js`), colori delle operatrici, schermate di avvio |
 | `app/sections.js` | i nomi delle sezioni e le loro linguette, per il menu, il titolo in alto e le pagine |
 | `app/locationAccess.js` | profili sede (le sedi che la persona vede, dalla sessione: `location_ids`; che cosa tocca chi è limitata: `withinMyLocations`, `canEditOperator`; le sedi di un invito), selettore del salone (`salons_count`) e chiave della dashboard (`dashboardKey`: persona e salone) |
-| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `api/sendOnce.js`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
+| `api/<dominio>.js` | una funzione per endpoint (core, staff, catalog, clients, inventory, sales, marketing, automations, insights, team, integrations, shop); gli incassi passano da `sendOnce` di `@youty/shared`, che dà loro una chiave: ripremuto dopo un errore di rete, un incasso non si registra due volte |
 | `hooks/` | hook generici: `useResource`, `useLatestRequest`, `useDebounced`, `useClickAway`, `useKeepOnScreen`, `useStoredState`, `useOnModalClosed`, `useLatest`, `useLeaveGuard` (prima di perdere qualcosa di non salvato si chiede) |
 | `ui/` | componenti comuni: `DkModal`, `DkDrawer`, `DkPanel`, `DkConfirm`, `ConflictBox` (il 409 delle visite che restano fuori: quali, e «Salva comunque»), `UnsavedDialog` (la domanda di `useLeaveGuard`), `DkToast`, `DkSeg`, `DkDrop`, `SubTabs`, `DrawerHead`, `SearchToolbar`, `PaletteGrid`, `HexInput`, `ColorWheel` (ruota dei colori con la barra chiaro/scuro), `LocationSelect` (il selettore «Tutte le sedi / sede» di Cassa, Storico e Performance, solo con più sedi; le regole in `locationFilter.js`), `DateInput` (il campo «giorno» di ciò che si ricarica a ogni data: dice solo una data piena), …; `appendPage` per «Carica altre» (elenchi a blocchi, senza righe doppie); `colorTools.js` i conti sui colori (testo bianco o scuro sopra un colore, HSL); `print.js` la finestra da stampare (ordine al fornitore, gift card) e `qr.js` il QR di un codice, senza librerie; `layers.js` è lo stack unico del tasto Esc |
 | `shell/` | barra laterale, barra in alto, ritorno a Yourang, ricarica dei chunk |
@@ -72,10 +73,12 @@ nell'elenco con `hidden`, così gli indici del trascinamento non cambiano), `mon
 **Web app clienti** (`apps/client-app/src`): `routes.js` (tutte le viste, con
 `personal` e `nav`), `ctx.jsx` (brand, sessione, vista corrente), `api/client.js`
 (una funzione per endpoint), `hooks/` (`useApiData`, `useOtpFlow`, `useShop`
-e `useCart` del negozio online, `useHomeLocations` per gli orari della Home, …),
+e `useCart` del negozio online, `useHomeLocations` per gli orari della Home,
+`useSettling` che rilegge finché un pagamento su Stripe non è registrato, …),
 `lib/` (funzioni pure: date nel fuso del salone, appuntamenti, catalogo,
 portafoglio, link, carrello in `shop.js`, orari delle sedi in `hours.js`),
-`components/`, `screens/` (la prenotazione è divisa per passi in
+`components/` (`NotLoaded` al posto di un elenco che non è arrivato, `CallSalon` al posto
+di quello che dall'app non si può fare), `screens/` (la prenotazione è divisa per passi in
 `screens/prenota/`; il negozio è `Negozio`, `Carrello`, `Ordini`, con la voce
 nella Home solo se il salone l'ha aperto; `Consensi` è «Privacy e consensi»,
 aperta dentro il Profilo solo se il salone l'ha accesa in Impostazioni → Moduli
@@ -84,7 +87,8 @@ il suo interruttore, la dichiarazione di salute; chiamate in `api/consents.js`,
 logica pura in `lib/consents.js`), `theme.js`.
 
 **Pacchetto condiviso** (`packages/shared/src`): `api.js` (client HTTP),
-`apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `staffAuth.js` /
+`apiErrors.js` (`ApiError`, `apiErrorText`, `toastApiError`), `sendOnce.js` (la chiave
+degli incassi e delle prenotazioni dall'app, e gli invii rimasti senza risposta), `staffAuth.js` /
 `clientAuth.js` (sessioni), `salon.js`, `i18n.jsx`, `format.js` (date nel fuso
 del salone, euro, durate), `amount.js` (importi scritti a mano), `labels.js` (`nameIn`, mesi e giorni), `phone.js`,
 `clipboard.js` (`copyText`: copia negli appunti con un ripiego, e dice se è riuscita),
@@ -121,6 +125,9 @@ api.postForm(url, { qty: 5, invoice: file });                                   
   `err.status` distingue i casi: 409 slot occupato (l'agenda può riprovare con
   `force`, vedi `sections/agenda/lib/retry.js`), 412 copia vecchia (si ricarica,
   non si forza), 422 pagamenti che non tornano, 400/403/404.
+- Web app: un elenco che non è arrivato non si mostra vuoto né in caricamento.
+  `useApiData` dà `error` e `reload`; con `error` e senza `data` si disegna
+  `components/NotLoaded.jsx` («Non siamo riusciti a caricare …» con «Riprova»).
 
 ## Permessi (dashboard)
 
@@ -211,8 +218,10 @@ openModal('newappt', { prefill: { start, operatorId } });
   aggiornano da soli; dopo una propria scrittura che li cambia si chiama
   `reload.<catalogo>()`. Il feed può consegnare due volte lo stesso evento
   (contratto C20): si deduplica per id.
-- Web app: `useApp()` espone `t, lang, setLang, brand, session, client,
-  fireToast, view, setView(view, params?), viewParams, logout`.
+- Web app: `useApp()` espone `t, lang, setLang, cardLang, brand, session, client,
+  fireToast, view, setView(view, params?), viewParams, logout`. `setLang` è la
+  scelta della cliente: con la sessione aperta la salva anche sulla scheda, perché i
+  messaggi WhatsApp partono in quella lingua (`cardLang`).
 
 ## Interfaccia
 
@@ -222,6 +231,10 @@ openModal('newappt', { prefill: { start, operatorId } });
 - Chip selezionabili: `.dk-pill` (`--on`, `--tint` con `--pill-c`, `--muted`);
   orari: `.dk-slot` / `.dk-slot--on`. Lo stato «scelto» deve essere
   inequivocabile (bordo scuro, grassetto, spunta), mai solo una tinta.
+- Un pulsante con la sola icona ha `aria-label={t('…', '…')}` (o `title`): senza, un
+  lettore di schermo dice solo «pulsante». Nella web app lo controlla il lint
+  (`lint/button-name.mjs`); i campi hanno il testo di almeno 16px, sotto Safari su
+  iPhone ingrandisce la pagina.
 - Il pulsante principale non si spegne in silenzio: `aria-disabled` e, al clic,
   un toast che dice cosa manca (vedi la lista di controllo di `NewApptModal`).
 - Colori solo da variabili CSS (`var(--clay)`, `var(--ok-tint)`, …): il

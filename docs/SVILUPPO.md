@@ -46,8 +46,8 @@ Le app, con i moduli di dominio principali:
   `services.py` (`log_activity`, `emit_event`, `get_salon_by_slug`,
   `default_location`, `open_locations`, `location_delete_blocker`: quando una
   sede non si può eliminare, per API e admin), `once.py` (`record_once`: un
-  incasso mandato due volte si registra una volta sola, con la chiave di
-  `common.schemas.SentOnceIn`), `locations.py` (la sede con una
+  incasso o una prenotazione dall'app mandati due volte si registrano una volta
+  sola, con la chiave di `common.schemas.SentOnceIn`), `locations.py` (la sede con una
   storia si chiude, quella vuota si elimina; si riapre), `outbox.py` (consegna degli eventi a Yourang: claim,
   invio, tentativi, scadenze), `livefeed.py` (chi vede quale evento del feed
   live, forma dell'evento, polling), `validation.py` (validazione delle
@@ -98,8 +98,9 @@ Le app, con i moduli di dominio principali:
   `timegrid` (minuti e istanti), `locking` (lock salone → riga),
   `occupancy` (chi è occupato quando), `availability` (ricerca degli orari),
   `resolution` (assegnazione delle operatrici a una prenotazione),
-  `appointments` (creare, modificare, spostare, dividere), `transitions`
-  (arrivo, inizio, no-show, annullamento), `deposits` / `deposit_holds` /
+  `appointments` (creare, modificare, spostare, dividere), `app_booking` (la
+  prenotazione dall'app della cliente, una sola anche se arriva due volte),
+  `transitions` (arrivo, inizio, no-show, annullamento), `deposits` / `deposit_holds` /
   `refunds` / `refund_ledger` (caparra, scadenze, rimborsi), `messages` /
   `freed_slots` / `undo_messages` (messaggi a Yourang, annunci alla lista
   d'attesa), `external` (una visita cambiata su un altro gestionale), `pauses`,

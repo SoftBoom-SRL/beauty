@@ -5,6 +5,7 @@
 // addons.js).
 import React from 'react';
 import { Icon, fmtDur, fmtEur } from '@youty/shared';
+import { NotLoaded } from '../../components/NotLoaded.jsx';
 import { StickyCta } from '../../components/StickyCta.jsx';
 import { catIcon, svcLangName, svcMinutes, visitMinutes } from '../../lib/catalog.js';
 import { coveredLabel, treatmentIcon } from '../../lib/wallet.js';
@@ -14,7 +15,7 @@ import { STEP } from './steps.js';
 
 export function renderService(p) {
   const {
-    t, lang, setView, head, cats, serviceIds, toggleSvc, giftFor, price, setSlot, setDayIdx, setOperatorId, setStep,
+    t, lang, setView, head, cats, catsFailed, retry, serviceIds, toggleSvc, giftFor, price, setSlot, setDayIdx, setOperatorId, setStep,
     addonSvcs = [], toggleAddon, addonsFor, mainIds = serviceIds,
   } = p;
   const mains = (g) => g.services.filter((sv) => !sv.is_addon);
@@ -34,7 +35,9 @@ export function renderService(p) {
         </div>
         <div className="t-sm" style={{ color: 'var(--muted)', marginBottom: 16 }}>{t('Puoi selezionare più servizi per la stessa visita.', 'You can pick more than one service for the same visit.')}</div>
 
-        {!cats ? (
+        {catsFailed ? (
+          <NotLoaded what={t('i servizi', 'the services')} onRetry={retry} t={t} />
+        ) : !cats ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {Array.from({ length: 4 }).map((_, i) => <div key={i} className="skel" style={{ height: 72, borderRadius: 'var(--r-md)' }} />)}
           </div>

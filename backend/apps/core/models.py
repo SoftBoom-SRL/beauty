@@ -359,15 +359,15 @@ class RateLimitCounter(models.Model):
 
 
 class SubmittedRequest(models.Model):
-    """Un incasso mandato da una postazione, con la chiave che lo riconosce se arriva due volte.
+    """Un incasso o una prenotazione dall'app, con la chiave che li riconosce se arrivano due volte.
 
-    La scrive `core.once` nella stessa transazione dell'incasso: se l'incasso non
+    La scrive `core.once` nella stessa transazione: se la registrazione non
     riesce non resta neanche la chiave, e lo stesso invio si può ripetere.
     """
 
     salon = models.ForeignKey(Salon, on_delete=models.CASCADE, related_name="+")
     key = models.CharField(max_length=64)
-    # Che cosa si incassava («pos», «top_up:12»…): serve a chi legge la tabella.
+    # Che cosa si registrava («pos», «top_up:12», «app_booking:7»…): serve a chi legge la tabella.
     kind = models.CharField(max_length=40)
     # Impronta della richiesta: con la stessa chiave un conto diverso non è una ripetizione.
     fingerprint = models.CharField(max_length=64)

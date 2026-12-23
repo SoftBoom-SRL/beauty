@@ -2,8 +2,7 @@
 // banco, check-out di un appuntamento (anche di più visite in un conto unico),
 // conti da saldare, collegamento Stripe del salone.
 // (Regole comuni ai moduli di api/: vedi l'intestazione di core.js.)
-import { api } from '@youty/shared';
-import { sendOnce } from './sendOnce.js';
+import { api, sendOnce } from '@youty/shared';
 
 export const salesApi = {
   list: (params) => api.get('/api/sales/', { params }),

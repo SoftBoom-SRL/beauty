@@ -10,35 +10,37 @@ import { getMe, getWaitlist, getWallet, setMarketingConsent, updateMe } from '..
 import { useApiData } from '../hooks/useApiData.js';
 import { headFont, headWeight } from '../theme.js';
 import { ClientSubHead } from '../components/ClientSubHead.jsx';
+import { NotLoaded } from '../components/NotLoaded.jsx';
 import Consensi from './Consensi.jsx';
 import { getConsentSettings } from '../api/consents.js';
 import { consentsEntryVisible } from '../lib/consents.js';
 import { useShop } from '../hooks/useShop.js';
 
 export default function Profilo() {
-  const { t, lang, setLang, brand, client, setView, fireToast, logout } = useApp();
-  const { data: me, setData: setMe } = useApiData(getMe, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { t, lang, setLang, cardLang, setCardLang, brand, client, setView, fireToast, logout } = useApp();
+  const profile = useApiData(getMe, [], { onError: (e) => toastApiError(e, fireToast, t) });
+  const { data: me, setData: setMe } = profile;
+  // La lingua della scheda la tiene il contesto: la cambia anche il pulsante in alto.
+  React.useEffect(() => { if (me?.lang) setCardLang(me.lang); }, [me?.lang, setCardLang]);
   // Richieste attive in lista d'attesa e punti fedeltà sono un di più: se non
-  // arrivano si legge 0, senza toast. Il conto si fa appena arriva la risposta.
+  // arrivano non si dicono (i punti restano «—»), senza toast. Il conto si fa
+  // appena arriva la risposta.
   const waitlist = useApiData(() => getWaitlist().then((l) => (l || []).filter((w) => w.status === 'active').length), []);
   const loyalty = useApiData(() => getWallet().then((w) => (w?.loyalty || []).reduce((s, p) => s + Number(p.points || 0), 0)), []);
   // «I miei ordini» solo se il salone ha il negozio aperto (null = chiuso o non si sa).
   const shop = useShop();
-  const wlCount = waitlist.error ? 0 : waitlist.data;
-  const points = loyalty.error ? 0 : loyalty.data;
   const [saving, setSaving] = React.useState(false);
   const [consentBusy, setConsentBusy] = React.useState(false);
-  // La lingua toccata mentre un altro salvataggio era in corso (vedi chooseLang).
-  const [langQueued, setLangQueued] = React.useState(null);
   // «Privacy e consensi», aperta dentro il Profilo. All'apertura il Profilo
   // chiede solo se il salone l'ha accesa (spenta di serie: niente voce, come
   // prima); la pagina carica i suoi dati quando la cliente la apre. Senza
   // risposta la voce non c'è, senza toast.
   const consentsApp = useApiData(() => getConsentSettings(), []);
   const [consentsOpen, setConsentsOpen] = React.useState(false);
+  // «Riprova» richiede tutto quello che non era arrivato, non solo i suoi dati.
+  const retry = () => [profile, waitlist, loyalty, consentsApp].forEach((d) => { if (d.error) d.reload(); });
 
-  /* `onFail(prev)`: dopo che la scheda è tornata com'era (`prev`). */
-  const saveMe = async (patch, localToo, onFail) => {
+  const saveMe = async (patch, localToo) => {
     if (saving) return;
     setSaving(true);
     const prev = me;
@@ -49,37 +51,18 @@ export default function Profilo() {
       if (localToo) localToo(updated);
     } catch (err) {
       setMe(prev);
-      if (onFail) onFail(prev);
       toastApiError(err, fireToast, t);
     } finally {
       setSaving(false);
     }
   };
 
-  /* Lingua: cambia subito a schermo e si salva sulla scheda, perché conferme e
-   * promemoria WhatsApp partono nella lingua della scheda. Toccata mentre un
-   * altro salvataggio era in corso, saveMe usciva senza fare niente: EN e
-   * subito dopo IT, e l'app era in italiano con «en» sul server, senza che la
-   * cliente potesse accorgersene (voce 34). Ora la scelta aspetta la fine del
-   * salvataggio in corso e poi si salva l'ultima. Se il salvataggio della
-   * lingua non riesce, a schermo torna quella salvata (la scelta in coda cade
-   * con lui: la cliente vede l'errore e riprova). */
-  const saveLang = (l) => saveMe({ lang: l }, null, (prev) => {
-    setLangQueued(null);
-    setLang(prev?.lang || lang);   // scheda non ancora letta: la lingua di prima
-  });
-  const chooseLang = (l) => {
-    if (l === lang) return;
-    setLang(l);
-    if (saving) setLangQueued(l);
-    else saveLang(l);
-  };
-  React.useEffect(() => {
-    if (saving || langQueued === null) return;
-    setLangQueued(null);
-    // già quella della scheda (EN, IT, EN col primo EN salvato): niente da salvare
-    if (langQueued !== me?.lang) saveLang(langQueued);
-  }, [saving, langQueued]); // eslint-disable-line react-hooks/exhaustive-deps -- saveLang e me sono quelli di questo render
+  /* Lingua: a schermo e sulla scheda insieme (setLang di ctx.jsx). Chi era passata
+   * all'inglese dal pulsante in alto prima che salvasse anche la scheda vede EN già
+   * scelto e riceve i messaggi in italiano: glielo si dice, e toccare EN lo sistema
+   * (il tocco sulla lingua già a schermo non faceva niente, 12-07). */
+  const otherCardLang = !!cardLang && cardLang !== lang;
+  const chooseLang = (l) => { if (l !== lang || otherCardLang) setLang(l); };
 
   /* Consenso alle comunicazioni promozionali (contratto C12). Dato dal form
    * pubblico o in salone, finora non si poteva più togliere dall'app: nessuna
@@ -121,6 +104,8 @@ export default function Profilo() {
   const fullName = [firstName, lastName].filter(Boolean).join(' ');
   const initials = ((firstName[0] || '') + (lastName[0] || '')).toUpperCase() || (firstName.slice(0, 2) || '·').toUpperCase();
   const waOn = !!me?.whatsapp_reminders;
+  const notLoaded = !me && !!profile.error;
+  const points = loyalty.data !== null ? Math.round(loyalty.data) + ' pt' : loyalty.error ? '—' : null;
 
   return (
     <div style={{ paddingBottom: 30 }}>
@@ -140,21 +125,25 @@ export default function Profilo() {
 
         {/* contact details + loyalty snapshot */}
         <div className="t-meta" style={{ marginBottom: 10 }}>{t('I tuoi dati', 'Your details')}</div>
-        <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
-          {[
-            ['phone', t('Telefono', 'Phone'), me ? (me.phone || '—') : null],
-            ['mail', 'Email', me ? (me.email || '—') : null],
-            ['star', t('Punti fedeltà', 'Loyalty points'), points === null ? null : Math.round(points) + ' pt'],
-          ].map(([ic, l, v], i) => (
-            <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
-              <Icon name={ic} size={18} color="var(--brand)" />
-              <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{l}</span>
-              {v === null
-                ? <span className="skel" style={{ height: 16, width: 90, display: 'inline-block' }} />
-                : <span style={{ fontWeight: 700, fontSize: 14 }}>{v}</span>}
-            </div>
-          ))}
-        </div>
+        {notLoaded ? (
+          <NotLoaded what={t('i tuoi dati', 'your details')} onRetry={retry} t={t} style={{ marginBottom: 20 }} />
+        ) : (
+          <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
+            {[
+              ['phone', t('Telefono', 'Phone'), me ? (me.phone || '—') : null],
+              ['mail', 'Email', me ? (me.email || '—') : null],
+              ['star', t('Punti fedeltà', 'Loyalty points'), points],
+            ].map(([ic, l, v], i) => (
+              <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: i ? '1px solid var(--hair)' : 'none' }}>
+                <Icon name={ic} size={18} color="var(--brand)" />
+                <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{l}</span>
+                {v === null
+                  ? <span className="skel" style={{ height: 16, width: 90, display: 'inline-block' }} />
+                  : <span style={{ fontWeight: 700, fontSize: 14 }}>{v}</span>}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* gestione — waitlist */}
         <div className="t-meta" style={{ marginBottom: 10 }}>{t('Gestione', 'Manage')}</div>
@@ -166,8 +155,9 @@ export default function Profilo() {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 16 }}>{t('Lista d’attesa', 'Waiting list')}</div>
             <div style={{ fontSize: 13, opacity: 0.85, marginTop: 2 }}>
-              {wlCount > 0
-                ? wlCount + ' ' + t('richieste attive · ti avvisiamo su WhatsApp', 'active requests · we’ll ping you on WhatsApp')
+              {waitlist.data > 0
+                ? (waitlist.data === 1 ? t('1 richiesta attiva', '1 active request') : `${waitlist.data} ${t('richieste attive', 'active requests')}`)
+                  + ' · ' + t('ti avvisiamo su WhatsApp', 'we’ll ping you on WhatsApp')
                 : t('Nessuno slot libero? Mettiti in lista', 'No free slot? Join the list')}
             </div>
           </div>
@@ -192,10 +182,17 @@ export default function Profilo() {
         <div className="card" style={{ padding: 4, marginBottom: 20, boxShadow: 'none', border: '1px solid var(--hair)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px' }}>
             <Icon name="globe" size={18} color="var(--brand)" />
-            <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Lingua', 'Language')}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <span className="t-sm" style={{ color: 'var(--muted)' }}>{t('Lingua', 'Language')}</span>
+              {otherCardLang && (
+                <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>
+                  {t('I messaggi ti arrivano in inglese: tocca IT per averli in italiano.', 'Your messages arrive in Italian: tap EN to get them in English.')}
+                </div>
+              )}
+            </div>
             <div style={{ display: 'flex', gap: 4, background: 'var(--paper-2)', borderRadius: 99, padding: 3 }}>
               {['it', 'en'].map((l) => (
-                <button key={l} className="press"
+                <button key={l} className="press" aria-pressed={lang === l}
                   onClick={() => chooseLang(l)}
                   style={{ padding: '5px 12px', borderRadius: 99, fontSize: 12, fontWeight: 700, background: lang === l ? 'var(--brand)' : 'transparent', color: lang === l ? 'var(--brand-on)' : 'var(--muted)' }}>
                   {l.toUpperCase()}
@@ -203,18 +200,20 @@ export default function Profilo() {
               ))}
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
-            <Icon name="whatsapp" size={18} color="#3F9D58" />
-            <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Promemoria WhatsApp', 'WhatsApp reminders')}</span>
-            {me
-              ? <Toggle on={waOn} onChange={(v) => saveMe({ whatsapp_reminders: v }, () => fireToast({ msg: v ? t('Promemoria WhatsApp attivi', 'WhatsApp reminders on') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders off'), icon: 'check' }))} />
-              : <span className="skel" style={{ height: 28, width: 46, borderRadius: 99, display: 'inline-block' }} />}
-          </div>
+          {!notLoaded && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
+              <Icon name="whatsapp" size={18} color="#3F9D58" />
+              <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Promemoria WhatsApp', 'WhatsApp reminders')}</span>
+              {me
+                ? <Toggle on={waOn} label={t('Promemoria WhatsApp', 'WhatsApp reminders')} onChange={(v) => saveMe({ whatsapp_reminders: v }, () => fireToast({ msg: v ? t('Promemoria WhatsApp attivi', 'WhatsApp reminders on') : t('Promemoria WhatsApp disattivati', 'WhatsApp reminders off'), icon: 'check' }))} />
+                : <span className="skel" style={{ height: 28, width: 46, borderRadius: 99, display: 'inline-block' }} />}
+            </div>
+          )}
           {typeof me?.marketing_consent === 'boolean' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 13px', borderTop: '1px solid var(--hair)' }}>
               <Icon name="gift" size={18} color="var(--brand)" />
               <span className="t-sm" style={{ color: 'var(--muted)', flex: 1 }}>{t('Offerte e promozioni', 'Offers and promotions')}</span>
-              <Toggle on={me.marketing_consent} onChange={setConsent} />
+              <Toggle on={me.marketing_consent} label={t('Offerte e promozioni', 'Offers and promotions')} onChange={setConsent} />
             </div>
           )}
         </div>

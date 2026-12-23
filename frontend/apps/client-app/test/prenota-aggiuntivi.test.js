@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { isoAtMin, todayStr } from '@youty/shared';
 import { addonsFor, addonsOf, bookingItems, keepOffered, toggleAddon, toggleMain } from '../src/screens/prenota/addons.js';
 import { visitMinutes } from '../src/lib/catalog.js';
-import { fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
+import { bookingSent, fakeCtx, loadScreen, pending, reply, tap, text } from './fake-app.mjs';
 import { button, findAll, mount } from './load.mjs';
 
 const { default: Prenota } = await loadScreen('src/screens/prenota/index.jsx', ['DepositDue.jsx']);
@@ -87,9 +87,9 @@ test('la nail art non è fra i servizi: si aggiunge sotto la manicure, non allun
     assert.match(text(s), /Manicure€25,00\+ Nail art€10,00/);
     assert.match(text(s), /Durata30m/);
     assert.match(text(s), /Totale€35,00/);
-    button(s.tree, /Conferma prenotazione/).props.onClick();
+    await tap(s, /Conferma prenotazione/);
     const post = pending('post', '/api/agenda/client/appointments');
-    assert.deepEqual(post[0].args, [{ items: [{ service_id: 20, operator_id: 6 }, { service_id: 21, operator_id: null }], start }]);
+    assert.deepEqual(bookingSent(post[0]), { items: [{ service_id: 20, operator_id: 6 }, { service_id: 21, operator_id: null }], start });
   } finally { s.unmount(); }
 });
 

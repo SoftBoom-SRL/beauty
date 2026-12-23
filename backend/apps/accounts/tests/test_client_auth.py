@@ -123,7 +123,9 @@ class ClientOTPFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         access = data["access"]
-        self.assertEqual(data["client"]["first_name"], "Sofia")
+        # Col cognome: l'app lo propone alla firma dei moduli e per la spedizione, e
+        # sulla prova della firma restava solo «Sofia» (12-06 della revisione del 22/12/2026).
+        self.assertEqual((data["client"]["first_name"], data["client"]["last_name"]), ("Sofia", "Ricci"))
 
         # il codice è monouso
         response = post_json(

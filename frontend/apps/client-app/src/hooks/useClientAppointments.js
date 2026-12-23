@@ -19,8 +19,9 @@ export function useClientAppointments() {
     // Conta solo l'ultima richiesta: al rientro possono partirne due insieme
     // (cambio di giorno e primo piano) e non devono arrivare fuori ordine.
     const n = ++seq.current;
+    setError(null);   // «Riprova» torna al caricamento
     getAppointments()
-      .then((d) => { if (n !== seq.current) return; loaded.current = true; setData(d); setError(null); })
+      .then((d) => { if (n !== seq.current) return; loaded.current = true; setData(d); })
       .catch((e) => {
         if (n !== seq.current) return;
         // Un aggiornamento fallito (rete assente al rientro) lascia a video
