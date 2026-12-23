@@ -30,7 +30,7 @@ export {
 
 export { moveIsNoop, ghostBlockAt, moveHereTarget, explainSlot, clashOf, awayAt, awayPlace, awayLabel } from './lib/slots.js';
 
-export { prefLabel, apptOperatorIds, wlMatches, wlRank, wlDaysWaiting, wlWhatsAppMsg } from './lib/waitlist.js';
+export { prefLabel, apptOperatorIds, wlMatches, wlRank, wlSlot, wlDaysWaiting, wlWhatsAppMsg } from './lib/waitlist.js';
 
 export { noShowSteps, lateCancel, cancelSteps } from './lib/flowSteps.js';
 

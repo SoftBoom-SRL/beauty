@@ -150,6 +150,10 @@ class Appointment(TimeStampedModel):
     # (l'operatrice richiama la cliente e decide) e si può ripristinare. Con
     # «Fatto» (`mark_called_back`) torna falso: annullata e basta.
     auto_released = models.BooleanField(default=False)
+    # Nata staccando un servizio da un'altra visita: quando era stata presa quella.
+    # Per la lista d'attesa il posto è quello di prima, non uno nuovo
+    # (`waitlist.still_waiting`). None = la visita è di quando è stata creata.
+    booked_at = models.DateTimeField(null=True, blank=True)
     # Inserito dallo staff forzando le regole (fuori orario, sovrapposizione).
     forced = models.BooleanField(default=False)
     # Conto unico: questa visita è stata incassata nella vendita di un'altra

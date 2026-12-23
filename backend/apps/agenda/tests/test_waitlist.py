@@ -192,6 +192,21 @@ class OncePlacedTests(MessagesTestBase):
         self.assertEqual(self._lists(), ([entry.id], [entry.id]))
         self.assertEqual(self._matched_when_sofia_cancels(), [entry.id])
 
+    def test_a_service_split_off_her_visit_is_still_the_one_she_had(self):
+        """N. 4 della revisione del 23/12/2026: staccata la manicure, Bea spariva dalla lista."""
+        from ..services.appointments import split_appointment
+
+        visit = create_appointment(
+            self.salon, self.bea,
+            [{"service_id": s.id, "operator_id": self.op1.id} for s in (self.svc30, self.svc60)],
+            _aware(self.day, 14), via="dashboard", actor=self.user,
+        )
+        entry = self._waits()
+        _, piece = split_appointment(visit, visit.items.get(service=self.svc60).id, _aware(self.day, 17), actor=self.user)
+        self.assertEqual(piece.booked_at, visit.created_at)
+        self.assertEqual(self._lists(), ([entry.id], [entry.id]))
+        self.assertEqual(self._matched_when_sofia_cancels(), [entry.id])
+
     def test_another_location_is_not_what_she_waits_for(self):
         from apps.core.models import Location
 

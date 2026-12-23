@@ -1,11 +1,11 @@
 // FreedSlotModal — after a staff cancel/no-show: matching waitlist entries for the freed
 // slot, ranked client-side, with WhatsApp-suggestion copy (display only — Yourang sends).
 import React, { useState } from 'react';
-import { toastApiError, Avatar, Icon, timeLabel, toDateStr } from '@youty/shared';
+import { toastApiError, Avatar, Icon, isoAtMin, timeLabel, toDateStr } from '@youty/shared';
 import DkModal from '../../../ui/DkModal.jsx';
 import { useDash } from '../../../ctx.jsx';
 import * as agendaApi from '../agendaApi.js';
-import { aStartMin, aEndMin, initialsOf, prefLabel, svcLabel, wlRank, wlDaysWaiting, wlWhatsAppMsg, MODAL_SWAP_MS } from '../lib.js';
+import { aStartMin, aEndMin, initialsOf, prefLabel, svcLabel, wlRank, wlSlot, wlDaysWaiting, wlWhatsAppMsg, MODAL_SWAP_MS } from '../lib.js';
 
 export default function FreedSlotModal({ appointment, matches: rawMatches, onClose }) {
   const { t, lang, salon, fireToast, openModal, hasScope } = useDash();
@@ -19,10 +19,11 @@ export default function FreedSlotModal({ appointment, matches: rawMatches, onClo
 
   const reasonsFor = (w) => {
     const parts = [t('servizio compatibile', 'service matches')];
-    const hour = Math.floor(aStartMin(appointment) / 60);
+    const slot = wlSlot(w, appointment);
+    const hour = Math.floor(slot.startMin / 60);
     if (w.preference === 'morning' && hour < 13) parts.push(t('preferisce mattina ✓', 'prefers morning ✓'));
     if (w.preference === 'afternoon' && hour >= 13) parts.push(t('preferisce pomeriggio ✓', 'prefers afternoon ✓'));
-    if (w.operator_id && w.operator_id === appointment.operator_id) parts.push(t('operatrice richiesta ✓', 'requested stylist ✓'));
+    if (w.operator_id && w.operator_id === slot.operatorId) parts.push(t('operatrice richiesta ✓', 'requested stylist ✓'));
     const days = wlDaysWaiting(w);
     if (days >= 2) parts.push(t(`in lista da ${days} giorni`, `on list for ${days} days`));
     return parts.join(' · ');
@@ -31,15 +32,17 @@ export default function FreedSlotModal({ appointment, matches: rawMatches, onClo
   // lo slot è della sede della visita, che può non essere quella a video (09-05)
   const at = { locationId: appointment.location_id };
   const propose = (w) => {
+    const slot = wlSlot(w, appointment);
+    const day = toDateStr(appointment.start);
     onClose();
     setTimeout(() => openModal('newappt', {
       prefill: {
         clientId: w.client_id, clientName: w.client_name,
-        serviceIds: [w.service_id], operatorId: w.operator_id || appointment.operator_id,
+        serviceIds: [w.service_id], operatorId: slot.operatorId,
         // toDateStr: `start` è un istante UTC — tagliato a dieci caratteri
         // dava il giorno prima per gli appuntamenti serali, e la nuova
         // prenotazione si apriva sulla data sbagliata.
-        start: appointment.start, date: toDateStr(appointment.start),
+        start: isoAtMin(day, slot.startMin), date: day,
       },
     }, at), MODAL_SWAP_MS);
   };

@@ -91,6 +91,7 @@ class LockOrderTests(StripeTestBase):
     def test_the_release_locks_the_salon_and_then_only_the_appointment_row(self):
         from apps.agenda.services.deposit_holds import process_deposit_holds
 
+        self.connect_stripe()
         SalonSettings.objects.update_or_create(salon=self.salon, defaults={"deposit_hold_minutes": 30})
         self.salon.refresh_from_db()
         due = timezone.now() + dt.timedelta(minutes=30)

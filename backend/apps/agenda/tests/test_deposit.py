@@ -646,6 +646,35 @@ class RestoreReleasedTests(AgendaTestBase):
         # l'id della sessione resta: serve a chiudere quella vecchia su Stripe
         self.assertEqual(appointment.deposit_checkout_session_id, "cs_old")
 
+    def test_restored_without_online_payments_it_is_not_released_again(self):
+        """N. 2 della revisione del 23/12/2026: restava la scadenza vecchia, già passata."""
+        from ..services.deposit_holds import process_deposit_holds, restore_released
+
+        SalonSettings.objects.update_or_create(salon=self.salon, defaults={"deposit_hold_minutes": 30})
+        self.salon.refresh_from_db()
+        appointment = self._released()
+        past = timezone.now() - dt.timedelta(hours=1)
+        Appointment.objects.filter(pk=appointment.pk).update(deposit_due_at=past, deposit_hold_until=past)
+        with patch("apps.sales.stripe_service.payments_enabled", return_value=False) as enabled:
+            restore_released(appointment, force=True)
+        self.assertTrue(enabled.called)
+        appointment.refresh_from_db()
+        self.assertIsNone(appointment.deposit_due_at)
+        # e non si libera nemmeno quando i pagamenti tornano
+        with patch("apps.sales.stripe_service.payments_enabled", return_value=True):
+            self.assertEqual(process_deposit_holds(self.salon)["released"], 0)
+
+    def test_a_visit_already_past_is_not_restored(self):
+        """N. 7 della revisione del 23/12/2026: alla cliente arrivava la conferma di ieri."""
+        from ..services.deposit_holds import restore_released
+
+        appointment = self._released()
+        Appointment.objects.filter(pk=appointment.pk).update(start=timezone.now() - dt.timedelta(minutes=1))
+        with self.assertRaises(HttpError) as caught:
+            restore_released(appointment, force=True)
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertFalse(OutboxEvent.objects.filter(event_type="appointment.created").exists())
+
     def test_restoring_does_not_overwrite_a_refund_arrived_meanwhile(self):
         from ..services.deposit_holds import restore_released
 

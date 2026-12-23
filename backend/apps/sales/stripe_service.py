@@ -334,7 +334,13 @@ def read_account(account_id: str) -> dict | None:
 
 
 def save_account_state(account_id: str, account: dict) -> list:
-    """Scrive lo stato dell'account sui saloni che lo usano. Ritorna [(salone, stato nuovo)] di quelli cambiati."""
+    """Scrive lo stato dell'account sui saloni che lo usano. Ritorna [(salone, stato nuovo)] di quelli cambiati.
+
+    Se Stripe ha sospeso gli incassi le caparre in attesa perdono la scadenza,
+    come quando il salone si scollega: la cliente trovava il link chiuso, e allo
+    scadere il posto si liberava per «caparra non versata» (n. 1 della revisione
+    del 23/12/2026).
+    """
     from apps.core.models import SalonSettings  # lazy
 
     changed = []
@@ -348,6 +354,8 @@ def save_account_state(account_id: str, account: dict) -> list:
                 update_fields=["stripe_details_submitted", "stripe_charges_enabled", "updated_at"]
             )
             salon_settings.salon.settings = salon_settings
+            if before[1] and not salon_settings.stripe_charges_enabled:
+                suspend_pending_deposits(salon_settings.salon)
             changed.append((salon_settings.salon, account_state(salon_settings.salon)))
     return changed
 
@@ -501,7 +509,7 @@ def close_pending_deposit_links(salon) -> None:
 
 
 def suspend_pending_deposits(salon) -> int:
-    """Il salone non ha più Stripe: le caparre in attesa perdono la scadenza. Ritorna quante.
+    """Il salone non può più incassare con Stripe: le caparre in attesa perdono la scadenza. Ritorna quante.
 
     Senza account il link non si rifà, e un pagamento sull'account di prima
     non ci arriva più: con la scadenza in piedi lo slot si liberava da solo e

@@ -679,6 +679,7 @@ def split_appointment(
         note=appointment.note,
         client_note=appointment.client_note,
         created_via=Appointment.CreatedVia.DASHBOARD,
+        booked_at=appointment.booked_at or appointment.created_at,
         forced=force,
         deposit_amount=Decimal("0.00"),
         deposit_status=Appointment.DepositStatus.NONE,

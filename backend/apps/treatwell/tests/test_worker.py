@@ -5,6 +5,7 @@ import datetime as dt
 from unittest import mock
 
 from asgiref.sync import sync_to_async
+from django.db import OperationalError
 from django.test import TransactionTestCase
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -220,6 +221,58 @@ class CatchingUpTests(WorkerTestBase):
         self.tw.staff.append({"id": 900, "first_name": "Sara", "last_name": "", "full_name": "Sara", "time_table": TT})
         await self.start()
         await self.until(lambda: "900" in self.conn().reference["staff"])
+        await self.stop()
+
+
+class NotAppliedTests(WorkerTestBase):
+    """N. 3 della revisione del 23/12/2026: un errore del database, e la prenotazione restava fuori."""
+
+    def broken(self, tw_id, times):
+        from apps.treatwell import inbound
+
+        real, left = inbound._Arrivals._create, [times]
+
+        def create(arrivals, row, *args):
+            if row.id == tw_id and left[0]:
+                left[0] -= 1
+                raise OperationalError("deadlock detected")
+            return real(arrivals, row, *args)
+
+        patcher = mock.patch.object(inbound._Arrivals, "_create", create)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return left
+
+    async def test_a_stumble_of_the_database_is_tried_again(self):
+        await self.start()
+        await self.settled()
+        new = self.tw.add(day=self.day, time="09:00")
+        left = self.broken(new, 1)
+        with self.assertLogs("youty.treatwell", "ERROR"):
+            self.worker.tell(self.tw.packet(new, self.tw.add(day=self.day, time="16:00")))
+            await self.until(lambda: self.visits() == self.at("09:00", "16:00"))
+        self.assertEqual(left, [0])
+        await self.until(lambda: self.conn().last_error == "")
+        self.assertFalse(await sync_to_async(ActivityLog.objects.filter(type="treatwell.not_applied").exists)())
+        await self.stop()
+
+    async def test_one_that_never_enters_does_not_stop_the_others_and_is_told_once(self):
+        cursor = timezone.now() - dt.timedelta(minutes=30)
+        await sync_to_async(self.set)(cursor=cursor.isoformat())
+        never = self.tw.add(day=self.day, time="09:00")
+        self.tw.add(day=self.day, time="16:00")
+        self.broken(never, 99)
+        logs = ActivityLog.objects.filter(type="treatwell.not_applied")
+        with self.assertLogs("youty.treatwell", "ERROR"):
+            await self.start()
+            await self.until(lambda: parse_datetime(self.conn().cursor) > cursor)
+            await self.until(lambda: self.conn().last_error == "")
+            self.worker.login(VENUE)   # si rilegge, e lo si ritrova
+            await self.settled()
+        self.assertEqual(await sync_to_async(self.visits)(), self.at("16:00"))
+        log = await sync_to_async(logs.get)()
+        self.assertEqual(log.payload["treatwell_id"], never)
+        self.assertIn(f"{self.day:%d/%m/%Y} alle 09:00", log.summary)
         await self.stop()
 
 

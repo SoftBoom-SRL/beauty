@@ -17,10 +17,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.agenda.models import Appointment
+from apps.core.services import log_activity
+from common import ratelimit
 
 from . import catalog, inbound, mapping, outbound, pairing
 from .models import TreatwellAppointment, TreatwellConnection
-from .remote import ACTIVE_STATES
+from .remote import ACTIVE_STATES, remote_state
 
 logger = logging.getLogger("youty.treatwell")
 
@@ -116,6 +118,26 @@ class Store:
     @database_sync_to_async
     def apply(self, rows: list[dict], cards: list[dict]) -> dict:
         return inbound.apply_changes(self._conn(), rows, cards)
+
+    @database_sync_to_async
+    def not_applied(self, rows: list[dict]) -> None:
+        """Questi non entrano in agenda nemmeno riprovando: il salone lo legge nel registro.
+
+        Una volta al giorno per appuntamento: ogni rilettura intera li ritrova.
+        """
+        conn = self._conn()
+        for row in rows:
+            if not ratelimit.hit(f"treatwell-not-applied:{conn.id}:{row['id']}", 1, 24 * 3600):
+                continue
+            start = remote_state(row)["remote_start"]
+            when = f" del {timezone.localtime(start):%d/%m/%Y alle %H:%M}" if start else ""
+            log_activity(
+                conn.salon,
+                "treatwell.not_applied",
+                f"Una prenotazione del gestionale esterno{when} non è entrata in agenda, o non è aggiornata: controllala a mano",
+                location=conn.location_id,
+                payload={"source": "treatwell", "treatwell_id": row["id"]},
+            )
 
     @database_sync_to_async
     def unknown_customers(self, ids) -> list[int]:

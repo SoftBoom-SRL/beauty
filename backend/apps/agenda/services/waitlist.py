@@ -33,15 +33,21 @@ def still_waiting(salon, *statuses):
     Il posto preso è uno di quelli che l'annuncio le avrebbe proposto
     (`freed_slots._emit_freed_slot`): quel servizio, con l'operatrice e nella
     sede che ha chiesto. Conta solo una visita nata DOPO l'iscrizione: chi ha
-    già il taglio del 20 e si mette in lista spera in un posto prima.
+    già il taglio del 20 e si mette in lista spera in un posto prima. Il servizio
+    staccato in una visita a parte è ancora quello di prima (`booked_at`): Anna
+    spariva dalla lista perché la reception le aveva spostato la manicure (n. 4
+    della revisione del 23/12/2026).
     """
     main = default_location(salon)  # la sede di una visita senza sede, come in `messages.visit_location`
     taken = (
         AppointmentService.objects.exclude(appointment__status=Appointment.Status.CANCELLED)
-        .annotate(place=Coalesce("appointment__location_id", Value(main.id if main else 0)))
+        .annotate(
+            place=Coalesce("appointment__location_id", Value(main.id if main else 0)),
+            booked=Coalesce("appointment__booked_at", "appointment__created_at"),
+        )
         .filter(
             appointment__client_id=OuterRef("client_id"),
-            appointment__created_at__gte=OuterRef("created_at"),
+            booked__gte=OuterRef("created_at"),
             service_id=OuterRef("service_id"),
             # operatrice o sede non chieste: vanno bene quelle della visita
             operator_id=Coalesce(OuterRef("operator_id"), "operator_id"),

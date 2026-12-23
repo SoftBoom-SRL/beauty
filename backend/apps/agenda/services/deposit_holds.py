@@ -39,7 +39,10 @@ def schedule_deposit_hold(appointment: Appointment) -> None:
     parte nessun link (ensure_deposit_link esce in silenzio), nessuno ha modo di
     pagare, e allo scadere del termine OGNI prenotazione con caparra si
     annullava da sola avvisando la cliente. Dove si incassa al banco la caparra
-    si registra con `mark_deposit_cashed`.
+    si registra con `mark_deposit_cashed`. Una scadenza rimasta da quando i
+    pagamenti c'erano si toglie: ripristinata una visita già liberata, quella
+    vecchia la annullava di nuovo alla prima lettura dell'agenda (n. 2 della
+    revisione del 23/12/2026).
 
     La scadenza non supera mai l'inizio della visita, e una visita già iniziata
     non ne prende nessuna: con un'ora di hold, la cliente prenotata alle 09:50
@@ -51,6 +54,7 @@ def schedule_deposit_hold(appointment: Appointment) -> None:
     if appointment.deposit_status != Appointment.DepositStatus.REQUIRED:
         return
     if not payments_enabled(appointment.salon):
+        clear_deposit_hold(appointment)
         return
     hold, _ = _hold_settings(appointment.salon)
     if hold <= 0:
@@ -240,10 +244,17 @@ def process_deposit_holds(salon, *, now=None) -> dict:
     e dal comando `process_deposit_holds` per il cron: così funziona anche se
     nessuno ha la dashboard aperta.
     """
+    from apps.sales.stripe_service import payments_enabled  # lazy
+
     now = now or timezone.now()
     hold, reminder = _hold_settings(salon)
     result = {"reminded": 0, "released": 0}
     if hold <= 0:
+        return result
+    # Senza pagamenti online la cliente non ha modo di pagare: il posto non si
+    # libera per una caparra che non può versare (n. 1 della revisione del
+    # 23/12/2026).
+    if not payments_enabled(salon):
         return result
     # Una caparra «richiesta» a 0 € non c'è: le righe rimaste così da prima che
     # l'azzeramento la portasse a «nessuna» (vedi deposits.shrink_deposit_to_total)
@@ -390,6 +401,11 @@ def restore_released(appointment: Appointment, *, actor=None, force: bool = Fals
     _lock_row(appointment)
     if not (appointment.status == Appointment.Status.CANCELLED and appointment.auto_released):
         raise HttpError(400, "L'appuntamento non è stato liberato automaticamente")
+    # Il pulsante per una visita passata non c'è, ma da una pagina rimasta aperta
+    # la cliente riceveva la conferma di un appuntamento di ieri (n. 7 della
+    # revisione del 23/12/2026).
+    if appointment.start <= timezone.now():
+        raise HttpError(400, "L'orario di questa visita è già passato: usa «Riprenota»")
     before = undo_log.appointment_snapshot(appointment)
     items = list(appointment.items.select_related("operator", "service"))
     if not items:
