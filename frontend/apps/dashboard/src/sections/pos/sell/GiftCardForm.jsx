@@ -9,7 +9,7 @@ export default function GiftCardForm({ form, setForm, onAdd, onCancel, t }) {
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--hair)', borderRadius: 9, padding: '7px 9px', background: 'var(--surface)', width: 84, boxSizing: 'border-box' }}>
         <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-        <NumInput autoFocus min={1} value={form.amt}
+        <NumInput money autoFocus min={1} value={form.amt}
           onChange={(amt) => setForm((g) => ({ ...g, amt }))}
           style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: '100%' }} />
       </div>

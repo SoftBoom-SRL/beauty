@@ -106,7 +106,7 @@ export default function ServicesAssign({ services, categories, selected, onToggl
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, ...inputSm, padding: '0 10px' }}>
               <span className="t-sm" style={{ color: 'var(--muted-2)' }}>€</span>
-              <NumInput min={0} value={draft.price} onChange={(v) => setDraft((d) => ({ ...d, price: v }))} style={{ border: 'none', outline: 'none', background: 'transparent', width: '100%', fontSize: 13.5, fontWeight: 600 }} />
+              <NumInput money min={0} value={draft.price} onChange={(v) => setDraft((d) => ({ ...d, price: v }))} style={{ border: 'none', outline: 'none', background: 'transparent', width: '100%', fontSize: 13.5, fontWeight: 600 }} />
             </div>
           </div>
           {err && <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 600, color: 'var(--danger)', marginBottom: 8 }}><Icon name="alert" size={14} color="var(--danger)" />{err}</div>}

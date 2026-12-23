@@ -56,6 +56,24 @@ test('aggiungere una cifra a un prezzo con i centesimi non ne fa migliaia', () =
   assert.equal(f.sent.at(-1), 12.5);
 });
 
+test('un importo mostra tutti e due i centesimi, o nessuno', () => {
+  // il prezzo nel carrello si leggeva «14,9»
+  const f = field(14.9, { money: true });
+  assert.equal(f.text(), '14,90');
+  f.focus();
+  assert.equal(f.text(), '14,90');
+  assert.deepEqual(f.sent, []);
+  f.clear();
+  f.type('7,5');
+  assert.equal(f.text(), '7,5'); // mentre si scrive resta com'è scritto
+  f.blur();
+  assert.equal(f.text(), '7,50');
+  assert.equal(f.sent.at(-1), 7.5);
+  assert.equal(field(15, { money: true }).text(), '15');
+  assert.equal(field('', { money: true }).text(), '');
+  assert.equal(field(2.5).text(), '2,5'); // una quantità
+});
+
 test('passare sul campo senza scrivere non manda niente', () => {
   // il prezzo di un «Già pagato» risultava scritto a mano, e non seguiva più le sedute
   for (const value of [35, 0, '', '12.50']) {

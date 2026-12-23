@@ -165,7 +165,7 @@ e colore.
   centesimi interi con l'arrotondamento del server (vedi
   `sections/pos/money.js`).
 - Un importo scritto a mano si legge solo con `amount.js` («1.250» sono
-  milleduecentocinquanta euro, non 1,25): o con `NumInput`, o in un campo di testo
+  milleduecentocinquanta euro, non 1,25): o con `<NumInput money>`, o in un campo di testo
   con `cleanAmount(testo, lang)` in `onChange`, `numberField(valore, lang)` per il
   valore di partenza e `toCents(testo)` (o `amountText`) per usarlo.
 

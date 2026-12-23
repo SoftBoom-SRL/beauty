@@ -87,7 +87,7 @@ export default function NewOperatorModal({ onClose, onCreated }) {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 12 }}>
           {field(t('Ruolo', 'Role'), <input value={form.role_title} onChange={(e) => set({ role_title: e.target.value })} placeholder={t('es. Hair stylist', 'e.g. Hair stylist')} style={inputCss} />)}
-          {field(t('Costo orario €', 'Hourly cost €'), <NumInput min={0} value={form.hourly_cost} onChange={(hourly_cost) => set({ hourly_cost })} style={inputCss} />)}
+          {field(t('Costo orario €', 'Hourly cost €'), <NumInput money min={0} value={form.hourly_cost} onChange={(hourly_cost) => set({ hourly_cost })} style={inputCss} />)}
         </div>
 
         <div>

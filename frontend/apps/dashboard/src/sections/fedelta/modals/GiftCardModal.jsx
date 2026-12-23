@@ -106,7 +106,7 @@ export default function GiftCardModal({ onClose, onSaved, t, lang, fireToast, se
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid var(--hair)', borderRadius: 10, padding: '0 12px', height: 42, background: 'var(--surface)' }}>
               <span className="t-sm" style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-              <NumInput min={0} value={value} onChange={setValue} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 16, fontWeight: 700, width: 70 }} />
+              <NumInput money min={0} value={value} onChange={setValue} style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 16, fontWeight: 700, width: 70 }} />
             </div>
             {[25, 50, 75, 100].map((v) => (
               <button key={v} onClick={() => setValue(v)} style={{ ...pillBtn(value === v), fontWeight: 700, padding: '8px 13px' }}>€{v}</button>

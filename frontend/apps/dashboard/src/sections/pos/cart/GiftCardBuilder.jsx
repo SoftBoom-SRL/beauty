@@ -21,7 +21,7 @@ export default function GiftCardBuilder({ amt, setAmt, name, setName, onAdd, t }
       </div>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--hair)', borderRadius: 10, padding: '8px 10px', background: 'var(--surface)', width: 86, boxSizing: 'border-box' }}>
         <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-        <NumInput min={1} value={amt} onChange={setAmt}
+        <NumInput money min={1} value={amt} onChange={setAmt}
           style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 14, width: '100%' }} />
       </div>
       <input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder={t('Destinatario (facolt.)', 'Recipient (optional)')}

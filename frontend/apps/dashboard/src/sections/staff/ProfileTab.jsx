@@ -127,7 +127,7 @@ export default function ProfileTab({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <label style={{ display: 'block' }}>
               <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 5 }}>{t('Costo orario €', 'Hourly cost €')}</div>
-              <NumInput min={0} value={form.hourly_cost ?? ''} placeholder={form.hourly_cost == null ? HIDDEN : '0'} disabled={!canTeam || form.hourly_cost == null} onChange={(hourly_cost) => setForm((f) => ({ ...f, hourly_cost }))} style={inputCss} />
+              <NumInput money min={0} value={form.hourly_cost ?? ''} placeholder={form.hourly_cost == null ? HIDDEN : '0'} disabled={!canTeam || form.hourly_cost == null} onChange={(hourly_cost) => setForm((f) => ({ ...f, hourly_cost }))} style={inputCss} />
             </label>
             <div>
               <div className="t-sm" style={{ color: 'var(--muted)', fontWeight: 600, marginBottom: 5 }}>{t('Iniziali', 'Initials')}</div>

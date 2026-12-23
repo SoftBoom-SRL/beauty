@@ -30,7 +30,7 @@ export default function PrepaidForm({ services, form, setForm, onAdd, onCancel, 
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--hair)', borderRadius: 9, padding: '7px 9px', background: 'var(--surface)', width: 92, boxSizing: 'border-box' }}>
           <span style={{ color: 'var(--muted-2)', fontWeight: 700 }}>€</span>
-          <NumInput min={0} value={amt} onChange={(v) => set({ amt: v, edited: true })}
+          <NumInput money min={0} value={amt} onChange={(v) => set({ amt: v, edited: true })}
             aria-label={t('Prezzo di tutte le sedute', 'Price of all sessions')}
             style={{ border: 'none', outline: 'none', background: 'transparent', fontFamily: 'ui-monospace, monospace', fontWeight: 700, fontSize: 13.5, width: '100%' }} />
         </div>

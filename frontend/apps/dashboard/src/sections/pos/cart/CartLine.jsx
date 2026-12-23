@@ -38,7 +38,7 @@ export default function CartLine({ l, val, d, onPatch, onStep, onRemove, t, lang
         {canEditPrice(l) && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, border: '1px solid var(--hair)', borderRadius: 7, padding: '2px 5px', background: 'var(--surface)', flexShrink: 0 }} title={priceLabel}>
             <span style={{ color: 'var(--muted-2)', fontWeight: 700, fontSize: 11 }}>€</span>
-            <NumInput min={0} max={99999} value={l.unit_price} aria-label={priceLabel}
+            <NumInput money min={0} max={99999} value={l.unit_price} aria-label={priceLabel}
               onChange={(unit_price) => onPatch(l.key, { unit_price })}
               style={{ width: 46, textAlign: 'right', border: 'none', outline: 'none', background: 'transparent', fontSize: 12, fontWeight: 700, fontFamily: 'ui-monospace, monospace' }} />
           </div>
