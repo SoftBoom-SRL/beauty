@@ -2,7 +2,7 @@
 // compatibile, in che ordine proporlo, che cosa scriverle.
 // Logica pura: la caricano anche i test con `node --test`.
 import { parseISO, timeLabel, toDateStr } from '@youty/shared';
-import { aEndMin, aStartMin, firstName } from './appt.js';
+import { aEndMin, aStartMin, firstName, itemBlocks } from './appt.js';
 import { DOW_EN, DOW_IT, dowIndex } from './calendar.js';
 
 /* ---- waitlist helpers ---- */
@@ -45,9 +45,19 @@ export function wlMatches(waitlist, appt) {
   );
 }
 
+/** Il posto liberato per chi aspetta quel servizio: { startMin, endMin, operatorId }.
+ *  In una visita con due operatrici è il pezzo di quel servizio, come negli annunci
+ *  del backend: a chi aspettava la manicure delle 10:45 con Marta si proponevano le
+ *  10:00 con Giulia, che le manicure non le fa (n. 6 della revisione del 23/12/2026). */
+export function wlSlot(w, appt) {
+  const blocks = itemBlocks(appt).filter((b) => b.item.service_id === w.service_id);
+  const b = blocks.find((x) => x.opId === w.operator_id) || blocks[0];
+  if (!b) return { startMin: aStartMin(appt), endMin: aEndMin(appt), operatorId: w.operator_id || appt.operator_id };
+  return { startMin: b.startMin, endMin: b.startMin + b.dur, operatorId: w.operator_id || b.opId };
+}
+
 /** rank waitlist entries for a freed slot (service match assumed) */
 export function wlRank(entries, appt) {
-  const hour = Math.floor(aStartMin(appt) / 60);
   // Giorno della settimana sul calendario del SALONE: getDay() sull'ISO
   // dell'API legge il fuso del dispositivo, e da una postazione su un altro
   // fuso (o a cavallo della mezzanotte UTC) il venerdì sera diventava sabato —
@@ -56,6 +66,7 @@ export function wlRank(entries, appt) {
   const opIds = apptOperatorIds(appt);
   const score = (w) => {
     let s = 10;
+    const hour = Math.floor(wlSlot(w, appt).startMin / 60);
     if (w.operator_id != null && opIds.has(w.operator_id)) s += 5;
     if (w.preference === 'morning' && hour < 13) s += 4;
     else if (w.preference === 'afternoon' && hour >= 13) s += 4;
@@ -77,7 +88,8 @@ export function wlDaysWaiting(w) {
 /** WhatsApp suggestion copy for a freed slot (display only — Yourang sends) */
 export function wlWhatsAppMsg(w, appt, lang, salonName) {
   const name = firstName(w.client_name);
-  const slot = timeLabel(aStartMin(appt)) + '–' + timeLabel(aEndMin(appt));
+  const { startMin, endMin } = wlSlot(w, appt);
+  const slot = timeLabel(startMin) + '–' + timeLabel(endMin);
   const svc = w.service_name;
   if (lang === 'en') return `Hi ${name}, a slot just opened up for ${svc} at ${slot}. Would you like to book it? 💜 ${salonName || ''}`.trim();
   return `Ciao ${name}, si è liberato un posto per ${svc} alle ${slot}. Ti interessa prenotarlo? 💜 ${salonName || ''}`.trim();
