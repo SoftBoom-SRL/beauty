@@ -267,7 +267,7 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
 
       {multiLocation && compareOpen && (compareLoading || compare || compareError) && (
         <LocationCompare data={compare} loading={compareLoading} error={compareError}
-          onRetry={() => setCompareTry((n) => n + 1)} eur={eur} t={t} onPick={setLocId} />
+          onRetry={() => setCompareTry((n) => n + 1)} eur={eur} t={t} lang={lang} onPick={setLocId} />
       )}
 
       {loading ? <InsightSkeleton /> : loadError ? (
@@ -284,7 +284,7 @@ function InsightOwner({ t, lang, clientCategories, fireToast, setDrawer, locatio
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="dk-card" style={{ padding: 22 }}>
                 <div className="t-meta" style={{ marginBottom: 14 }}>{t('Nuovi vs di ritorno', 'New vs returning')}</div>
-                <NewVsReturning cur={kpis} t={t} />
+                <NewVsReturning cur={kpis} lang={lang} t={t} />
               </div>
 
               <div className="dk-card" style={{ padding: 22 }}>

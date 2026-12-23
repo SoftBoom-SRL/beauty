@@ -1,10 +1,10 @@
 // insight/LocationCompare.jsx — «Confronto sedi»: i KPI principali del periodo
 // una riga per sede (GET /api/insights/by-location). Si mostra solo con più di
 // una sede; i conti stanno in locationCompare.js.
-import { Icon } from '@youty/shared';
+import { Icon, fmtNumber } from '@youty/shared';
 import { compareRows, compareView, unassignedNote } from './locationCompare.js';
 
-export default function LocationCompare({ data, loading, error, onRetry, eur, t, onPick }) {
+export default function LocationCompare({ data, loading, error, onRetry, eur, t, lang, onPick }) {
   const view = compareView({ loading, data, error });
   if (view === 'loading') return <div className="skel" style={{ height: 150, borderRadius: 16, marginBottom: 16 }} />;
   if (view === 'error') {
@@ -70,7 +70,7 @@ export default function LocationCompare({ data, loading, error, onRetry, eur, t,
                 <td style={td}>{eur(r.avgTicket)}</td>
                 <td style={td}>{r.visits}</td>
                 <td style={td}>{Math.round(r.occupancy)}%</td>
-                <td style={td}>{r.noShowPct}%</td>
+                <td style={td}>{fmtNumber(r.noShowPct, lang)}%</td>
                 <td style={td}>{r.newClients}</td>
               </tr>
             ))}

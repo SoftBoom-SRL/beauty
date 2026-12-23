@@ -2,7 +2,7 @@
 // (StaffPage): incasso, vendite, servizi svolti e clienti del mese, andamento
 // su 6 mesi, occupazione (minuti prenotati / minuti di turno, la regola di Analisi).
 import { useEffect, useRef, useState } from 'react';
-import { Icon, toastApiError } from '@youty/shared';
+import { Icon, fmtNumber, toastApiError } from '@youty/shared';
 import { useDash } from '../../ctx.jsx';
 import { staffApi } from '../../api/staff.js';
 import LocationSelect from '../../ui/LocationSelect.jsx';
@@ -61,7 +61,7 @@ function PerformanceBody({ perf, color, hourlyCost, rev, t, lang }) {
     ...(served.known ? [{ label: t('Clienti serviti (mese)', 'Clients served (month)'), value: served.last }] : []),
     { label: t('Costo orario', 'Hourly cost'), value: hourlyCost == null ? HIDDEN : eur(hourlyCost, lang) },
     // con un server che non la manda ancora (o un mese senza turni) resta «—»
-    ...(occ.known ? [{ label: t('Occupazione mese', 'Month occupancy'), value: occ.last == null ? '—' : `${occ.last}%` }] : []),
+    ...(occ.known ? [{ label: t('Occupazione mese', 'Month occupancy'), value: occ.last == null ? '—' : fmtNumber(occ.last, lang) + '%' }] : []),
   ];
 
   return (
@@ -89,9 +89,9 @@ function PerformanceBody({ perf, color, hourlyCost, rev, t, lang }) {
               const pct = p.occupancy_pct;
               const isLast = i === perf.length - 1;
               return (
-                <div key={p.month} title={pct == null ? t('Nessun turno nel mese', 'No shifts in the month') : `${pct}% · ${Math.round((p.booked_min || 0) / 60)}h / ${Math.round((p.shift_min || 0) / 60)}h`}
+                <div key={p.month} title={pct == null ? t('Nessun turno nel mese', 'No shifts in the month') : `${fmtNumber(pct, lang)}% · ${Math.round((p.booked_min || 0) / 60)}h / ${Math.round((p.shift_min || 0) / 60)}h`}
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}>
-                  <span className="t-sm tabnum" style={{ fontSize: 10.5, fontWeight: 700, color: isLast ? color : 'var(--muted-2)' }}>{pct == null ? '—' : `${pct}%`}</span>
+                  <span className="t-sm tabnum" style={{ fontSize: 10.5, fontWeight: 700, color: isLast ? color : 'var(--muted-2)' }}>{pct == null ? '—' : fmtNumber(pct, lang) + '%'}</span>
                   <div style={{ width: '100%', maxWidth: 38, height: Math.max(2, ((pct || 0) / 100) * 48) + 'px', borderRadius: '6px 6px 0 0', background: isLast ? color : 'color-mix(in srgb, ' + color + ' 30%, var(--paper-2))' }} />
                   <span className="t-sm" style={{ fontSize: 10.5, color: isLast ? 'var(--ink)' : 'var(--muted-2)' }}>{monthShort(p.month, lang)}</span>
                 </div>
